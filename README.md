@@ -378,7 +378,7 @@ VITE_DEV_AUTH=1 npm run dev
 
 Open `http://localhost:3000`, choose **Upload a drawing**, and select `tests/fixtures/revision/clean/master.dxf` or your own file. These development settings use one local test identity and an in-memory document library. Restarting the backend clears that library. Keep this mode on localhost.
 
-Select the proposed operations you want, then choose **Review Selected** to inspect their target handles, layouts and parameters. **Approve & Apply** saves that reviewed selection. **Reject** takes you back to the list. The browser validates that selection against the working DXF and your protected layers. Download the edited copy after Apply succeeds. If any selected edit or the save fails, the previous download remains available.
+Select the proposed operations you want, then choose **Review Selected** to inspect their target handles, layouts and parameters. **Approve & Apply** saves that reviewed selection. **Reject** takes you back to the list. The browser validates that selection against the working DXF and your protected layers. Download the edited copy after Apply succeeds. The next edit starts from that revision. Undo and Redo restore the drawing used for subsequent plans and downloads. If any selected edit or the save fails, the previous download remains available.
 
 ### Host the browser app for a team
 

@@ -39,6 +39,8 @@ export default function PreviewPanel({
   onToggleOp,
   onApply,
   onDownload,
+  history,
+  onMoveInHistory,
   onCompare,
   comparisonResult,
   loading,
@@ -72,7 +74,7 @@ export default function PreviewPanel({
   ] : TABS;
   const geometryTab = activeTab === 'geometry' ? 'original' : activeTab;
   const viewerUrl = isPdf && activeTab === 'original' ? null : dxfUrls?.[geometryTab];
-  const hasEdited = !!previewUrls.edited;
+  const hasEdited = !!(previewUrls.edited || dxfUrls?.edited);
   const hasOperations = operations.length > 0;
   const revisionInputRef = useRef(null);
   const [profileNames, setProfileNames] = useState([]);
@@ -103,8 +105,8 @@ export default function PreviewPanel({
   const [currentPairSide, setCurrentPairSide] = useState('master'); // 'master' or 'revision'
 
   useEffect(() => {
-    if (previewUrls.edited) setActiveTab('edited');
-  }, [previewUrls.edited]);
+    if (previewUrls.edited || dxfUrls?.edited) setActiveTab('edited');
+  }, [previewUrls.edited, dxfUrls?.edited]);
 
   useEffect(() => {
     if (revisionOps && revisionOps.length > 0) setActiveTab('comparison');
@@ -786,6 +788,15 @@ export default function PreviewPanel({
               </button>}
             </div>
           )}
+        </div>
+      )}
+
+      {(history?.can_undo || history?.can_redo) && activeTab !== 'comparison' && (
+        <div className="flex gap-2">
+          <button className="btn btn--secondary" disabled={loading || !history.can_undo}
+            onClick={() => onMoveInHistory('undo')}>Undo</button>
+          <button className="btn btn--secondary" disabled={loading || !history.can_redo}
+            onClick={() => onMoveInHistory('redo')}>Redo</button>
         </div>
       )}
 

@@ -77,6 +77,16 @@ class Session:
         """Directory for this session's files."""
         return DEFAULT_SESSION_DIR / self.session_id
 
+    @property
+    def current_render(self) -> Path | None:
+        return self.edited_render if self.edited_path else self.original_render
+
+    def next_edit_path(self) -> Path:
+        """Write the next revision separately so a failed save preserves the active DXF."""
+        delivery = self.session_dir / "delivery"
+        first = delivery / "edited.dxf"
+        return delivery / "alternate" / "edited.dxf" if self.edited_path == first else first
+
     def clear_pending_edits(self) -> None:
         """Invalidate proposals and approvals when the request or drawing changes."""
         self.changeset = None

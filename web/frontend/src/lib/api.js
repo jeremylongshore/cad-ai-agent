@@ -116,6 +116,19 @@ export async function applyChanges(sessionId, selectedOps = null) {
   return res.json();
 }
 
+export async function getEditHistory(sessionId) {
+  return (await request(`/api/history?session_id=${encodeURIComponent(sessionId)}`)).json();
+}
+
+export async function restoreEdit(sessionId, direction) {
+  const res = await request(direction === 'undo' ? '/api/undo' : '/api/redo', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: sessionId }),
+  });
+  return res.json();
+}
+
 export async function clearHistory(sessionId) {
   const res = await request('/api/clear-history', {
     method: 'POST',

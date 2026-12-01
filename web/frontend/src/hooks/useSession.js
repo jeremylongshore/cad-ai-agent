@@ -1,7 +1,7 @@
 import { useState, useCallback, useRef } from 'react';
 import {
   uploadFile, v2Prompt, applyChanges, downloadFile, getRenderBlob, getDxfBlob,
-  clearHistory, compareFiles, revisionUpload, revisionAlign, revisionDiff,
+  clearHistory, getEditHistory, restoreEdit, compareFiles, revisionUpload, revisionAlign, revisionDiff,
   revisionApprove, revisionApply, revisionDownloadBlob,
   v2Preview, v2Approve, v2Apply,
 } from '../lib/api';
@@ -59,6 +59,24 @@ export function useSession() {
 
   const clearError = useCallback(() => setError(null), []);
 
+  const [history, setHistory] = useState(null);
+  const refreshEdited = useCallback(async (id) => {
+    const [render, dxf, timeline] = await Promise.allSettled([
+      getRenderBlob(id, 'edited'), getDxfBlob(id, 'edited'), getEditHistory(id),
+    ]);
+    for (const [result, setter] of [[render, setPreviewUrls], [dxf, setDxfUrls]]) {
+      const edited = result.status === 'fulfilled' ? URL.createObjectURL(result.value) : null;
+      setter(prev => {
+        revokeIfBlob(prev.edited);
+        return { ...prev, edited };
+      });
+    }
+    setHistory(timeline.status === 'fulfilled' ? timeline.value : null);
+    if (render.status === 'rejected' && dxf.status === 'rejected') {
+      setMessages(prev => [...prev, msg('system', 'Preview unavailable. Download the current DXF to view it.')]);
+    }
+  }, []);
+
   const loadDrawing = useCallback(async (data) => {
     const [render, dxf] = await Promise.allSettled([
       getRenderBlob(data.session_id, 'original'),
@@ -73,9 +91,11 @@ export function useSession() {
     };
     replaceUrls(render, setPreviewUrls);
     replaceUrls(dxf, setDxfUrls);
+    setHistory(null);
+    if (data.has_edited) await refreshEdited(data.session_id);
     setSessionId(data.session_id);
     setFileInfo({ ...data.file_info, page_classifications: data.page_classifications || data.file_info.page_classifications || null });
-  }, []);
+  }, [refreshEdited]);
 
   const upload = useCallback(async (file) => {
     setLoading(true);
@@ -261,34 +281,41 @@ export function useSession() {
       setMessages((prev) => [...prev, msg('system', summaryText)]);
 
       // Fetch PNG render and DXF blob in parallel
-      const [renderRes, dxfRes] = await Promise.allSettled([
-        getRenderBlob(sessionId, 'edited'),
-        getDxfBlob(sessionId, 'edited'),
-      ]);
-      if (renderRes.status === 'fulfilled') {
-        setPreviewUrls((prev) => {
-          revokeIfBlob(prev.edited);
-          return { ...prev, edited: URL.createObjectURL(renderRes.value) };
-        });
-      } else {
-        console.warn('[cad] Edited render fetch failed:', renderRes.reason?.message);
-        setMessages((prev) => [...prev,
-          msg('system', 'Preview not available — download the edited DXF to view.'),
-        ]);
-      }
-      if (dxfRes.status === 'fulfilled') {
-        setDxfUrls((prev) => {
-          revokeIfBlob(prev.edited);
-          return { ...prev, edited: URL.createObjectURL(dxfRes.value) };
-        });
-      }
+      setOperations([]);
+      setSelectedOps([]);
+      await refreshEdited(sessionId);
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
       setLoadingStartTime(null);
     }
-  }, [sessionId, selectedOps, operations]);
+  }, [sessionId, selectedOps, operations, refreshEdited]);
+
+  const moveInHistory = useCallback(async (direction) => {
+    if (!sessionId) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const state = await restoreEdit(sessionId, direction);
+      if (state.undone || state.redone) {
+        setEditPreview(null);
+        setEditApproval(null);
+        setEditApplyResult(null);
+        setCurrentPlanId(null);
+        setOperations([]);
+        setSelectedOps([]);
+        setValidation(null);
+        await refreshEdited(sessionId);
+      }
+      setHistory(state);
+      setMessages(prev => [...prev, msg('system', state.message)]);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [sessionId, refreshEdited]);
 
   const download = useCallback(async () => {
     if (!sessionId) return;
@@ -580,28 +607,15 @@ export function useSession() {
         return;
       }
 
-      const [renderRes, dxfRes] = await Promise.allSettled([
-        getRenderBlob(sessionId, 'edited'),
-        getDxfBlob(sessionId, 'edited'),
-      ]);
-      if (renderRes.status === 'fulfilled') {
-        setPreviewUrls((prev) => {
-          revokeIfBlob(prev.edited);
-          return { ...prev, edited: URL.createObjectURL(renderRes.value) };
-        });
-      }
-      if (dxfRes.status === 'fulfilled') {
-        setDxfUrls((prev) => {
-          revokeIfBlob(prev.edited);
-          return { ...prev, edited: URL.createObjectURL(dxfRes.value) };
-        });
-      }
+      setOperations([]);
+      setSelectedOps([]);
+      await refreshEdited(sessionId);
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, [sessionId, currentPlanId]);
+  }, [sessionId, currentPlanId, refreshEdited]);
 
   const applyPlan = useCallback(async () => {
     if (!sessionId || !currentPlanId) return;
@@ -621,28 +635,15 @@ export function useSession() {
         return;
       }
 
-      const [renderRes, dxfRes] = await Promise.allSettled([
-        getRenderBlob(sessionId, 'edited'),
-        getDxfBlob(sessionId, 'edited'),
-      ]);
-      if (renderRes.status === 'fulfilled') {
-        setPreviewUrls((prev) => {
-          revokeIfBlob(prev.edited);
-          return { ...prev, edited: URL.createObjectURL(renderRes.value) };
-        });
-      }
-      if (dxfRes.status === 'fulfilled') {
-        setDxfUrls((prev) => {
-          revokeIfBlob(prev.edited);
-          return { ...prev, edited: URL.createObjectURL(dxfRes.value) };
-        });
-      }
+      setOperations([]);
+      setSelectedOps([]);
+      await refreshEdited(sessionId);
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, [sessionId, currentPlanId]);
+  }, [sessionId, currentPlanId, refreshEdited]);
 
   /**
    * Hydrate session state from a library load response.
@@ -680,6 +681,7 @@ export function useSession() {
     Object.values(dxfUrls).forEach((url) => {
       if (url) URL.revokeObjectURL(url);
     });
+    setHistory(null);
     setSessionId(null);
     setDocumentId(null);
     localStorage.removeItem('intentcad_active_document_id');
@@ -731,6 +733,8 @@ export function useSession() {
     sendPrompt,
     retryLastAi,
     toggleOp,
+    history,
+    moveInHistory,
     apply,
     download,
     compareRevision,

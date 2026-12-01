@@ -5,20 +5,21 @@ from __future__ import annotations
 import pytest
 
 
+@pytest.fixture
+def planned_session(client, upload_dxf):
+    """Upload + plan, return session_id and operations."""
+    session_id, _ = upload_dxf
+    resp = client.post(
+        "/api/plan",
+        json={"session_id": session_id, "prompt": "move the first line east 24 units"},
+    )
+    assert resp.status_code == 200
+    ops = resp.json()["operations"]
+    return session_id, ops
+
+
 @pytest.mark.web
 class TestApply:
-    @pytest.fixture
-    def planned_session(self, client, upload_dxf):
-        """Upload + plan, return session_id and operations."""
-        session_id, _ = upload_dxf
-        resp = client.post(
-            "/api/plan",
-            json={"session_id": session_id, "prompt": "move the first line east 24 units"},
-        )
-        assert resp.status_code == 200
-        ops = resp.json()["operations"]
-        return session_id, ops
-
     def test_apply_all_ops(self, client, planned_session):
         session_id, ops = planned_session
         resp = client.post(
@@ -125,6 +126,8 @@ def test_failed_or_empty_edit_preserves_the_download(client, upload_dxf, monkeyp
     delivered = client.get("/api/download", params={"session_id": session_id}).content
     assert delivered == session.edited_path.read_bytes()
     previous_render = session.edited_render
+    # Submit a fresh proposal against the just-applied revision.
+    session.changeset = ChangeSet(operations=[move, move])
 
     if failure == "validation":
         monkeypatch.setattr(cad_settings, "protected_layers", [line.layer])
@@ -189,3 +192,30 @@ def test_only_selected_operations_are_validated_and_delivered(client, upload_dxf
         load_dxf(session.original_path).index.get_by_handle(label.handle).text_content
         == label.text_content
     )
+
+
+@pytest.mark.web
+def test_interrupted_history_restore_preserves_download_and_cursor(
+    client, planned_session, auth_user, monkeypatch
+):
+    import shutil
+
+    from web.backend.main import session_mgr
+
+    session_id, _ = planned_session
+    sid = {"session_id": session_id}
+    client.post("/api/apply", json=sid).raise_for_status()
+    session = session_mgr.get(session_id, auth_user["uid"])
+    working = session.working_path.read_bytes()
+    delivery = client.get("/api/download", params=sid).content
+    history = client.get("/api/history", params=sid).json()
+
+    def interrupted_copy(src, dst):
+        dst.write_bytes(b"partial write")
+        raise OSError("interrupted copy")
+
+    monkeypatch.setattr(shutil, "copyfile", interrupted_copy)
+    assert client.post("/api/undo", json=sid).status_code == 500
+    assert client.get("/api/download", params=sid).content == delivery
+    assert session.working_path.read_bytes() == working
+    assert client.get("/api/history", params=sid).json() == history

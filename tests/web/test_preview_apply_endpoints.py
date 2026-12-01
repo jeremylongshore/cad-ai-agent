@@ -403,3 +403,51 @@ def test_changing_the_preview_selection_requires_approval_for_that_subset(
     result = ezdxf.readfile(out)
     assert result.entitydb[label].dxf.text == "ARCHIVE"
     assert result.entitydb[line].dxf.end == drawing.entitydb[line].dxf.end
+
+
+@pytest.mark.parametrize("structured_first", [True, False])
+def test_successive_edits_and_history_use_the_active_drawing(client, tmp_path, structured_first):
+    doc = ezdxf.new()
+    handles = [doc.modelspace().add_text(text).dxf.handle for text in ("STORE", "OFFICE")]
+    source = tmp_path / "rooms.dxf"
+    doc.saveas(source)
+    uploaded = source.read_bytes()
+    session = client.post("/api/upload", files={"file": ("rooms.dxf", uploaded)}).json()
+    sid = {"session_id": session["session_id"]}
+
+    def preview(handle, new_text):
+        prompt = f"Change text of {handle} to '{new_text}'"
+        client.post("/api/v2/prompt", json={**sid, "prompt": prompt}).raise_for_status()
+        return client.post("/api/v2/preview", json=sid).json()
+
+    def rename(structured, handle, before, after):
+        if structured:
+            result = preview(handle, after)
+            assert result["operations"][0]["before_state"]["text"] == before
+            plan = {**sid, "plan_id": result["data"]["plan_id"]}
+            client.post("/api/v2/approve", json={**plan, "approved": True}).raise_for_status()
+            assert client.post("/api/v2/apply", json=plan).json()["data"]["status"] == "success"
+        else:
+            prompt = f"Change text of {handle} to '{after}'"
+            client.post("/api/plan", json={**sid, "prompt": prompt}).raise_for_status()
+            assert client.post("/api/apply", json=sid).json()["results"][0]["success"]
+        assert client.post("/api/apply", json=sid).status_code == 400
+
+    def labels():
+        delivery = tmp_path / "download.dxf"
+        response = client.get("/api/download", params=sid)
+        response.raise_for_status()
+        delivery.write_bytes(response.content)
+        drawing = ezdxf.readfile(delivery)
+        return [drawing.entitydb[handle].dxf.text for handle in handles]
+
+    rename(structured_first, handles[0], "STORE", "ARCHIVE")
+    rename(not structured_first, handles[1], "OFFICE", "LOBBY")
+    assert labels() == ["ARCHIVE", "LOBBY"]
+    assert client.post("/api/undo", json=sid).json()["undone"]
+    assert labels() == ["ARCHIVE", "OFFICE"]
+    assert preview(handles[1], "LAB")["operations"][0]["before_state"]["text"] == "OFFICE"
+    assert client.post("/api/redo", json=sid).json()["redone"]
+    assert labels() == ["ARCHIVE", "LOBBY"]
+    assert preview(handles[1], "LAB")["operations"][0]["before_state"]["text"] == "LOBBY"
+    assert client.get("/api/dxf", params={**sid, "type": "original"}).content == uploaded

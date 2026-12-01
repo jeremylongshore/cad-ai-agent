@@ -657,6 +657,10 @@ def _restore_work_progress(session: Session, user_id: str, store) -> bool:
             working_path = session.session_dir / "working.dxf"
             working_path.write_bytes(working_data)
             session.working_path = working_path
+            delivery = session.next_edit_path()
+            delivery.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(working_path, delivery)
+            session.edited_path = delivery
 
     return True
 
@@ -880,6 +884,7 @@ async def load_document(doc_id: str, user: dict = Depends(get_user)):
         return {
             "session_id": existing.session_id,
             "file_info": existing.file_info,
+            "has_edited": existing.edited_path is not None,
             "document_id": doc_id,
             "restored": False,
         }
@@ -911,6 +916,9 @@ async def load_document(doc_id: str, user: dict = Depends(get_user)):
         dxf_to_load = session.working_path or session.original_path
         ctx = load_dxf(str(dxf_to_load))
         session.context = ctx
+        session.edit_history = EditHistory(
+            dxf_to_load, max_snapshots=cad_settings.max_undo_snapshots
+        )
         file_info = {
             "filename": doc.filename,
             "entity_count": len(ctx.entities),
@@ -929,6 +937,7 @@ async def load_document(doc_id: str, user: dict = Depends(get_user)):
         "file_info": file_info,
         "document_id": doc_id,
         "restored": restored,
+        "has_edited": session.edited_path is not None,
     }
 
 
@@ -970,6 +979,7 @@ async def reconnect_session(body: ReconnectRequest, user: dict = Depends(get_use
         return {
             "session_id": existing.session_id,
             "file_info": existing.file_info,
+            "has_edited": existing.edited_path is not None,
             "document_id": body.document_id,
             "reconnected": True,
         }
@@ -995,6 +1005,9 @@ async def reconnect_session(body: ReconnectRequest, user: dict = Depends(get_use
         dxf_to_load = session.working_path or session.original_path
         ctx = load_dxf(str(dxf_to_load))
         session.context = ctx
+        session.edit_history = EditHistory(
+            dxf_to_load, max_snapshots=cad_settings.max_undo_snapshots
+        )
         file_info = {
             "filename": doc.filename,
             "entity_count": len(ctx.entities),
@@ -1014,6 +1027,7 @@ async def reconnect_session(body: ReconnectRequest, user: dict = Depends(get_use
         "document_id": body.document_id,
         "reconnected": False,
         "restored": restored,
+        "has_edited": session.edited_path is not None,
     }
 
 
@@ -1233,7 +1247,7 @@ async def _plan_legacy_edit(session: Session, prompt: str):
 
         planner_context = build_planner_context(session.context)
         rule_config = RuleConfig(protected_layers=cad_settings.protected_layers)
-        image_path = session.original_render if cad_settings.vision_enabled else None
+        image_path = session.current_render if cad_settings.vision_enabled else None
 
         changeset = await asyncio.to_thread(
             run_planner,
@@ -1689,7 +1703,7 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                     planner_context = build_planner_context(session.context)
                     rule_config = RuleConfig(protected_layers=cad_settings.protected_layers)
                     audit.context_build_time_ms = (_time.monotonic() - ctx_start) * 1000
-                    image_path = session.original_render if cad_settings.vision_enabled else None
+                    image_path = session.current_render if cad_settings.vision_enabled else None
 
                     effective_prompt = _augment_prompt_with_selection(
                         body.prompt, body.selected_regions, session.context
@@ -1902,6 +1916,30 @@ async def v2_approve(body: V2ApproveRequest, user: dict = Depends(get_user)):
     }
 
 
+def _activate_edited_drawing(session: Session, path: Path) -> None:
+    """Read the finished revision before switching the planner and download together."""
+    from cad_dxf_agent.core.dxf_reader import load_dxf
+    from cad_dxf_agent.core.renderer import render_dxf_to_png
+    from cad_dxf_agent.core.save_as import staged_save
+
+    working = session.session_dir / "working.dxf"
+    context = load_dxf(path)
+    with staged_save(working, ".dxf", session.original_path, path) as staged:
+        shutil.copyfile(path, staged)
+    context.file_path = str(working)
+    session.working_path = working
+    session.edited_path = path
+    session.context = context
+    session.clear_pending_edits()
+    session.edited_render = None
+    try:
+        rendered = render_dxf_to_png(path, session.session_dir / "edited.png")
+        if rendered.success:
+            session.edited_render = rendered.output_path
+    except Exception as exc:
+        logger.warning("Edited render failed (non-fatal): %s", exc)
+
+
 @app.post("/api/v2/apply")
 async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
     """Apply the approved edit plan to the DXF file."""
@@ -1925,8 +1963,7 @@ async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
     from cad_dxf_agent.models.config_schema import RevisionNoteConfig, RuleConfig
     from cad_dxf_agent.models.response_schema import AuditMetadata
 
-    session_dir = Path("/tmp/cad-sessions") / session.session_id
-    output_path = session_dir / "delivery" / "edited.dxf"
+    output_path = session.next_edit_path()
 
     pipeline = ApplyPipeline(session.context, RuleConfig(protected_layers=cad_settings.protected_layers))
     result = pipeline.apply(
@@ -1940,8 +1977,17 @@ async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
     if session.edit_preview is not None:
         result.preview_id = session.edit_preview.preview_id
     session.edit_apply_result = result
+    label = session.edit_plan.prompt or "edit"
     if result.output_path:
-        session.edited_path = Path(result.output_path)
+        try:
+            _activate_edited_drawing(session, output_path)
+        except Exception as exc:
+            from cad_dxf_agent.models.apply_schema import ApplyStatus
+
+            logger.error("Failed to reopen edited DXF: %s", exc)
+            result.output_path = None
+            result.status = ApplyStatus.FAILED
+            result.summary = "The edited drawing could not be reopened."
 
     # Push edit snapshot for undo/redo (EPIC-CAD-27)
     if result.output_path and session.edit_history is not None:
@@ -1949,27 +1995,15 @@ async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
             import ezdxf
 
             doc = ezdxf.readfile(str(result.output_path))
-            label = session.edit_plan.summary if hasattr(session.edit_plan, "summary") else "edit"
             session.edit_history.push(doc, label=label)
         except Exception as hist_err:
             logger.warning("Edit history push failed (non-fatal): %s", hist_err)
-
-    # Render edited preview
-    try:
-        from cad_dxf_agent.core.renderer import render_dxf_to_png
-
-        if result.output_path:
-            render_result = render_dxf_to_png(output_path, session_dir / "edited.png")
-            session.edited_render = render_result.output_path if render_result.success else None
-    except Exception as render_err:
-        session.edited_render = None
-        logger.warning("Edited render failed (non-fatal): %s", render_err)
 
     # Record audit event
     session.audit_events.append(
         AuditEvent(
             event_type="apply_executed",
-            plan_id=session.edit_plan.plan_id,
+            plan_id=result.plan_id,
             apply_id=result.apply_id,
             actor=user["uid"],
             details={
@@ -2035,7 +2069,8 @@ async def apply_changes(body: ApplyRequest, user: dict = Depends(get_user)):
                     "results": [],
                 }
 
-            context = load_dxf(session.working_path)
+            source = session.working_path or session.original_path
+            context = load_dxf(source)
             rules = RuleConfig(protected_layers=cad_settings.protected_layers)
             validation = validate_changeset(changeset, context, rules)
             if validation.blockers:
@@ -2043,20 +2078,19 @@ async def apply_changes(body: ApplyRequest, user: dict = Depends(get_user)):
                     status_code=422, detail="; ".join(b.message for b in validation.blockers)
                 )
 
-            engine = EditEngine(session.working_path)
+            engine = EditEngine(source)
             results = engine.apply_changeset(changeset)
             if any(not result.success for result in results):
                 raise HTTPException(
                     status_code=422, detail="Selected edits could not all be applied."
                 )
 
-            session_dir = session.session_dir
-            delivery = session_dir / "delivery" / "edited.dxf"
+            delivery = session.next_edit_path()
             with staged_save(
                 delivery, ".dxf", session.original_path, session.working_path
             ) as staged:
                 engine.save(staged)
-            session.edited_path = delivery
+            _activate_edited_drawing(session, delivery)
 
             # Push edit snapshot for undo/redo (EPIC-CAD-27)
             if session.edit_history is not None:
@@ -2065,20 +2099,6 @@ async def apply_changes(body: ApplyRequest, user: dict = Depends(get_user)):
                     session.edit_history.push(engine.doc, label=label)
                 except Exception as hist_err:
                     logger.warning("Edit history push failed (non-fatal): %s", hist_err)
-
-            # Render edited preview
-            try:
-                from cad_dxf_agent.core.renderer import render_dxf_to_png
-
-                render_result = render_dxf_to_png(session.edited_path, session_dir / "edited.png")
-                if render_result.success:
-                    session.edited_render = render_result.output_path
-                else:
-                    logger.warning("Edited render returned failure: %s", render_result.error)
-                    session.edited_render = None
-            except Exception as e:
-                logger.warning("Edited render failed (non-fatal): %s", e, exc_info=True)
-                session.edited_render = None
 
             render_available = session.edited_render is not None and session.edited_render.exists()
             success_count = sum(1 for r in results if r.success)
@@ -2164,10 +2184,12 @@ def _save_restored_dxf(session: Session, doc: object) -> None:
 
     Called after undo/redo to persist the restored state to disk.
     """
-    restored_path = session.session_dir / "edited.dxf"
-    doc.saveas(str(restored_path))  # type: ignore[union-attr]
-    session.edited_path = restored_path
-    session.clear_pending_edits()
+    from cad_dxf_agent.core.save_as import staged_save
+
+    restored_path = session.next_edit_path()
+    with staged_save(restored_path, ".dxf", session.original_path, session.working_path) as staged:
+        doc.saveas(str(staged))  # type: ignore[union-attr]
+    _activate_edited_drawing(session, restored_path)
 
 
 @app.post("/api/undo")
@@ -2187,7 +2209,13 @@ async def undo(body: UndoRedoRequest, user: dict = Depends(get_user)):
 
         doc = history.undo()
         if doc is not None:
-            _save_restored_dxf(session, doc)
+            try:
+                _save_restored_dxf(session, doc)
+            except Exception:
+                history.redo()
+                raise
+            if session.document_id:
+                await _save_work_progress(session, user["uid"])
 
         return {
             "undone": True,
@@ -2216,7 +2244,13 @@ async def redo(body: UndoRedoRequest, user: dict = Depends(get_user)):
 
         doc = history.redo()
         if doc is not None:
-            _save_restored_dxf(session, doc)
+            try:
+                _save_restored_dxf(session, doc)
+            except Exception:
+                history.undo()
+                raise
+            if session.document_id:
+                await _save_work_progress(session, user["uid"])
 
         return {
             "redone": True,

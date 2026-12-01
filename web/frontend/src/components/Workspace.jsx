@@ -337,6 +337,8 @@ export default function Workspace({ user, onSignOut }) {
               onToggleOp={session.toggleOp}
               onApply={() => session.apply()}
               onDownload={session.download}
+              history={session.history}
+              onMoveInHistory={session.moveInHistory}
               onCompare={session.compareRevision}
               comparisonResult={comparisonResult}
               loading={loading}
