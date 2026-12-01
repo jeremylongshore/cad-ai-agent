@@ -1,11 +1,26 @@
 import { test, expect } from '@playwright/test';
+import { fileURLToPath } from 'node:url';
+import { createServer } from 'vite';
+
+let clientServer;
+test.beforeAll(async () => {
+  clientServer = await createServer({
+    root: fileURLToPath(new URL('..', import.meta.url)),
+    configFile: false,
+    envFile: false,
+    define: { 'import.meta.env.VITE_DEV_AUTH': '"1"' },
+    server: { host: '127.0.0.1', port: 0, hmr: false },
+    logLevel: 'error',
+  });
+  await clientServer.listen();
+});
+test.afterAll(async () => clientServer?.close());
 
 test('both planning clients wait past the ordinary request deadline', async ({ page }) => {
-  test.skip(process.env.TARGET === 'production', 'Uses local Vite modules and dev authentication');
   await page.route('**/test-planner.html', route => route.fulfill({
     contentType: 'text/html', body: '<title>Planner request test</title>',
   }));
-  await page.goto('/test-planner.html');
+  await page.goto(new URL('test-planner.html', clientServer.resolvedUrls.local[0]).href);
   await page.clock.install();
   await page.evaluate(async () => {
     const { planEdit, v2Prompt, clearHistory } = await import('/src/lib/api.js');
