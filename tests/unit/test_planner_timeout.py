@@ -92,3 +92,39 @@ class TestPlannerTimeout:
         # Should succeed with fast mock provider
         result = run_planner("test prompt", {}, provider=FastProvider())
         assert isinstance(result, ChangeSet)
+
+
+def test_expired_calls_keep_their_slots_until_the_provider_finishes(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import BoundedSemaphore, Event
+
+    from cad_dxf_agent.llm import planner
+
+    monkeypatch.setattr(planner, "_provider_slots", BoundedSemaphore(1))
+    entered = Event()
+    release = Event()
+    finished = Event()
+
+    class WaitingProvider(FastProvider):
+        def plan(self, prompt, drawing_context, conversation_history=None):
+            entered.set()
+            release.wait()
+            finished.set()
+            return ChangeSet(prompt=prompt)
+
+    with ThreadPoolExecutor(max_workers=1) as caller:
+        future = caller.submit(_call_with_timeout, WaitingProvider(), "first", {}, 1)
+        try:
+            assert entered.wait(4)
+            with pytest.raises(PlannerTimeoutError):
+                future.result(timeout=4)
+            assert not finished.is_set()
+            # A timed-out call must not start another model request while saturated.
+            with patch.object(FastProvider, "plan") as extra:
+                with pytest.raises(PlannerTimeoutError):
+                    _call_with_timeout(FastProvider(), "second", {}, timeout=0)
+                extra.assert_not_called()
+        finally:
+            release.set()
+    assert _call_with_timeout(FastProvider(), "third", {}, timeout=4).prompt == "third"
+    assert finished.is_set()

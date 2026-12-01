@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import logging
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from pathlib import Path
+from threading import BoundedSemaphore, Thread
 
 from ..core.validators import validate_changeset
 from ..models.cad_schema import DrawingContext
@@ -21,6 +22,9 @@ from .providers import PlannerProvider
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
+
+# A synchronous custom provider can keep running after its caller times out.
+_provider_slots = BoundedSemaphore(4)
 
 
 def _is_import_path(spec: str) -> bool:
@@ -143,13 +147,36 @@ def _call_with_timeout(
     timeout: int,
     conversation_history: list[dict] | None = None,
 ) -> ChangeSet:
-    """Call provider.plan() with a wall-clock timeout."""
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(provider.plan, prompt, drawing_context, conversation_history)
+    """Bound the caller's wait, including time spent waiting for a provider slot."""
+    deadline = time.monotonic() + timeout
+    slots = _provider_slots
+    if not slots.acquire(timeout=max(timeout, 0)):
+        raise PlannerTimeoutError(timeout)
+
+    future: Future[ChangeSet] = Future()
+
+    def call_provider() -> None:
         try:
-            return future.result(timeout=timeout)
-        except FuturesTimeoutError as exc:
-            raise PlannerTimeoutError(timeout) from exc
+            if time.monotonic() >= deadline:
+                raise PlannerTimeoutError(timeout)
+            changeset = provider.plan(prompt, drawing_context, conversation_history)
+        except BaseException as exc:
+            future.set_exception(exc)
+        else:
+            future.set_result(changeset)
+        finally:
+            slots.release()
+
+    try:
+        Thread(target=call_provider, name="cad-planner", daemon=True).start()
+    except BaseException:
+        slots.release()
+        raise
+
+    try:
+        return future.result(timeout=max(0.0, deadline - time.monotonic()))
+    except FuturesTimeoutError as exc:
+        raise PlannerTimeoutError(timeout) from exc
 
 
 def _format_validation_feedback(

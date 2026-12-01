@@ -100,3 +100,92 @@ class TestApply:
         )
         # 401 (missing token) or 404 (session not found after auth bypass)
         assert resp.status_code in (401, 404)
+
+
+@pytest.mark.web
+@pytest.mark.parametrize("failure", ["validation", "operation", "save", "empty"])
+def test_failed_or_empty_edit_preserves_the_download(client, upload_dxf, monkeypatch, failure):
+    from web.backend.main import cad_settings, session_mgr
+
+    from cad_dxf_agent.core.edit_engine import EditEngine
+    from cad_dxf_agent.models.ops_schema import AppliedChange, ChangeSet, EditOperation, OpType
+
+    session_id, _ = upload_dxf
+    session = session_mgr.get(session_id, "test-user-123")
+    line = next(entity for entity in session.context.entities if entity.entity_type.value == "LINE")
+    move = EditOperation(
+        op_type=OpType.MOVE_ENTITY,
+        target_handle=line.handle,
+        params={"dx": 2, "dy": 0},
+    )
+    session.changeset = ChangeSet(operations=[move, move])
+    original = session.original_path.read_bytes()
+    selected = {"session_id": session_id, "selected_ops": [0]}
+    assert client.post("/api/apply", json=selected).status_code == 200
+    delivered = client.get("/api/download", params={"session_id": session_id}).content
+    assert delivered == session.edited_path.read_bytes()
+    previous_render = session.edited_render
+
+    if failure == "validation":
+        monkeypatch.setattr(cad_settings, "protected_layers", [line.layer])
+    elif failure == "operation":
+
+        def fail_second(self, changeset):
+            return [
+                AppliedChange(operation=move, success=True),
+                AppliedChange(operation=move, success=False, description="Cannot apply move"),
+            ]
+
+        monkeypatch.setattr(EditEngine, "apply_changeset", fail_second)
+    elif failure == "save":
+
+        def fail_save(self, output_path):
+            output_path.write_bytes(b"incomplete DXF")
+            raise OSError("disk write failed")
+
+        monkeypatch.setattr(EditEngine, "save", fail_save)
+
+    indices = [] if failure == "empty" else [0, 1]
+    response = client.post("/api/apply", json={"session_id": session_id, "selected_ops": indices})
+    assert (
+        response.status_code
+        == {"validation": 422, "operation": 422, "save": 500, "empty": 200}[failure]
+    )
+    assert client.get("/api/download", params={"session_id": session_id}).content == delivered
+    assert session.edited_render == previous_render
+    assert session.original_path.read_bytes() == original
+
+
+@pytest.mark.web
+def test_only_selected_operations_are_validated_and_delivered(client, upload_dxf, tmp_path):
+    from web.backend.main import session_mgr
+
+    from cad_dxf_agent.core.dxf_reader import load_dxf
+    from cad_dxf_agent.models.ops_schema import ChangeSet, EditOperation, OpType
+
+    session_id, _ = upload_dxf
+    session = session_mgr.get(session_id, "test-user-123")
+    label = next(
+        entity
+        for entity in session.context.entities
+        if entity.entity_type.value == "TEXT"
+        and entity.layer not in session.context.get_protected_layers()
+    )
+    rename = EditOperation(
+        op_type=OpType.EDIT_TEXT, target_handle=label.handle, params={"new_text": "ROOM B"}
+    )
+    missing = EditOperation(
+        op_type=OpType.MOVE_ENTITY, target_handle="MISSING", params={"dx": 2, "dy": 0}
+    )
+    session.changeset = ChangeSet(operations=[missing, rename])
+    result = client.post("/api/apply", json={"session_id": session_id, "selected_ops": [1]})
+    assert result.status_code == 200
+    assert "1/1" in result.json()["message"]
+    output = tmp_path / "reopened.dxf"
+    output.write_bytes(client.get("/api/download", params={"session_id": session_id}).content)
+    reopened = load_dxf(output)
+    assert reopened.index.get_by_handle(label.handle).text_content == "ROOM B"
+    assert (
+        load_dxf(session.original_path).index.get_by_handle(label.handle).text_content
+        == label.text_content
+    )

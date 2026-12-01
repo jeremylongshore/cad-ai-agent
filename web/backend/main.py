@@ -1224,7 +1224,7 @@ async def plan(body: PlanRequest, user: dict = Depends(get_user)):
         from cad_dxf_agent.models.config_schema import RuleConfig
 
         planner_context = build_planner_context(session.context)
-        rule_config = RuleConfig()
+        rule_config = RuleConfig(protected_layers=cad_settings.protected_layers)
         image_path = session.original_render if cad_settings.vision_enabled else None
 
         changeset = run_planner(
@@ -1677,7 +1677,7 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
 
                     ctx_start = _time.monotonic()
                     planner_context = build_planner_context(session.context)
-                    rule_config = RuleConfig()
+                    rule_config = RuleConfig(protected_layers=cad_settings.protected_layers)
                     audit.context_build_time_ms = (_time.monotonic() - ctx_start) * 1000
                     image_path = session.original_render if cad_settings.vision_enabled else None
 
@@ -1997,7 +1997,11 @@ async def apply_changes(body: ApplyRequest, user: dict = Depends(get_user)):
             raise HTTPException(status_code=400, detail="No plan to apply. Run /api/plan first.")
 
         try:
+            from cad_dxf_agent.core.dxf_reader import load_dxf
             from cad_dxf_agent.core.edit_engine import EditEngine
+            from cad_dxf_agent.core.save_as import staged_save
+            from cad_dxf_agent.core.validators import validate_changeset
+            from cad_dxf_agent.models.config_schema import RuleConfig
             from cad_dxf_agent.models.ops_schema import ChangeSet
 
             changeset = session.changeset
@@ -2014,14 +2018,37 @@ async def apply_changes(body: ApplyRequest, user: dict = Depends(get_user)):
                     prompt=changeset.prompt,
                 )
 
-            # Apply
+            if not changeset.operations:
+                return {
+                    "message": "Applied 0/0 operations.",
+                    "render_available": bool(
+                        session.edited_render and session.edited_render.exists()
+                    ),
+                    "results": [],
+                }
+
+            context = load_dxf(session.working_path)
+            rules = RuleConfig(protected_layers=cad_settings.protected_layers)
+            validation = validate_changeset(changeset, context, rules)
+            if validation.blockers:
+                raise HTTPException(
+                    status_code=422, detail="; ".join(b.message for b in validation.blockers)
+                )
+
             engine = EditEngine(session.working_path)
             results = engine.apply_changeset(changeset)
+            if any(not result.success for result in results):
+                raise HTTPException(
+                    status_code=422, detail="Selected edits could not all be applied."
+                )
 
-            # Save edited file
-            session_dir = Path("/tmp/cad-sessions") / session.session_id
-            session.edited_path = session_dir / "edited.dxf"
-            engine.save(session.edited_path)
+            session_dir = session.session_dir
+            delivery = session_dir / "delivery" / "edited.dxf"
+            with staged_save(
+                delivery, ".dxf", session.original_path, session.working_path
+            ) as staged:
+                engine.save(staged)
+            session.edited_path = delivery
 
             # Push edit snapshot for undo/redo (EPIC-CAD-27)
             if session.edit_history is not None:
@@ -2058,12 +2085,14 @@ async def apply_changes(body: ApplyRequest, user: dict = Depends(get_user)):
                 "results": [
                     {
                         "success": r.success,
-                        "message": r.message if hasattr(r, "message") else "",
+                        "message": r.description,
                     }
                     for r in results
                 ],
             }
 
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error("Apply failed: %s", e, exc_info=True)
             raise HTTPException(

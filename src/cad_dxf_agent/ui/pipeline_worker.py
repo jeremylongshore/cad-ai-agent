@@ -14,6 +14,7 @@ from PySide6.QtCore import QThread, Signal
 from ..core.edit_engine import EditEngine
 from ..core.preview_model import PreviewModel
 from ..core.revision_notes import insert_revision_note
+from ..core.save_as import staged_save
 from ..core.semantic_model import build_planner_context
 from ..core.validators import validate_changeset
 from ..llm.planner import run_planner
@@ -22,7 +23,6 @@ from ..models.changes_schema import ValidationResult
 from ..models.config_schema import RevisionNoteConfig, RuleConfig
 from ..models.ops_schema import AppliedChange, ChangeSet
 from ..settings import settings
-from .save_as import staged_save
 
 logger = logging.getLogger(__name__)
 
