@@ -12,7 +12,8 @@ def _extract_dxf_summary(path: str) -> dict:
     """Extract entity counts, INSERT positions, and TEXT values from a DXF file."""
     doc = ezdxf.readfile(path)
     msp = doc.modelspace()
-    entities = list(msp)
+    notes = list(msp.query('MTEXT[layer=="AI_REV_NOTES"]'))
+    entities = [entity for entity in msp if entity not in notes]
     inserts = []
     texts = []
     for e in entities:
@@ -24,6 +25,7 @@ def _extract_dxf_summary(path: str) -> dict:
             texts.append(t)
     return {
         "count": len(entities),
+        "notes": [note.plain_text() for note in notes],
         "inserts": inserts,
         "insert_count": len(inserts),
         "texts": texts,
@@ -159,6 +161,8 @@ class TestGuiSemanticValidation:
 
         orig = _extract_dxf_summary(str(sample_dxf))
         edited = _extract_dxf_summary(output_path)
+        assert len(edited["notes"]) == len(orig["notes"]) + 1
+        assert edited["notes"][-1].strip()
 
         # Move preserves entity and INSERT counts
         assert edited["count"] == orig["count"]
@@ -181,6 +185,8 @@ class TestGuiSemanticValidation:
 
         orig = _extract_dxf_summary(str(sample_dxf))
         edited = _extract_dxf_summary(output_path)
+        assert len(edited["notes"]) == len(orig["notes"]) + 1
+        assert edited["notes"][-1].strip()
 
         assert edited["count"] < orig["count"]
         fewer_inserts = edited["insert_count"] < orig["insert_count"]
@@ -200,6 +206,8 @@ class TestGuiSemanticValidation:
 
         orig = _extract_dxf_summary(str(sample_dxf))
         edited = _extract_dxf_summary(output_path)
+        assert len(edited["notes"]) == len(orig["notes"]) + 1
+        assert edited["notes"][-1].strip()
 
         # edit_text doesn't add or delete entities
         assert edited["count"] == orig["count"]

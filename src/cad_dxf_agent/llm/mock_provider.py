@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 
 from ..models.ops_schema import ChangeSet, EditOperation, OpType
 from .providers import PlannerProvider
@@ -46,7 +47,7 @@ class MockProvider(PlannerProvider):
 
         if "move" in prompt_lower:
             # Find first non-protected entity and move it
-            target = self._find_editable_entity(entities, drawing_context)
+            target = self._find_editable_entity(entities, drawing_context, prompt_lower)
             if target:
                 ops.append(
                     EditOperation(
@@ -58,7 +59,7 @@ class MockProvider(PlannerProvider):
                 )
 
         elif "delete" in prompt_lower or "remove" in prompt_lower:
-            target = self._find_editable_entity(entities, drawing_context)
+            target = self._find_editable_entity(entities, drawing_context, prompt_lower)
             if target:
                 ops.append(
                     EditOperation(
@@ -84,7 +85,7 @@ class MockProvider(PlannerProvider):
 
         else:
             # Default: move the first editable entity
-            target = self._find_editable_entity(entities, drawing_context)
+            target = self._find_editable_entity(entities, drawing_context, prompt_lower)
             if target:
                 ops.append(
                     EditOperation(
@@ -101,12 +102,24 @@ class MockProvider(PlannerProvider):
             revision_label=f"Mock edit: {prompt[:50]}",
         )
 
-    def _find_editable_entity(self, entities: list[dict], context: dict) -> dict | None:
+    def _find_editable_entity(
+        self, entities: list[dict], context: dict, prompt: str
+    ) -> dict | None:
         """Find the first entity not on a protected layer."""
         protected = {
             layer["name"].upper() for layer in context.get("layers", []) if layer.get("protected")
         }
-        for entity in entities:
-            if entity.get("layer", "").upper() not in protected:
-                return entity
+        editable = (e for e in entities if e.get("layer", "").upper() not in protected)
+        if not re.search(r"\bcolumns?\b", prompt):
+            return next(editable, None)
+        columns = [
+            e
+            for e in editable
+            if e.get("type") == "INSERT"
+            and re.search(
+                r"(?:^|[^a-z0-9])col(?:umn)?s?(?:$|[^a-z0-9])", e.get("block_name") or "", re.I
+            )
+        ]
+        if len(columns) == 1 or (columns and "first" in prompt.split()):
+            return columns[0]
         return None
