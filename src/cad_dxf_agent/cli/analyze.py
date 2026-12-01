@@ -11,6 +11,7 @@ Subcommands:
   takeoff     automated quantity takeoff
   summary     plain-English drawing summary
   rfi         RFIs generated from detected ambiguities
+  manifest    inventory DXF layouts and PDF pages
   zones       closed-loop room/zone detection
 """
 
@@ -29,7 +30,6 @@ from ..core.drawing_summarizer import summarize_drawing
 from ..core.dxf_reader import load_dxf
 from ..core.health_checker import check_drawing_health
 from ..core.rfi_generator import generate_rfi
-from ..core.sheet_manifest import ManifestError, build_manifest, save_manifest
 from ..core.takeoff_engine import generate_takeoff
 from ..core.zone_detector import detect_zones
 
@@ -113,6 +113,8 @@ def cmd_zones(args: Namespace) -> int:
 
 
 def cmd_manifest(args: Namespace) -> int:
+    from ..core.sheet_manifest import ManifestError, build_manifest, save_manifest
+
     try:
         report = build_manifest(args.source, args.revision)
         if args.output:
@@ -135,7 +137,7 @@ def cmd_manifest(args: Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cad-analyze",
-        description="Headless deterministic DXF analysis — no LLM or API key required.",
+        description="Local drawing analysis for DXF and PDF — no LLM or API key required.",
     )
     parser.add_argument("--version", action="version", version=f"cad-analyze {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
