@@ -1222,6 +1222,24 @@ async def upload(
     return response
 
 
+def _planning_error(exc: Exception) -> HTTPException:
+    from cad_dxf_agent.llm.errors import PlannerRetryExhaustedError, PlannerTimeoutError
+
+    if isinstance(exc, PlannerTimeoutError):
+        return HTTPException(
+            status_code=504,
+            detail=f"Planning exceeded the {exc.timeout_seconds}s budget. Try a smaller edit or "
+            "ask the server operator to increase CAD_PLANNER_TIMEOUT.",
+        )
+    if isinstance(exc, PlannerRetryExhaustedError):
+        return HTTPException(
+            status_code=502,
+            detail="The model could not produce an edit plan. Try rephrasing the request "
+            "or ask the server operator to check the model endpoint.",
+        )
+    return HTTPException(status_code=500, detail="Planning failed")
+
+
 @app.post("/api/plan")
 async def plan(body: PlanRequest, user: dict = Depends(get_user)):
     """Run the planner on a user prompt for an uploaded file."""
@@ -1308,7 +1326,7 @@ async def _plan_legacy_edit(session: Session, prompt: str):
 
     except Exception as e:
         logger.error("Plan failed: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail="Planning failed") from None
+        raise _planning_error(e) from None
 
 
 @app.post("/api/v2/prompt")
@@ -1798,7 +1816,7 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
 
                 except Exception as e:
                     logger.error("v2 plan failed: %s", e, exc_info=True)
-                    raise HTTPException(status_code=500, detail="Planning failed") from None
+                    raise _planning_error(e) from None
 
         # Catch-all for families that are "implemented" but not yet wired
         audit.total_request_time_ms = (_time.monotonic() - total_start) * 1000

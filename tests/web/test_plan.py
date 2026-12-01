@@ -146,3 +146,32 @@ def test_slow_planning_keeps_health_responsive_and_clear_ordered(
     assert session.conversation_history == []
     assert session.changeset is None
     assert session.edit_plan is None
+
+
+@pytest.mark.web
+@pytest.mark.parametrize("endpoint", ["/api/plan", "/api/v2/prompt"])
+@pytest.mark.parametrize("failure", ["timeout", "unavailable"])
+def test_planner_failure_is_actionable_and_the_session_can_plan_again(
+    client, upload_dxf, monkeypatch, endpoint, failure
+):
+    from cad_dxf_agent.llm import planner
+    from cad_dxf_agent.llm.errors import PlannerRetryExhaustedError, PlannerTimeoutError
+
+    sid = {"session_id": upload_dxf[0]}
+    body = {**sid, "prompt": "move the first line east"}
+    expected_status = 504 if failure == "timeout" else 502
+
+    def fail(**kwargs):
+        if failure == "timeout":
+            raise PlannerTimeoutError(12)
+        raise PlannerRetryExhaustedError(2, ValueError("private endpoint diagnostics"))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(planner, "run_planner", fail)
+        response = client.post(endpoint, json=body)
+    assert response.status_code == expected_status
+    detail = response.json()["detail"]
+    assert ("12s budget" if failure == "timeout" else "model endpoint") in detail
+    assert "private endpoint diagnostics" not in detail
+    assert client.post("/api/apply", json=sid).status_code == 400
+    assert client.post(endpoint, json=body).status_code == 200

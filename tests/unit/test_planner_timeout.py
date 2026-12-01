@@ -7,8 +7,8 @@ from unittest.mock import patch
 
 import pytest
 
+from cad_dxf_agent.llm import planner
 from cad_dxf_agent.llm.errors import PlannerTimeoutError
-from cad_dxf_agent.llm.planner import _call_with_timeout
 from cad_dxf_agent.llm.providers import PlannerProvider
 from cad_dxf_agent.models.ops_schema import ChangeSet
 
@@ -58,15 +58,16 @@ class FastProvider(PlannerProvider):
 
 
 class TestPlannerTimeout:
-    def test_timeout_fires_on_slow_provider(self):
+    def test_timeout_fires_on_slow_provider(self, monkeypatch):
+        monkeypatch.setattr(planner.settings, "planner_timeout", 1)
         provider = SlowProvider(delay=10.0)
         with pytest.raises(PlannerTimeoutError) as exc_info:
-            _call_with_timeout(provider, "test", {}, timeout=1)
+            planner.run_planner("test", {}, provider=provider)
         assert exc_info.value.timeout_seconds == 1
 
     def test_fast_provider_returns_normally(self):
         provider = FastProvider()
-        result = _call_with_timeout(provider, "test", {}, timeout=5)
+        result = planner.run_planner("test", {}, provider=provider)
         assert isinstance(result, ChangeSet)
         assert result.prompt == "test"
 
@@ -98,8 +99,7 @@ def test_expired_calls_keep_their_slots_until_the_provider_finishes(monkeypatch)
     from concurrent.futures import ThreadPoolExecutor
     from threading import BoundedSemaphore, Event
 
-    from cad_dxf_agent.llm import planner
-
+    monkeypatch.setattr(planner.settings, "planner_timeout", 1)
     monkeypatch.setattr(planner, "_provider_slots", BoundedSemaphore(1))
     entered = Event()
     release = Event()
@@ -113,7 +113,7 @@ def test_expired_calls_keep_their_slots_until_the_provider_finishes(monkeypatch)
             return ChangeSet(prompt=prompt)
 
     with ThreadPoolExecutor(max_workers=1) as caller:
-        future = caller.submit(_call_with_timeout, WaitingProvider(), "first", {}, 1)
+        future = caller.submit(planner.run_planner, "first", {}, WaitingProvider())
         try:
             assert entered.wait(4)
             with pytest.raises(PlannerTimeoutError):
@@ -122,9 +122,63 @@ def test_expired_calls_keep_their_slots_until_the_provider_finishes(monkeypatch)
             # A timed-out call must not start another model request while saturated.
             with patch.object(FastProvider, "plan") as extra:
                 with pytest.raises(PlannerTimeoutError):
-                    _call_with_timeout(FastProvider(), "second", {}, timeout=0)
+                    planner.run_planner("second", {}, FastProvider())
                 extra.assert_not_called()
         finally:
             release.set()
-    assert _call_with_timeout(FastProvider(), "third", {}, timeout=4).prompt == "third"
+    assert planner.run_planner("third", {}, FastProvider()).prompt == "third"
     assert finished.is_set()
+
+
+@pytest.mark.parametrize("retry_kind", ["transport", "correction", "backoff"])
+def test_retries_and_corrections_share_one_deadline(monkeypatch, sample_context, retry_kind):
+    from types import SimpleNamespace
+
+    from cad_dxf_agent.models.config_schema import RuleConfig
+    from cad_dxf_agent.models.ops_schema import EditOperation, OpType
+
+    # Advance just the planner clock, leaving thread scheduling and pytest's clock intact.
+    elapsed = 0.0
+    prompts = []
+
+    def advance(seconds):
+        nonlocal elapsed
+        elapsed += seconds
+
+    monkeypatch.setattr(planner, "time", SimpleNamespace(monotonic=lambda: elapsed, sleep=advance))
+    monkeypatch.setattr(planner.settings, "planner_timeout", 1)
+    monkeypatch.setattr(planner.settings, "planner_max_retries", 2)
+    monkeypatch.setattr(planner.settings, "planner_max_validation_retries", 2)
+    monkeypatch.setattr(
+        planner.settings, "planner_retry_delay", 5 if retry_kind == "backoff" else 0
+    )
+
+    class SlowRetry(FastProvider):
+        def plan(self, prompt, drawing_context, conversation_history=None):
+            prompts.append(prompt)
+            advance(0.6)
+            if len(prompts) == 1:
+                if retry_kind != "correction":
+                    raise RuntimeError("temporary endpoint failure")
+                missing = EditOperation(
+                    op_type=OpType.MOVE_ENTITY, target_handle="FFFF", params={"dx": 1, "dy": 0}
+                )
+                return ChangeSet(prompt=prompt, operations=[missing])
+            return ChangeSet(prompt=prompt)
+
+    with pytest.raises(PlannerTimeoutError) as error:
+        planner.run_planner(
+            "annotate the archive",
+            {},
+            SlowRetry(),
+            context=sample_context,
+            rule_config=RuleConfig(),
+        )
+    assert error.value.timeout_seconds == 1
+    if retry_kind == "backoff":
+        assert len(prompts) == 1
+        assert elapsed == pytest.approx(1)
+    else:
+        assert len(prompts) == 2
+        if retry_kind == "correction":
+            assert "rejected by validation" in prompts[1]

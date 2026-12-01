@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import logging
 import time
+from collections.abc import Callable
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FuturesTimeoutError
+from contextvars import copy_context
 from pathlib import Path
 from threading import BoundedSemaphore, Thread
 
@@ -140,14 +142,15 @@ def get_provider(
     return MockProvider()
 
 
-def _call_with_timeout(
-    provider: PlannerProvider,
-    prompt: str,
-    drawing_context: dict,
-    timeout: int,
-    conversation_history: list[dict] | None = None,
-) -> ChangeSet:
-    """Bound the caller's wait, including time spent waiting for a provider slot."""
+def _remaining_seconds(deadline: float, timeout: int) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise PlannerTimeoutError(timeout)
+    return remaining
+
+
+def _run_with_timeout(run: Callable[[float], ChangeSet], timeout: int) -> ChangeSet:
+    """Bound admission and the entire provider job, including retries and validation."""
     deadline = time.monotonic() + timeout
     slots = _provider_slots
     if not slots.acquire(timeout=max(timeout, 0)):
@@ -157,9 +160,9 @@ def _call_with_timeout(
 
     def call_provider() -> None:
         try:
-            if time.monotonic() >= deadline:
-                raise PlannerTimeoutError(timeout)
-            changeset = provider.plan(prompt, drawing_context, conversation_history)
+            _remaining_seconds(deadline, timeout)
+            changeset = run(deadline)
+            _remaining_seconds(deadline, timeout)
         except BaseException as exc:
             future.set_exception(exc)
         else:
@@ -168,7 +171,9 @@ def _call_with_timeout(
             slots.release()
 
     try:
-        Thread(target=call_provider, name="cad-planner", daemon=True).start()
+        Thread(
+            target=copy_context().run, args=(call_provider,), name="cad-planner", daemon=True
+        ).start()
     except BaseException:
         slots.release()
         raise
@@ -259,58 +264,63 @@ def run_planner(
         logger.info("Running planner")
 
         timeout = settings.planner_timeout
-        max_retries = settings.planner_max_retries
-        retry_delay = settings.planner_retry_delay
-        last_error: Exception | None = None
 
-        for attempt in range(1, max_retries + 1):
-            try:
-                changeset = _call_with_timeout(
-                    provider, prompt, drawing_context, timeout, conversation_history
-                )
-                span.set_attribute("cad.planner.attempt", attempt)
-                logger.info(
-                    "Planner returned %d operation(s) on attempt %d",
-                    changeset.op_count,
-                    attempt,
-                )
+        def run_attempts(deadline: float) -> ChangeSet:
+            max_retries = settings.planner_max_retries
+            retry_delay = settings.planner_retry_delay
+            last_error: Exception | None = None
 
-                # Validation feedback loop (only when context + rules provided)
-                if context is not None and rule_config is not None:
-                    max_val_retries = settings.planner_max_validation_retries
-                    for val_attempt in range(1, max_val_retries + 1):
-                        result = validate_changeset(changeset, context, rule_config)
-                        if not result.blockers:
-                            break
-                        logger.warning(
-                            "Validation found %d blocker(s) on attempt %d/%d: %s",
-                            len(result.blockers),
-                            val_attempt,
-                            max_val_retries,
-                            "; ".join(b.message for b in result.blockers),
-                        )
-                        if val_attempt >= max_val_retries:
-                            logger.warning("Validation retries exhausted, returning last changeset")
-                            break
-                        corrective = _format_validation_feedback(prompt, result.blockers)
-                        changeset = _call_with_timeout(
-                            provider,
-                            corrective,
-                            drawing_context,
-                            timeout,
-                            conversation_history,
-                        )
+            for attempt in range(1, max_retries + 1):
+                try:
+                    _remaining_seconds(deadline, timeout)
+                    changeset = provider.plan(prompt, drawing_context, conversation_history)
+                    _remaining_seconds(deadline, timeout)
+                    span.set_attribute("cad.planner.attempt", attempt)
+                    logger.info(
+                        "Planner returned %d operation(s) on attempt %d",
+                        changeset.op_count,
+                        attempt,
+                    )
 
-                span.set_attribute("cad.ops.count", changeset.op_count)
-                return changeset
-            except PlannerTimeoutError:
-                raise  # Timeout is not retryable
-            except Exception as exc:
-                last_error = exc
-                logger.warning("Planner attempt %d/%d failed: %s", attempt, max_retries, exc)
-                if attempt < max_retries:
-                    delay = retry_delay * (2 ** (attempt - 1))
-                    logger.info("Retrying in %.1fs...", delay)
-                    time.sleep(delay)
+                    # Validation feedback loop (only when context + rules provided)
+                    if context is not None and rule_config is not None:
+                        max_val_retries = settings.planner_max_validation_retries
+                        for val_attempt in range(1, max_val_retries + 1):
+                            result = validate_changeset(changeset, context, rule_config)
+                            if not result.blockers:
+                                break
+                            logger.warning(
+                                "Validation found %d blocker(s) on attempt %d/%d: %s",
+                                len(result.blockers),
+                                val_attempt,
+                                max_val_retries,
+                                "; ".join(b.message for b in result.blockers),
+                            )
+                            if val_attempt >= max_val_retries:
+                                logger.warning(
+                                    "Validation retries exhausted, returning last changeset"
+                                )
+                                break
+                            corrective = _format_validation_feedback(prompt, result.blockers)
+                            _remaining_seconds(deadline, timeout)
+                            changeset = provider.plan(
+                                corrective, drawing_context, conversation_history
+                            )
+                            _remaining_seconds(deadline, timeout)
 
-        raise PlannerRetryExhaustedError(max_retries, last_error)
+                    span.set_attribute("cad.ops.count", changeset.op_count)
+                    return changeset
+                except PlannerTimeoutError:
+                    raise  # Timeout is not retryable
+                except Exception as exc:
+                    _remaining_seconds(deadline, timeout)
+                    last_error = exc
+                    logger.warning("Planner attempt %d/%d failed: %s", attempt, max_retries, exc)
+                    if attempt < max_retries:
+                        delay = retry_delay * (2 ** (attempt - 1))
+                        logger.info("Retrying in %.1fs...", delay)
+                        time.sleep(min(delay, _remaining_seconds(deadline, timeout)))
+
+            raise PlannerRetryExhaustedError(max_retries, last_error)
+
+        return _run_with_timeout(run_attempts, timeout)

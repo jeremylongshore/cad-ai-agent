@@ -440,7 +440,7 @@ the exchange local.
 For a different compatible server, set its API base including any path prefix (such as `/v1`).
 The adapter appends `/chat/completions`. Use `CAD_LLM_API_KEY` if the server requires bearer
 authentication. Use HTTPS for remote servers. `CAD_LLM_MAX_OUTPUT_TOKENS` limits each completion
-and `CAD_PLANNER_TIMEOUT` sets the planner timeout in seconds (default 60). On CPU-only machines,
+and `CAD_PLANNER_TIMEOUT` gives the whole model planning job one time budget in seconds (default 60). Waiting for a provider slot, retry delays, and validation corrections all use that budget. If planning times out, your existing drawing stays available and you can submit another request. On CPU-only machines,
 a cold model may need a longer timeout. The browser waits for the API to finish planning. If you run a reverse proxy in front of the API, allow enough time for planning in its upstream read timeout. The desktop reports why an endpoint call failed.
 [Ollama API compatibility](https://docs.ollama.com/api/openai-compatibility)
 
