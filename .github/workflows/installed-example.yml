@@ -32,3 +32,10 @@ jobs:
           python -m pip install dist/*.whl
           cd "$RUNNER_TEMP"
           python -I "$GITHUB_WORKSPACE/tests/smoke/test_installed_example.py"
+      - name: Open, edit and export with the installed desktop app
+        shell: bash
+        run: |
+          wheels=(dist/*.whl)
+          python -m pip install "${wheels[0]}[gui,draw,convert]"
+          cd "$RUNNER_TEMP"
+          python -I "$GITHUB_WORKSPACE/scripts/smoke_desktop_drawing.py"

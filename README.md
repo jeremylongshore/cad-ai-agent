@@ -353,7 +353,7 @@ python -m pip install ".[gui]"
 cad-dxf-agent
 ```
 
-Choose **Open File…**, enter an edit request, and click **Plan & Preview**. Select the operations you want and use **Apply Selected** to save an edited copy. The default planner uses mock responses. For model-backed editing, configure a provider as described below. [Bring your own LLM provider](#bring-your-own-llm-provider)
+Choose **Open File…**, enter an edit request, and click **Plan & Preview**. Select the operations you want and use **Apply Selected** to save an edited copy. To export a PNG or PDF install `.[gui,draw]`. To open PDF input install `.[gui,convert]`. Choose a separate delivery filename. A failed save or conversion preserves the source and any previous export. The default planner uses mock responses. For model-backed editing, configure a provider as described below. [Bring your own LLM provider](#bring-your-own-llm-provider)
 
 ### Run the browser app locally
 

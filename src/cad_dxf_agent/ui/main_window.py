@@ -48,6 +48,7 @@ from ..models.config_schema import RevisionNoteConfig, RuleConfig
 from ..models.ops_schema import ChangeSet, EditOperation
 from ..settings import settings
 from .pipeline_worker import ApplyResult, PipelineWorker, PlanResult
+from .save_as import check_save_path, staged_save
 
 logger = logging.getLogger(__name__)
 
@@ -312,8 +313,9 @@ class MainWindow(QMainWindow):
         self._op_checkboxes.clear()
         while self.ops_layout.count():
             child = self.ops_layout.takeAt(0)
-            if child.widget():
-                child.widget().deleteLater()
+            widget = child.widget() if child else None
+            if widget is not None:
+                widget.deleteLater()
 
     def _select_all_ops(self):
         for cb in self._op_checkboxes:
@@ -351,6 +353,11 @@ class MainWindow(QMainWindow):
     # ── Event handlers ────────────────────────────────────────────
 
     def _on_open(self):
+        if self._worker is not None:
+            self._log_status(
+                "Wait for the active drawing operation to finish before opening a file."
+            )
+            return
         path, _ = QFileDialog.getOpenFileName(self, "Open CAD File", "", FILE_FILTER)
         if not path:
             return
@@ -383,8 +390,9 @@ class MainWindow(QMainWindow):
                         QMessageBox.warning(
                             self,
                             "Conversion",
-                            f"Conversion issue: {result.error}\nTrying to load anyway.",
+                            f"Conversion issue: {result.error}",
                         )
+                        return
                 except ImportError:
                     QMessageBox.warning(
                         self,
@@ -394,10 +402,12 @@ class MainWindow(QMainWindow):
                     )
                     return
 
-            self._source_path = Path(path)  # original file (for display)
-            self._dxf_path = file_path  # working copy (may differ after conversion)
-            self._context = load_dxf(self._dxf_path)
-            self._history = EditHistory(self._dxf_path, max_snapshots=settings.max_undo_snapshots)
+            context = load_dxf(file_path)
+            history = EditHistory(file_path, max_snapshots=settings.max_undo_snapshots)
+            self._source_path = Path(path)
+            self._dxf_path = file_path
+            self._context = context
+            self._history = history
 
             # Update UI — show original filename
             display_name = self._source_path.name
@@ -498,6 +508,12 @@ class MainWindow(QMainWindow):
         if not output_path:
             return
 
+        try:
+            check_save_path(Path(output_path), self._source_path, self._dxf_path)
+        except (OSError, ValueError) as exc:
+            QMessageBox.warning(self, "Save As New DXF", str(exc))
+            return
+
         # Cancel any running worker
         self._cancel_worker()
 
@@ -513,7 +529,12 @@ class MainWindow(QMainWindow):
 
         worker = PipelineWorker(self)
         worker.setup_apply(
-            filtered, self._dxf_path, output_path, self._rule_config, self._rev_config
+            filtered,
+            self._dxf_path,
+            output_path,
+            self._rule_config,
+            self._rev_config,
+            source_path=self._source_path,
         )
         worker.stage_started.connect(self._on_stage_started)
         worker.stage_finished.connect(self._on_stage_finished)
@@ -747,7 +768,8 @@ class MainWindow(QMainWindow):
             "dwg": "DWG Files (*.dwg)",
         }
         suffix = f".{fmt}"
-        default_name = self._dxf_path.with_suffix(suffix)
+        source = self._source_path or self._dxf_path
+        default_name = source.with_name(source.stem + "_export" + suffix)
 
         output_path, _ = QFileDialog.getSaveFileName(
             self,
@@ -759,71 +781,29 @@ class MainWindow(QMainWindow):
             return
 
         try:
-            if fmt == "dxf":
-                import shutil
+            with staged_save(
+                Path(output_path), suffix, self._dxf_path, self._source_path
+            ) as staged:
+                if fmt == "dxf":
+                    import shutil
 
-                shutil.copy2(str(self._dxf_path), output_path)
-                self._log_status(f"Exported DXF to: {output_path}")
+                    shutil.copy2(self._dxf_path, staged)
+                elif fmt in ("png", "pdf"):
+                    from ..core.renderer import render_dxf_to_pdf, render_dxf_to_png
 
-            elif fmt == "png":
-                try:
-                    from ..core.renderer import render_dxf_to_png
-
-                    result = render_dxf_to_png(self._dxf_path, output_path)
-                    if result.success:
-                        self._log_status(f"Exported PNG to: {output_path}")
-                    else:
-                        QMessageBox.warning(self, "Export", f"Export issue: {result.error}")
-                except ImportError:
-                    QMessageBox.warning(
-                        self,
-                        "Missing Renderer",
-                        "PNG export requires the draw extra.\n"
-                        "Install with: pip install -e '.[draw]'",
-                    )
-
-            elif fmt == "pdf":
-                try:
-                    from ..core.renderer import render_dxf_to_pdf
-
-                    result = render_dxf_to_pdf(self._dxf_path, output_path)
-                    if result.success:
-                        self._log_status(f"Exported PDF to: {output_path}")
-                    else:
-                        QMessageBox.warning(self, "Export", f"Export issue: {result.error}")
-                except ImportError:
-                    QMessageBox.warning(
-                        self,
-                        "Missing Renderer",
-                        "PDF export requires the draw extra.\n"
-                        "Install with: pip install -e '.[draw]'",
-                    )
-
-            elif fmt == "dwg":
-                try:
+                    render = render_dxf_to_png if fmt == "png" else render_dxf_to_pdf
+                    result = render(self._dxf_path, staged)
+                    if not result.success:
+                        raise ValueError(result.error or "Drawing render failed")
+                elif fmt == "dwg":
+                    import ezdxf
                     from ezdxf.addons import odafc
 
                     if not odafc.is_installed():  # type: ignore[attr-defined]
-                        QMessageBox.warning(
-                            self,
-                            "ODA Not Found",
-                            "DWG export requires ODA File Converter.\n"
-                            "Download free from:\n"
-                            "https://www.opendesign.com/guestfiles/oda_file_converter",
-                        )
-                    else:
-                        import ezdxf
-
-                        doc = ezdxf.readfile(str(self._dxf_path))
-                        odafc.export_dwg(doc, str(output_path))  # type: ignore[attr-defined]
-                        self._log_status(f"Exported DWG to: {output_path}")
-                except ImportError:
-                    QMessageBox.warning(
-                        self,
-                        "Missing ODA",
-                        "DWG export requires ezdxf with ODA File Converter.",
-                    )
-
+                        raise ValueError("DWG export requires ODA File Converter.")
+                    doc = ezdxf.readfile(str(self._dxf_path))
+                    odafc.export_dwg(doc, str(staged))  # type: ignore[attr-defined]
+            self._log_status(f"Exported {fmt.upper()} to: {output_path}")
         except Exception as e:
             QMessageBox.critical(self, "Export Error", f"Export failed:\n{e}")
             logger.error("Export error: %s", traceback.format_exc())

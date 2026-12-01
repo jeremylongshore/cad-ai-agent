@@ -47,6 +47,7 @@ class TestPipelineWorkerPlan:
         worker.stage_finished.connect(lambda s, d: finished.append((s, d)))
         worker.start()
         assert worker.wait(10000)
+        qapp.processEvents()
 
         assert len(started) == 4
         assert len(finished) == 4
@@ -71,6 +72,7 @@ class TestPipelineWorkerPlan:
         worker.plan_succeeded.connect(lambda r: results.append(r))
         worker.start()
         assert worker.wait(10000)
+        qapp.processEvents()
         assert len(results) == 1
 
         plan = results[0]
@@ -101,6 +103,7 @@ class TestPipelineWorkerApply:
         plan_w.plan_succeeded.connect(lambda r: plan_results.append(r))
         plan_w.start()
         assert plan_w.wait(10000)
+        qapp.processEvents()
 
         cs = plan_results[0].changeset
 
@@ -111,6 +114,7 @@ class TestPipelineWorkerApply:
         apply_w.apply_succeeded.connect(lambda r: apply_results.append(r))
         apply_w.start()
         assert apply_w.wait(10000)
+        qapp.processEvents()
 
         assert len(apply_results) == 1
         assert Path(output).exists()
@@ -132,6 +136,7 @@ class TestPipelineWorkerApply:
         plan_w.plan_succeeded.connect(lambda r: plan_results.append(r))
         plan_w.start()
         assert plan_w.wait(10000)
+        qapp.processEvents()
 
         cs = plan_results[0].changeset
 
@@ -142,6 +147,7 @@ class TestPipelineWorkerApply:
         apply_w.apply_succeeded.connect(lambda r: apply_results.append(r))
         apply_w.start()
         assert apply_w.wait(10000)
+        qapp.processEvents()
 
         assert len(apply_results) == 1
         # Should have 3 stages: edit_engine, save, revision_notes
@@ -167,4 +173,28 @@ class TestPipelineWorkerCancellation:
         worker.plan_succeeded.connect(lambda r: results.append(r))
         worker.start()
         assert worker.wait(10000)
+        qapp.processEvents()
         assert len(results) == 1  # Should succeed since cancel flag is reset
+
+
+def test_failed_apply_leaves_previous_delivery_intact(qapp, sample_dxf, rule_config, tmp_path):
+    from cad_dxf_agent.models.config_schema import RevisionNoteConfig
+    from cad_dxf_agent.models.ops_schema import ChangeSet, EditOperation, OpType
+    from cad_dxf_agent.ui.pipeline_worker import PipelineWorker
+
+    original = sample_dxf.read_bytes()
+    delivery = tmp_path / "approved.dxf"
+    delivery.write_bytes(original)
+    changes = ChangeSet(
+        prompt="delete missing entity",
+        operations=[EditOperation(op_type=OpType.DELETE_ENTITY, target_handle="FFFFFA")],
+    )
+    worker = PipelineWorker()
+    errors = []
+    worker.setup_apply(changes, sample_dxf, str(delivery), rule_config, RevisionNoteConfig())
+    worker.apply_failed.connect(errors.append)
+    worker.start()
+    assert worker.wait(10000)
+    qapp.processEvents()
+    assert errors and "failed" in errors[0].lower()
+    assert sample_dxf.read_bytes() == delivery.read_bytes() == original

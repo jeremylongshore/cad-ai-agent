@@ -22,6 +22,7 @@ from ..models.changes_schema import ValidationResult
 from ..models.config_schema import RevisionNoteConfig, RuleConfig
 from ..models.ops_schema import AppliedChange, ChangeSet
 from ..settings import settings
+from .save_as import staged_save
 
 logger = logging.getLogger(__name__)
 
@@ -104,6 +105,7 @@ class PipelineWorker(QThread):
         self._changeset: ChangeSet | None = None
         self._dxf_path: Path | None = None
         self._output_path: str = ""
+        self._source_path: Path | None = None
         self._rev_config: RevisionNoteConfig | None = None
 
     # ── Setup ──────────────────────────────────────────────────
@@ -129,9 +131,12 @@ class PipelineWorker(QThread):
         output_path: str,
         rule_config: RuleConfig,
         rev_config: RevisionNoteConfig,
+        *,
+        source_path: Path | None = None,
     ) -> None:
         """Configure for an apply run. Call before start()."""
         self._mode = "apply"
+        self._source_path = source_path
         self._changeset = changeset
         self._dxf_path = dxf_path
         self._output_path = output_path
@@ -267,32 +272,35 @@ class PipelineWorker(QThread):
 
         engine_obj, results = engine
 
-        # Stage 2: Save
-        _, sr = self._timed_stage(
-            PipelineStage.SAVE,
-            lambda: engine_obj.save(self._output_path),
-        )
-        stages.append(sr)
-        if not sr.success or self._cancelled:
-            self.apply_failed.emit(sr.error or "Cancelled")
+        failed = [change.description for change in results if not change.success]
+        if failed:
+            self.apply_failed.emit("Selected operations failed: " + "; ".join(failed))
             return
 
-        # Stage 3: Revision notes
-        note_text = ""
-        if self._rev_config.enabled:
-            note_text, sr = self._timed_stage(
-                PipelineStage.REVISION_NOTES,
-                lambda: insert_revision_note(
-                    self._output_path,
-                    self._output_path,
-                    results,
-                    self._rev_config,  # type: ignore[arg-type]
-                ),
-            )
+        with staged_save(
+            Path(self._output_path), ".dxf", self._dxf_path, self._source_path
+        ) as staged:
+            _, sr = self._timed_stage(PipelineStage.SAVE, lambda: engine_obj.save(staged))
             stages.append(sr)
-            if not sr.success:
-                # Non-fatal: revision note failure doesn't block apply
-                logger.warning("Revision note failed: %s", sr.error)
+            if not sr.success or self._cancelled:
+                raise RuntimeError(sr.error or "Cancelled")
+
+            note_text = ""
+            if self._rev_config.enabled:
+                # A failed optional annotation must leave the complete base edit intact.
+                annotated = staged.with_name("annotated.dxf")
+                note_text, sr = self._timed_stage(
+                    PipelineStage.REVISION_NOTES,
+                    lambda: insert_revision_note(staged, annotated, results, self._rev_config),
+                )
+                stages.append(sr)
+                if sr.success:
+                    annotated.replace(staged)
+                else:
+                    note_text = ""
+                    logger.warning("Revision note failed: %s", sr.error)
+            if self._cancelled:
+                raise RuntimeError("Cancelled")
 
         result = ApplyResult(
             applied_changes=results,
