@@ -10,6 +10,8 @@ Upload a DXF or vector PDF—or a DWG when the optional ODA File Converter is in
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/U5S225PTME)
 
+[Analyze your first drawing](#analyze-your-first-drawing) · [Run the browser locally](#run-the-browser-app-locally) · [Measure a PDF](#measure-a-length-on-a-scaled-pdf-detail) · [Export a takeoff](#export-a-quantity-takeoff)
+
 ## What Is This?
 
 **cad-dxf-agent** is a multi-capability platform that handles DXF drawings through natural language. Describe what you need — an edit, a compliance check, a quantity takeoff, a health report — and the platform classifies your intent, selects the right processing pipeline, and delivers structured results.

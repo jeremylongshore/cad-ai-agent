@@ -2,6 +2,8 @@
 
 This project uses **bd** (beads) for issue tracking. Run `bd onboard` to get started.
 
+Follow the root agent instructions for Beads planning, feature branches, module sweeps and PR verification. [Agent instructions](../AGENTS.md)
+
 ## Quick Reference
 
 ```bash

@@ -2,6 +2,17 @@
 
 This project uses **bd** (beads) for issue tracking. Run `bd onboard` to get started.
 
+## Working on a module
+
+Record the design, dependencies and acceptance checks in Beads before changing a module.
+Implement on a feature branch. Explain the user-visible change, rationale and verification
+in the commit and PR. Run repo-sweep after each module, record its findings in Beads, and
+verify the pushed branch.
+
+For physical quantities, verify the drawing units or the reviewed PDF viewport calibration.
+The README covers the local CLI, the browser, and operator-hosted use.
+[Takeoff](README.md#export-a-quantity-takeoff) · [PDF measurement](README.md#measure-a-length-on-a-scaled-pdf-detail) · [Browser setup](README.md#run-the-browser-app-locally)
+
 ## Quick Reference
 
 ```bash

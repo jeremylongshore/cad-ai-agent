@@ -11,6 +11,10 @@ LLM returns structured JSON operations (never raw DXF). Original files never mod
 4. **Schema contracts**: Pydantic models are the source of truth for data shapes
 5. **Test coverage**: New code needs tests; coverage threshold is 65%
 
+Review physical quantities against the model units or the confirmed PDF viewport and its
+reference endpoints. Check feature branches for their Beads plan and module sweep.
+[Agent instructions](AGENTS.md#working-on-a-module)
+
 ## Patterns to Enforce
 - Provider ABC pattern for LLM backends (never call Gemini/OpenAI directly)
 - Save-as workflow (original file untouched)

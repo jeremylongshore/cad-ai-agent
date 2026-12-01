@@ -38,6 +38,13 @@ make run           # python -m cad_dxf_agent.app
 cad-analyze health tests/fixtures/revision/clean/master.dxf --json
 ```
 
+For a drawing review, use `cad-analyze manifest` to identify the source sheet. Check model
+units before exporting a DXF takeoff. For PDF lengths, use a reviewer-confirmed viewport
+and known dimension. [PDF measurement](README.md#measure-a-length-on-a-scaled-pdf-detail)
+
+Follow the repository workflow for Beads planning, feature branches and module sweeps.
+[Agent instructions](AGENTS.md#working-on-a-module)
+
 The browser app runs locally or on infrastructure supplied by the operator.
 Use the two-terminal quickstart for frontend dependencies, the loopback backend,
 and the paired local auth flags. For shared hosting, follow the production auth
