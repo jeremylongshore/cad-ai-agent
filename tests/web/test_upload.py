@@ -1,7 +1,7 @@
 """Tests for POST /api/upload endpoint.
 
 Uses real pipeline components: dxf_reader, converter. No mocks.
-PDF tests require pymupdf + fpdf2 (installed in dev deps), skip otherwise.
+PDF tests use the supported conversion stack and fpdf2 fixtures.
 """
 
 from __future__ import annotations
@@ -73,11 +73,31 @@ class TestUpload:
             "/api/upload",
             files={"file": ("plan.pdf", real_pdf_bytes, "application/pdf")},
         )
-        # Conversion may succeed or fail depending on converter quality with
-        # this synthetic PDF, but it should not 500
-        assert resp.status_code in (200, 422)
-        if resp.status_code == 200:
-            assert "session_id" in resp.json()
+        assert resp.status_code == 200
+        render = client.get("/api/render", params={"session_id": resp.json()["session_id"]})
+        assert render.status_code == 200 and render.headers["content-type"] == "image/png"
+
+    def test_scan_preview_preserves_pixels_without_vector_geometry(self, client, monkeypatch):
+        import sys
+        from io import BytesIO
+
+        from fpdf import FPDF
+        from PIL import Image
+
+        monkeypatch.setitem(sys.modules, "fitz", None)
+        pdf = FPDF(unit="pt", format=(240, 6000))
+        pdf.add_page()
+        pdf.image(Image.new("RGB", (10, 10), "navy"), 0, 0, 240, 6000)
+        result = client.post(
+            "/api/upload", files={"file": ("scan.pdf", bytes(pdf.output()), "application/pdf")}
+        )
+        assert result.status_code == 200
+        assert result.json()["file_info"]["pdf_import_scope"] == "no_vector_geometry"
+        preview = client.get("/api/render", params={"session_id": result.json()["session_id"]})
+        assert preview.status_code == 200
+        with Image.open(BytesIO(preview.content)) as image:
+            assert image.height == 4096
+            assert image.getpixel((image.width // 2, image.height // 2))[:3] == (0, 0, 128)
 
     def test_upload_pdf_bad_content_returns_422(self, client):
         """Garbage bytes with .pdf extension should fail conversion."""

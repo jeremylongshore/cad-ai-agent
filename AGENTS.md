@@ -10,7 +10,9 @@ in the commit and PR. Run repo-sweep after each module, record its findings in B
 verify the pushed branch.
 
 For physical quantities, verify the drawing units or the reviewed PDF viewport calibration.
-The README covers the local CLI, the browser, and operator-hosted use.
+For a PDF, run `cad-analyze inspect-import` to check which geometry survived conversion.
+Record a printed sheet number or title with `read-label --confirm-text` after checking
+it against the source page. The README covers the local CLI, browser and container setup.
 [Takeoff](README.md#export-a-quantity-takeoff) · [PDF measurement](README.md#measure-a-length-on-a-scaled-pdf-detail) · [Browser setup](README.md#run-the-browser-app-locally)
 
 ## Quick Reference

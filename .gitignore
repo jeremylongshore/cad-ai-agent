@@ -59,7 +59,7 @@ tests/fixtures/e2e_sourced/*.dxf
 *.exe
 *.msi
 
-# ODA File Converter .deb (downloaded from GCS during CI, ~60MB)
+# Optional operator-supplied ODA File Converter installer
 oda.deb
 
 # Playwright / test artifacts

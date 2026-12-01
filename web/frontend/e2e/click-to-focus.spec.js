@@ -96,10 +96,8 @@ test.describe('Click to Focus — PDF', () => {
     await uploadAndWait(page, pdfFile);
 
     const viewer = page.locator('[data-testid="dxf-viewer"]');
-    if (!await viewer.isVisible({ timeout: VIEWER_TIMEOUT }).catch(() => false)) {
-      // PDF rendered as image — click-to-focus not available for image preview
-      return;
-    }
+    await page.getByRole('tab', { name: 'Imported geometry' }).click();
+    await expect(viewer).toBeVisible({ timeout: VIEWER_TIMEOUT });
 
     const textarea = page.locator('[data-testid="chat-textarea"]');
     await textarea.fill('List available entities');

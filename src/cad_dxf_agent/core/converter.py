@@ -204,8 +204,8 @@ def _convert_pdf(source_path: Path, output_dir: str | Path | None) -> Conversion
     """Convert vector PDF to DXF by extracting geometric primitives.
 
     Prefers PyMuPDF (fitz) for better curve/arc extraction. Falls back to
-    pdfplumber if PyMuPDF is not installed. Only handles CAD-generated
-    vector PDFs — scanned/raster PDFs are out of scope.
+    pdfplumber if PyMuPDF is not installed. Only vector content yields
+    editable geometry. Scanned pages retain page-level import evidence.
     """
     # Try PyMuPDF first (better curve support), fall back to pdfplumber
     has_fitz = False
@@ -231,10 +231,7 @@ def _convert_pdf(source_path: Path, output_dir: str | Path | None) -> Conversion
             source_format="pdf",
             output_path=source_path,
             success=False,
-            error=(
-                "No PDF library installed. Install with: "
-                "pip install pymupdf  (recommended) or  pip install pdfplumber"
-            ),
+            error="No PDF library installed. Install with: pip install 'cad-dxf-agent[convert]'",
         )
 
     output_path = _get_output_path(source_path, output_dir)

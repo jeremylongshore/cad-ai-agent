@@ -12,7 +12,8 @@ LLM returns structured JSON operations (never raw DXF). Original files never mod
 5. **Test coverage**: New code needs tests; coverage threshold is 65%
 
 Review physical quantities against the model units or the confirmed PDF viewport and its
-reference endpoints. Check feature branches for their Beads plan and module sweep.
+reference endpoints. For a scan or mixed PDF, verify the original-page preview, the
+import-loss report and the takeoff response for missing geometry. Check feature branches for their Beads plan and module sweep.
 [Agent instructions](AGENTS.md#working-on-a-module)
 
 ## Patterns to Enforce

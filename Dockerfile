@@ -7,14 +7,15 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONPATH=/app/src
 
 # Install Python deps (everything in one layer)
+COPY pyproject.toml README.md LICENSE ./
 COPY web/backend/requirements.txt ./
+COPY src/ ./src/
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy project source (pipeline code)
-COPY src/ ./src/
-
-# Copy web backend
 COPY web/backend/ ./web/backend/
+
+RUN groupadd --system app && useradd --system --gid app --create-home --home-dir /home/app app
+USER app
 
 ENV PORT=8080
 EXPOSE 8080

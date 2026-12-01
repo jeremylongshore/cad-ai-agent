@@ -59,35 +59,31 @@ export function useSession() {
 
   const clearError = useCallback(() => setError(null), []);
 
+  const loadDrawing = useCallback(async (data) => {
+    const [render, dxf] = await Promise.allSettled([
+      getRenderBlob(data.session_id, 'original'),
+      getDxfBlob(data.session_id, 'original'),
+    ]);
+    const replaceUrls = (result, setter) => {
+      const original = result.status === 'fulfilled' ? URL.createObjectURL(result.value) : null;
+      setter((previous) => {
+        Object.values(previous).forEach(revokeIfBlob);
+        return { original, edited: null, comparison: null };
+      });
+    };
+    replaceUrls(render, setPreviewUrls);
+    replaceUrls(dxf, setDxfUrls);
+    setSessionId(data.session_id);
+    setFileInfo({ ...data.file_info, page_classifications: data.page_classifications || data.file_info.page_classifications || null });
+  }, []);
+
   const upload = useCallback(async (file) => {
     setLoading(true);
     setLoadingStartTime(Date.now());
     setError(null);
     try {
       const data = await uploadFile(file);
-      setSessionId(data.session_id);
-      setFileInfo({ ...data.file_info, page_classifications: data.page_classifications || data.file_info.page_classifications || null });
-      // Fetch PNG render and DXF blob in parallel
-      const [renderResult, dxfResult] = await Promise.allSettled([
-        getRenderBlob(data.session_id, 'original'),
-        getDxfBlob(data.session_id, 'original'),
-      ]);
-      if (renderResult.status === 'fulfilled') {
-        setPreviewUrls((prev) => {
-          revokeIfBlob(prev.original);
-          return { ...prev, original: URL.createObjectURL(renderResult.value) };
-        });
-      } else {
-        console.warn('[cad] Original render fetch failed:', renderResult.reason?.message);
-      }
-      if (dxfResult.status === 'fulfilled') {
-        setDxfUrls((prev) => {
-          revokeIfBlob(prev.original);
-          return { ...prev, original: URL.createObjectURL(dxfResult.value) };
-        });
-      } else {
-        console.warn('[cad] Original DXF fetch failed:', dxfResult.reason?.message);
-      }
+      await loadDrawing(data);
       const loaded = `Loaded ${file.name} (${data.file_info.entity_count} entities, ${data.file_info.layer_count} layers)`;
       const review = data.page_classifications?.some((page) => page.review?.length);
       setMessages([msg('system', review ? `${loaded}. Review PDF import limits in Info.` : loaded)]);
@@ -100,7 +96,7 @@ export function useSession() {
       setLoading(false);
       setLoadingStartTime(null);
     }
-  }, []);
+  }, [loadDrawing]);
 
   const sendPrompt = useCallback(async (prompt, selectedRegions = null) => {
     if (!sessionId) return;
@@ -637,30 +633,7 @@ export function useSession() {
     setError(null);
     try {
       setDocumentId(docId);
-      setSessionId(data.session_id);
-      setFileInfo({ ...data.file_info, page_classifications: data.page_classifications || data.file_info.page_classifications || null });
-
-      const [renderResult, dxfResult] = await Promise.allSettled([
-        getRenderBlob(data.session_id, 'original'),
-        getDxfBlob(data.session_id, 'original'),
-      ]);
-      if (renderResult.status === 'fulfilled') {
-        setPreviewUrls((prev) => {
-          revokeIfBlob(prev.original);
-          return { ...prev, original: URL.createObjectURL(renderResult.value) };
-        });
-      } else {
-        console.warn('[cad] Library load render fetch failed:', renderResult.reason?.message);
-      }
-      if (dxfResult.status === 'fulfilled') {
-        setDxfUrls((prev) => {
-          revokeIfBlob(prev.original);
-          return { ...prev, original: URL.createObjectURL(dxfResult.value) };
-        });
-      } else {
-        console.warn('[cad] Library load DXF fetch failed:', dxfResult.reason?.message);
-      }
-
+      await loadDrawing(data);
       const filename = data.file_info?.filename || 'document';
       setMessages([
         msg('system', `Loaded ${filename} (${data.file_info?.entity_count ?? '?'} entities, ${data.file_info?.layer_count ?? '?'} layers) from library`),
@@ -674,7 +647,7 @@ export function useSession() {
       setLoading(false);
       setLoadingStartTime(null);
     }
-  }, []);
+  }, [loadDrawing]);
 
   const reset = useCallback(() => {
     // Revoke blob URLs to free memory

@@ -38,7 +38,9 @@ make run           # python -m cad_dxf_agent.app
 cad-analyze health tests/fixtures/revision/clean/master.dxf --json
 ```
 
-For a drawing review, use `cad-analyze manifest` to identify the source sheet. Check model
+For a drawing review, use `cad-analyze manifest` to identify the source sheet.
+The browser's **PDF page 1** view uses PDFium to show the source. **Imported geometry**
+shows the working DXF. Check `cad-analyze inspect-import` for omitted paths. Check model
 units before exporting a DXF takeoff. For PDF lengths, use a reviewer-confirmed viewport
 and known dimension. [PDF measurement](README.md#measure-a-length-on-a-scaled-pdf-detail)
 

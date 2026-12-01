@@ -15,21 +15,11 @@ ENV DISPLAY=:99
 ENV XDG_RUNTIME_DIR=/tmp/runtime-root
 
 # ─── System dependencies + ODA File Converter (optional) ─────────────
-# libglib2.0-0: required by pymupdf (PDF → DXF fallback converter).
-# libfontconfig1: font rendering for matplotlib previews.
-# xvfb + Qt6/X11 libs: virtual display for ODA's Qt6 GUI.
-#
-# ODA enables DWG → DXF conversion.  DXF and PDF uploads work without it.
-# The backend returns HTTP 422 if a user uploads a DWG and ODA is missing.
-#
-# The .deb is self-hosted in GCS (ODA's download page requires SSO).
-# CI downloads it with authenticated gcloud before `docker build`, placing
-# it at ./oda.deb in the build context.
-#
-# Guard: if oda.deb is missing or tiny (<1MB), we skip with a warning.
-COPY oda.deb* /tmp/
+# For optional DWG support, supply your licensed oda.deb at the repository root.
+# Including the requirements file gives COPY a source on builds without ODA.
+COPY web/backend/requirements.txt oda.deb* /tmp/
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libglib2.0-0 libfontconfig1 libspatialindex-dev \
+        libfontconfig1 libspatialindex-dev \
         xvfb libstdc++6 libxkbcommon0 libxkbcommon-x11-0 \
         libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
         libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
@@ -51,14 +41,11 @@ RUN groupadd --system app && useradd --system --gid app --create-home --home-dir
 
 # ─── Python dependencies ─────────────────────────────────────────────
 # Single pip install layer for cacheability.
+COPY pyproject.toml README.md LICENSE ./
 COPY web/backend/requirements.txt ./
+COPY src/ ./src/
 RUN pip install --no-cache-dir -r requirements.txt
 
-# ─── Application source ──────────────────────────────────────────────
-# Pipeline modules (models, core, llm, settings, etc.)
-COPY src/ ./src/
-
-# FastAPI web backend (routes, middleware, auth)
 COPY web/backend/ ./web/backend/
 
 # ─── Runtime ──────────────────────────────────────────────────────────
@@ -73,5 +60,5 @@ USER app
 ENV PORT=8080
 EXPOSE 8080
 
-# Uvicorn with info-level logging.  Cloud Run injects $PORT at runtime.
+# Uvicorn with info-level logging.  Serve the API on the container port.
 CMD ["uvicorn", "web.backend.main:app", "--host", "0.0.0.0", "--port", "8080", "--log-level", "info"]

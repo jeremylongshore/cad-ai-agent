@@ -328,6 +328,8 @@ export default function Workspace({ user, onSignOut }) {
 
           <section className="workspace__main" aria-label="Drawing preview">
             <PreviewPanel
+              key={sessionId}
+              isPdf={fileInfo?.filename?.toLowerCase().endsWith('.pdf')}
               previewUrls={previewUrls}
               dxfUrls={dxfUrls}
               operations={operations}

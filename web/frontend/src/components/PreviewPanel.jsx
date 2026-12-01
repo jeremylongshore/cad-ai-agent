@@ -32,6 +32,7 @@ function RotateBar({ rotation, onRotate }) {
 
 export default function PreviewPanel({
   previewUrls,
+  isPdf,
   dxfUrls,
   operations,
   selectedOps,
@@ -64,6 +65,13 @@ export default function PreviewPanel({
   selectedEntities,
 }) {
   const [activeTab, setActiveTab] = useState('original');
+  const tabs = isPdf ? [
+    { key: 'original', label: 'PDF page 1' },
+    { key: 'geometry', label: 'Imported geometry' },
+    ...TABS.slice(1),
+  ] : TABS;
+  const geometryTab = activeTab === 'geometry' ? 'original' : activeTab;
+  const viewerUrl = isPdf && activeTab === 'original' ? null : dxfUrls?.[geometryTab];
   const hasEdited = !!previewUrls.edited;
   const hasOperations = operations.length > 0;
   const revisionInputRef = useRef(null);
@@ -287,7 +295,7 @@ export default function PreviewPanel({
   return (
     <div className="preview">
       <div className="preview__tabs" role="tablist" aria-label="Preview views">
-        {TABS.map((tab) => (
+        {tabs.map((tab) => (
           <button
             key={tab.key}
             role="tab"
@@ -426,24 +434,24 @@ export default function PreviewPanel({
               </div>
             )}
           </div>
-        ) : dxfUrls?.[activeTab] ? (
+        ) : viewerUrl ? (
           <div style={{ transform: `rotate(${rotation}deg)`, transition: 'transform 0.3s', width: '100%', height: '100%' }}>
-            <DxfViewerComponent ref={activeViewerRef} dxfUrl={dxfUrls[activeTab]} onEntityClick={onEntityClick} selectedEntities={selectedEntities} />
+            <DxfViewerComponent ref={activeViewerRef} dxfUrl={viewerUrl} onEntityClick={onEntityClick} selectedEntities={selectedEntities} />
           </div>
         ) : previewUrls[activeTab] ? (
           <img
             src={previewUrls[activeTab]}
-            alt={`${activeTab} drawing preview`}
+            alt={isPdf && activeTab === 'original' ? 'Original PDF page 1 drawing preview' : `${activeTab} drawing preview`}
             loading="lazy"
             style={{ transform: `rotate(${rotation}deg)`, transition: 'transform 0.3s', maxWidth: '100%' }}
           />
         ) : (
           <div className="preview__placeholder">
             {activeTab === 'original'
-              ? 'Upload a file to see the preview'
+              ? (isPdf ? 'Source page preview unavailable' : 'Upload a file to see the preview')
               : activeTab === 'comparison'
                 ? 'Upload a revision file to compare against the original'
-                : 'Run an edit to see the result'}
+                : activeTab === 'geometry' ? 'Imported geometry unavailable' : 'Run an edit to see the result'}
           </div>
         )}
       </div>

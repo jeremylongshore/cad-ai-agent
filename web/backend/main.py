@@ -1,4 +1,4 @@
-"""CAD DXF Agent — Web Backend (FastAPI on Cloud Run).
+"""CAD DXF Agent — Web Backend (FastAPI).
 
 Routes:
     GET  /api/health                  — Health check
@@ -35,7 +35,7 @@ import logging
 import os
 import shutil
 import sys
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, closing
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -2836,16 +2836,18 @@ async def revision_download(
 
 
 def _render_pdf_page(pdf_path: Path, output_path: Path, *, dpi: int = 150) -> None:
-    """Render first page of a PDF to PNG using PyMuPDF. Fast, no entity limit."""
-    import fitz
+    """Render the source page, including embedded images, inside a 4096-pixel box."""
+    import pypdfium2 as pdfium
 
-    doc = fitz.open(str(pdf_path))
-    page = doc[0]
-    mat = fitz.Matrix(dpi / 72, dpi / 72)
-    pix = page.get_pixmap(matrix=mat)
-    pix.save(str(output_path))
-    doc.close()
-    logger.info("Rendered PDF page 1 → %s (%d dpi)", output_path.name, dpi)
+    with closing(pdfium.PdfDocument(pdf_path)) as doc:
+        doc.init_forms()
+        with closing(doc[0]) as page:
+            width, height = page.get_size()
+            if min(width, height, dpi) <= 0:
+                raise ValueError("PDF preview requires positive page dimensions and resolution")
+            scale = min(dpi / 72, 4096 / max(width, height))
+            with closing(page.render(scale=scale)) as bitmap:
+                bitmap.to_pil().save(output_path, format="PNG")
 
 
 def _convert_dwg_to_dxf(dwg_path: Path, output_dir: Path, dest_path: Path) -> list[str]:
