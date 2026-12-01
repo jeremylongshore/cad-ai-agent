@@ -16,6 +16,7 @@ from collections import defaultdict
 from collections.abc import Callable
 
 import numpy as np
+from shapely import STRtree, points
 
 from ...models.cad_schema import EntityType, Point2D
 from ...models.comparison_schema import (
@@ -145,24 +146,26 @@ def _overlap_ratio(
     t: np.ndarray,
     tolerance: float,
 ) -> float:
-    """Fraction of master centroids with a nearby revision centroid.
+    """Fraction of master centroids within tolerance of any aligned revision centroid."""
+    if not master_snaps or not revision_snaps:
+        return 0.0
 
-    Uses vectorized pairwise distance computation (O(M*N) memory but
-    fast via numpy broadcasting). For typical CAD drawings (<5K entities)
-    this is efficient without a k-d tree.
-    """
-    if not master_snaps:
+    def coordinates(snapshots: list[GeometrySnapshot]) -> np.ndarray:
+        centroids = (snap.centroid for snap in snapshots)
+        return np.array([(p.x, p.y) for p in centroids])
+
+    master = coordinates(master_snaps)
+    aligned = (R @ coordinates(revision_snaps).T).T + t
+    # A nonfinite master point stays in the denominator but cannot be a hit.
+    # Do not feed invalid geometry to GEOS.
+    valid_master = master[np.isfinite(master).all(axis=1)]
+    if not len(valid_master) or not np.isfinite(aligned).all():
         return 0.0
-    m_c = np.array([[s.centroid.x, s.centroid.y] for s in master_snaps])
-    r_c = np.array([[s.centroid.x, s.centroid.y] for s in revision_snaps])
-    if r_c.size == 0:
-        return 0.0
-    aligned_rev = (R @ r_c.T).T + t
-    # Vectorized: (M, 1, 2) - (1, N, 2) → (M, N) distances
-    diffs = m_c[:, np.newaxis, :] - aligned_rev[np.newaxis, :, :]
-    dists = np.linalg.norm(diffs, axis=2)  # (M, N)
-    matched = int(np.sum(dists.min(axis=1) <= tolerance))
-    return matched / len(m_c)
+    index = STRtree(points(aligned))
+    nearest = index.nearest(points(valid_master))
+    offsets = valid_master - aligned[nearest]
+    distances = np.linalg.norm(offsets, axis=1)
+    return float(np.count_nonzero(distances <= tolerance)) / len(master_snaps)
 
 
 def score_alignment(
@@ -223,8 +226,6 @@ def _try_identity(
     if not master_snaps or not revision_snaps:
         return None
 
-    m_pts = np.array([[s.centroid.x, s.centroid.y] for s in master_snaps])
-
     # Quick check: are centroid clouds roughly the same?
     overlap = _overlap_ratio(master_snaps, revision_snaps, R, t, tolerance)
     if overlap < config.confidence_threshold:
@@ -233,8 +234,8 @@ def _try_identity(
     diag = AlignmentDiagnostics(
         rms_residual=0.0,
         overlap_ratio=round(overlap, 4),
-        match_count=min(len(m_pts), len(revision_snaps)),
-        inlier_count=int(overlap * len(m_pts)),
+        match_count=min(len(master_snaps), len(revision_snaps)),
+        inlier_count=int(overlap * len(master_snaps)),
     )
     confidence = compute_confidence(diag, config.max_residual)
     if confidence < config.confidence_threshold:
