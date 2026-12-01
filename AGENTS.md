@@ -13,7 +13,7 @@ For physical quantities, verify the drawing units or the reviewed PDF viewport c
 For a PDF, run `cad-analyze inspect-import` to check which geometry survived conversion.
 Record a printed sheet number or title with `read-label --confirm-text` after checking
 it against the source page. Use `cad-analyze match-sheets` before comparing revisions
-and review unresolved pages or layouts. For bid quantities, use the [signed model-space comparison](README.md#compare-quantities-across-two-dxf-revisions) and check excluded geometry before using the totals. [Sheet matching](README.md#match-sheets-across-drawing-revisions) · [Takeoff](README.md#export-a-quantity-takeoff) · [PDF measurement](README.md#measure-a-length-on-a-scaled-pdf-detail)
+and review unresolved pages or layouts. For bid quantities, use the [signed model-space comparison](README.md#compare-quantities-across-two-dxf-revisions) and check excluded geometry before using the totals. Record estimator decisions with [review-takeoff](README.md#review-a-quantity-schedule). [Sheet matching](README.md#match-sheets-across-drawing-revisions) · [Takeoff](README.md#export-a-quantity-takeoff) · [PDF measurement](README.md#measure-a-length-on-a-scaled-pdf-detail)
 
 ## Running the tool
 

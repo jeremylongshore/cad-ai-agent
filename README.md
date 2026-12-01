@@ -300,6 +300,19 @@ reproduce the default room tolerance. If room detection skips geometry, the affe
 room total and delta are blank in CSV and null in JSON. Open the original DXF to review
 omitted geometry or interpret a material substitution.
 
+### Review a quantity schedule
+
+Save the comparison with `compare-takeoff --json`, then list its rows and copy a row ID.
+
+```bash
+cad-analyze review-takeoff evidence.json
+cad-analyze review-takeoff evidence.json --row "$ROW_ID" --accept --reviewer "J. Lee" --minutes 2 --save review-1.json
+cad-analyze review-takeoff review-1.json --row "$ROW_ID" --correct 295 330 --note "Field measurement" --reviewer "J. Lee" --save review-2.json
+cad-analyze review-takeoff review-2.json --csv > reviewed-quantities.csv
+```
+
+A unique prefix of the row ID works. Use `--rfi "Question for the designer"` to record an unresolved question or `--reopen` to return a row to pending. Each saved JSON file carries the original measurements, source evidence, and the complete decision history. Each save uses a new filename. The CSV includes all rows, measured and reviewed quantities, the latest reviewer and note, and the total minutes recorded for each row. Pending and RFI rows have blank reviewed quantities.
+
 ### Run All Quality Checks
 
 ```bash

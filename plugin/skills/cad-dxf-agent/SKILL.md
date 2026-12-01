@@ -30,6 +30,7 @@ reporting the findings in prose.
 | **health** | Is the drawing clean? (overlaps, text, orphan layers) | `cad-analyze health FILE` |
 | **takeoff** | How much of everything? (counts, lengths, areas) | `cad-analyze takeoff FILE` |
 | **compare-takeoff** | Which measured quantities changed in model space? | `cad-analyze compare-takeoff BEFORE AFTER --unit ft` |
+| **review-takeoff** | Which quantity rows did the reviewer accept, correct or flag for an RFI? | `cad-analyze review-takeoff SCHEDULE.json` |
 | **summary** | What is this drawing, in plain English? | `cad-analyze summary FILE` |
 | **rfi** | What's ambiguous / needs clarification? | `cad-analyze rfi FILE` |
 | **zones** | What rooms/areas are enclosed, and how big? | `cad-analyze zones FILE` |

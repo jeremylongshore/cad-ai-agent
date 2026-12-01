@@ -259,11 +259,13 @@ def build_parser() -> argparse.ArgumentParser:
     from .compare_takeoff import add_compare_takeoff_command
     from .match_sheets import add_match_sheets_command
     from .pdf_measure import add_pdf_measure_commands
+    from .review_takeoff import add_review_takeoff_command
     from .sheet_label import add_sheet_label_command
 
     add_compare_takeoff_command(sub)
     add_match_sheets_command(sub)
     add_pdf_measure_commands(sub)
+    add_review_takeoff_command(sub)
     add_sheet_label_command(sub)
     return parser
 
