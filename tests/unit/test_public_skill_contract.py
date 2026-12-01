@@ -29,7 +29,7 @@ def test_skill_install_is_consent_bound_and_commit_pinned() -> None:
     readme = (ROOT / "plugin" / "README.md").read_text(encoding="utf-8")
     pins = re.compile(r"cad-ai-agent\.git@([0-9a-f]{40})")
     assert (
-        pins.findall(text) == pins.findall(readme) == ["e8ce29c98cbaa8efb53daa86cdcacf3b6cf43548"]
+        pins.findall(text) == pins.findall(readme) == ["f44f87ad0a1dad4c6fd8a0b1e639b73ce5e3add8"]
     )
     for guide in (text, readme):
         assert "cad-analyze compare-takeoff --help" in guide

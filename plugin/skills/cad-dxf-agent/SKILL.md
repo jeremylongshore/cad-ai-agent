@@ -51,7 +51,7 @@ Look for `--unit` and `--output` on the comparison and `--row` on the review. Fo
 If a required capability is missing, explain the gap and the network installation, ask for approval with `AskUserQuestion`, and only after approval install the tested revision into the active virtual environment:
 
 ```bash
-python -m pip install "cad-dxf-agent @ git+https://github.com/jeremylongshore/cad-ai-agent.git@e8ce29c98cbaa8efb53daa86cdcacf3b6cf43548"
+python -m pip install "cad-dxf-agent @ git+https://github.com/jeremylongshore/cad-ai-agent.git@f44f87ad0a1dad4c6fd8a0b1e639b73ce5e3add8"
 ```
 
 For PDF highlights use `cad-dxf-agent[draw]` before the ` @ ` in the same pinned requirement. Repeat the capability check after installation. An already-installed compatible build works offline.
