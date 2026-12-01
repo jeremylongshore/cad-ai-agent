@@ -257,10 +257,17 @@ def build_parser() -> argparse.ArgumentParser:
     manifest.set_defaults(handler=cmd_manifest)
 
     from .compare_takeoff import add_compare_takeoff_command
+    from .example import run_example
     from .match_sheets import add_match_sheets_command
     from .pdf_measure import add_pdf_measure_commands
     from .review_takeoff import add_review_takeoff_command
     from .sheet_label import add_sheet_label_command
+
+    example = sub.add_parser("example", help="Review the office drawing pair included with the CLI")
+    example.add_argument(
+        "--output", type=Path, help="Save both drawings and the report as a new ZIP"
+    )
+    example.set_defaults(handler=run_example)
 
     add_compare_takeoff_command(sub)
     add_match_sheets_command(sub)
