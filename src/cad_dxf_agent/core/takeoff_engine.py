@@ -23,6 +23,7 @@ from cad_dxf_agent.models.takeoff_schema import (
 from cad_dxf_agent.models.zone_schema import ZoneDetectionResult
 
 from .entity_geometry import entity_is_closed, entity_points
+from .pdf_classifier import pdf_takeoff_review
 
 TAKEOFF_UNITS = {
     "mm": DrawingUnit.MILLIMETERS,
@@ -32,6 +33,10 @@ TAKEOFF_UNITS = {
     "ft": DrawingUnit.FEET,
     "yd": DrawingUnit.YARDS,
 }
+
+
+class PdfTakeoffUnavailableError(ValueError):
+    """PDF import evidence does not support an automatic whole-drawing quantity."""
 
 
 def generate_takeoff(
@@ -50,6 +55,9 @@ def generate_takeoff(
     Returns:
         TakeoffReport with categorized items.
     """
+    review = pdf_takeoff_review(context.metadata)
+    if review:
+        raise PdfTakeoffUnavailableError(review)
     factor = 1.0
     if unit is not None:
         if unit not in TAKEOFF_UNITS:

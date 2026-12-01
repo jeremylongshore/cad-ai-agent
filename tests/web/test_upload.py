@@ -159,3 +159,32 @@ class TestUpload:
             files={"file": ("test.dxf", sample_dxf_bytes, "application/octet-stream")},
         )
         assert resp.status_code == 401
+
+
+@pytest.mark.web
+def test_image_only_upload_reports_omitted_geometry_and_withholds_takeoff(client):
+    from fpdf import FPDF
+    from PIL import Image
+
+    pdf = FPDF(unit="pt", format=(200, 300))
+    pdf.add_page()
+    pdf.image(Image.new("RGB", (40, 60), "navy"), 0, 0, 200, 300)
+    uploaded = client.post(
+        "/api/upload", files={"file": ("scan.pdf", bytes(pdf.output()), "application/pdf")}
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    data = uploaded.json()
+    (page,) = data["page_classifications"]
+    assert page["type"] == "raster_scanned"
+    assert page["imported_geometry"] == 0
+    assert page["review"]
+    assert data["file_info"]["page_classifications"] == [page]
+
+    drawing = client.get("/api/dxf", params={"session_id": data["session_id"], "type": "original"})
+    assert drawing.status_code == 200
+    report = client.post(
+        "/api/v1/takeoff", files={"file": ("working.dxf", drawing.content, "application/dxf")}
+    )
+    assert report.status_code == 200, report.text
+    assert report.json()["total_quantity_items"] is None
+    assert report.json()["ambiguity_flags"] == ["incomplete_pdf_geometry"]

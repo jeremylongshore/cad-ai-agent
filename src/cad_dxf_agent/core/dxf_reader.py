@@ -25,6 +25,7 @@ from ..models.cad_schema import (
 from ..otel import get_tracer
 from ..settings import settings
 from .crs import resolve_drawing_crs, validate_crs_units
+from .pdf_classifier import PDF_IMPORT_SCOPE_KEY
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
@@ -162,6 +163,10 @@ def load_dxf(file_path: str | Path, *, crs: Any | None = None) -> DrawingContext
                 "crs_source": resolved_crs.source.value if resolved_crs is not None else None,
             },
         )
+
+        scope = doc.ezdxf_metadata().get(PDF_IMPORT_SCOPE_KEY)
+        if scope:
+            ctx.metadata["pdf_import_scope"] = scope
 
         span.set_attribute("cad.entities.count", len(entities))
         span.set_attribute("cad.layers.count", len(layers))

@@ -88,6 +88,24 @@ the media and crop boxes, visible bounds, rotation, and PDF UserUnit. The six va
 `to_display` map a source point to the visible page measured from the top left as
 `(a*x + c*y + e, b*x + d*y + f)` in page units. Real-world quantities require a calibrated scale.
 
+### Check what survived import
+
+Run `cad-analyze inspect-import drawing.pdf --json` to inspect the actual conversion
+without keeping a working DXF. Each page shows the source vectors, placed images,
+fraction of page area covered by image bounding boxes, and imported geometry count.
+The page classification and its confidence are heuristic. The default PDF backend
+also reports omitted curve paths and lines or rectangles excluded by its size filter.
+The browser shows these findings in the uploaded drawing's file information.
+
+A new working DXF carries its PDF import status when geometry is missing or coverage
+could not be assessed. Automatic whole-drawing takeoff then asks for source review.
+An estimator can still measure a known detail using a confirmed viewport on the
+original PDF. Regenerate older working files to obtain import evidence.
+
+For DWG, `cad-analyze inspect-import drawing.dwg --json` reports ODA availability and
+conversion success separately. Verify geometry against the original before relying on
+the result.
+
 ### Measure a length on a scaled PDF detail
 
 Choose a clearly labeled dimension and a rectangle containing only geometry drawn at that

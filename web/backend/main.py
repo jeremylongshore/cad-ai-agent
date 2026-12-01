@@ -915,6 +915,8 @@ async def load_document(doc_id: str, user: dict = Depends(get_user)):
             "layers": list({e.layer for e in ctx.entities}),
             "drawing_units": ctx.metadata.get("units", "unknown"),
         }
+        if ctx.metadata.get("pdf_import_scope"):
+            file_info["pdf_import_scope"] = ctx.metadata["pdf_import_scope"]
         session.file_info = file_info
     except Exception:
         logger.warning("Failed to load DXF from library document", exc_info=True)
@@ -997,6 +999,8 @@ async def reconnect_session(body: ReconnectRequest, user: dict = Depends(get_use
             "layers": list({e.layer for e in ctx.entities}),
             "drawing_units": ctx.metadata.get("units", "unknown"),
         }
+        if ctx.metadata.get("pdf_import_scope"):
+            file_info["pdf_import_scope"] = ctx.metadata["pdf_import_scope"]
         session.file_info = file_info
     except Exception:
         logger.warning("Failed to load DXF for reconnect", exc_info=True)
@@ -1154,6 +1158,8 @@ async def upload(
             "layer_count": len(layers),
             "layers": layers,
         }
+        if context.metadata.get("pdf_import_scope"):
+            session.file_info["pdf_import_scope"] = context.metadata["pdf_import_scope"]
     except Exception as e:
         logger.error("Failed to load DXF: %s", e)
         raise HTTPException(
@@ -1194,15 +1200,9 @@ async def upload(
         "file_info": session.file_info,
     }
     if pdf_classifications:
-        response["page_classifications"] = [
-            {
-                "page": c.page_num + 1,
-                "type": c.content_type.value,
-                "vectors": c.vector_count,
-                "text": c.text_count,
-            }
-            for c in pdf_classifications
-        ]
+        pages = [c.report() for c in pdf_classifications]
+        session.file_info["page_classifications"] = pages
+        response["page_classifications"] = pages
     return response
 
 
@@ -1656,6 +1656,8 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                     message=(
                         f"{result.total_items} takeoff item(s), "
                         f"{result.total_quantity_items} total quantity."
+                        if result.total_quantity_items is not None
+                        else " ".join(result.caveats)
                     ),
                     data=result.model_dump(),
                     confidence=_conf_labels.get(result.aggregate_confidence.value, 0.5),

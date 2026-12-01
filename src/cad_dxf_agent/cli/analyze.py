@@ -31,7 +31,7 @@ from ..core.drawing_summarizer import summarize_drawing
 from ..core.dxf_reader import load_dxf
 from ..core.health_checker import check_drawing_health
 from ..core.rfi_generator import generate_rfi
-from ..core.takeoff_engine import TAKEOFF_UNITS, generate_takeoff
+from ..core.takeoff_engine import TAKEOFF_UNITS, PdfTakeoffUnavailableError, generate_takeoff
 from ..core.units import DrawingUnitMismatchError
 from ..core.zone_detector import detect_zones
 
@@ -87,7 +87,7 @@ def cmd_takeoff(args: Namespace) -> int:
     ctx = _load_context(args.dxf)
     try:
         report = generate_takeoff(ctx, unit=args.unit)
-    except DrawingUnitMismatchError as exc:
+    except (DrawingUnitMismatchError, PdfTakeoffUnavailableError) as exc:
         print(f"cad-analyze: {exc}", file=sys.stderr)
         return 2
     if args.csv:
@@ -150,6 +150,46 @@ def cmd_manifest(args: Namespace) -> int:
     return 0
 
 
+def cmd_inspect_import(args: Namespace) -> int:
+    import json
+    from tempfile import TemporaryDirectory
+
+    from ..core.converter import convert_to_dxf
+
+    try:
+        with TemporaryDirectory() as output:
+            result = convert_to_dxf(args.source, output_dir=output)
+    except (OSError, ValueError) as exc:
+        print(f"cad-analyze: {exc}", file=sys.stderr)
+        return 2
+    pages = [page.report() for page in result.classifications or []]
+    report = {
+        "source": result.source_path.name,
+        "format": result.source_format,
+        "success": result.success,
+        "backend": result.backend,
+        "backend_available": result.backend_available,
+        "warnings": result.warnings,
+        "error": result.error,
+        "pages": pages,
+    }
+    if result.pdf_import_scope:
+        report["pdf_import_scope"] = result.pdf_import_scope
+    if result.source_format == "dwg":
+        report["fidelity"] = "unverified" if result.success else "not_assessed"
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"{report['source']} — {result.backend or result.source_format}")
+        for warning in result.warnings:
+            print(warning)
+        if result.error:
+            print(result.error, file=sys.stderr)
+        elif result.source_format == "dwg":
+            print("DWG conversion succeeded. Fidelity requires comparison with the source drawing.")
+    return 0 if result.success else 2
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cad-analyze",
@@ -194,6 +234,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_zones.add_argument(
         "--tolerance", type=float, default=0.5, help="Loop-closing tolerance (default: 0.5)"
     )
+
+    inspect_import = sub.add_parser("inspect-import", help="Check what survives drawing conversion")
+    inspect_import.add_argument("source", type=Path)
+    inspect_import.add_argument("--json", action="store_true")
+    inspect_import.set_defaults(handler=cmd_inspect_import)
 
     manifest = sub.add_parser("manifest", help="Inventory DXF layouts or PDF pages")
     manifest.add_argument("source", type=Path)

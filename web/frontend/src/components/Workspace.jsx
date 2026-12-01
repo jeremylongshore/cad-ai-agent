@@ -294,20 +294,22 @@ export default function Workspace({ user, onSignOut }) {
                   <span>Layers</span>
                   <span className="file-info__stat-value">{fileInfo.layer_count}</span>
                 </div>
+                {fileInfo.pdf_import_scope && (
+                  <p>Whole-drawing takeoff requires a review of the source PDF.</p>
+                )}
                 {fileInfo.page_classifications && (
                   <div style={{ marginTop: 'var(--space-3)' }}>
                     <p className="text-xs text-tertiary" style={{ marginBottom: 'var(--space-1)' }}>Pages</p>
-                    <div className="flex gap-1" style={{ flexWrap: 'wrap' }}>
+                    <ul>
                       {fileInfo.page_classifications.map((c) => (
-                        <span
-                          key={c.page}
-                          className={`badge ${c.type === 'vector_layout' ? 'badge--success' : c.type === 'raster_scanned' ? 'badge--warning' : ''}`}
-                          title={`${c.vectors} vectors, ${c.text} text`}
-                        >
-                          P{c.page}: {c.type.replace('_', ' ')}
-                        </span>
+                        <li key={c.page}>
+                          <strong>Page {c.page} · {c.type.replaceAll('_', ' ')}</strong>
+                          {c.confidence && <span> · {c.confidence} classification confidence</span>}
+                          <div>{c.vectors} source vectors{c.imported_geometry != null && ` · ${c.imported_geometry} imported geometry entities`}</div>
+                          {c.review?.map((note) => <div key={note}>{note}</div>)}
+                        </li>
                       ))}
-                    </div>
+                    </ul>
                   </div>
                 )}
                 {fileInfo.layers && (

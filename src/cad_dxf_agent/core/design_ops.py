@@ -33,6 +33,7 @@ from ..models.design_ops_schema import (
     TakeoffItem,
 )
 from ..models.response_schema import EvidenceRef
+from .pdf_classifier import pdf_takeoff_review
 from .text_utils import describe_entity, entity_to_evidence
 
 if TYPE_CHECKING:
@@ -471,6 +472,14 @@ class TakeoffGenerator:
         prompt: str,
         region: RegionContext | None = None,
     ) -> TakeoffCandidateResult:
+        review = pdf_takeoff_review(context.metadata)
+        if review:
+            return TakeoffCandidateResult(
+                total_quantity_items=None,
+                aggregate_confidence=TakeoffConfidence.LOW,
+                ambiguity_flags=["incomplete_pdf_geometry"],
+                caveats=[review],
+            )
         entities = list(region.entities) if region else list(context.entities)
         if not entities:
             return TakeoffCandidateResult(

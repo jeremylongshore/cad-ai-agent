@@ -66,7 +66,7 @@ export function useSession() {
     try {
       const data = await uploadFile(file);
       setSessionId(data.session_id);
-      setFileInfo({ ...data.file_info, page_classifications: data.page_classifications || null });
+      setFileInfo({ ...data.file_info, page_classifications: data.page_classifications || data.file_info.page_classifications || null });
       // Fetch PNG render and DXF blob in parallel
       const [renderResult, dxfResult] = await Promise.allSettled([
         getRenderBlob(data.session_id, 'original'),
@@ -88,7 +88,9 @@ export function useSession() {
       } else {
         console.warn('[cad] Original DXF fetch failed:', dxfResult.reason?.message);
       }
-      setMessages([msg('system', `Loaded ${file.name} (${data.file_info.entity_count} entities, ${data.file_info.layer_count} layers)`)]);
+      const loaded = `Loaded ${file.name} (${data.file_info.entity_count} entities, ${data.file_info.layer_count} layers)`;
+      const review = data.page_classifications?.some((page) => page.review?.length);
+      setMessages([msg('system', review ? `${loaded}. Review PDF import limits in Info.` : loaded)]);
       setOperations([]);
       setSelectedOps([]);
       setValidation(null);
@@ -636,7 +638,7 @@ export function useSession() {
     try {
       setDocumentId(docId);
       setSessionId(data.session_id);
-      setFileInfo({ ...data.file_info, page_classifications: data.page_classifications || null });
+      setFileInfo({ ...data.file_info, page_classifications: data.page_classifications || data.file_info.page_classifications || null });
 
       const [renderResult, dxfResult] = await Promise.allSettled([
         getRenderBlob(data.session_id, 'original'),
