@@ -78,10 +78,18 @@ def export_bundle(
     run_id = apply_result.run_id
     now = datetime.now(UTC).isoformat()
 
-    # Save updated master
-    updated_name = f"master.updated.{run_id}.dxf"
-    updated_path = output_dir / updated_name
-    updated_doc.saveas(str(updated_path))
+    updated_path = None
+    partial_path = None
+    if apply_result.failure_count:
+        outcome = "failed"
+        if apply_result.success_count:
+            outcome = "partial"
+            partial_path = output_dir / f"master.partial.{run_id}.dxf"
+            updated_doc.saveas(str(partial_path))
+    else:
+        outcome = "applied" if apply_result.success_count else "no_operations_applied"
+        updated_path = output_dir / f"master.updated.{run_id}.dxf"
+        updated_doc.saveas(str(updated_path))
 
     # Delegate overlay + changelog to ComparisonEngine
     outputs = _engine.generate_outputs(master_path, revision_path, comparison_result, output_dir)
@@ -105,6 +113,8 @@ def export_bundle(
         "ops_count": len(ops),
         "approved_count": len(approval_set.approved_op_ids),
         "rejected_count": len(approval_set.rejected_op_ids),
+        "apply_outcome": outcome,
+        "partial_drawing": partial_path.name if partial_path else None,
         "success_count": apply_result.success_count,
         "failure_count": apply_result.failure_count,
         "master_hash": _file_hash(master_path),
@@ -130,7 +140,7 @@ def export_bundle(
         created_at=now,
         master_path=str(master_path),
         revision_path=str(revision_path),
-        updated_master_path=str(updated_path),
+        updated_master_path=str(updated_path) if updated_path else None,
         overlay_path=overlay_path_str,
         changelog_json_path=str(changelog_json_path),
         changelog_text_path=str(changelog_text_path),

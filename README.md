@@ -472,9 +472,9 @@ cad-revision <command> [options]
 |---------|-------------|
 | `cad-revision diff` | Compare two DXFs and output a changelog |
 | `cad-revision align` | Check/preview alignment transform only |
-| `cad-revision dry-run` | Full pipeline without writing any files |
+| `cad-revision dry-run` | Preview proposed edits and optionally export an overlay |
 | `cad-revision apply` | Apply approved changes to a new DXF |
-| `cad-revision bundle` | Produce a zip with DXF + overlay + changelog |
+| `cad-revision bundle` | Write a directory containing the DXF, overlay, changelog and application results |
 | `cad-revision explain` | Human-readable explanation of changes |
 
 Quick example:
@@ -489,7 +489,7 @@ cad-revision bundle master.dxf revision.dxf --output-dir ./bundle --approve-all
 
 **Global flags:** `--json`, `--verbose`, `--version`
 
-**Exit codes:** 0 = no changes, 1 = changes found, 2 = error
+**Exit codes** are 0 for no changes, 1 for changes found or successfully applied, and 2 for an error. If an approved edit fails, `apply` returns 2 and preserves the output path. A failed `bundle` also returns 2 and records each operation in `apply_result.json`. When only some edits succeeded, `run_metadata.json` identifies a `master.partial.<run_id>.dxf` for inspection.
 
 **Manual control points** (for drawings with large coordinate offsets):
 
