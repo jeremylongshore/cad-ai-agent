@@ -6,6 +6,7 @@ import logging
 import uuid
 
 import ezdxf
+from ezdxf.entities import MText
 
 from ...models.comparison_schema import (
     AppliedRevisionOp,
@@ -312,7 +313,10 @@ class RevisionApplier:
 
         for key, value in op.forward.items():
             try:
-                setattr(entity.dxf, key, value)
+                if key == "rotation" and isinstance(entity, MText):
+                    entity.set_rotation(value)
+                else:
+                    setattr(entity.dxf, key, value)
             except Exception as exc:
                 return AppliedRevisionOp(
                     op_id=op.op_id,

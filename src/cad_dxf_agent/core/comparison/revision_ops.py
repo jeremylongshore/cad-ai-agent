@@ -183,11 +183,23 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
         )
 
     # Attribute modifications (radius, angles, etc.)
-    attrib_keys = {"radius", "start_angle", "end_angle", "ratio"}
+    attrib_keys = {
+        "radius",
+        "start_angle",
+        "end_angle",
+        "ratio",
+        "major_axis",
+        "extrusion",
+        "start_param",
+        "end_param",
+        "text_rotation",
+        "insert_rotation",
+    }
     found_attribs = attrib_keys & mods.keys()
     if found_attribs:
-        fwd = {k: mods[k]["to"] for k in found_attribs}
-        rev = {k: mods[k]["from"] for k in found_attribs}
+        native_keys = {"text_rotation": "rotation", "insert_rotation": "rotation"}
+        fwd = {native_keys.get(k, k): mods[k]["to"] for k in found_attribs}
+        rev = {native_keys.get(k, k): mods[k]["from"] for k in found_attribs}
         ops.append(
             RevisionOp(
                 op_id=_make_id(),

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import math
 
-from ezdxf.math import arc_angle_span_deg
+from ezdxf.math import Vec3, arc_angle_span_deg, arc_angle_span_rad
 
-from ...models.cad_schema import Point2D
+from ...models.cad_schema import EntityType, Point2D
 from ...models.comparison_schema import (
     ChangeCategory,
     ComparisonConfig,
@@ -186,14 +186,58 @@ def _content_matches(a: GeometrySnapshot, b: GeometrySnapshot) -> bool:
     return a.attributes.get("attribs") == b.attributes.get("attribs")
 
 
+def _ellipse_changes(a: GeometrySnapshot, b: GeometrySnapshot) -> dict[str, object]:
+    """Compare ellipse axes and the swept interval in the same parameter basis."""
+    old, new = a.attributes, b.attributes
+    old_axis, new_axis = old.get("major_axis"), new.get("major_axis")
+    if old_axis is None or new_axis is None:
+        return {}
+    start, end = old.get("start_param", 0.0), old.get("end_param", math.tau)
+    new_start, new_end = new.get("start_param", 0.0), new.get("end_param", math.tau)
+    span, new_span = arc_angle_span_rad(start, end), arc_angle_span_rad(new_start, new_end)
+    left, right = Vec3(old_axis), Vec3(new_axis)
+    old_normal = Vec3(old.get("extrusion", (0, 0, 1)))
+    new_normal = Vec3(new.get("extrusion", (0, 0, 1)))
+    same_plane = old_normal.isclose(new_normal, abs_tol=1e-9)
+    same_axis = left.isclose(right, abs_tol=1e-6)
+    phase: float | None = None
+    if same_axis:
+        phase = 0.0
+    elif left.isclose(-right, abs_tol=1e-6):
+        phase = math.pi
+    elif old.get("ratio") == new.get("ratio") == 1.0 and math.isclose(
+        left.magnitude, right.magnitude, abs_tol=1e-6
+    ):
+        # A circle can use any in-plane axis as its parameter origin.
+        phase = math.atan2(old_normal.dot(right.cross(left)), right.dot(left))
+    if same_plane and phase is not None and math.isclose(span, new_span, abs_tol=1e-9):
+        full = math.isclose(span, math.tau, abs_tol=1e-9)
+        if full or abs(math.remainder(start + phase - new_start, math.tau)) <= 1e-9:
+            return {}
+    fields = {"start_param": (start, new_start), "end_param": (end, new_end)}
+    if not same_plane:
+        fields["extrusion"] = (tuple(old_normal), tuple(new_normal))
+    if not same_axis:
+        fields["major_axis"] = (old_axis, new_axis)
+    return {
+        key: {"from": left, "to": right} for key, (left, right) in fields.items() if left != right
+    }
+
+
 def _geometry_changes(a: GeometrySnapshot, b: GeometrySnapshot) -> dict[str, object]:
     changes: dict[str, object] = {}
-    for key in ("radius", "ratio", "start_angle", "end_angle"):
+    if a.entity_type == EntityType.ELLIPSE and b.entity_type == EntityType.ELLIPSE:
+        changes.update(_ellipse_changes(a, b))
+    if a.text_geometry and b.text_geometry:
+        left_angle, right_angle = a.text_geometry.rotation, b.text_geometry.rotation
+        if abs(math.remainder(left_angle - right_angle, 360.0)) > 0.01:
+            changes["text_rotation"] = {"from": left_angle, "to": right_angle}
+    for key in ("radius", "ratio", "start_angle", "end_angle", "insert_rotation"):
         left, right = a.attributes.get(key), b.attributes.get(key)
         if left == right:
             continue
         if isinstance(left, (int, float)) and isinstance(right, (int, float)):
-            if key in ("start_angle", "end_angle"):
+            if key in ("start_angle", "end_angle", "insert_rotation"):
                 if abs(math.remainder(left - right, 360.0)) <= 1e-6:
                     continue
             elif math.isclose(left, right, abs_tol=1e-6):
@@ -223,17 +267,11 @@ def _describe_modifications(
             "to": r_snap.text_content,
         }
 
-    # Detect text geometry changes (height, rotation)
+    # Report height changes on modified annotations.
     m_tg = m_snap.text_geometry
     r_tg = r_snap.text_geometry
-    if m_tg and r_tg:
-        if m_tg.height != r_tg.height:
-            mods["text_height"] = {"from": m_tg.height, "to": r_tg.height}
-        if abs(math.remainder(m_tg.rotation - r_tg.rotation, 360.0)) > 0.01:
-            mods["text_rotation"] = {
-                "from": m_tg.rotation,
-                "to": r_tg.rotation,
-            }
+    if m_tg and r_tg and m_tg.height != r_tg.height:
+        mods["text_height"] = {"from": m_tg.height, "to": r_tg.height}
 
     if m_snap.block_name != r_snap.block_name:
         mods["block_name"] = {

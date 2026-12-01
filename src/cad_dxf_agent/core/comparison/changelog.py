@@ -224,6 +224,17 @@ def _describe_modified(change: EntityChange) -> str:
         if "radius" in change.modifications:
             r = change.modifications["radius"]
             parts.append(f"radius: {r['from']} → {r['to']}")
+        for key in (
+            "text_rotation",
+            "insert_rotation",
+            "major_axis",
+            "extrusion",
+            "start_param",
+            "end_param",
+        ):
+            if key in change.modifications:
+                edit = change.modifications[key]
+                parts.append(f"{key.replace('_', ' ')}: {edit['from']} → {edit['to']}")
     return " — ".join(parts)
 
 

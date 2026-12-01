@@ -118,9 +118,11 @@ def _transform_snapshots(
                 if arc_angle_span_deg(start, end) == 360.0:
                     attrs["end_angle"] = attrs["start_angle"] + 360.0
             elif snap.entity_type == EntityType.ELLIPSE and "major_axis" in attrs:
-                x, y, *z = attrs["major_axis"]
-                axis = R @ np.array([x, y])
-                attrs["major_axis"] = (float(axis[0]), float(axis[1]), *z)
+                for key in ("major_axis", "extrusion"):
+                    if key in attrs:
+                        x, y, *z = attrs[key]
+                        vector = R @ np.array([x, y])
+                        attrs[key] = (float(vector[0]), float(vector[1]), *z)
             elif snap.entity_type == EntityType.INSERT:
                 attrs["insert_rotation"] = (attrs.get("insert_rotation", 0.0) + angle) % 360
             if text is not None:
