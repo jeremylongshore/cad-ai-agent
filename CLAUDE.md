@@ -34,32 +34,14 @@ make scorecard          # mock mode
 # Launch desktop app (requires PySide6: pip install -e ".[gui]")
 make run           # python -m cad_dxf_agent.app
 
-# Web app (local dev)
-cd web/frontend && npm run dev                         # Frontend on :3000
-CAD_WEB_DEV_MODE=1 uvicorn web.backend.main:app --port 8322  # Backend on :8322
-
-# Web app (deploy) — AUTOMATIC via GitHub Actions
-# Push to main touching web/** or src/** triggers .github/workflows/deploy-web.yml
-# which builds Docker image, pushes to Artifact Registry, deploys Cloud Run + Firebase Hosting.
-# Just merge to main and it deploys. Check: gh run list --workflow=deploy-web.yml
-
-# Manual deploy (only if GH Actions is broken):
-cd web/frontend && npm run build && firebase deploy --only hosting --project cad-dxf-agent
-gcloud run deploy cad-dxf-web \
-  --source . --dockerfile web/backend/Dockerfile \
-  --region us-central1 --project cad-dxf-agent \
-  --allow-unauthenticated --memory 8Gi --cpu 4 --timeout 600 \
-  --service-account cad-dxf-web-run@cad-dxf-agent.iam.gserviceaccount.com \
-  --set-env-vars OTEL_ENABLED=1,OTEL_EXPORTER=gcp-trace
-  # The deployed backend runs `mock` unless you set CAD_LLM_PROVIDER to a
-  # bring-your-own provider (e.g. CAD_LLM_PROVIDER=my_providers:MyProvider).
+# Run deterministic analysis against a sample DXF
+cad-analyze health tests/fixtures/revision/clean/master.dxf --json
 ```
 
-**Deploy notes:**
-- **Normal path**: merge to main → GH Actions auto-deploys both frontend + backend via WIF
-- **Manual gotcha**: always use `--project cad-dxf-agent` (local gcloud may point to `hustleapp-production`)
-- **Do NOT** use `gcloud builds submit --config cloudbuild.yaml` — `$SHORT_SHA` is only set by triggers, not manual submits
-- Check deploy status: `gh run list --workflow=deploy-web.yml`
+The browser app runs locally or on infrastructure supplied by the operator.
+Use the two-terminal quickstart for frontend dependencies, the loopback backend,
+and the paired local auth flags. For shared hosting, follow the production auth
+and storage settings. [Browser setup](README.md#run-the-browser-app-locally)
 
 ```bash
 # Revision CLI
@@ -218,12 +200,12 @@ src/cad_dxf_agent/
   otel.py              # OpenTelemetry bootstrap
 
 web/
-  backend/             # FastAPI on Cloud Run
+  backend/             # FastAPI web backend
     main.py            #   App + 20+ endpoints (upload, plan, apply, compare, documents)
     api_v1.py          #   /api/v1 router
     session.py         #   SessionManager for ephemeral work
     auth.py            #   Firebase auth validation
-  frontend/            # React + Vite SPA on Firebase Hosting
+  frontend/            # React + Vite SPA (local or self-hosted)
 ```
 
 ### Tool Function Architecture (EPIC-CAD-31)
@@ -366,11 +348,11 @@ Bead: cad-uns
 
 ### Workflow
 
-1. `bd update <id> --status in_progress` before starting work
+1. `bd update <id> --claim` before starting work
 2. Work on feature branch (`feature/epic-cad-NN-*`)
 3. Include Epic/Bead trailers in every commit
 4. Push, create PR with epic/bead references in body
-5. After merge: `bd close <id> --reason "merged PR #NN"` → `bd sync`
+5. After merge: `bd close <id> --reason "merged PR #NN"` → `bd dolt push`
 
 ## Task Tracking
 

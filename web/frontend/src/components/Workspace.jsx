@@ -133,9 +133,11 @@ export default function Workspace({ user, onSignOut }) {
             <span className="text-sm text-secondary hide-mobile">
               {user.email}
             </span>
-            <button className="btn btn--ghost btn--sm" onClick={onSignOut}>
-              Sign Out
-            </button>
+            {onSignOut && (
+              <button className="btn btn--ghost btn--sm" onClick={onSignOut}>
+                Sign Out
+              </button>
+            )}
           </div>
         </div>
       </header>

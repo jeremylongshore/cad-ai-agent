@@ -14,8 +14,8 @@ LLM returns structured JSON operations (never raw DXF). Original files never mod
 ## Patterns to Enforce
 - Provider ABC pattern for LLM backends (never call Gemini/OpenAI directly)
 - Save-as workflow (original file untouched)
-- V1 entity types only in edit operations (LINE, LWPOLYLINE, TEXT, MTEXT, INSERT)
-- All settings via CAD_* environment variables
+- Check each edit against `OpType` in `src/cad_dxf_agent/models/ops_schema.py` and the operation validator. Supported creation operations include lines, polylines, circles, arcs, text, and block inserts.
+- Use the configuration names defined by each component, including `CAD_*` for the backend and `VITE_*` for frontend build settings.
 - Conventional commits with Epic/Bead trailers
 
 ## Anti-patterns to Flag
