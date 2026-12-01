@@ -156,12 +156,10 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS — allow Firebase Hosting origins + local dev
+# Local clients and the explicitly configured frontend may access the API.
 ALLOWED_ORIGINS = [
     "http://localhost:3000",
     "http://localhost:5173",
-    "https://cad-dxf-agent.web.app",
-    "https://cad-dxf-agent.firebaseapp.com",
 ]
 custom_origin = os.getenv("CAD_WEB_CORS_ORIGIN")
 if custom_origin:

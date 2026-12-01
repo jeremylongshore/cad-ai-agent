@@ -265,6 +265,11 @@ The public demo was retired. To offer a shared URL, serve the Vite production bu
 
 For authenticated use, leave both development flags unset. Configure your own Firebase Auth project, enable the sign-in methods your team uses, and authorize the frontend hostname. At frontend build time set `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, and `VITE_FIREBASE_MESSAGING_SENDER_ID`. The backend uses Firebase Admin credentials for that project, Firestore for user records, and the Google Cloud Storage bucket selected by `CAD_DOCUMENT_BUCKET` for documents. If the API has a separate origin, configure `VITE_API_URL` for the frontend and `CAD_WEB_CORS_ORIGIN` for the backend. [Hosting retirement and retained auth code](https://github.com/jeremylongshore/cad-ai-agent/pull/190)
 
+To run browser checks against your deployment, set `E2E_BASE_URL` to its HTTPS origin
+and supply `E2E_TEST_EMAIL` and `E2E_TEST_PASSWORD` for a dedicated test account.
+In `web/frontend`, run `npm run e2e:prod -- e2e/auth-flow.spec.js`. The manual GitHub
+canary uses the repository variable `E2E_BASE_URL` and the two test-account secrets.
+
 ## Testing Without an API Key (Mock Mode)
 
 The default LLM provider is `mock`, which uses simple keyword matching to generate operations. This lets you test the entire pipeline offline:

@@ -28,7 +28,18 @@ const isProduction = TARGET === 'production';
 // REALWORLD=1 uses real Gemini instead of mock provider for local backend
 const useRealGemini = !!process.env.REALWORLD;
 
-const PROD_URL = 'https://cad-dxf-agent.web.app';
+function deploymentOrigin() {
+  let url;
+  try {
+    url = new URL(process.env.E2E_BASE_URL || '');
+  } catch {
+    throw new Error('Set E2E_BASE_URL to the HTTPS origin of your deployment.');
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+    throw new Error('E2E_BASE_URL must be an HTTPS origin without credentials, a path, query or fragment.');
+  }
+  return url.origin;
+}
 const LOCAL_URL = 'http://localhost:3000';
 
 const AUTH_STATE_PATH = path.join(import.meta.dirname, 'test-results', '.auth-state.json');
@@ -55,7 +66,7 @@ export default defineConfig({
   ],
 
   use: {
-    baseURL: isProduction ? PROD_URL : LOCAL_URL,
+    baseURL: isProduction ? deploymentOrigin() : LOCAL_URL,
     storageState: AUTH_STATE_PATH,
     trace: 'on',
     screenshot: 'on',
