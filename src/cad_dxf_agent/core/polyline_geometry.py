@@ -8,7 +8,7 @@ from collections.abc import Iterator, Sequence
 from ..models.cad_schema import Point2D
 
 
-def _segments(
+def polyline_segments(
     points: Sequence[Point2D], bulges: Sequence[float], closed: bool
 ) -> Iterator[tuple[Point2D, Point2D, float]]:
     if len(points) < 2:
@@ -29,7 +29,7 @@ def _segment_length(chord: float, bulge: float) -> float:
 def polyline_length(points: Sequence[Point2D], bulges: Sequence[float], closed: bool) -> float:
     return math.fsum(
         _segment_length(math.hypot(b.x - a.x, b.y - a.y), bulge)
-        for a, b, bulge in _segments(points, bulges, closed)
+        for a, b, bulge in polyline_segments(points, bulges, closed)
     )
 
 
@@ -48,7 +48,7 @@ def polyline_area(points: Sequence[Point2D], bulges: Sequence[float], closed: bo
     # Translating before the shoelace sum avoids cancellation at survey coordinates.
     origin = points[0]
     terms = []
-    for a, b, bulge in _segments(points, bulges, closed):
+    for a, b, bulge in polyline_segments(points, bulges, closed):
         terms.append(
             ((a.x - origin.x) * (b.y - origin.y) - (b.x - origin.x) * (a.y - origin.y)) / 2
         )
@@ -64,7 +64,7 @@ def polyline_boundary(
     if len(points) < 2:
         return list(points)
     boundary = []
-    for a, b, bulge in _segments(points, bulges, closed):
+    for a, b, bulge in polyline_segments(points, bulges, closed):
         boundary.append(a)
         dx, dy = b.x - a.x, b.y - a.y
         if not bulge or not (dx or dy):

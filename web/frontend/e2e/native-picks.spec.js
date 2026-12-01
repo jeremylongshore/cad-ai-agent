@@ -26,7 +26,7 @@ test('viewer clicks preserve survey coordinates and zoom scales the pick radius'
     await canvas.click();
     const result = await response;
     const search = result.request().postDataJSON();
-    expect((await result.json()).entities[0].handle).toBe('100');
+    expect((await result.json()).entities.map(entity => entity.handle)).toContain('100');
     // Playwright rounds the clicked pixel on odd canvas sizes.
     expect(Math.abs(search.x - x)).toBeLessThan(search.radius / 4);
     expect(Math.abs(search.y - y)).toBeLessThan(search.radius / 4);
@@ -68,4 +68,23 @@ test('alignment uses the two native source drawings for manual control points', 
     expect(Math.abs(values[i] - native)).toBeLessThan(1);
   }
   expect(values.some(v => Number(v.toFixed(2)) !== v)).toBeTruthy();
+});
+
+test('a wall can be picked along its length and overlapping handles can be chosen', async ({ page }) => {
+  const x = 701234.5678, y = 4498765.4321;
+  await page.goto('/');
+  await page.getByTestId('file-upload-input').setInputFiles(drawing('walls.dxf', x, y));
+  const viewer = page.getByTestId('dxf-viewer');
+  const canvas = viewer.locator('canvas');
+  await expect(canvas).toBeVisible();
+  await expect(viewer.locator('.dxf-viewer__overlay')).toHaveCount(0);
+  await canvas.click();
+  const choices = page.getByRole('group', { name: 'Choose an overlapping entity' });
+  await choices.getByRole('button', { name: /Model.*101$/ }).click();
+  await expect(choices).toHaveCount(0);
+  const rect = await canvas.boundingBox();
+  const result = page.waitForResponse(res => res.url().includes('/api/entities/near'));
+  await canvas.click({position:{x:rect.width / 2 + 80, y:rect.height / 2}});
+  const hits = (await (await result).json()).entities;
+  expect(hits.map(hit => hit.handle)).toEqual(['101']);
 });

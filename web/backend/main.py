@@ -47,7 +47,7 @@ if TYPE_CHECKING:
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, FiniteFloat
 
 # Add src/ to path so we can import the existing pipeline
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -335,14 +335,24 @@ async def health():
 
 class EntitiesNearRequest(BaseModel):
     session_id: str
-    x: float
-    y: float
-    radius: float = 50.0
-    limit: int = 5
+    x: FiniteFloat
+    y: FiniteFloat
+    radius: FiniteFloat = Field(default=50.0, ge=0)
+    limit: int = Field(default=5, ge=0)
+    space: str | None = None
 
 
-def _entity_bounds(entity) -> dict:
+def _entity_bounds(entity, stroke_bounds=None) -> dict:
     """Compute bounding box from entity geometry for frontend highlight overlay."""
+    if stroke_bounds is not None and entity.geometry and entity.geometry.kind.value in (
+        "line", "polyline", "circle", "arc",
+    ):
+        return {
+            "minX": stroke_bounds.extmin.x,
+            "minY": stroke_bounds.extmin.y,
+            "maxX": stroke_bounds.extmax.x,
+            "maxY": stroke_bounds.extmax.y,
+        }
     ip = entity.insert_point
     x, y = (ip.x, ip.y) if ip else (0.0, 0.0)
     attrs = entity.attributes
@@ -427,11 +437,21 @@ async def entities_near(
     if not session.context:
         raise HTTPException(400, "No drawing loaded")
 
-    idx = session.context.index
-    nearby = idx.find_in_radius(req.x, req.y, req.radius)
+    async with session_mgr.session_lock(req.session_id):
+        context = session.context
+        results = await asyncio.to_thread(_pick_entities, session, context, req)
+        if session.context is not context:
+            raise HTTPException(409, "Drawing changed during selection. Pick the entity again.")
+        return results
 
-    # Apply limit
-    entities = nearby[: req.limit]
+
+def _pick_entities(session: Session, context: DrawingContext, req: EntitiesNearRequest):
+    from cad_dxf_agent.core.drawing_picker import DrawingPicker
+
+    picker = session.drawing_picker
+    if picker is None or picker.entities is not context.entities:
+        picker = session.drawing_picker = DrawingPicker(context.entities)
+    hits = picker.near(req.x, req.y, req.radius, req.limit, req.space)
 
     return {
         "entities": [
@@ -439,13 +459,15 @@ async def entities_near(
                 "handle": e.handle,
                 "entity_type": e.entity_type.value,
                 "layer": e.layer,
+                "space": e.space,
+                "distance": distance,
                 "insert_point": (
                     {"x": e.insert_point.x, "y": e.insert_point.y} if e.insert_point else None
                 ),
                 "label": _entity_label(e),
-                "bounds": _entity_bounds(e),
+                "bounds": _entity_bounds(e, picker.bounds(e)),
             }
-            for e in entities
+            for e, distance in hits
         ]
     }
 
@@ -1948,6 +1970,7 @@ def _activate_edited_drawing(session: Session, path: Path) -> None:
     session.working_path = working
     session.edited_path = path
     session.context = context
+    session.drawing_picker = None
     session.clear_pending_edits()
     session.edited_render = None
     try:

@@ -18,6 +18,7 @@ export default function Workspace({ user, onSignOut }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [compareLibraryOpen, setCompareLibraryOpen] = useState(false);
   const [selectedEntities, setSelectedEntities] = useState([]);
+  const [pickChoices, setPickChoices] = useState(null);
   const [textToInsert, setTextToInsert] = useState(null);
 
   const isAuthenticated = !!user;
@@ -47,6 +48,7 @@ export default function Workspace({ user, onSignOut }) {
   // Clear entity selection when session changes (new file, reset, library load)
   useEffect(() => {
     setSelectedEntities([]);
+    setPickChoices(null);
     return () => {
       clearTimeout(entityClickTimerRef.current);
       pickSequence.current += 1;
@@ -76,6 +78,16 @@ export default function Workspace({ user, onSignOut }) {
     return data;
   }, [library, session]);
 
+  const selectEntity = useCallback((entity, extend) => {
+    setPickChoices(null);
+    if (extend && selectedEntities.some(item => item.handle === entity.handle)) {
+      setSelectedEntities(selectedEntities.filter(item => item.handle !== entity.handle));
+      return;
+    }
+    setSelectedEntities(extend ? [...selectedEntities, entity] : [entity]);
+    setTextToInsert({ text: entity.label, ts: Date.now() });
+  }, [selectedEntities]);
+
   // Entity selection via viewer click
   const handleEntityClick = useCallback(async (position, ctrlKey, radius) => {
     if (!sessionId || loading) return;
@@ -86,26 +98,24 @@ export default function Workspace({ user, onSignOut }) {
     entityClickTimerRef.current = setTimeout(async () => {
       try {
         const res = await entitiesNear(sessionId, position.x, position.y, radius);
-        if (sequence !== pickSequence.current || !res.entities?.length) return;
-        const entity = res.entities[0];
-
-        if (ctrlKey) {
-          setSelectedEntities(prev => {
-            const exists = prev.find(e => e.handle === entity.handle);
-            if (exists) return prev.filter(e => e.handle !== entity.handle);
-            // Entity added — insert label into prompt
-            setTextToInsert({ text: entity.label, ts: Date.now() });
-            return [...prev, entity];
-          });
+        if (sequence !== pickSequence.current) return;
+        const [first] = res.entities;
+        if (!first) {
+          setPickChoices(null);
+          return;
+        }
+        // Points less than one screen pixel apart need a human choice.
+        const tied = res.entities.filter(hit => hit.distance - first.distance <= radius / 8);
+        if (tied.length > 1) {
+          setPickChoices({ entities: tied, extend: ctrlKey });
         } else {
-          setSelectedEntities([entity]);
-          setTextToInsert({ text: entity.label, ts: Date.now() });
+          selectEntity(first, ctrlKey);
         }
       } catch (err) {
         console.error('Entity pick failed:', err);
       }
     }, 150);
-  }, [sessionId, loading]);
+  }, [sessionId, loading, selectEntity]);
 
   const handleRemoveEntity = useCallback((handle) => {
     setSelectedEntities(prev => prev.filter(e => e.handle !== handle));
@@ -374,6 +384,18 @@ export default function Workspace({ user, onSignOut }) {
           </section>
 
           <aside className="workspace__chat" aria-label="Chat">
+            {pickChoices && (
+              <div className="preview__controls" role="group" aria-label="Choose an overlapping entity">
+                <strong>Choose an overlapping entity</strong>
+                {pickChoices.entities.map(entity => (
+                  <button key={entity.handle} className="btn btn--secondary" disabled={loading}
+                    onClick={() => selectEntity(entity, pickChoices.extend)}>
+                    {entity.label} · {entity.space} · {entity.layer} · {entity.handle}
+                  </button>
+                ))}
+                <button className="btn btn--ghost" onClick={() => setPickChoices(null)}>Cancel</button>
+              </div>
+            )}
             <ChatPanel
               messages={messages}
               onSend={session.sendPrompt}

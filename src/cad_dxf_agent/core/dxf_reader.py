@@ -347,6 +347,10 @@ def _parse_entity(
             polyline_vertices = list(entity.vertices)  # type: ignore[attr-defined]
             if polyline_vertices:
                 parsed_points = [_point(v.dxf.location) for v in polyline_vertices]
+                if entity.is_2d_polyline:  # type: ignore[attr-defined]
+                    bulges = [float(v.dxf.get("bulge", 0)) for v in polyline_vertices]
+                    if any(bulges):
+                        attributes["bulges"] = bulges
                 insert_point = parsed_points[0]
                 _store_vertices(attributes, parsed_points)
                 attributes["is_closed"] = bool(entity.is_closed)  # type: ignore[attr-defined]

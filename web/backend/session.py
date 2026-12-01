@@ -13,6 +13,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
+from typing import TYPE_CHECKING
 
 from cad_dxf_agent.core.session_store import (
     DEFAULT_SESSION_DIR,
@@ -21,6 +22,9 @@ from cad_dxf_agent.core.session_store import (
     SessionMetadata,
     SessionStore,
 )
+
+if TYPE_CHECKING:
+    from cad_dxf_agent.core.drawing_picker import DrawingPicker
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +48,7 @@ class Session:
     diff_render: Path | None = None
     changeset: object | None = None
     context: object | None = None
+    drawing_picker: DrawingPicker | None = field(default=None, repr=False)
     file_info: dict = field(default_factory=dict)
     conversation_history: list[dict] = field(default_factory=list)
     # Comparison state
