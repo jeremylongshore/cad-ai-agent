@@ -129,13 +129,13 @@ def cmd_zones(args: Namespace) -> int:
 
 
 def cmd_manifest(args: Namespace) -> int:
-    from ..core.sheet_manifest import ManifestError, build_manifest, save_manifest
+    from ..core.sheet_manifest import build_manifest, save_manifest
 
     try:
-        report = build_manifest(args.source, args.revision)
+        report = build_manifest(args.source, args.revision, label_files=tuple(args.label))
         if args.output:
             save_manifest(report, args.output)
-    except (ManifestError, OSError) as exc:
+    except (ValueError, OSError) as exc:
         print(f"cad-analyze: {exc}", file=sys.stderr)
         return 2
     if args.json:
@@ -145,6 +145,8 @@ def cmd_manifest(args: Namespace) -> int:
         for sheet in report.sheets:
             name = f"Page {sheet.page_number}" if sheet.kind == "pdf" else sheet.layout_name
             print(f"{name}  sheet {sheet.sheet_number or '?'}  revision {sheet.revision or '?'}")
+            if sheet.kind == "pdf" and sheet.sheet_title:
+                print(f"  Title: {sheet.sheet_title}")
             if sheet.review:
                 print(f"  Review: {', '.join(sheet.review)}")
     return 0
@@ -245,11 +247,20 @@ def build_parser() -> argparse.ArgumentParser:
     manifest.add_argument("--revision", help="Revision label supplied by the reviewer")
     manifest.add_argument("--output", type=Path, help="Write a new JSON sidecar")
     manifest.add_argument("--json", action="store_true", help="Print the full JSON manifest")
+    manifest.add_argument(
+        "--label",
+        type=Path,
+        action="append",
+        default=[],
+        help="Include a reviewed PDF sheet label (repeatable)",
+    )
     manifest.set_defaults(handler=cmd_manifest)
 
     from .pdf_measure import add_pdf_measure_commands
+    from .sheet_label import add_sheet_label_command
 
     add_pdf_measure_commands(sub)
+    add_sheet_label_command(sub)
     return parser
 
 

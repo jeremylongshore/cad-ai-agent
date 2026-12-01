@@ -17,7 +17,7 @@ from ..core.pdf_measure import (
 from ..core.sheet_manifest import save_sidecar
 
 
-def _pick(page, frame, prompt: str, viewports=()):
+def pick_pdf_points(page, frame, prompt: str, viewports=()):
     try:
         import matplotlib.pyplot as plt
     except ImportError as exc:
@@ -46,11 +46,11 @@ def cmd_pdf_measure(args: Namespace) -> int:
     try:
         with open_pdf_page(args.source, args.page) as (frame, page):
             if args.command == "calibrate-pdf":
-                x0, y0, x1, y1 = args.viewport or _pick(
+                x0, y0, x1, y1 = args.viewport or pick_pdf_points(
                     page, frame, "Select two opposite viewport corners"
                 )
                 viewport = (min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1))
-                x0, y0, x1, y1 = args.reference or _pick(
+                x0, y0, x1, y1 = args.reference or pick_pdf_points(
                     page, frame, "Select the endpoints of the known dimension", [viewport]
                 )
                 record = ViewportCalibration(
@@ -70,7 +70,7 @@ def cmd_pdf_measure(args: Namespace) -> int:
                 regions = [r.viewport for r in records if r.frame == frame]
                 if not regions:
                     raise ValueError("this page has no confirmed viewport")
-                x0, y0, x1, y1 = args.line or _pick(
+                x0, y0, x1, y1 = args.line or pick_pdf_points(
                     page, frame, "Select the line to measure", regions
                 )
                 result = measure_length(frame, ((x0, y0), (x1, y1)), records, args.unit)

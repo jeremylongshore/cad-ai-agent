@@ -16,6 +16,8 @@ from ezdxf import bbox, units
 from ezdxf.entities import Insert
 from pydantic import BaseModel, Field
 
+from ..models.pdf_page import ReviewedLabel
+
 Bounds = tuple[float, float, float, float]
 
 
@@ -41,6 +43,8 @@ class LayoutSheet(Sheet):
 class PageSheet(Sheet):
     kind: Literal["pdf"] = "pdf"
     page_number: int
+    sheet_title: str | None = None
+    reviewed_labels: list[ReviewedLabel] = Field(default_factory=list)
     page_label: str | None
     visual_sha256: str
     to_display: tuple[int, int, int, int, float, float]
@@ -123,7 +127,7 @@ def _layout_sheets(path: Path, revision: str | None) -> list[LayoutSheet]:
     return sheets
 
 
-def _pdf_sheets(path: Path, revision: str | None) -> list[PageSheet]:
+def _pdf_sheets(path: Path, revision: str | None, labels: list[ReviewedLabel]) -> list[PageSheet]:
     try:
         import pdfplumber
         import pypdfium2 as pdfium
@@ -136,17 +140,36 @@ def _pdf_sheets(path: Path, revision: str | None) -> list[PageSheet]:
         rendered.init_forms()
         if len(pdf.pages) != len(rendered):
             raise ManifestError("PDF readers disagree on page count")
+        by_page: dict[int, list[ReviewedLabel]] = {}
+        for label in labels:
+            if label.frame.page > len(rendered):
+                raise ManifestError("reviewed label refers to a missing PDF page")
+            entries = by_page.setdefault(label.frame.page, [])
+            if label not in entries:
+                entries.append(label)
         for index, page in enumerate(pdf.pages, start=1):
             raw = page.page_obj
             with closing(rendered[index - 1]) as visible:
-                longest = max(visible.get_size())
+                size = visible.get_size()
+                reviewed = sorted(by_page.get(index, []), key=lambda v: (v.field, v.region, v.text))
+                if any((v.frame.width, v.frame.height) != size for v in reviewed):
+                    raise ManifestError(
+                        "label frame dimensions disagree with the displayed PDF page"
+                    )
+                longest = max(size)
                 if longest <= 0:
                     raise ManifestError(f"invalid visible dimensions on page {index}")
                 with closing(visible.render(scale=min(1.0, 1024 / longest))) as bitmap:
                     image = bitmap.to_pil().convert("RGB")
                     digest = hashlib.sha256(f"rgb:{image.width}x{image.height}:".encode())
                     digest.update(image.tobytes())
-            review = ["missing_sheet_number", "uncalibrated_drawing_scale"]
+            numbers = {v.text for v in reviewed if v.field == "sheet_number"}
+            titles = {v.text for v in reviewed if v.field == "sheet_title"}
+            review = ["uncalibrated_drawing_scale"]
+            if len(numbers) != 1:
+                review.append("conflicting_sheet_numbers" if numbers else "missing_sheet_number")
+            if len(titles) > 1:
+                review.append("conflicting_sheet_titles")
             if revision is None:
                 review.append("missing_revision")
             mx0, my0, mx1, my1 = raw.mediabox
@@ -165,6 +188,9 @@ def _pdf_sheets(path: Path, revision: str | None) -> list[PageSheet]:
             pages.append(
                 PageSheet(
                     page_number=index,
+                    reviewed_labels=reviewed,
+                    sheet_number=next(iter(numbers)) if len(numbers) == 1 else None,
+                    sheet_title=next(iter(titles)) if len(titles) == 1 else None,
                     page_label=raw.label,
                     visual_sha256=digest.hexdigest(),
                     media_box=(mx0, my0, mx1, my1),
@@ -180,7 +206,10 @@ def _pdf_sheets(path: Path, revision: str | None) -> list[PageSheet]:
     if not pages:
         raise ManifestError("the PDF contains no pages")
     counts = Counter(p.visual_sha256 for p in pages)
+    sheet_counts = Counter(p.sheet_number for p in pages if p.sheet_number)
     for entry in pages:
+        if entry.sheet_number and sheet_counts[entry.sheet_number] > 1:
+            entry.review.append("duplicate_sheet_number")
         if counts[entry.visual_sha256] > 1:
             entry.review.append("duplicate_page_appearance")
     return pages
@@ -199,19 +228,26 @@ def drawing_snapshot(source: Path) -> Iterator[tuple[Path, str]]:
         yield snapshot, digest.hexdigest()
 
 
-def build_manifest(source: Path, revision: str | None = None) -> DrawingManifest:
+def build_manifest(
+    source: Path, revision: str | None = None, *, label_files: tuple[Path, ...] = ()
+) -> DrawingManifest:
     suffix = source.suffix.lower()
     if suffix not in {".dxf", ".pdf"}:
         raise ManifestError("expected a DXF or PDF file")
     revision = revision.strip() if revision else None
     with drawing_snapshot(source) as (snapshot, source_hash):
+        if label_files and suffix != ".pdf":
+            raise ManifestError("reviewed page labels require a PDF")
+        labels = [ReviewedLabel.model_validate_json(path.read_bytes()) for path in label_files]
+        if any(label.frame.source_sha256 != source_hash for label in labels):
+            raise ManifestError("reviewed label belongs to a different source revision")
         # Parsers raise different exceptions for malformed binaries and unavailable renderers.
         try:
             sheets: list[LayoutSheet | PageSheet] = []
             if suffix == ".dxf":
                 sheets.extend(_layout_sheets(snapshot, revision or None))
             else:
-                sheets.extend(_pdf_sheets(snapshot, revision or None))
+                sheets.extend(_pdf_sheets(snapshot, revision or None, labels))
         except ManifestError:
             raise
         except Exception as exc:

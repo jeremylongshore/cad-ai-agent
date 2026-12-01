@@ -88,6 +88,26 @@ the media and crop boxes, visible bounds, rotation, and PDF UserUnit. The six va
 `to_display` map a source point to the visible page measured from the top left as
 `(a*x + c*y + e, b*x + d*y + f)` in page units. Real-world quantities require a calibrated scale.
 
+### Read a printed sheet number or title
+
+With the PDF extras installed, run these commands against your own drawing. Replace
+the example rectangle with the printed label's corners in displayed page units,
+measured from the top left. On a desktop with the `draw` extra installed, omit
+`--region` to click two corners. The first command prints an offline OCR suggestion
+and its exact region. It requires the Tesseract executable and English language data.
+
+```bash
+cad-analyze read-label drawing.pdf --page 1 --field sheet_number --region 20 40 90 70
+cad-analyze read-label drawing.pdf --page 1 --field sheet_number --region 20 40 90 70 --confirm-text A101 --output number.json
+cad-analyze manifest drawing.pdf --label number.json --json
+```
+
+Check the printed label before entering the confirmed text. You can transcribe it
+directly with the second command on machines without OCR. Use `--field sheet_title`
+for a printed title. Repeat `--label` to include multiple confirmations. The manifest
+preserves their page regions, flags conflicting transcriptions and rejects evidence
+from a different file revision.
+
 ### Check what survived import
 
 Run `cad-analyze inspect-import drawing.pdf --json` to inspect the actual conversion

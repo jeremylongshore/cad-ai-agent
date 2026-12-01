@@ -7,10 +7,11 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, PositiveInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from shapely.geometry import LineString, box
 
 from ..models.cad_schema import DrawingUnit
+from ..models.pdf_page import PageFrame, PositiveLength, Rectangle, Segment
 from .sheet_manifest import drawing_snapshot
 from .units import conversion_factor
 
@@ -23,21 +24,6 @@ UNITS = {
     "cm": DrawingUnit.CENTIMETERS,
     "m": DrawingUnit.METERS,
 }
-PositiveLength = Annotated[FiniteFloat, Field(gt=0)]
-Point = tuple[FiniteFloat, FiniteFloat]
-Segment = tuple[Point, Point]
-Rectangle = tuple[FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat]
-
-
-class PageFrame(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-    source_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
-    page: PositiveInt
-    coordinate_frame: Literal["displayed PDF crop, top-left origin"] = (
-        "displayed PDF crop, top-left origin"
-    )
-    width: PositiveLength
-    height: PositiveLength
 
 
 class ViewportCalibration(BaseModel):
