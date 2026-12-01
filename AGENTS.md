@@ -1,6 +1,6 @@
 # Agent Instructions
 
-This project uses **bd** (beads) for issue tracking. Run `bd onboard` to get started.
+This project uses **bd** (beads) for issue tracking. Run `bd prime` to load the current workflow and `bd ready` to see available work.
 
 ## Working on a module
 
@@ -13,8 +13,17 @@ For physical quantities, verify the drawing units or the reviewed PDF viewport c
 For a PDF, run `cad-analyze inspect-import` to check which geometry survived conversion.
 Record a printed sheet number or title with `read-label --confirm-text` after checking
 it against the source page. Use `cad-analyze match-sheets` before comparing revisions
-and review unresolved pages or layouts. The README covers the local CLI, browser and container setup.
-[Takeoff](README.md#export-a-quantity-takeoff) · [PDF measurement](README.md#measure-a-length-on-a-scaled-pdf-detail) · [Browser setup](README.md#run-the-browser-app-locally)
+and review unresolved pages or layouts. [Sheet matching](README.md#match-sheets-across-drawing-revisions) · [Takeoff](README.md#export-a-quantity-takeoff) · [PDF measurement](README.md#measure-a-length-on-a-scaled-pdf-detail)
+
+## Running the tool
+
+The CLI analyzes DXFs offline. The single-user browser runs on localhost with a
+temporary in-memory library. Both work without a domain or Firebase credentials.
+[CLI quickstart](README.md#quickstart) · [Local browser](README.md#run-the-browser-app-locally)
+
+For a shared workspace, the operator hosts the frontend and API and supplies Firebase
+Auth, Firestore and a Google Cloud Storage bucket. A provider-issued HTTPS hostname works.
+[Shared hosting](README.md#host-the-browser-app-for-a-team)
 
 ## Quick Reference
 
@@ -134,31 +143,14 @@ branch separately. The `.beads/issues.jsonl` file is a passive export.
 
 See the [project quickstart](README.md#quickstart) for installation and usage.
 
-## Landing the Plane (Session Completion)
+## Session handoff
 
-**When ending a work session**, you MUST complete ALL steps below. Work is NOT complete until `git push` succeeds.
+1. Record outstanding work in Beads. Add the verification results and sweep findings to each completed module.
+2. Run the relevant tests, lint and build. Commit the module on its feature branch and push it with `git push -u origin HEAD`.
+3. Open or update the pull request. Explain the user-visible change, rationale, reproducible checks and any remaining limitations.
+4. Close completed issues. Run `bd dolt commit -m "Describe the completed work"` for pending changes, then `bd dolt pull` and `bd dolt push` from the configured tracker.
+5. Fetch and verify the remote branch contains the intended commit, check the PR status, and report any remaining work. Preserve other contributors' worktrees, branches and stashes.
 
-**MANDATORY WORKFLOW:**
-
-1. **File issues for remaining work** - Create issues for anything that needs follow-up
-2. **Run quality gates** (if code changed) - Tests, linters, builds
-3. **Update issue status** - Close finished work, update in-progress items
-4. **PUSH TO REMOTE** - This is MANDATORY:
-   ```bash
-   git pull --rebase
-   bd dolt pull
-   bd dolt push
-   git push
-   git status  # MUST show "up to date with origin"
-   ```
-5. **Clean up** - Clear stashes, prune remote branches
-6. **Verify** - All changes committed AND pushed
-7. **Hand off** - Provide context for next session
-
-**CRITICAL RULES:**
-- Work is NOT complete until `git push` succeeds
-- NEVER stop before pushing - that leaves work stranded locally
-- NEVER say "ready to push when you are" - YOU must push
-- If push fails, resolve and retry until it succeeds
+For linked worktrees, use the configured tracker in the primary checkout. [Beads setup](.beads/README.md)
 
 <!-- END BEADS INTEGRATION -->

@@ -39,6 +39,8 @@ cad-analyze health tests/fixtures/revision/clean/master.dxf --json
 ```
 
 For a drawing review, use `cad-analyze manifest` to identify the source sheet.
+Pair the original and revised pages or layouts with `cad-analyze match-sheets` before comparing them. [Sheet matching](README.md#match-sheets-across-drawing-revisions)
+
 The browser's **PDF page 1** view uses PDFium to show the source. **Imported geometry**
 shows the working DXF. Check `cad-analyze inspect-import` for omitted paths. Check model
 units before exporting a DXF takeoff. For PDF lengths, use a reviewer-confirmed viewport
@@ -49,8 +51,9 @@ Follow the repository workflow for Beads planning, feature branches and module s
 
 The browser app runs locally or on infrastructure supplied by the operator.
 Use the two-terminal quickstart for frontend dependencies, the loopback backend,
-and the paired local auth flags. For shared hosting, follow the production auth
-and storage settings. [Browser setup](README.md#run-the-browser-app-locally)
+and the paired local auth flags. The local document library lasts for the backend process. [Local browser](README.md#run-the-browser-app-locally)
+
+Shared hosting requires operator-managed Firebase Auth, Firestore and a Google Cloud Storage bucket. A provider-issued HTTPS hostname works. [Shared hosting](README.md#host-the-browser-app-for-a-team)
 
 ```bash
 # Revision CLI
