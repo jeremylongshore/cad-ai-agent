@@ -112,7 +112,9 @@ For a headless workflow, install `.[convert]` and pass `--viewport X1 Y1 X2 Y2` 
 `--reference X1 Y1 X2 Y2` when calibrating, then `--line X1 Y1 X2 Y2` when measuring.
 Coordinates are displayed PDF page units, measured right and down from the top left of
 the rotated, cropped page. Newly converted PDF-to-DXF files store unitless paper geometry.
-Regenerate older conversions from the source PDF before relying on the DXF units header.
+The default PDF importer preserves the drawn endpoints of straight walls, including
+diagonals on rotated pages. Regenerate older PDF conversions before relying on their
+wall junctions or DXF units header.
 
 ### Geospatial coordinates
 

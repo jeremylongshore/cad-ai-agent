@@ -853,15 +853,16 @@ def _extract_pdf_page_plumber(msp, page, page_num: int, x_offset: float = 0.0) -
     layer = f"PDF_PAGE_{page_num + 1}" if page_num > 0 else "0"
     attribs = {"layer": layer, "color": PDF_ENTITY_COLOR}
 
-    # Extract lines
-    lines = page.lines or []
-    for line in lines:
-        x0, y0 = x_offset + float(line["x0"]), float(line["top"])
-        x1, y1 = x_offset + float(line["x1"]), float(line["bottom"])
-        # Flip Y axis (PDF origin is top-left, DXF is bottom-left)
-        page_height = float(page.height)
-        y0 = page_height - y0
-        y1 = page_height - y1
+    # Invert pdfplumber's page transform once, including any MediaBox offset.
+    origin_x, origin_y = page.point2coord((0, 0))
+
+    def drawing_point(x: float, top: float) -> tuple[float, float]:
+        return x_offset + x - origin_x, origin_y - top
+
+    for line in page.lines or []:
+        start, end = line["pts"]
+        x0, y0 = drawing_point(*start)
+        x1, y1 = drawing_point(*end)
         if math.hypot(x1 - x0, y1 - y0) < settings.pdf_min_entity_size:
             continue
         msp.add_line((x0, y0), (x1, y1), dxfattribs=attribs)
@@ -870,11 +871,8 @@ def _extract_pdf_page_plumber(msp, page, page_num: int, x_offset: float = 0.0) -
     # Extract rectangles as polylines
     rects = page.rects or []
     for rect in rects:
-        x0, y0 = x_offset + float(rect["x0"]), float(rect["top"])
-        x1, y1 = x_offset + float(rect["x1"]), float(rect["bottom"])
-        page_height = float(page.height)
-        y0 = page_height - y0
-        y1 = page_height - y1
+        x0, y0 = drawing_point(rect["x0"], rect["top"])
+        x1, y1 = drawing_point(rect["x1"], rect["bottom"])
         min_sz = settings.pdf_min_entity_size
         if abs(x1 - x0) < min_sz and abs(y1 - y0) < min_sz:
             continue
@@ -885,8 +883,7 @@ def _extract_pdf_page_plumber(msp, page, page_num: int, x_offset: float = 0.0) -
     # Extract text
     words = page.extract_words() or []
     for word in words:
-        x = x_offset + float(word["x0"])
-        y = float(page.height) - float(word["top"])
+        x, y = drawing_point(word["x0"], word["top"])
         text = word["text"]
         height = max(float(word["bottom"]) - float(word["top"]), 1.0)
         msp.add_text(
