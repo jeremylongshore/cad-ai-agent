@@ -14,6 +14,7 @@ export default function Workspace({ user, onSignOut }) {
   const { fileInfo, sessionId, messages, operations, selectedOps, previewUrls, dxfUrls, comparisonResult, loading, loadingStartTime, error } = session;
   const replaceInputRef = useRef(null);
   const entityClickTimerRef = useRef(null);
+  const pickSequence = useRef(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [compareLibraryOpen, setCompareLibraryOpen] = useState(false);
   const [selectedEntities, setSelectedEntities] = useState([]);
@@ -46,7 +47,11 @@ export default function Workspace({ user, onSignOut }) {
   // Clear entity selection when session changes (new file, reset, library load)
   useEffect(() => {
     setSelectedEntities([]);
-  }, [sessionId]);
+    return () => {
+      clearTimeout(entityClickTimerRef.current);
+      pickSequence.current += 1;
+    };
+  }, [sessionId, dxfUrls.edited]);
 
   // Auto-collapse sidebar when file is uploaded (compact bar already shows info)
   useEffect(() => {
@@ -72,15 +77,16 @@ export default function Workspace({ user, onSignOut }) {
   }, [library, session]);
 
   // Entity selection via viewer click
-  const handleEntityClick = useCallback(async (position, ctrlKey) => {
+  const handleEntityClick = useCallback(async (position, ctrlKey, radius) => {
     if (!sessionId || loading) return;
 
     // Debounce rapid clicks (150ms) to avoid hammering the API on quick multi-clicks
+    const sequence = ++pickSequence.current;
     clearTimeout(entityClickTimerRef.current);
     entityClickTimerRef.current = setTimeout(async () => {
       try {
-        const res = await entitiesNear(sessionId, position.x, position.y);
-        if (!res.entities?.length) return;
+        const res = await entitiesNear(sessionId, position.x, position.y, radius);
+        if (sequence !== pickSequence.current || !res.entities?.length) return;
         const entity = res.entities[0];
 
         if (ctrlKey) {
@@ -355,6 +361,7 @@ export default function Workspace({ user, onSignOut }) {
               onRevisionApply={session.handleRevisionApply}
               onBundleDownload={session.handleBundleDownload}
               onRealign={session.handleRealign}
+              onLoadRevisionForPicking={session.loadRevisionForPicking}
               editPreview={session.editPreview}
               editApplyResult={session.editApplyResult}
               onPreviewPlan={session.previewPlan}

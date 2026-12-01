@@ -378,6 +378,26 @@ export function useSession() {
 
   // --- Revision pipeline handlers (wizard flow) ---
 
+  const loadRevisionForPicking = useCallback(async () => {
+    if (!sessionId) return false;
+    setLoading(true);
+    setError(null);
+    try {
+      const blob = await getDxfBlob(sessionId, 'revision');
+      const revision = URL.createObjectURL(blob);
+      setDxfUrls(prev => {
+        revokeIfBlob(prev.revision);
+        return { ...prev, revision };
+      });
+      return true;
+    } catch (err) {
+      setError(err.message);
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  }, [sessionId]);
+
   const handleRevisionUpload = useCallback(async (file, profile = null) => {
     if (!sessionId) return;
     setLoading(true);
@@ -747,6 +767,7 @@ export function useSession() {
     revisionApplyResult,
     bundleReady,
     handleRevisionUpload,
+    loadRevisionForPicking,
     handleRevisionApproveOp,
     handleRevisionBulkApprove,
     handleRevisionApply,

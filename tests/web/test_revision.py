@@ -31,6 +31,9 @@ class TestRevisionUpload:
         data = resp.json()
         assert data["session_id"] == session_id
         assert data["filename"] == "revision.dxf"
+        raw_revision = client.get("/api/dxf", params={"session_id": session_id, "type": "revision"})
+        assert raw_revision.status_code == 200
+        assert raw_revision.content == revision_bytes
 
         # Verify session state
         from web.backend.main import session_mgr

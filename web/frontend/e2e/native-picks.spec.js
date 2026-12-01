@@ -1,0 +1,71 @@
+import { test, expect } from '@playwright/test';
+
+// Symmetric extents keep the first LINE's native anchor at the fitted canvas center.
+function drawing(name, x, y) {
+  const strokes = [[0, 0, 1, 1], [-100, 0, 100, 0], [0, -100, 0, 100], [-85, -20, -70, -60],
+    [80, -40, 65, -45], [60, 35, 82, 60], [-15, 40, -20, 75]];
+  const groups = [0, 'SECTION', 2, 'ENTITIES'];
+  strokes.forEach(([ax, ay, bx, by], index) => {
+    groups.push(0, 'LINE', 5, (256 + index).toString(16), 8, '0',
+      10, x + ax, 20, y + ay, 11, x + bx, 21, y + by);
+  });
+  groups.push(0, 'ENDSEC', 0, 'EOF', '');
+  return { name, mimeType: 'application/dxf', buffer: Buffer.from(groups.join('\n')) };
+}
+
+test('viewer clicks preserve survey coordinates and zoom scales the pick radius', async ({ page }) => {
+  const x = 701234.5678, y = 4498765.4321;
+  await page.goto('/');
+  await page.getByTestId('file-upload-input').setInputFiles(drawing('survey.dxf', x, y));
+  const viewer = page.getByTestId('dxf-viewer');
+  const canvas = viewer.locator('canvas');
+  await expect(viewer.locator('.dxf-viewer__overlay')).toHaveCount(0);
+  await expect(canvas).toHaveCount(1);
+  async function pick() {
+    const response = page.waitForResponse(res => res.url().includes('/api/entities/near'));
+    await canvas.click();
+    const result = await response;
+    const search = result.request().postDataJSON();
+    expect((await result.json()).entities[0].handle).toBe('100');
+    // Playwright rounds the clicked pixel on odd canvas sizes.
+    expect(Math.abs(search.x - x)).toBeLessThan(search.radius / 4);
+    expect(Math.abs(search.y - y)).toBeLessThan(search.radius / 4);
+    return search.radius;
+  }
+  const originalRadius = await pick();
+  await viewer.getByRole('button', { name: 'Zoom in' }).click();
+  await expect.poll(pick).toBeCloseTo(originalRadius / 1.3, 3);
+});
+
+test('alignment uses the two native source drawings for manual control points', async ({ page }) => {
+  const x = 701234.5678, y = 4498765.4321, rx = x + 24.75, ry = y - 64.25;
+  await page.goto('/');
+  await page.getByTestId('file-upload-input').setInputFiles(drawing('survey.dxf', x, y));
+  await page.getByRole('tab', { name: 'Compare' }).click();
+  await page.locator('input[type=file][accept=".dxf,.dwg"]').setInputFiles(drawing('revision.dxf', rx, ry));
+  const source = page.waitForResponse(res => res.url().includes('type=revision'));
+  await page.getByRole('button', { name: 'Refine' }).click();
+  expect((await source).ok()).toBeTruthy();
+
+  const panes = page.locator('.compare-split__pane');
+  const master = panes.nth(0), revision = panes.nth(1);
+  await expect(revision.locator('.compare-split__label')).toHaveText('Revision');
+  await expect(panes.locator('.dxf-viewer__overlay')).toHaveCount(0);
+  await master.locator('canvas').click();
+  await expect(revision.locator('.compare-split__label')).toContainText('click corresponding point');
+  const canvasRect = await master.locator('canvas').boundingBox();
+  const marker = await master.getByTitle('Point 1').boundingBox();
+  expect(Math.abs(marker.x + marker.width / 2 - canvasRect.x - canvasRect.width / 2)).toBeLessThan(2);
+  expect(Math.abs(marker.y + marker.height / 2 - canvasRect.y - canvasRect.height / 2)).toBeLessThan(2);
+  await revision.locator('canvas').click();
+  const aligned = page.waitForResponse(res => res.url().includes('/api/revision/align'));
+  await page.getByRole('button', { name: 'Re-align' }).click();
+  const result = await aligned;
+  expect(result.ok()).toBeTruthy();
+  const [pair] = result.request().postDataJSON().control_points;
+  const values = pair.split(/[:,]/).map(Number);
+  for (const [i, native] of [x, y, rx, ry].entries()) {
+    expect(Math.abs(values[i] - native)).toBeLessThan(1);
+  }
+  expect(values.some(v => Number(v.toFixed(2)) !== v)).toBeTruthy();
+});

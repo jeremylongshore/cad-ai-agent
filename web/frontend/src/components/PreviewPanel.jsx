@@ -57,6 +57,7 @@ export default function PreviewPanel({
   onRevisionApply,
   onBundleDownload,
   onRealign,
+  onLoadRevisionForPicking,
   editPreview,
   editApplyResult: structuredApplyResult,
   onPreviewPlan,
@@ -213,7 +214,7 @@ export default function PreviewPanel({
     if (!onRealign) return;
     const pairs = controlPoints
       .filter((p) => p.master && p.revision)
-      .map((p) => `${p.master.x.toFixed(2)},${p.master.y.toFixed(2)}:${p.revision.x.toFixed(2)},${p.revision.y.toFixed(2)}`);
+      .map((p) => `${p.master.x},${p.master.y}:${p.revision.x},${p.revision.y}`);
     if (pairs.length > 0) {
       onRealign(pairs);
       setPickingMode(false);
@@ -344,7 +345,9 @@ export default function PreviewPanel({
                 {onRealign && (
                   <button
                     className="btn btn--sm btn--secondary"
-                    onClick={() => {
+                    disabled={loading}
+                    onClick={async () => {
+                      if (!await onLoadRevisionForPicking()) return;
                       setPickingMode(true);
                       setControlPoints([]);
                       setCurrentPairSide('master');
@@ -360,7 +363,7 @@ export default function PreviewPanel({
             {/* Picking mode instruction banner */}
             {pickingMode && (
               <div className="compare-float-bar compare-float-bar--instruction">
-                Click matching points: {currentPairSide === 'master' ? 'Original' : 'Changes'} ({completePairs}/4 pairs)
+                Click matching points: {currentPairSide === 'master' ? 'Original' : 'Revision'} ({completePairs}/4 pairs)
                 <button className="btn btn--sm btn--primary" onClick={handleRealign} disabled={completePairs === 0 || loading}>
                   Re-align
                 </button>
@@ -381,29 +384,23 @@ export default function PreviewPanel({
                     ref={compareOriginalRef}
                     dxfUrl={dxfUrls.original}
                     pickingMode={pickingMode && currentPairSide === 'master'}
+                    controlSide="master"
+                    controlPoints={pickingMode ? controlPoints : null}
                     onPointClick={handleMasterPointClick}
                   />
-                  {pickingMode && controlPoints.map((p, i) => p.master && (
-                    <div key={`m-${i}`} className="control-point-marker control-point-marker--master" title={`Point ${i + 1}`}>
-                      {i + 1}
-                    </div>
-                  ))}
                 </div>
                 <div className="compare-split__pane">
                   <span className="compare-split__label">
-                    Changes{pickingMode && currentPairSide === 'revision' ? ' — click corresponding point' : ''}
+                    {pickingMode ? 'Revision' : 'Changes'}{pickingMode && currentPairSide === 'revision' ? ' — click corresponding point' : ''}
                   </span>
                   <DxfViewerComponent
                     ref={compareChangesRef}
-                    dxfUrl={dxfUrls.comparison}
+                    dxfUrl={pickingMode ? dxfUrls.revision : dxfUrls.comparison}
                     pickingMode={pickingMode && currentPairSide === 'revision'}
+                    controlSide="revision"
+                    controlPoints={pickingMode ? controlPoints : null}
                     onPointClick={handleRevisionPointClick}
                   />
-                  {pickingMode && controlPoints.map((p, i) => p.revision && (
-                    <div key={`r-${i}`} className="control-point-marker control-point-marker--revision" title={`Point ${i + 1}`}>
-                      {i + 1}
-                    </div>
-                  ))}
                 </div>
               </div>
             )}

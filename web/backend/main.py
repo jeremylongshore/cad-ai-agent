@@ -2440,6 +2440,7 @@ async def get_dxf_file(
         "original": session.original_path,
         "edited": session.edited_path,
         "comparison": session.diff_overlay_path,
+        "revision": session.revision_path,
     }
     path = dxf_map.get(render_type)
 
