@@ -42,6 +42,9 @@ class InstalledDesktopTest(unittest.TestCase):
             choose_open.return_value = (str(source), "")
             window.btn_open.click()
             self.assertIn("6 entities", window.lbl_file.text())
+            initial = window._dxf_path
+            self.assertNotEqual(initial, source)
+            self.assertEqual(initial.read_bytes(), original)
             # A failed parse or conversion keeps the established drawing fully usable.
             for name in ("broken.dxf", "broken.pdf"):
                 invalid = root / name
@@ -49,7 +52,7 @@ class InstalledDesktopTest(unittest.TestCase):
                 choose_open.return_value = (str(invalid), "")
                 window.btn_open.click()
                 self.assertEqual(window._source_path, source)
-                self.assertEqual(window._dxf_path, source)
+                self.assertEqual(window._dxf_path, initial)
                 self.assertIn("6 entities", window.lbl_file.text())
 
             alias = root / "linked.dxf"
@@ -84,6 +87,45 @@ class InstalledDesktopTest(unittest.TestCase):
             info.assert_called_once()
             self.assertTrue(edited.is_file())
             self.assertNotEqual(load_dxf(edited).entities, load_dxf(source).entities)
+            self.assertEqual(source.read_bytes(), original)
+
+            first = edited.read_bytes()
+            self.assertEqual(window._dxf_path.read_bytes(), first)
+            self.assertEqual(window._context.entities, load_dxf(edited).entities)
+
+            window.btn_plan.click()
+            self.assertTrue(window._worker.wait(30000))
+            app.processEvents()
+            second = root / "second.dxf"
+            choose_save.return_value = (str(second), "")
+            window.btn_apply.click()
+            self.assertTrue(window._worker.wait(30000))
+            app.processEvents()
+            final = second.read_bytes()
+            import ezdxf
+
+            def first_line_x(path):
+                return ezdxf.readfile(path).modelspace().query("LINE")[0].dxf.start.x
+
+            displacement = first_line_x(edited) - first_line_x(source)
+            self.assertNotEqual(displacement, 0)
+            self.assertEqual(first_line_x(second) - first_line_x(edited), displacement)
+            for button, expected in [
+                (window.btn_undo, first),
+                (window.btn_undo, original),
+                (window.btn_redo, first),
+                (window.btn_redo, final),
+            ]:
+                self.assertTrue(button.isEnabled())
+                button.click()
+                self.assertFalse(window.btn_apply.isEnabled())
+                export = root / "selected.dxf"
+                choose_save.return_value = (str(export), "")
+                window._on_export("dxf")
+                self.assertEqual(export.read_bytes(), expected)
+                self.assertEqual(window._context.entities, load_dxf(export).entities)
+            self.assertEqual(edited.read_bytes(), first)
+            self.assertEqual(second.read_bytes(), final)
             self.assertEqual(source.read_bytes(), original)
 
             pdf = root / "office.pdf"

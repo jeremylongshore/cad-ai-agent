@@ -32,6 +32,11 @@ jobs:
           python -m pip install dist/*.whl
           cd "$RUNNER_TEMP"
           python -I "$GITHUB_WORKSPACE/tests/smoke/test_installed_example.py"
+      - name: Install Qt graphics libraries on Ubuntu
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1
       - name: Open, edit and export with the installed desktop app
         shell: bash
         run: |

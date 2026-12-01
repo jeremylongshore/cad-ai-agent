@@ -15,7 +15,9 @@ from __future__ import annotations
 
 import logging
 import traceback
+from contextlib import ExitStack
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
@@ -42,11 +44,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core.dxf_reader import load_dxf
-from ..core.edit_history import EditHistory
+from ..models.cad_schema import DrawingContext
 from ..models.config_schema import RevisionNoteConfig, RuleConfig
 from ..models.ops_schema import ChangeSet, EditOperation
 from ..settings import settings
+from .drawing_history import DrawingHistory
 from .pipeline_worker import ApplyResult, PipelineWorker, PlanResult
 from .save_as import check_save_path, staged_save
 
@@ -68,7 +70,7 @@ class MainWindow(QMainWindow):
         self._context = None
         self._changeset: ChangeSet | None = None
         self._preview = None
-        self._history: EditHistory | None = None
+        self._history: DrawingHistory | None = None
         self._op_checkboxes: list[QCheckBox] = []
         self._prompt_history: list[str] = []
         self._rule_config = RuleConfig(protected_layers=settings.protected_layers)
@@ -302,8 +304,8 @@ class MainWindow(QMainWindow):
         logger.info(msg)
 
     def _update_undo_redo(self):
-        can_undo = self._history is not None and self._history.can_undo
-        can_redo = self._history is not None and self._history.can_redo
+        can_undo = self._worker is None and self._history is not None and self._history.can_undo
+        can_redo = self._worker is None and self._history is not None and self._history.can_redo
         self._undo_action.setEnabled(can_undo)
         self._redo_action.setEnabled(can_redo)
         self.btn_undo.setEnabled(can_undo)
@@ -363,96 +365,98 @@ class MainWindow(QMainWindow):
             return
 
         try:
-            file_path = Path(path)
+            with ExitStack() as stack:
+                file_path = Path(path)
 
-            # DWG/PDF conversion if needed
-            if file_path.suffix.lower() in (".dwg", ".pdf"):
-                # Show PDF quality warning
-                if file_path.suffix.lower() == ".pdf":
-                    QMessageBox.warning(
-                        self,
-                        "PDF Conversion — Experimental",
-                        "PDF conversion is experimental. Curves may be approximated "
-                        "as line segments and some geometry may be lost.\n\n"
-                        "For best results, export as DXF or DWG from your CAD software.",
-                    )
-
-                try:
-                    from ..core.converter import convert_to_dxf
-
-                    result = convert_to_dxf(file_path)
-                    if result.success:
-                        file_path = result.output_path
-                        self._log_status(f"Converted {path} to DXF")
-                        for w in result.warnings:
-                            self._log_status(f"Warning: {w}")
-                    else:
+                # DWG/PDF conversion if needed
+                if file_path.suffix.lower() in (".dwg", ".pdf"):
+                    # Show PDF quality warning
+                    if file_path.suffix.lower() == ".pdf":
                         QMessageBox.warning(
                             self,
-                            "Conversion",
-                            f"Conversion issue: {result.error}",
+                            "PDF Conversion — Experimental",
+                            "PDF conversion is experimental. Curves may be approximated "
+                            "as line segments and some geometry may be lost.\n\n"
+                            "For best results, export as DXF or DWG from your CAD software.",
+                        )
+
+                    try:
+                        from ..core.converter import convert_to_dxf
+
+                        result = convert_to_dxf(
+                            file_path, stack.enter_context(TemporaryDirectory())
+                        )
+                        if result.success:
+                            file_path = result.output_path
+                            self._log_status(f"Converted {path} to DXF")
+                            for w in result.warnings:
+                                self._log_status(f"Warning: {w}")
+                        else:
+                            QMessageBox.warning(
+                                self,
+                                "Conversion",
+                                f"Conversion issue: {result.error}",
+                            )
+                            return
+                    except ImportError:
+                        QMessageBox.warning(
+                            self,
+                            "Missing Converter",
+                            "DWG/PDF conversion requires the convert extra.\n"
+                            "Install with: pip install -e '.[convert]'",
                         )
                         return
-                except ImportError:
-                    QMessageBox.warning(
-                        self,
-                        "Missing Converter",
-                        "DWG/PDF conversion requires the convert extra.\n"
-                        "Install with: pip install -e '.[convert]'",
-                    )
-                    return
 
-            context = load_dxf(file_path)
-            history = EditHistory(file_path, max_snapshots=settings.max_undo_snapshots)
+                history = DrawingHistory(settings.max_undo_snapshots)
+                context = history.record(file_path)
+            if self._history is not None:
+                self._history.close()
             self._source_path = Path(path)
-            self._dxf_path = file_path
-            self._context = context
             self._history = history
-
-            # Update UI — show original filename
-            display_name = self._source_path.name
-            self.lbl_file.setText(f"{display_name} ({self._context.entity_count} entities)")
-            self.btn_plan.setEnabled(True)
-            self.btn_apply.setEnabled(False)
-            self.btn_stats.setEnabled(True)
-            self._changeset = None
-            self._preview = None
-            self._clear_ops()
-            self._update_undo_redo()
-
-            # Populate layout selector
-            self.cmb_layout.clear()
-            for layout in self._context.layouts:
-                self.cmb_layout.addItem(f"{layout.name} ({layout.entity_count})")
-            self.cmb_layout.setEnabled(len(self._context.layouts) > 1)
-
-            # Update status bar with editable/total counts
-            protected_upper = {p.upper() for p in settings.protected_layers}
-            editable_count = sum(
-                1 for e in self._context.entities if e.layer.upper() not in protected_upper
-            )
-            total_layers = len(self._context.layers)
-            protected_count = sum(1 for lyr in self._context.layers if lyr.protected)
-            self.lbl_entity_count.setText(
-                f"Entities: {editable_count}/{self._context.entity_count}"
-            )
-            self.lbl_layer_count.setText(f"Layers: {total_layers - protected_count}/{total_layers}")
-
-            # Display load warnings
-            self._show_load_warnings(self._context.load_warnings)
-
-            self._log_status(f"Loaded: {self._dxf_path.name}")
-            if self._context.unsupported_entity_types:
-                self._log_status(
-                    f"Skipped types: {', '.join(self._context.unsupported_entity_types)}"
-                )
-
+            self._show_drawing(context, self._source_path.name)
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Failed to load file:\n{e}")
             logger.error("File load error: %s", traceback.format_exc())
 
+    def _show_drawing(self, context: DrawingContext, display_name: str | None = None):
+        assert self._history is not None
+        self._dxf_path = self._history.path
+        self._context = context
+        display_name = display_name or self._dxf_path.name
+        self.lbl_file.setText(f"{display_name} ({self._context.entity_count} entities)")
+        self.btn_plan.setEnabled(True)
+        self.btn_apply.setEnabled(False)
+        self.btn_stats.setEnabled(True)
+        self._changeset = None
+        self._preview = None
+        self._clear_ops()
+        self._update_undo_redo()
+
+        # Populate layout selector
+        self.cmb_layout.clear()
+        for layout in self._context.layouts:
+            self.cmb_layout.addItem(f"{layout.name} ({layout.entity_count})")
+        self.cmb_layout.setEnabled(len(self._context.layouts) > 1)
+
+        # Update status bar with editable/total counts
+        protected_upper = {p.upper() for p in settings.protected_layers}
+        editable_count = sum(
+            1 for e in self._context.entities if e.layer.upper() not in protected_upper
+        )
+        total_layers = len(self._context.layers)
+        protected_count = sum(1 for lyr in self._context.layers if lyr.protected)
+        self.lbl_entity_count.setText(f"Entities: {editable_count}/{self._context.entity_count}")
+        self.lbl_layer_count.setText(f"Layers: {total_layers - protected_count}/{total_layers}")
+
+        # Display load warnings
+        self._show_load_warnings(self._context.load_warnings)
+
+        self._log_status(f"Loaded: {self._dxf_path.name}")
+        if self._context.unsupported_entity_types:
+            self._log_status(f"Skipped types: {', '.join(self._context.unsupported_entity_types)}")
+
     def _on_plan(self):
-        if not self._context:
+        if not self._context or self._worker is not None:
             return
 
         prompt = self.txt_prompt.toPlainText().strip()
@@ -463,9 +467,6 @@ class MainWindow(QMainWindow):
         # Save to prompt history
         if prompt not in self._prompt_history:
             self._prompt_history.append(prompt)
-
-        # Cancel any running worker
-        self._cancel_worker()
 
         self._log_status(f"Planning: {prompt[:60]}...")
         self.btn_plan.setEnabled(False)
@@ -482,10 +483,11 @@ class MainWindow(QMainWindow):
         worker.plan_failed.connect(self._on_plan_failed)
         worker.finished.connect(self._on_worker_finished)
         self._worker = worker
+        self._update_undo_redo()
         worker.start()
 
     def _on_apply(self):
-        if not self._changeset or not self._dxf_path:
+        if not self._changeset or not self._dxf_path or self._worker is not None:
             return
 
         # Build filtered changeset from checked operations only
@@ -502,7 +504,9 @@ class MainWindow(QMainWindow):
         output_path, _ = QFileDialog.getSaveFileName(
             self,
             "Save As New DXF",
-            str(self._dxf_path.with_stem(self._dxf_path.stem + "_edited")),
+            str(
+                (self._source_path or self._dxf_path).with_name(self._dxf_path.stem + "_edited.dxf")
+            ),
             "DXF Files (*.dxf)",
         )
         if not output_path:
@@ -513,9 +517,6 @@ class MainWindow(QMainWindow):
         except (OSError, ValueError) as exc:
             QMessageBox.warning(self, "Save As New DXF", str(exc))
             return
-
-        # Cancel any running worker
-        self._cancel_worker()
 
         filtered = ChangeSet(
             prompt=self._changeset.prompt,
@@ -542,6 +543,7 @@ class MainWindow(QMainWindow):
         worker.apply_failed.connect(self._on_apply_failed)
         worker.finished.connect(self._on_worker_finished)
         self._worker = worker
+        self._update_undo_redo()
         worker.start()
 
     # ── Worker signal slots ──────────────────────────────────────
@@ -591,11 +593,18 @@ class MainWindow(QMainWindow):
         self._last_stages = result.stages
         self.btn_timings.setEnabled(True)
 
-        # Push to edit history for undo support
-        if self._history:
-            success_count = sum(1 for r in result.applied_changes if r.success)
-            self._history.push(result.engine_doc, f"Applied {success_count} op(s)")
-            self._update_undo_redo()
+        if self._history is None:
+            return
+        try:
+            context = self._history.record(Path(result.output_path))
+        except Exception as exc:
+            QMessageBox.critical(
+                self,
+                "Open saved edit",
+                f"Saved to {result.output_path}, but reopening failed:\n{exc}",
+            )
+            return
+        self._show_drawing(context)
 
         success_count = sum(1 for r in result.applied_changes if r.success)
         total = len(result.applied_changes)
@@ -614,7 +623,11 @@ class MainWindow(QMainWindow):
     def _on_worker_finished(self):
         self._hide_progress()
         self._worker = None
-        self.btn_plan.setEnabled(self._context is not None)
+        self._update_undo_redo()
+        self.btn_plan.setEnabled(
+            self._context is not None
+            and not any(w.severity == "error" for w in self._context.load_warnings)
+        )
 
     # ── Progress helpers ───────────────────────────────────────
 
@@ -629,12 +642,6 @@ class MainWindow(QMainWindow):
         self.lbl_stage.hide()
         self.lbl_stage.setText("")
         self.statusBar().clearMessage()
-
-    def _cancel_worker(self):
-        if self._worker is not None and self._worker.isRunning():
-            self._worker.cancel()
-            self._worker.wait(5000)
-            self._worker = None
 
     # ── Trace dialog ──────────────────────────────────────────
 
@@ -743,18 +750,23 @@ class MainWindow(QMainWindow):
     def _on_undo(self):
         if not self._history or not self._history.can_undo:
             return
-        doc = self._history.undo()
-        if doc:
-            self._log_status(f"Undo → {self._history.current_label}")
-            self._update_undo_redo()
+        self._select_revision(-1)
 
     def _on_redo(self):
         if not self._history or not self._history.can_redo:
             return
-        doc = self._history.redo()
-        if doc:
-            self._log_status(f"Redo → {self._history.current_label}")
-            self._update_undo_redo()
+        self._select_revision(1)
+
+    def _select_revision(self, offset: int):
+        if self._worker is not None or self._history is None:
+            return
+        try:
+            context = self._history.select(offset)
+        except Exception as exc:
+            QMessageBox.critical(self, "Drawing history", f"Could not open the revision:\n{exc}")
+            return
+        self._show_drawing(context)
+        self._log_status(f"{'Undo' if offset < 0 else 'Redo'} → {self._history.path.name}")
 
     def _on_export(self, fmt: str):
         if not self._dxf_path:
@@ -811,5 +823,12 @@ class MainWindow(QMainWindow):
     # ── Window lifecycle ───────────────────────────────────────
 
     def closeEvent(self, event):  # noqa: N802
-        self._cancel_worker()
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.cancel()
+            if not self._worker.wait(5000):
+                event.ignore()
+                return
+        if self._history is not None:
+            self._history.close()
+            self._history = None
         super().closeEvent(event)
