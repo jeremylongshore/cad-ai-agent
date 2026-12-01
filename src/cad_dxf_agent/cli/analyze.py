@@ -35,7 +35,7 @@ from ..core.health_checker import check_drawing_health
 from ..core.rfi_generator import generate_rfi
 from ..core.takeoff_engine import TAKEOFF_UNITS, generate_takeoff
 from ..core.zone_detector import detect_zones
-from .formatters import spreadsheet_text
+from .formatters import model_json, spreadsheet_text
 
 
 def _load_context(path: str):
@@ -54,7 +54,7 @@ def _load_context(path: str):
 def _emit(report, *, title: str, as_json: bool) -> None:
     """Print the report as indented JSON (--json) or a readable text summary."""
     if as_json:
-        print(report.model_dump_json(indent=2))
+        print(model_json(report))
         return
     data = report.model_dump()
     print(f"# {title}")
@@ -136,7 +136,7 @@ def cmd_manifest(args: Namespace) -> int:
         print(f"cad-analyze: {exc}", file=sys.stderr)
         return 2
     if args.json:
-        print(report.model_dump_json(indent=2))
+        print(model_json(report))
     else:
         print(f"{report.filename}  SHA-256 {report.source_sha256}")
         for sheet in report.sheets:

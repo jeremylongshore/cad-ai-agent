@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import csv
-import json
 import sys
 from pathlib import Path
 from typing import TextIO
@@ -14,7 +13,7 @@ from ezdxf.lldxf.const import DXFError
 from ..core.sheet_manifest import new_text_output, save_sidecar
 from ..core.takeoff_comparison import QuantitySource, TakeoffComparison, compare_takeoff
 from ..core.takeoff_engine import TAKEOFF_UNITS
-from .formatters import spreadsheet_text
+from .formatters import model_json, spreadsheet_text
 
 
 def _coverage(source: QuantitySource) -> str:
@@ -99,12 +98,7 @@ def _compare(args: argparse.Namespace) -> int:
                     _write_csv(report, stream)
             _text(f"Saved {args.output}")
         elif mode == "json":
-            encoded = report.model_dump_json(indent=2)
-            try:
-                encoded.encode(sys.stdout.encoding or "utf-8")
-            except UnicodeEncodeError:
-                encoded = json.dumps(report.model_dump(mode="json"), indent=2)
-            print(encoded)
+            print(model_json(report))
         elif mode == "csv":
             # Refuse before the header if this stream cannot represent a drawing's labels.
             for row in report.rows:

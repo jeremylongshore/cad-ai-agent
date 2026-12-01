@@ -58,3 +58,24 @@ def test_skill_limits_compliance_claims() -> None:
     assert "Screening, not certification" in text
     assert "one drawing unit equals one inch" in text
     assert "Empty `findings`/`issues` means no finding was produced" in text
+
+
+def test_piped_plugin_json_preserves_legacy_and_non_bmp_text(monkeypatch):
+    import io
+    import sys
+
+    from pydantic import BaseModel
+
+    from cad_dxf_agent.cli.formatters import model_json
+
+    class Narrative(BaseModel):
+        description: str
+
+    model = Narrative(description="Café — Ø50 隔壁 🏠")
+    for encoding in ("cp1252", "ascii", "utf-8"):
+        raw = io.BytesIO()
+        stream = io.TextIOWrapper(raw, encoding=encoding, write_through=True)
+        with monkeypatch.context() as active:
+            active.setattr(sys, "stdout", stream)
+            print(model_json(model))
+        assert json.loads(raw.getvalue().decode("utf-8")) == model.model_dump()

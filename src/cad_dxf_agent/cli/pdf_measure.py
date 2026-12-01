@@ -15,6 +15,7 @@ from ..core.pdf_measure import (
     open_pdf_page,
 )
 from ..core.sheet_manifest import save_sidecar
+from .formatters import model_json
 
 
 def pick_pdf_points(page, frame, prompt: str, viewports=()):
@@ -75,7 +76,7 @@ def cmd_pdf_measure(args: Namespace) -> int:
                 )
                 result = measure_length(frame, ((x0, y0), (x1, y1)), records, args.unit)
                 print(
-                    result.model_dump_json(indent=2)
+                    model_json(result)
                     if args.json
                     else f"{result.physical_length:.8g} {result.unit}"
                 )

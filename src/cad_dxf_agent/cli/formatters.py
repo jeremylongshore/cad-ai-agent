@@ -2,11 +2,24 @@
 
 from __future__ import annotations
 
+import codecs
+import json
+import sys
 from typing import TYPE_CHECKING
+
+from pydantic import BaseModel
 
 if TYPE_CHECKING:
     from ..core.comparison.alignment import AlignmentResult
     from ..models.comparison_schema import ApprovalSet, ComparisonResult, RevisionOp
+
+
+def model_json(report: BaseModel) -> str:
+    """Keep piped JSON readable as UTF-8 even on legacy Windows code pages."""
+    payload = report.model_dump_json(indent=2)
+    if payload.isascii() or codecs.lookup(sys.stdout.encoding or "utf-8").name == "utf-8":
+        return payload
+    return json.dumps(json.loads(payload), indent=2, ensure_ascii=True)
 
 
 def spreadsheet_text(text: str) -> str:
@@ -32,8 +45,6 @@ def format_summary(result: ComparisonResult) -> str:
 
 def format_summary_json(result: ComparisonResult) -> str:
     """Format comparison result summary as JSON."""
-    import json
-
     data = {
         "summary": result.summary,
         "total_changes": result.total_changes,
@@ -67,8 +78,6 @@ def format_alignment(alignment: AlignmentResult) -> str:
 
 def format_alignment_json(alignment: AlignmentResult) -> str:
     """Format alignment result as JSON."""
-    import json
-
     data: dict[str, object] = {
         "method": alignment.method.value,
         "confidence": alignment.confidence,
@@ -107,8 +116,6 @@ def format_dry_run_json(
     result: ComparisonResult, ops: list[RevisionOp], approval_set: ApprovalSet
 ) -> str:
     """Format dry-run result as JSON."""
-    import json
-
     data = {
         "summary": result.summary,
         "total_changes": result.total_changes,

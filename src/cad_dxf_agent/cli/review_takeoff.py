@@ -11,7 +11,7 @@ from ezdxf.lldxf.const import DXFError
 
 from ..core.sheet_manifest import save_sidecar
 from ..core.takeoff_review import QuantityReview, ReviewAction, load_review, reviewed_amounts
-from .formatters import spreadsheet_text
+from .formatters import model_json, spreadsheet_text
 
 
 def _csv(review: QuantityReview) -> None:
@@ -130,7 +130,7 @@ def _run(args: argparse.Namespace) -> int:
     if args.csv:
         _csv(review)
     elif args.json:
-        print(review.model_dump_json(indent=2))
+        print(model_json(review))
     else:
         latest = review.latest()
         for item in [row] if row else review.schedule.rows:

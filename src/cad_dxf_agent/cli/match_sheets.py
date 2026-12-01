@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ..core.comparison.sheets import match_sheets
 from ..core.sheet_manifest import build_manifest, save_sidecar
+from .formatters import model_json
 
 
 def cmd_match_sheets(args: Namespace) -> int:
@@ -19,7 +20,7 @@ def cmd_match_sheets(args: Namespace) -> int:
         print(f"cad-analyze: {exc}", file=sys.stderr)
         return 2
     if args.json:
-        print(report.model_dump_json(indent=2))
+        print(model_json(report))
     else:
         print(
             f"{len(report.matches)} pairs ({len(args.pair)} reviewer-confirmed) "
