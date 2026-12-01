@@ -51,7 +51,10 @@ Report: the score, then the issues grouped by severity.
 { "items": [ { "name": "Door", "category": "...", "quantity": 12, "unit": "ea",
               "source_layer": "DOORS", "zone_id": null, "entity_handles": [...], "notes": "" } ] }
 ```
-Report: the quantities table (name / quantity / unit), grouped by category.
+Report the quantities table grouped by category. For physical quantities, pass
+`--unit mm|cm|m|in|ft|yd`. This uses model space and requires known DXF
+`$INSUNITS`. Omit the option for native all-layout quantities. Use `--csv` to
+export the seven-column takeoff table, or `--json` to include entity handles.
 
 ## summary — `cad-analyze summary <file>`
 

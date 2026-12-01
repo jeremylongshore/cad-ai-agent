@@ -7,9 +7,11 @@ emit valid JSON under --json (the contract the Claude Code skill depends on).
 from __future__ import annotations
 
 import contextlib
+import csv
 import io
 import json
 
+import ezdxf
 import pytest
 
 from cad_dxf_agent.cli.analyze import build_parser, main
@@ -66,6 +68,74 @@ class TestAnalyzeTextOutput:
         assert code == 0
         assert out.startswith("# Drawing Health")
         assert "score" in out
+
+
+class TestTakeoffExport:
+    @pytest.mark.parametrize(("insunits", "side"), [(2, 10), (4, 3048)])
+    def test_physical_room_and_spreadsheet_export(self, tmp_path, insunits, side):
+        doc = ezdxf.new()
+        doc.units = insunits
+        walls = doc.modelspace()
+        doc.layers.add("Walls, East")
+        walls.add_lwpolyline(
+            [(0, 0), (side, 0), (side, side), (0, side)],
+            close=True,
+            dxfattribs={"layer": "Walls, East"},
+        )
+        doc.blocks.new("+Fixture")
+        walls.add_blockref("+Fixture", (0, 0))
+        doc.layouts.new("Print").add_line((0, 0), (200, 0))
+        path = str(tmp_path / "room.dxf")
+        doc.saveas(path)
+
+        args = ["takeoff", path, "--unit", "ft"]
+        code, output = _run([*args, "--json"])
+        assert code == 0
+        report = json.loads(output)
+        assert report["entity_count"] == 2
+        items = {item["category"]: item for item in report["items"]}
+        assert (items["linear"]["quantity"], items["linear"]["unit"]) == (40, "ft")
+        assert (items["area"]["quantity"], items["area"]["unit"]) == (100, "sq_ft")
+        assert items["area"]["notes"] == "Perimeter: 40.0 ft"
+        assert (items["symbol"]["quantity"], items["symbol"]["unit"]) == (1, "ea")
+
+        code, output = _run([*args, "--csv"])
+        assert code == 0
+        table = {row["Category"]: row for row in csv.DictReader(io.StringIO(output))}
+        assert table["linear"]["Layer"] == "Walls, East"
+        assert table["symbol"]["Name"] == "'+Fixture"
+        for category, row in table.items():
+            assert float(row["Quantity"]) == items[category]["quantity"]
+            assert row["Unit"] == items[category]["unit"]
+        _, native = _run(["takeoff", path, "--json"])
+        assert json.loads(native)["entity_count"] == 3
+
+    def test_conversion_precedes_display_rounding(self, tmp_path):
+        doc = ezdxf.new()
+        doc.units = 6
+        doc.modelspace().add_line((0, 0), (0.004, 0))
+        path = str(tmp_path / "small.dxf")
+        doc.saveas(path)
+        _, output = _run(["takeoff", path, "--unit", "mm", "--json"])
+        assert json.loads(output)["items"][0]["quantity"] == 4
+
+    def test_physical_unit_requires_known_input_scale(self, tmp_path, capsys):
+        doc = ezdxf.new()
+        doc.units = 0
+        path = str(tmp_path / "unitless.dxf")
+        doc.saveas(path)
+        assert _run(["takeoff", path, "--unit", "ft", "--csv"]) == (2, "")
+        assert "$INSUNITS" in capsys.readouterr().err
+        code, output = _run(["takeoff", path, "--csv"])
+        assert code == 0
+        assert list(csv.reader(io.StringIO(output))) == [
+            ["Category", "Name", "Quantity", "Unit", "Layer", "Zone", "Notes"]
+        ]
+
+    def test_export_formats_are_mutually_exclusive(self):
+        with pytest.raises(SystemExit) as exc:
+            build_parser().parse_args(["takeoff", "file.dxf", "--csv", "--json"])
+        assert exc.value.code == 2
 
 
 class TestAnalyzeErrors:
