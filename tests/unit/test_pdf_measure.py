@@ -1,0 +1,209 @@
+import hashlib
+import json
+
+import pdfplumber
+import pypdfium2 as pdfium
+import pytest
+from fpdf import FPDF
+
+from cad_dxf_agent.cli.analyze import main
+from cad_dxf_agent.core.pdf_measure import CalibrationSet, open_pdf_page
+
+
+@pytest.fixture
+def plans(tmp_path):
+    path = tmp_path / "scales.pdf"
+    pdf = FPDF(unit="pt", format=(200, 300), orientation="L")
+    for _ in range(2):
+        pdf.add_page()
+        pdf.set_font("Helvetica", size=8)
+        for x, length, y, label in [
+            (10, 60, 30, "2 inches"),
+            (10, 90, 70, "3 inches"),
+            (160, 40, 30, "100 mm"),
+            (160, 80, 70, "200 mm"),
+        ]:
+            pdf.line(x, y, x + length, y)
+            pdf.text(x, y - 3, label)
+    pdf.output(path)
+    return path
+
+
+def calibrate(
+    path, output, viewport=(0, 0, 140, 140), line=(10, 30, 70, 30), distance=2, unit="in", extra=()
+):
+    args = [
+        "calibrate-pdf",
+        str(path),
+        "--output",
+        str(output),
+        "--distance",
+        str(distance),
+        "--unit",
+        unit,
+        "--viewport",
+        *map(str, viewport),
+        "--reference",
+        *map(str, line),
+    ]
+    return main([*args, *extra])
+
+
+def measure(path, scales, line=(10, 70, 100, 70), unit="in", page=1):
+    return main(
+        [
+            "measure-pdf",
+            str(path),
+            "--page",
+            str(page),
+            "--calibration",
+            str(scales),
+            "--line",
+            *map(str, line),
+            "--unit",
+            unit,
+            "--json",
+        ]
+    )
+
+
+def test_labeled_vector_lengths_mixed_units_and_evidence(plans, tmp_path, capsys):
+    first, both = tmp_path / "first.json", tmp_path / "both.json"
+    original = plans.read_bytes()
+    with pdfplumber.open(plans) as pdf:
+        page = pdf.pages[0]
+        endpoints = [(e["x0"], e["top"], e["x1"], e["bottom"]) for e in page.lines]
+        assert {"inches", "mm"} <= set(page.extract_text().split())
+    assert calibrate(plans, first, line=endpoints[0]) == 0
+    assert (
+        calibrate(
+            plans, both, (150, 0, 290, 140), endpoints[2], 100, "mm", ("--extend", str(first))
+        )
+        == 0
+    )
+    capsys.readouterr()
+    for line, unit, expected in [
+        (endpoints[1], "in", 3),
+        (endpoints[1], "mm", 76.2),
+        (endpoints[3], "mm", 200),
+        (endpoints[3], "in", 200 / 25.4),
+    ]:
+        assert measure(plans, both, line, unit) == 0
+        result = json.loads(capsys.readouterr().out)
+        assert result["physical_length"] == pytest.approx(expected, rel=0.01)
+        assert result["unit"] == unit
+        assert result["frame"]["source_sha256"] == hashlib.sha256(original).hexdigest()
+        assert len(result["calibrations"]) == 1
+    assert plans.read_bytes() == original
+    assert len(CalibrationSet.model_validate_json(both.read_bytes()).viewports) == 2
+
+
+def test_no_length_when_segment_enters_conflicting_inset(plans, tmp_path, capsys):
+    first, both = tmp_path / "first", tmp_path / "both"
+    assert calibrate(plans, first) == 0
+    assert (
+        calibrate(
+            plans, both, (45, 40, 65, 80), (45, 50, 55, 50), 40, "mm", ("--extend", str(first))
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert measure(plans, both) == 2
+    captured = capsys.readouterr()
+    assert "conflicting" in captured.err
+    assert not captured.out
+
+
+@pytest.mark.parametrize(
+    ("line", "page", "message"),
+    [
+        ((0, 10, 200, 10), 1, "whole measurement"),
+        ((180, 10, 190, 20), 1, "whole measurement"),
+        ((10, 10, 20, 20), 2, "no confirmed viewport"),
+        ((10, 10, 10, 10), 1, "distinct"),
+        ((-1, 10, 20, 20), 1, "inside"),
+        ((10, 10, "nan", 20), 1, "inside"),
+        ((10, 10, 20, 20), 3, "exceeds"),
+    ],
+)
+def test_abstain(plans, tmp_path, capsys, line, page, message):
+    record = tmp_path / "scale.json"
+    assert calibrate(plans, record) == 0
+    capsys.readouterr()
+    assert measure(plans, record, line, page=page) == 2
+    captured = capsys.readouterr()
+    assert message in captured.err
+    assert not captured.out
+
+
+def test_changed_source_stale_or_invalid_record_and_collision(plans, tmp_path, capsys):
+    file = tmp_path / "calibration.json"
+    assert calibrate(plans, file) == 0
+    saved = file.read_bytes()
+    assert calibrate(plans, file, distance=4) == 2
+    assert file.read_bytes() == saved
+    plans.write_bytes(plans.read_bytes() + b"\n")
+    capsys.readouterr()
+    assert measure(plans, file) == 2
+    assert "different source revision" in capsys.readouterr().err
+    file.write_text('{"schema_version":2}')
+    assert measure(plans, file) == 2
+    assert "schema_version" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("viewport", "line", "distance"),
+    [
+        ((0, 0, 2000, 100), (10, 10, 20, 10), 20),
+        ((0, 0, 100, 100), (10, 10, 10, 10), 20),
+        ((0, 0, 100, 100), (10, 10, 200, 10), 20),
+        ((0, 0, 100, 100), (10, 10, 20, 10), "inf"),
+        ((0, 0, 100, 100), (10, 10, 20, 10), 0),
+    ],
+)
+def test_invalid_calibration_never_published(plans, tmp_path, viewport, line, distance):
+    dest = tmp_path / "bad.json"
+    assert calibrate(plans, dest, viewport, line, distance) == 2
+    assert not dest.exists()
+
+
+def test_rotated_crop_in_display_coordinates(plans, tmp_path, capsys):
+    path, record = tmp_path / "rotate.pdf", tmp_path / "rotation.json"
+    with pdfium.PdfDocument(plans) as doc:
+        page = doc[0]
+        page.set_cropbox(5, 95, 145, 195)
+        page.set_rotation(90)
+        page.close()
+        doc.save(path)
+    with open_pdf_page(path, 1) as (frame, _):
+        assert (frame.width, frame.height) == (100, 140)
+    # Original x runs down the display after clockwise rotation.
+    assert calibrate(path, record, (0, 0, 100, 140), (75, 5, 75, 65)) == 0
+    capsys.readouterr()
+    assert measure(path, record, (35, 5, 35, 95)) == 0
+    assert json.loads(capsys.readouterr().out)["physical_length"] == pytest.approx(3)
+
+
+def test_pdf_conversion_keeps_paper_geometry_unitless(plans, tmp_path):
+    import ezdxf
+
+    from cad_dxf_agent.core.converter import convert_to_dxf
+    from cad_dxf_agent.core.dxf_reader import load_dxf
+    from cad_dxf_agent.models.cad_schema import DrawingUnit
+
+    result = convert_to_dxf(plans, output_dir=tmp_path)
+    assert result.success
+    assert "unitless" in " ".join(result.warnings)
+    assert ezdxf.readfile(result.output_path).header["$INSUNITS"] == 0
+    assert load_dxf(result.output_path).drawing_unit == DrawingUnit.UNITLESS
+
+
+def test_overlapping_references_agree_after_unit_conversion(plans, tmp_path, capsys):
+    first, both = tmp_path / "us.json", tmp_path / "combined.json"
+    assert calibrate(plans, first) == 0
+    assert calibrate(plans, both, distance=50.8, unit="mm", extra=("--extend", str(first))) == 0
+    capsys.readouterr()
+    assert measure(plans, both) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["physical_length"] == pytest.approx(3)
+    assert len(result["calibrations"]) == 2

@@ -60,6 +60,58 @@ Upload a DXF or vector PDF—or a DWG when the optional ODA File Converter is in
 | Pluggable LLM provider (bring your own) | |
 | OpenTelemetry tracing (console, OTLP, GCP Trace) | |
 
+### Identify drawing sheets and revisions
+
+From a checkout, install the CLI with `python -m pip install -e '.[convert]'` for PDF support.
+Run either example locally. Add `--json` to print the full manifest, or use `--output` to
+save a new JSON file for later review.
+
+```bash
+cad-analyze manifest tests/fixtures/revision/clean/master.dxf
+cad-analyze manifest tests/fixtures/test_pdfs/structural_plan.pdf --revision B --output sheets.json
+```
+
+The source SHA-256 identifies the exact input bytes. Within a DXF, use the layout name,
+block-record handle and top-level entity handles to locate geometry. Layout bounds are
+the approximate XY extents of entities supported by ezdxf. Model units come from
+`$INSUNITS`. Paper plot units describe the layout's plot settings. Explicit block
+attributes can supply a sheet number or revision. Conflicting values are listed for review.
+
+Within a PDF, use the file hash and one-based page number to locate a sheet. The visual
+fingerprint helps match pages after reordering. Pages with the same rendered appearance
+are marked for review. Small drawing edits can disappear at thumbnail resolution, and
+renderer versions can affect fingerprints. Use the source drawings to confirm matches.
+The manifest records the page label separately from the drawing sheet number. It includes
+the media and crop boxes, visible bounds, rotation, and PDF UserUnit. The six values in
+`to_display` map a source point to the visible page measured from the top left as
+`(a*x + c*y + e, b*x + d*y + f)` in page units. Real-world quantities require a calibrated scale.
+
+### Measure a length on a scaled PDF detail
+
+Choose a clearly labeled dimension and a rectangle containing only geometry drawn at that
+scale. For example, if the printed reference reads **12 feet**, run these commands on a
+desktop with a display. The first command opens the page twice. Click opposite corners
+of the detail, then the two ends of the 12-foot dimension. The second command opens the
+same page with the confirmed viewport outlined. Click the endpoints of the length you need.
+
+```bash
+python -m pip install -e '.[convert,draw,gui]'
+cad-analyze calibrate-pdf drawing.pdf --page 1 --distance 12 --unit ft --output plan.json
+cad-analyze measure-pdf drawing.pdf --page 1 --calibration plan.json --unit mm --json
+```
+
+For another detail or page, add `--extend plan.json` to the calibration command and write
+a new file with `--output`. Pass that combined file when measuring. A result includes the
+source hash, page, selected endpoints, reference dimension, and unit. Segments outside a
+confirmed viewport or crossing a conflicting inset require review. Calibrate again for a
+revised file. A single reference assumes uniform scale within the selected rectangle.
+
+For a headless workflow, install `.[convert]` and pass `--viewport X1 Y1 X2 Y2` and
+`--reference X1 Y1 X2 Y2` when calibrating, then `--line X1 Y1 X2 Y2` when measuring.
+Coordinates are displayed PDF page units, measured right and down from the top left of
+the rotated, cropped page. Newly converted PDF-to-DXF files store unitless paper geometry.
+Regenerate older conversions from the source PDF before relying on the DXF units header.
+
 ### Geospatial coordinates
 
 `load_dxf()` resolves coordinate references in fail-closed precedence order: an explicit caller

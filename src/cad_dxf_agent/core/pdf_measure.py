@@ -1,0 +1,149 @@
+"""Reviewed, uniform scales scoped to rectangular viewports of an exact PDF page."""
+
+from __future__ import annotations
+
+import math
+from contextlib import closing, contextmanager
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, PositiveInt, model_validator
+from shapely.geometry import LineString, box
+
+from ..models.cad_schema import DrawingUnit
+from .sheet_manifest import drawing_snapshot
+from .units import conversion_factor
+
+Unit = Literal["in", "ft", "yd", "mm", "cm", "m"]
+UNITS = {
+    "in": DrawingUnit.INCHES,
+    "ft": DrawingUnit.FEET,
+    "yd": DrawingUnit.YARDS,
+    "mm": DrawingUnit.MILLIMETERS,
+    "cm": DrawingUnit.CENTIMETERS,
+    "m": DrawingUnit.METERS,
+}
+PositiveLength = Annotated[FiniteFloat, Field(gt=0)]
+Point = tuple[FiniteFloat, FiniteFloat]
+Segment = tuple[Point, Point]
+Rectangle = tuple[FiniteFloat, FiniteFloat, FiniteFloat, FiniteFloat]
+
+
+class PageFrame(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    source_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
+    page: PositiveInt
+    coordinate_frame: Literal["displayed PDF crop, top-left origin"] = (
+        "displayed PDF crop, top-left origin"
+    )
+    width: PositiveLength
+    height: PositiveLength
+
+
+class ViewportCalibration(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+    frame: PageFrame
+    viewport: Rectangle
+    reference: Segment
+    distance: PositiveLength
+    unit: Unit
+
+    @model_validator(mode="after")
+    def validate_geometry(self):
+        left, top, right, bottom = self.viewport
+        if not (0 <= left < right <= self.frame.width and 0 <= top < bottom <= self.frame.height):
+            raise ValueError("viewport must be a positive rectangle inside the displayed crop")
+        if any(not (left <= x <= right and top <= y <= bottom) for x, y in self.reference):
+            raise ValueError("both reference points must lie inside the viewport")
+        if self.reference[0] == self.reference[1]:
+            raise ValueError("reference endpoints must be distinct")
+        return self
+
+    def scale(self, unit: Unit) -> float:
+        paper_distance = math.dist(*self.reference)
+        factor = self.distance / paper_distance * conversion_factor(UNITS[self.unit], UNITS[unit])
+        if not math.isfinite(factor) or factor <= 0:
+            raise ValueError("reference scale is outside the supported numerical range")
+        return factor
+
+
+class CalibrationSet(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal[1]
+    viewports: Annotated[list[ViewportCalibration], Field(min_length=1)]
+
+    @classmethod
+    def read(cls, path: Path, frame: PageFrame) -> CalibrationSet:
+        result = cls.model_validate_json(path.read_bytes())
+        if any(v.frame.source_sha256 != frame.source_sha256 for v in result.viewports):
+            raise ValueError("calibration belongs to a different source revision")
+        return result
+
+
+class LengthMeasurement(BaseModel):
+    frame: PageFrame
+    line: Segment
+    physical_length: PositiveLength
+    unit: Unit
+    calibrations: list[ViewportCalibration]
+
+
+@contextmanager
+def open_pdf_page(source: Path, number: int):
+    """Read only the requested page from a snapshot; keep its renderer alive for picking."""
+    try:
+        import pypdfium2 as pdfium
+    except ImportError as exc:
+        raise ValueError("PDF measurement requires the convert extra") from exc
+    if number < 1:
+        raise ValueError("page numbers start at 1")
+    if source.suffix.lower() != ".pdf":
+        raise ValueError("expected a PDF source")
+    with drawing_snapshot(source) as (snapshot, digest):
+        try:
+            with closing(pdfium.PdfDocument(snapshot)) as doc:
+                if number > len(doc):
+                    raise ValueError(f"page {number} exceeds the document length of {len(doc)}")
+                doc.init_forms()
+                with closing(doc[number - 1]) as page:
+                    width, height = page.get_size()
+                    frame = PageFrame(source_sha256=digest, page=number, width=width, height=height)
+                    yield frame, page
+        except pdfium.PdfiumError as exc:
+            raise ValueError(f"unable to read PDF page {number}: {exc}") from exc
+
+
+def measure_length(
+    frame: PageFrame, line: Segment, records: list[ViewportCalibration], unit: Unit
+) -> LengthMeasurement:
+    for x, y in line:
+        if not (0 <= x <= frame.width and 0 <= y <= frame.height):
+            raise ValueError("measurement endpoints must lie inside the displayed crop")
+    if line[0] == line[1]:
+        raise ValueError("measurement endpoints must be distinct")
+    geometry = LineString(line)
+    intersecting = []
+    covered = False
+    for record in records:
+        if record.frame.source_sha256 != frame.source_sha256:
+            raise ValueError("calibration belongs to a different source revision")
+        if record.frame.page != frame.page:
+            continue
+        if record.frame != frame:
+            raise ValueError("calibration page dimensions disagree with the displayed crop")
+        region = box(*record.viewport)
+        if region.intersects(geometry):
+            intersecting.append(record)
+            covered |= region.covers(geometry)
+    if not covered:
+        raise ValueError("no confirmed viewport covers the whole measurement")
+    scale = intersecting[0].scale(unit)
+    if any(not math.isclose(record.scale(unit), scale, rel_tol=1e-9) for record in intersecting):
+        raise ValueError("measurement intersects viewports with conflicting scales")
+    return LengthMeasurement(
+        frame=frame,
+        line=line,
+        physical_length=math.dist(*line) * scale,
+        unit=unit,
+        calibrations=intersecting,
+    )

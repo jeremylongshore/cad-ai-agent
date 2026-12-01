@@ -11,6 +11,7 @@ Subcommands:
   takeoff     automated quantity takeoff
   summary     plain-English drawing summary
   rfi         RFIs generated from detected ambiguities
+  manifest    inventory DXF layouts and PDF pages
   zones       closed-loop room/zone detection
 """
 
@@ -127,10 +128,32 @@ def cmd_zones(args: Namespace) -> int:
     return 0
 
 
+def cmd_manifest(args: Namespace) -> int:
+    from ..core.sheet_manifest import ManifestError, build_manifest, save_manifest
+
+    try:
+        report = build_manifest(args.source, args.revision)
+        if args.output:
+            save_manifest(report, args.output)
+    except (ManifestError, OSError) as exc:
+        print(f"cad-analyze: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(report.model_dump_json(indent=2))
+    else:
+        print(f"{report.filename}  SHA-256 {report.source_sha256}")
+        for sheet in report.sheets:
+            name = f"Page {sheet.page_number}" if sheet.kind == "pdf" else sheet.layout_name
+            print(f"{name}  sheet {sheet.sheet_number or '?'}  revision {sheet.revision or '?'}")
+            if sheet.review:
+                print(f"  Review: {', '.join(sheet.review)}")
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cad-analyze",
-        description="Headless deterministic DXF analysis — no LLM or API key required.",
+        description="Local drawing analysis for DXF and PDF — no LLM or API key required.",
     )
     parser.add_argument("--version", action="version", version=f"cad-analyze {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -172,6 +195,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--tolerance", type=float, default=0.5, help="Loop-closing tolerance (default: 0.5)"
     )
 
+    manifest = sub.add_parser("manifest", help="Inventory DXF layouts or PDF pages")
+    manifest.add_argument("source", type=Path)
+    manifest.add_argument("--revision", help="Revision label supplied by the reviewer")
+    manifest.add_argument("--output", type=Path, help="Write a new JSON sidecar")
+    manifest.add_argument("--json", action="store_true", help="Print the full JSON manifest")
+    manifest.set_defaults(handler=cmd_manifest)
+
+    from .pdf_measure import add_pdf_measure_commands
+
+    add_pdf_measure_commands(sub)
     return parser
 
 
