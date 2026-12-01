@@ -87,13 +87,16 @@ resolution. Treat generated questions as review aids, not verified defects.
 ```jsonc
 {
   "zones": [{ "zone_id": "...", "boundary": [{ "x": 0.0, "y": 0.0 }],
-    "area": 240.0, "perimeter": 64.0,
+    "space": "Model", "holes": [], "area": 240.0, "perimeter": 64.0,
     "centroid": { "x": 8.0, "y": 8.0 }, "inferred_type": "office",
     "source_handles": ["2A"], "confidence": 0.8 }],
   "total_area": 240.0, "zone_count": 1, "confidence": 0.8,
   "method": "polyline_and_line_tracing", "warnings": []
 }
 ```
+LINE walls form bounded faces within each layout. Shared walls bound both adjacent
+rooms. Interior rings appear in `holes` and their area is deducted from the enclosing
+face. A warning identifies any layout skipped for excessive wall crossings.
 Report detected areas, inference confidence, method, warnings, and source
 handles. Increasing `--tolerance` changes topology and must be user-directed;
 do not silently tune it until a desired answer appears.

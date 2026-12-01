@@ -30,6 +30,8 @@ class DetectedZone(BaseModel):
 
     zone_id: str = ""
     boundary: list[Point2D]
+    holes: list[list[Point2D]] = Field(default_factory=list)
+    space: str = "Model"
     area: float
     perimeter: float
     centroid: Point2D
