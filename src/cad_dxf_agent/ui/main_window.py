@@ -44,13 +44,13 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core.save_as import check_save_path, staged_save
 from ..models.cad_schema import DrawingContext
 from ..models.config_schema import RevisionNoteConfig, RuleConfig
 from ..models.ops_schema import ChangeSet, EditOperation
 from ..settings import settings
 from .drawing_history import DrawingHistory
 from .pipeline_worker import ApplyResult, PipelineWorker, PlanResult
-from .save_as import check_save_path, staged_save
 
 logger = logging.getLogger(__name__)
 
