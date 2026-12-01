@@ -53,6 +53,32 @@ Upload a DXF or vector PDF—or a DWG when the optional ODA File Converter is in
 | Zone/room detection with area calc | |
 | Optional entity elevations and projected/geographic CRS metadata | Full 3D solids and surfaces |
 
+### Identify drawing sheets and revisions
+
+From a checkout, install the CLI with `python -m pip install -e '.[convert]'` for PDF support.
+Run either example locally. Add `--json` to print the full manifest, or use `--output` to
+save a new JSON file for later review.
+
+```bash
+cad-analyze manifest tests/fixtures/revision/clean/master.dxf
+cad-analyze manifest tests/fixtures/test_pdfs/structural_plan.pdf --revision B --output sheets.json
+```
+
+The source SHA-256 identifies the exact input bytes. Within a DXF, use the layout name,
+block-record handle and top-level entity handles to locate geometry. Layout bounds are
+the approximate XY extents of entities supported by ezdxf. Model units come from
+`$INSUNITS`. Paper plot units describe the layout's plot settings. Explicit block
+attributes can supply a sheet number or revision. Conflicting values are listed for review.
+
+Within a PDF, use the file hash and one-based page number to locate a sheet. The visual
+fingerprint helps match pages after reordering. Pages with the same rendered appearance
+are marked for review. Small drawing edits can disappear at thumbnail resolution, and
+renderer versions can affect fingerprints. Use the source drawings to confirm matches.
+The manifest records the page label separately from the drawing sheet number. It includes
+the media and crop boxes, visible bounds, rotation, and PDF UserUnit. The six values in
+`to_display` map a source point to the visible page measured from the top left as
+`(a*x + c*y + e, b*x + d*y + f)` in page units. Real-world quantities require a calibrated scale.
+
 ### Geospatial coordinates
 
 `load_dxf()` resolves coordinate references in fail-closed precedence order: an explicit caller

@@ -1,0 +1,225 @@
+"""Inventory the layouts or pages of one immutable drawing snapshot."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from collections import Counter
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from typing import Literal
+
+import ezdxf
+from ezdxf import bbox, units
+from ezdxf.entities import Insert
+from pydantic import BaseModel, Field
+
+Bounds = tuple[float, float, float, float]
+
+
+class Sheet(BaseModel):
+    sheet_number: str | None = None
+    revision: str | None = None
+    bounds: Bounds | None = None
+    review: list[str] = Field(default_factory=list)
+
+
+class LayoutSheet(Sheet):
+    kind: Literal["model", "paper"]
+    layout_name: str
+    block_record_handle: str
+    entity_handles: list[str]
+    coordinate_frame: Literal["layout WCS"] = "layout WCS"
+    model_units: str | None = None
+    plot_paper_units: str | None = None
+    sheet_number_candidates: list[str]
+    revision_candidates: list[str]
+
+
+class PageSheet(Sheet):
+    kind: Literal["pdf"] = "pdf"
+    page_number: int
+    page_label: str | None
+    visual_sha256: str
+    to_display: tuple[int, int, int, int, float, float]
+    media_box: Bounds
+    crop_box: Bounds
+    rotation_clockwise: int
+    user_unit: float = Field(gt=0, allow_inf_nan=False)
+    coordinate_frame: Literal["PDF default user space"] = "PDF default user space"
+
+
+class DrawingManifest(BaseModel):
+    schema_version: Literal[1] = 1
+    filename: str
+    source_sha256: str
+    source_format: Literal["dxf", "pdf"]
+    supplied_revision: str | None
+    sheets: list[LayoutSheet | PageSheet]
+
+
+class ManifestError(ValueError):
+    """The input could not be inventoried reliably."""
+
+
+def _layout_sheets(path: Path, revision: str | None) -> list[LayoutSheet]:
+    doc = ezdxf.readfile(path)
+    sheets = []
+    for layout in doc.layouts:
+        numbers: set[str] = set()
+        revisions: set[str] = set()
+        handles = []
+        for entity in layout:
+            handles.append(entity.dxf.handle)
+            if isinstance(entity, Insert):
+                for attr in entity.attribs:
+                    tag = attr.dxf.tag.strip().upper()
+                    value = attr.dxf.text.strip()
+                    if value and tag in {"SHEET_NO", "SHEET_NUMBER"}:
+                        numbers.add(value)
+                    if value and tag in {"REV", "REV_NO", "REVISION"}:
+                        revisions.add(value)
+        ext = bbox.extents(layout)
+        bounds = None
+        if ext.has_data:
+            bounds = (ext.extmin.x, ext.extmin.y, ext.extmax.x, ext.extmax.y)
+        model = layout.is_modelspace
+        unit_code = doc.header.get("$INSUNITS", 0)
+        model_unit = units.unit_name(unit_code) if model and 1 <= unit_code <= 24 else None
+        paper_unit = None
+        if not model:
+            plot_code = layout.dxf_layout.dxf.get("plot_paper_units")
+            paper_unit = {0: "inches", 1: "millimeters", 2: "pixels"}.get(plot_code)
+        review = []
+        if len(numbers) != 1:
+            review.append("conflicting_sheet_numbers" if numbers else "missing_sheet_number")
+        candidates = revisions | ({revision} if revision else set())
+        if len(candidates) != 1:
+            review.append("conflicting_revisions" if candidates else "missing_revision")
+        if model and not model_unit:
+            review.append("unknown_model_units")
+        sheets.append(
+            LayoutSheet(
+                kind="model" if model else "paper",
+                layout_name=layout.name,
+                block_record_handle=layout.layout_key,
+                entity_handles=handles,
+                model_units=model_unit,
+                plot_paper_units=paper_unit,
+                bounds=bounds,
+                sheet_number=next(iter(numbers)) if len(numbers) == 1 else None,
+                revision=next(iter(candidates)) if len(candidates) == 1 else None,
+                sheet_number_candidates=sorted(numbers),
+                revision_candidates=sorted(revisions),
+                review=review,
+            )
+        )
+    counts = Counter(sheet.sheet_number for sheet in sheets if sheet.sheet_number)
+    for sheet in sheets:
+        if sheet.sheet_number and counts[sheet.sheet_number] > 1:
+            sheet.review.append("duplicate_sheet_number")
+    return sheets
+
+
+def _pdf_sheets(path: Path, revision: str | None) -> list[PageSheet]:
+    try:
+        import pdfplumber
+        import pypdfium2 as pdfium
+        from pdfminer.pdftypes import resolve1
+    except ImportError as exc:
+        raise ManifestError("PDF manifests require pip install 'cad-dxf-agent[convert]'") from exc
+
+    pages = []
+    with pdfplumber.open(path) as pdf, closing(pdfium.PdfDocument(path)) as rendered:
+        rendered.init_forms()
+        if len(pdf.pages) != len(rendered):
+            raise ManifestError("PDF readers disagree on page count")
+        for index, page in enumerate(pdf.pages, start=1):
+            raw = page.page_obj
+            with closing(rendered[index - 1]) as visible:
+                longest = max(visible.get_size())
+                if longest <= 0:
+                    raise ManifestError(f"invalid visible dimensions on page {index}")
+                with closing(visible.render(scale=min(1.0, 1024 / longest))) as bitmap:
+                    image = bitmap.to_pil().convert("RGB")
+                    digest = hashlib.sha256(f"rgb:{image.width}x{image.height}:".encode())
+                    digest.update(image.tobytes())
+            review = ["missing_sheet_number", "uncalibrated_drawing_scale"]
+            if revision is None:
+                review.append("missing_revision")
+            mx0, my0, mx1, my1 = raw.mediabox
+            cx0, cy0, cx1, cy1 = raw.cropbox
+            x0, y0 = max(mx0, cx0), max(my0, cy0)
+            x1, y1 = min(mx1, cx1), min(my1, cy1)
+            if x1 <= x0 or y1 <= y0 or raw.rotate not in (0, 90, 180, 270):
+                raise ManifestError(f"invalid visible box or rotation on page {index}")
+            # PDF default user space to displayed crop coordinates, origin at top left.
+            transforms = {
+                0: (1, 0, 0, -1, -x0, y1),
+                90: (0, 1, 1, 0, -y0, -x0),
+                180: (-1, 0, 0, 1, x1, -y0),
+                270: (0, -1, -1, 0, y1, x1),
+            }
+            pages.append(
+                PageSheet(
+                    page_number=index,
+                    page_label=raw.label,
+                    visual_sha256=digest.hexdigest(),
+                    media_box=(mx0, my0, mx1, my1),
+                    crop_box=(cx0, cy0, cx1, cy1),
+                    bounds=(x0, y0, x1, y1),
+                    to_display=transforms[raw.rotate],
+                    rotation_clockwise=raw.rotate,
+                    user_unit=float(resolve1(raw.attrs.get("UserUnit", 1))),
+                    revision=revision,
+                    review=review,
+                )
+            )
+    if not pages:
+        raise ManifestError("the PDF contains no pages")
+    counts = Counter(p.visual_sha256 for p in pages)
+    for entry in pages:
+        if counts[entry.visual_sha256] > 1:
+            entry.review.append("duplicate_page_appearance")
+    return pages
+
+
+def build_manifest(source: Path, revision: str | None = None) -> DrawingManifest:
+    suffix = source.suffix.lower()
+    if suffix not in {".dxf", ".pdf"}:
+        raise ManifestError("expected a DXF or PDF file")
+    revision = revision.strip() if revision else None
+    digest = hashlib.sha256()
+    with TemporaryDirectory() as directory:
+        snapshot = Path(directory) / ("drawing" + suffix)
+        with source.open("rb") as reader, snapshot.open("wb") as writer:
+            while chunk := reader.read(1024 * 1024):
+                digest.update(chunk)
+                writer.write(chunk)
+        # Parsers raise different exceptions for malformed binaries and unavailable renderers.
+        try:
+            sheets: list[LayoutSheet | PageSheet] = []
+            if suffix == ".dxf":
+                sheets.extend(_layout_sheets(snapshot, revision or None))
+            else:
+                sheets.extend(_pdf_sheets(snapshot, revision or None))
+        except ManifestError:
+            raise
+        except Exception as exc:
+            raise ManifestError(f"unable to read {source.name}: {exc}") from exc
+    return DrawingManifest(
+        filename=source.name,
+        source_sha256=digest.hexdigest(),
+        source_format="dxf" if suffix == ".dxf" else "pdf",
+        supplied_revision=revision or None,
+        sheets=sheets,
+    )
+
+
+def save_manifest(manifest: DrawingManifest, output: Path) -> None:
+    """Publish a complete sidecar, refusing to overwrite any existing path."""
+    with TemporaryDirectory(dir=output.parent) as staging:
+        staged = Path(staging) / "manifest.json"
+        staged.write_text(manifest.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        os.link(staged, output)
