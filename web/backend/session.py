@@ -77,6 +77,13 @@ class Session:
         """Directory for this session's files."""
         return DEFAULT_SESSION_DIR / self.session_id
 
+    def clear_pending_edits(self) -> None:
+        """Invalidate proposals and approvals when the request or drawing changes."""
+        self.changeset = None
+        self.edit_plan = None
+        self.edit_preview = None
+        self.edit_approval = None
+
     def to_metadata(self) -> SessionMetadata:
         """Extract durable metadata from this runtime session."""
         return SessionMetadata(

@@ -257,6 +257,7 @@ class RevisionApplyRequest(BaseModel):
 
 class V2PreviewRequest(BaseModel):
     session_id: str
+    selected_ops: list[int] | None = None
 
 
 class V2ApproveRequest(BaseModel):
@@ -268,6 +269,7 @@ class V2ApproveRequest(BaseModel):
 
 class V2ApplyRequest(BaseModel):
     session_id: str
+    plan_id: str | None = None
 
 
 class ReconnectRequest(BaseModel):
@@ -1217,6 +1219,7 @@ async def plan(body: PlanRequest, user: dict = Depends(get_user)):
     if session.context is None:
         raise HTTPException(status_code=400, detail="No file loaded in session")
 
+    session.clear_pending_edits()
     try:
         from cad_dxf_agent.core.semantic_model import build_planner_context
         from cad_dxf_agent.core.validators import validate_changeset
@@ -1235,7 +1238,6 @@ async def plan(body: PlanRequest, user: dict = Depends(get_user)):
             rule_config=rule_config,
             conversation_history=session.conversation_history or None,
         )
-        session.changeset = changeset
 
         # Validate
         validation = validate_changeset(changeset, session.context, rule_config)
@@ -1272,6 +1274,7 @@ async def plan(body: PlanRequest, user: dict = Depends(get_user)):
         if len(session.conversation_history) > MAX_CONVERSATION_HISTORY:
             session.conversation_history = session.conversation_history[-MAX_CONVERSATION_HISTORY:]
 
+        session.changeset = changeset
         return {
             "operations": operations,
             "summary": summary,
@@ -1675,6 +1678,7 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                     from cad_dxf_agent.llm.planner import run_planner
                     from cad_dxf_agent.models.config_schema import RuleConfig
 
+                    session.clear_pending_edits()
                     ctx_start = _time.monotonic()
                     planner_context = build_planner_context(session.context)
                     rule_config = RuleConfig(protected_layers=cad_settings.protected_layers)
@@ -1694,32 +1698,24 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                         rule_config=rule_config,
                         conversation_history=session.conversation_history or None,
                     )
-                    session.changeset = changeset
                     audit.llm_time_ms = (_time.monotonic() - llm_start) * 1000
-
-                    # Build structured EditPlan for preview/apply workflow (EPIC-CAD-08)
-                    try:
-                        from cad_dxf_agent.llm.plan_builder import EditPlanBuilder
-                        from cad_dxf_agent.llm.plan_builder import PlanRequest as PlanReq
-
-                        plan_req = PlanReq(
-                            prompt=body.prompt,
-                            drawing_context=session.context,
-                            request_id=getattr(body, "request_id", ""),
-                            target_handles=[
-                                op.target_handle
-                                for op in changeset.operations
-                                if op.target_handle
-                            ]
-                            or None,
-                        )
-                        edit_plan = EditPlanBuilder().build(plan_req)
-                        session.edit_plan = edit_plan
-                    except Exception as plan_err:
-                        logger.warning("EditPlan build failed (non-fatal): %s", plan_err)
-
                     val_start = _time.monotonic()
+                    precision_candidates = None
+                    precision_action_details = None
+                    try:
+                        precision_candidates, precision_action_details = _enrich_with_precision(
+                            changeset, session.context, rule_config, body.client_metadata,
+                        )
+                    except (ValueError, KeyError, TypeError) as prec_err:
+                        logger.warning("Precision enrichment failed: %s", prec_err)
+
+                    from cad_dxf_agent.core.plan_converter import changeset_to_plan, drawing_digest
+
                     validation = validate_changeset(changeset, session.context, rule_config)
+                    edit_plan = changeset_to_plan(
+                        changeset, validation, request_id=getattr(body, "request_id", ""),
+                        source_sha256=drawing_digest(session.working_path or session.original_path),
+                    )
                     audit.validation_time_ms = (_time.monotonic() - val_start) * 1000
 
                     operations = []
@@ -1731,6 +1727,7 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                                 else str(op.op_type),
                                 "target_handle": op.target_handle,
                                 "target_layer": op.target_layer,
+                                "target_space": op.target_space,
                                 "description": _describe_op(op),
                                 "params": op.params,
                                 "bounds": _op_bounds(op, session.context),
@@ -1752,34 +1749,10 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                             -MAX_CONVERSATION_HISTORY:
                         ]
 
-                    # Apply precision controls (EPIC-CAD-14)
-                    precision_candidates = None
-                    precision_action_details = None
-                    try:
-                        precision_candidates, precision_action_details = _enrich_with_precision(
-                            changeset,
-                            session.context,
-                            validation,
-                            body.client_metadata,
-                        )
-                        if precision_action_details is not None:
-                            # Re-serialize operations from potentially modified changeset
-                            operations = []
-                            for op in changeset.operations:
-                                operations.append(
-                                    {
-                                        "op_type": op.op_type.value
-                                        if hasattr(op.op_type, "value")
-                                        else str(op.op_type),
-                                        "target_handle": op.target_handle,
-                                        "target_layer": op.target_layer,
-                                        "description": _describe_op(op),
-                                        "params": op.params,
-                                        "bounds": _op_bounds(op, session.context),
-                                    }
-                                )
-                    except (ValueError, KeyError, TypeError) as prec_err:
-                        logger.warning("Precision enrichment failed (non-fatal): %s", prec_err)
+                    for action, item in zip(edit_plan.actions, operations, strict=True):
+                        action.rationale = item["description"]
+                    session.edit_plan = edit_plan
+                    session.changeset = changeset
 
                     audit.total_request_time_ms = (_time.monotonic() - total_start) * 1000
 
@@ -1836,6 +1809,28 @@ async def v2_preview(body: V2PreviewRequest, user: dict = Depends(get_user)):
     from cad_dxf_agent.llm.response_builder import ResponseBuilder
     from cad_dxf_agent.models.apply_schema import AuditEvent
     from cad_dxf_agent.models.response_schema import AuditMetadata
+
+    if body.selected_ops is not None and session.changeset is not None:
+        from cad_dxf_agent.core.plan_converter import changeset_to_plan
+        from cad_dxf_agent.core.validators import validate_changeset
+        from cad_dxf_agent.models.config_schema import RuleConfig
+
+        indices = sorted(set(body.selected_ops))
+        proposed = session.changeset.operations
+        if any(index < 0 or index >= len(proposed) for index in indices):
+            raise HTTPException(status_code=422, detail="Selection includes an unknown operation.")
+        if indices != session.edit_plan.operation_indices:
+            selected = session.changeset.model_copy(update={"operations": [proposed[i] for i in indices]})
+            rules = RuleConfig(protected_layers=cad_settings.protected_layers)
+            selected_plan = changeset_to_plan(
+                selected, validate_changeset(selected, session.context, rules),
+                request_id=session.edit_plan.request_id, source_sha256=session.edit_plan.source_sha256,
+            )
+            selected_plan.operation_indices = indices
+            for action, op in zip(selected_plan.actions, selected.operations, strict=True):
+                action.rationale = _describe_op(op)
+            session.edit_plan = selected_plan
+            session.edit_approval = None
 
     builder = EditPreviewBuilder(session.context)
     preview = builder.build(session.edit_plan)
@@ -1911,19 +1906,22 @@ async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
     if session.edit_plan is None:
         raise HTTPException(status_code=400, detail="No edit plan in session.")
 
+    if body.plan_id is not None and body.plan_id != session.edit_plan.plan_id:
+        raise HTTPException(status_code=409, detail="The reviewed plan has been replaced.")
+
     if session.context is None:
         raise HTTPException(status_code=400, detail="No drawing context in session.")
 
     from cad_dxf_agent.core.apply_pipeline import ApplyPipeline
     from cad_dxf_agent.llm.response_builder import ResponseBuilder
     from cad_dxf_agent.models.apply_schema import AuditEvent
-    from cad_dxf_agent.models.config_schema import RevisionNoteConfig
+    from cad_dxf_agent.models.config_schema import RevisionNoteConfig, RuleConfig
     from cad_dxf_agent.models.response_schema import AuditMetadata
 
     session_dir = Path("/tmp/cad-sessions") / session.session_id
-    output_path = session_dir / "edited.dxf"
+    output_path = session_dir / "delivery" / "edited.dxf"
 
-    pipeline = ApplyPipeline(session.context)
+    pipeline = ApplyPipeline(session.context, RuleConfig(protected_layers=cad_settings.protected_layers))
     result = pipeline.apply(
         plan=session.edit_plan,
         dxf_path=session.working_path or session.original_path,
@@ -1932,6 +1930,8 @@ async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
         revision_config=RevisionNoteConfig(enabled=True),
     )
 
+    if session.edit_preview is not None:
+        result.preview_id = session.edit_preview.preview_id
     session.edit_apply_result = result
     if result.output_path:
         session.edited_path = Path(result.output_path)
@@ -1951,10 +1951,11 @@ async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
     try:
         from cad_dxf_agent.core.renderer import render_dxf_to_png
 
-        render_result = render_dxf_to_png(output_path, session_dir / "edited.png")
-        if render_result.success:
-            session.edited_render = render_result.output_path
+        if result.output_path:
+            render_result = render_dxf_to_png(output_path, session_dir / "edited.png")
+            session.edited_render = render_result.output_path if render_result.success else None
     except Exception as render_err:
+        session.edited_render = None
         logger.warning("Edited render failed (non-fatal): %s", render_err)
 
     # Record audit event
@@ -2110,7 +2111,7 @@ async def clear_history(body: ClearHistoryRequest, user: dict = Depends(get_user
         raise HTTPException(status_code=404, detail=str(e)) from None
 
     session.conversation_history = []
-    session.changeset = None
+    session.clear_pending_edits()
     return {"message": "Conversation cleared."}
 
 
@@ -2158,6 +2159,7 @@ def _save_restored_dxf(session: Session, doc: object) -> None:
     restored_path = session.session_dir / "edited.dxf"
     doc.saveas(str(restored_path))  # type: ignore[union-attr]
     session.edited_path = restored_path
+    session.clear_pending_edits()
 
 
 @app.post("/api/undo")
@@ -2972,7 +2974,7 @@ def _enrich_with_objective(
 def _enrich_with_precision(
     changeset: ChangeSet,
     context: DrawingContext,
-    validation: Any,
+    rule_config: Any,
     client_metadata: dict | None,
 ) -> tuple[list[dict] | None, list[dict] | None]:
     """Build precision enrichment data from client_metadata.
@@ -3002,7 +3004,9 @@ def _enrich_with_precision(
     candidates_dicts = [c.model_dump() for c in candidates] if candidates else None
 
     # Build action details
-    details = build_action_details(changeset, context, validation)
+    from cad_dxf_agent.core.validators import validate_changeset
+
+    details = build_action_details(changeset, context, validate_changeset(changeset, context, rule_config))
     details_dicts = [d.model_dump() for d in details] if details else None
 
     return candidates_dicts, details_dicts

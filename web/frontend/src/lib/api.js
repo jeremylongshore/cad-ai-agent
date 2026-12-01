@@ -345,11 +345,11 @@ export async function entitiesNear(sessionId, x, y, radius = 50, limit = 5) {
 
 // --- v2 Preview / Approve / Apply (EPIC-CAD-08) ---
 
-export async function v2Preview(sessionId) {
+export async function v2Preview(sessionId, selectedOps) {
   const res = await request('/api/v2/preview', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: sessionId }),
+    body: JSON.stringify({ session_id: sessionId, selected_ops: selectedOps }),
   });
   return res.json();
 }
@@ -363,11 +363,11 @@ export async function v2Approve(sessionId, planId, approved, notes = '') {
   return res.json();
 }
 
-export async function v2Apply(sessionId) {
+export async function v2Apply(sessionId, planId) {
   const res = await request('/api/v2/apply', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: sessionId }),
+    body: JSON.stringify({ session_id: sessionId, plan_id: planId }),
   });
   return res.json();
 }

@@ -728,6 +728,10 @@ export default function PreviewPanel({
                   )}
                 </div>
                 <p className="revision-op-item__desc">{op.description}</p>
+                {op.target_space && <div className="text-xs text-secondary">Layout {op.target_space}</div>}
+                {op.params && Object.keys(op.params).length > 0 && (
+                  <div className="text-xs text-secondary">Parameters {JSON.stringify(op.params)}</div>
+                )}
                 {op.before_state && Object.keys(op.before_state).length > 0 && (
                   <div className="text-xs text-secondary">Before: {JSON.stringify(op.before_state)}</div>
                 )}
@@ -743,7 +747,7 @@ export default function PreviewPanel({
             ))}
           </div>
 
-          {editPreview.data?.status !== 'blocked' && !structuredApplyResult && (
+          {editPreview.data?.status === 'ready' && !structuredApplyResult && (
             <div className="flex gap-2" style={{ marginTop: 'var(--space-2)' }}>
               <button
                 className="btn btn--primary btn--full"
@@ -773,13 +777,13 @@ export default function PreviewPanel({
                   </span>
                 )}
               </p>
-              <button
+              {structuredApplyResult.data?.output_path && <button
                 className="btn btn--secondary btn--full"
                 onClick={onDownload}
                 disabled={loading}
               >
                 Download Edited DXF
-              </button>
+              </button>}
             </div>
           )}
         </div>
@@ -822,6 +826,13 @@ export default function PreviewPanel({
                 disabled={loading || selectedOps.length === 0}
               >
                 {loading ? <span className="spinner" aria-hidden="true" /> : 'Apply Changes'}
+              </button>
+              <button
+                className="btn btn--secondary btn--full"
+                onClick={onPreviewPlan}
+                disabled={loading || selectedOps.length === 0}
+              >
+                Review Selected
               </button>
             </div>
           )}

@@ -104,6 +104,12 @@ export function useSession() {
     setLoading(true);
     setLoadingStartTime(startTime);
     setError(null);
+    setEditPreview(null);
+    setEditApplyResult(null);
+    setCurrentPlanId(null);
+    setEditApproval(null);
+    setOperations([]);
+    setSelectedOps([]);
     lastPromptRef.current = prompt;
     setMessages((prev) => [...prev, msg('user', prompt)]);
 
@@ -222,6 +228,9 @@ export function useSession() {
   }, [sendPrompt]);
 
   const toggleOp = useCallback((index) => {
+    setEditPreview(null);
+    setEditApproval(null);
+    setCurrentPlanId(null);
     setSelectedOps((prev) =>
       prev.includes(index) ? prev.filter((i) => i !== index) : [...prev, index]
     );
@@ -523,7 +532,7 @@ export function useSession() {
     setLoading(true);
     setError(null);
     try {
-      const data = await v2Preview(sessionId);
+      const data = await v2Preview(sessionId, selectedOps);
       setEditPreview(data);
       if (data.data?.plan_id) setCurrentPlanId(data.data.plan_id);
       setMessages((prev) => [...prev, msg('system', `Preview ready: ${data.data?.total_actions || 0} action(s)`)]);
@@ -532,7 +541,7 @@ export function useSession() {
     } finally {
       setLoading(false);
     }
-  }, [sessionId]);
+  }, [sessionId, selectedOps]);
 
   const approvePlan = useCallback(async (approved, notes = '') => {
     if (!sessionId || !currentPlanId) return;
@@ -540,6 +549,10 @@ export function useSession() {
     try {
       const data = await v2Approve(sessionId, currentPlanId, approved, notes);
       setEditApproval(data);
+      if (!approved) {
+        setEditPreview(null);
+        setCurrentPlanId(null);
+      }
       setMessages((prev) => [...prev, msg('system', approved ? 'Plan approved.' : 'Plan rejected.')]);
     } catch (err) {
       setError(err.message);
@@ -555,12 +568,17 @@ export function useSession() {
       setEditApproval({ approved: true, plan_id: currentPlanId });
       setMessages((prev) => [...prev, msg('system', 'Plan approved.')]);
 
-      const data = await v2Apply(sessionId);
+      const data = await v2Apply(sessionId, currentPlanId);
       setEditApplyResult(data);
       const status = data.data?.status || 'unknown';
       const successCount = data.data?.success_count || 0;
       const failCount = data.data?.failure_count || 0;
       setMessages((prev) => [...prev, msg('system', `Apply ${status}: ${successCount} succeeded, ${failCount} failed`)]);
+
+      if (status !== 'success') {
+        setError(data.message);
+        return;
+      }
 
       const [renderRes, dxfRes] = await Promise.allSettled([
         getRenderBlob(sessionId, 'edited'),
@@ -586,11 +604,11 @@ export function useSession() {
   }, [sessionId, currentPlanId]);
 
   const applyPlan = useCallback(async () => {
-    if (!sessionId) return;
+    if (!sessionId || !currentPlanId) return;
     setLoading(true);
     setError(null);
     try {
-      const data = await v2Apply(sessionId);
+      const data = await v2Apply(sessionId, currentPlanId);
       setEditApplyResult(data);
       const status = data.data?.status || 'unknown';
       const successCount = data.data?.success_count || 0;
@@ -598,6 +616,11 @@ export function useSession() {
       setMessages((prev) => [...prev, msg('system', `Apply ${status}: ${successCount} succeeded, ${failCount} failed`)]);
 
       // Fetch edited render and DXF
+      if (status !== 'success') {
+        setError(data.message);
+        return;
+      }
+
       const [renderRes, dxfRes] = await Promise.allSettled([
         getRenderBlob(sessionId, 'edited'),
         getDxfBlob(sessionId, 'edited'),
@@ -619,7 +642,7 @@ export function useSession() {
     } finally {
       setLoading(false);
     }
-  }, [sessionId]);
+  }, [sessionId, currentPlanId]);
 
   /**
    * Hydrate session state from a library load response.

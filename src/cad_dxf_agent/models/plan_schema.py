@@ -26,6 +26,15 @@ class EditActionType(StrEnum):
     EDIT_TEXT = "edit_text"
     DELETE_ENTITY = "delete_entity"
     ADD_BLOCK = "add_block"
+    ROTATE_ENTITY = "rotate_entity"
+    COPY_ENTITY = "copy_entity"
+    SCALE_ENTITY = "scale_entity"
+    MIRROR_ENTITY = "mirror_entity"
+    ADD_LINE = "add_line"
+    ADD_POLYLINE = "add_polyline"
+    ADD_CIRCLE = "add_circle"
+    ADD_ARC = "add_arc"
+    ADD_TEXT = "add_text"
     REPLICATE_NOTE = "replicate_note"
 
 
@@ -57,6 +66,7 @@ class EditAction(BaseModel):
     action_type: EditActionType
     target_handle: str | None = Field(default=None, description="Handle of the entity to act on")
     target_layer: str | None = None
+    target_space: str = "Model"
     target_entity_type: str | None = None
     region_id: str | None = Field(default=None, description="Source region for this action")
     params: dict = Field(
@@ -112,6 +122,7 @@ class EditPlan(BaseModel):
 
     # Drawing references
     source_drawing: str | None = Field(default=None, description="Path or ID of the source drawing")
+    source_sha256: str | None = None
     target_drawing: str | None = Field(
         default=None, description="Path or ID of the target drawing (if different)"
     )
@@ -128,6 +139,8 @@ class EditPlan(BaseModel):
     actions: list[EditAction] = Field(
         default_factory=list, description="Ordered list of planned edit actions"
     )
+
+    operation_indices: list[int] = Field(default_factory=list)
 
     # Aggregate assessment
     confidence: float = Field(default=1.0, ge=0.0, le=1.0, description="Overall plan confidence")

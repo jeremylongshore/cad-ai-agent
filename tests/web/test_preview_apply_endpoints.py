@@ -227,3 +227,179 @@ def test_preview_after_rejection_still_works(client, session_with_plan):
 
     preview_resp2 = client.post("/api/v2/preview", json={"session_id": session_with_plan})
     assert preview_resp2.status_code == 200
+
+
+def test_reviewed_operations_are_the_operations_in_the_delivered_dxf(
+    client, uploaded_session, tmp_path, monkeypatch
+):
+    from web.backend.main import session_mgr
+
+    from cad_dxf_agent.llm import planner
+    from cad_dxf_agent.models.ops_schema import ChangeSet, EditOperation, OpType
+
+    session = session_mgr.get(uploaded_session, "test-user-123")
+    source = session.original_path.read_bytes()
+    drawing = ezdxf.readfile(session.original_path)
+    line = drawing.modelspace().query("LINE").first.dxf.handle
+    label = drawing.modelspace().query("TEXT").first.dxf.handle
+    control = drawing.modelspace().query("INSERT").first.dxf.handle
+    edits = [
+        EditOperation(
+            op_type=OpType.EDIT_TEXT, target_handle=label, params={"new_text": "ARCHIVE"}
+        ),
+        EditOperation(op_type=OpType.ROTATE_ENTITY, target_handle=line, params={"angle": 90}),
+        EditOperation(
+            op_type=OpType.ADD_LINE,
+            target_space="Layout1",
+            target_layer="NOTES",
+            params={"start": {"x": 1, "y": 2}, "end": {"x": 3, "y": 4}},
+        ),
+    ]
+    monkeypatch.setattr(
+        planner, "run_planner", lambda **kw: ChangeSet(operations=edits, prompt=kw["prompt"])
+    )
+    sid = {"session_id": uploaded_session}
+    proposed = client.post(
+        "/api/v2/prompt", json={**sid, "prompt": "move the line and revise the labels"}
+    ).json()
+    assert proposed["validation"]["is_valid"]
+    preview = client.post("/api/v2/preview", json=sid).json()
+    plan_id = preview["data"]["plan_id"]
+    for op, shown, reviewed in zip(
+        edits, proposed["operations"], preview["operations"], strict=True
+    ):
+        assert op.op_type.value == shown["op_type"] == reviewed["action_type"]
+        for field in ("target_handle", "target_space", "params"):
+            assert getattr(op, field) == shown[field] == reviewed[field]
+    assert preview["operations"][0]["before_state"]["text"] == "Test Label"
+    assert (
+        client.post(
+            "/api/v2/approve", json={**sid, "plan_id": plan_id, "approved": True}
+        ).status_code
+        == 200
+    )
+    result = client.post("/api/v2/apply", json={**sid, "plan_id": plan_id}).json()["data"]
+    assert (result["status"], result["success_count"], result["plan_id"], result["preview_id"]) == (
+        "success",
+        3,
+        plan_id,
+        preview["data"]["preview_id"],
+    )
+    out = tmp_path / "approved.dxf"
+    out.write_bytes(client.get("/api/download", params=sid).content)
+    reopened = ezdxf.readfile(out)
+    assert reopened.entitydb[label].dxf.text == "ARCHIVE"
+    assert tuple(reopened.entitydb[line].dxf.end) == pytest.approx((0, 100, 0))
+    (added,) = reopened.layouts.get("Layout1").query("LINE")
+    assert (tuple(added.dxf.start), tuple(added.dxf.end)) == ((1, 2, 0), (3, 4, 0))
+    assert reopened.entitydb[control].dxf.insert == drawing.entitydb[control].dxf.insert
+    assert session.original_path.read_bytes() == source
+
+
+@pytest.mark.parametrize("path", ["/api/plan", "/api/v2/prompt"])
+def test_failed_replan_clears_previous_approval_and_legacy_edits(
+    client, session_with_plan, monkeypatch, path
+):
+    from cad_dxf_agent.llm import planner
+
+    sid = {"session_id": session_with_plan}
+    plan_id = client.post("/api/v2/preview", json=sid).json()["data"]["plan_id"]
+    assert (
+        client.post(
+            "/api/v2/approve", json={**sid, "plan_id": plan_id, "approved": True}
+        ).status_code
+        == 200
+    )
+
+    def unavailable(*args, **kwargs):
+        raise ValueError("Synthetic planner offline")
+
+    monkeypatch.setattr(planner, "run_planner", unavailable)
+    assert client.post(path, json={**sid, "prompt": "move the first line"}).status_code == 500
+    for route in ("/api/v2/apply", "/api/v2/preview", "/api/apply"):
+        assert client.post(route, json=sid).status_code == 400
+
+
+def test_replaced_plan_or_changed_source_preserves_previous_download(client, session_with_plan):
+    from web.backend.main import session_mgr
+
+    sid = {"session_id": session_with_plan}
+    previous = client.post("/api/v2/preview", json=sid).json()["data"]["plan_id"]
+    client.post(
+        "/api/v2/approve", json={**sid, "plan_id": previous, "approved": True}
+    ).raise_for_status()
+    assert (
+        client.post("/api/v2/apply", json={**sid, "plan_id": previous}).json()["data"]["status"]
+        == "success"
+    )
+    delivered = client.get("/api/download", params=sid).content
+    client.post(
+        "/api/v2/prompt", json={**sid, "prompt": "move the first line east"}
+    ).raise_for_status()
+    current = client.post("/api/v2/preview", json=sid).json()["data"]["plan_id"]
+    assert current != previous
+    assert client.post("/api/v2/apply", json={**sid, "plan_id": previous}).status_code == 409
+    assert (
+        client.post("/api/v2/apply", json={**sid, "plan_id": current}).json()["data"]["status"]
+        == "rejected"
+    )
+    client.post(
+        "/api/v2/approve", json={**sid, "plan_id": current, "approved": True}
+    ).raise_for_status()
+    session = session_mgr.get(session_with_plan, "test-user-123")
+    replacement = ezdxf.readfile(session.working_path)
+    replacement.modelspace().add_line((0, 0), (1, 1))
+    replacement.saveas(session.working_path)
+    assert (
+        client.post("/api/v2/apply", json={**sid, "plan_id": current}).json()["data"]["status"]
+        == "rejected"
+    )
+    assert client.get("/api/download", params=sid).content == delivered
+
+
+def test_changing_the_preview_selection_requires_approval_for_that_subset(
+    client, uploaded_session, monkeypatch, tmp_path
+):
+    from web.backend.main import session_mgr
+
+    from cad_dxf_agent.llm import planner
+    from cad_dxf_agent.models.ops_schema import ChangeSet, EditOperation, OpType
+
+    sid = {"session_id": uploaded_session}
+    session = session_mgr.get(uploaded_session, "test-user-123")
+    drawing = ezdxf.readfile(session.original_path)
+    label = drawing.modelspace().query("TEXT").first.dxf.handle
+    line = drawing.modelspace().query("LINE").first.dxf.handle
+    edits = [
+        EditOperation(
+            op_type=OpType.EDIT_TEXT, target_handle=label, params={"new_text": "ARCHIVE"}
+        ),
+        EditOperation(op_type=OpType.ROTATE_ENTITY, target_handle=line, params={"angle": 90}),
+    ]
+    monkeypatch.setattr(
+        planner, "run_planner", lambda **kw: ChangeSet(operations=edits, prompt=kw["prompt"])
+    )
+    client.post("/api/v2/prompt", json={**sid, "prompt": "move the label"}).raise_for_status()
+    whole = client.post("/api/v2/preview", json=sid).json()["data"]["plan_id"]
+    client.post(
+        "/api/v2/approve", json={**sid, "plan_id": whole, "approved": True}
+    ).raise_for_status()
+    selected = client.post("/api/v2/preview", json={**sid, "selected_ops": [0]}).json()
+    assert len(selected["operations"]) == 1
+    current = selected["data"]["plan_id"]
+    assert current != whole
+    assert client.post("/api/v2/apply", json={**sid, "plan_id": whole}).status_code == 409
+    assert (
+        client.post("/api/v2/apply", json={**sid, "plan_id": current}).json()["data"]["status"]
+        == "rejected"
+    )
+    client.post(
+        "/api/v2/approve", json={**sid, "plan_id": current, "approved": True}
+    ).raise_for_status()
+    applied = client.post("/api/v2/apply", json={**sid, "plan_id": current}).json()["data"]
+    assert (applied["status"], applied["success_count"]) == ("success", 1)
+    out = tmp_path / "subset.dxf"
+    out.write_bytes(client.get("/api/download", params=sid).content)
+    result = ezdxf.readfile(out)
+    assert result.entitydb[label].dxf.text == "ARCHIVE"
+    assert result.entitydb[line].dxf.end == drawing.entitydb[line].dxf.end

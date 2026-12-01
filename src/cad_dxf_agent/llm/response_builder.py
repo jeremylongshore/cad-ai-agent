@@ -355,6 +355,8 @@ class ResponseBuilder:
                 "description": a.get("description", ""),
                 "target_handle": a.get("target_handle"),
                 "target_layer": a.get("target_layer"),
+                "target_space": a.get("target_space", "Model"),
+                "params": a.get("params", {}),
                 "before_state": a.get("before_state", {}),
                 "after_state": a.get("after_state", {}),
                 "confidence": a.get("confidence"),
@@ -412,6 +414,7 @@ class ResponseBuilder:
             risk_level=RiskLevel.NONE,
             data={
                 "apply_id": result_dict.get("apply_id"),
+                "preview_id": result_dict.get("preview_id"),
                 "plan_id": result_dict.get("plan_id"),
                 "status": result_dict.get("status"),
                 "success_count": result_dict.get("success_count", 0),

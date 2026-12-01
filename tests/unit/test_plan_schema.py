@@ -21,7 +21,9 @@ class TestEditActionType:
     """Action type enum validates correctly."""
 
     def test_all_types_defined(self):
-        assert len(EditActionType) == 5
+        from cad_dxf_agent.models.ops_schema import OpType
+
+        assert {a.value for a in EditActionType} == {op.value for op in OpType} | {"replicate_note"}
 
     def test_supported_types(self):
         assert EditActionType.MOVE_ENTITY == "move_entity"

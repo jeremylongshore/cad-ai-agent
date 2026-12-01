@@ -391,3 +391,29 @@ def test_multiple_actions_all_applied(sample_dxf, sample_context, tmp_path):
     assert len(result.action_results) == 3
     assert all(ar.success for ar in result.action_results)
     assert output.exists()
+
+
+def test_partial_execution_preserves_existing_delivery(
+    sample_dxf, sample_context, tmp_path, monkeypatch
+):
+    from cad_dxf_agent.core.edit_engine import EditEngine
+    from cad_dxf_agent.models.ops_schema import AppliedChange
+
+    handle = _find_handle(sample_context, entity_type="LINE", layer="STRUCTURAL")
+    plan = _move_plan(handle)
+    plan.actions.append(plan.actions[0].model_copy(deep=True))
+    original = sample_dxf.read_bytes()
+    output = tmp_path / "reviewed.dxf"
+    output.write_bytes(original)
+
+    def partial(self, changeset):
+        return [
+            AppliedChange(operation=changeset.operations[0], success=True),
+            AppliedChange(operation=changeset.operations[1], success=False),
+        ]
+
+    monkeypatch.setattr(EditEngine, "apply_changeset", partial)
+    applied = ApplyPipeline(sample_context).apply(plan, sample_dxf, output)
+    assert applied.status == ApplyStatus.PARTIAL and not applied.output_path
+    assert (applied.success_count, applied.failure_count) == (1, 1)
+    assert output.read_bytes() == sample_dxf.read_bytes() == original
