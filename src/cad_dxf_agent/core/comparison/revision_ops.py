@@ -75,6 +75,7 @@ def _ops_for_moved(change: EntityChange, change_index: int) -> list[RevisionOp]:
     assert change.master_snapshot is not None
     assert change.displacement is not None
     dx, dy, dz = change.displacement.x, change.displacement.y, change.displacement.z
+    offset = f"{dx}, {dy}, {dz}" if dz else f"{dx}, {dy}"
     forward = {"dx": dx, "dy": dy}
     reverse = {"dx": -dx, "dy": -dy}
     if dz is not None:
@@ -93,7 +94,7 @@ def _ops_for_moved(change: EntityChange, change_index: int) -> list[RevisionOp]:
             match_method=change.match_method,
             description=(
                 f"Move {change.master_snapshot.entity_type} "
-                f"on {change.master_snapshot.layer} by ({dx}, {dy})"
+                f"on {change.master_snapshot.layer} by ({offset})"
             ),
         )
     ]

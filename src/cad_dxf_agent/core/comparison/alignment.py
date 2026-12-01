@@ -16,6 +16,7 @@ from collections import defaultdict
 from collections.abc import Callable
 
 import numpy as np
+from ezdxf.math import arc_angle_span_deg
 from shapely import STRtree, points
 
 from ...models.cad_schema import EntityType, Point2D
@@ -93,7 +94,7 @@ def _transform_point(point: Point2D, R: np.ndarray, t: np.ndarray) -> Point2D:
     """Apply rigid transform to a single point."""
     p = np.array([point.x, point.y])
     tp = R @ p + t
-    return Point2D(x=float(tp[0]), y=float(tp[1]))
+    return Point2D(x=float(tp[0]), y=float(tp[1]), z=point.z)
 
 
 def _transform_snapshots(
@@ -101,11 +102,34 @@ def _transform_snapshots(
     R: np.ndarray,
     t: np.ndarray,
 ) -> list[GeometrySnapshot]:
-    """Apply rigid transform to all points in a list of snapshots."""
+    """Register positions and directions in the master XY frame, retaining elevation."""
+    angle = _rotation_to_degrees(R)
     result = []
     for snap in snapshots:
         new_points = [_transform_point(p, R, t) for p in snap.points]
-        result.append(snap.model_copy(update={"points": new_points}))
+        attrs = snap.attributes.copy()
+        text = snap.text_geometry
+        if angle:
+            if snap.entity_type == EntityType.ARC:
+                start = attrs.get("start_angle", 0.0)
+                end = attrs.get("end_angle", 360.0)
+                attrs["start_angle"] = (start + angle) % 360
+                attrs["end_angle"] = (end + angle) % 360
+                if arc_angle_span_deg(start, end) == 360.0:
+                    attrs["end_angle"] = attrs["start_angle"] + 360.0
+            elif snap.entity_type == EntityType.ELLIPSE and "major_axis" in attrs:
+                x, y, *z = attrs["major_axis"]
+                axis = R @ np.array([x, y])
+                attrs["major_axis"] = (float(axis[0]), float(axis[1]), *z)
+            elif snap.entity_type == EntityType.INSERT:
+                attrs["insert_rotation"] = (attrs.get("insert_rotation", 0.0) + angle) % 360
+            if text is not None:
+                text = text.model_copy(update={"rotation": (text.rotation + angle) % 360})
+        result.append(
+            snap.model_copy(
+                update={"points": new_points, "attributes": attrs, "text_geometry": text}
+            )
+        )
     return result
 
 

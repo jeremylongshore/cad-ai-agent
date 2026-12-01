@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
 from typing import Any
 
@@ -468,9 +469,15 @@ def _extract_text_geometry(entity: ezdxf.entities.DXFGraphic) -> TextGeometry:
 def _extract_mtext_geometry(entity: ezdxf.entities.DXFGraphic) -> TextGeometry:
     """Extract text geometry from a DXF MTEXT entity."""
     dxf = entity.dxf
+    direction = dxf.get("text_direction", None)
+    rotation = (
+        math.degrees(math.atan2(direction[1], direction[0]))
+        if direction is not None
+        else dxf.get("rotation", 0.0)
+    )
     return TextGeometry(
         height=dxf.get("char_height", None),
-        rotation=_normalize_rotation(dxf.get("rotation", 0.0)),
+        rotation=_normalize_rotation(rotation),
         attachment_point=dxf.get("attachment_point", None),
         char_height=dxf.get("char_height", None),
         provenance=TextProvenance.NATIVE_CAD_TEXT,

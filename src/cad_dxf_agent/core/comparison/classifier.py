@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import math
 
+from ezdxf.math import arc_angle_span_deg
+
 from ...models.cad_schema import Point2D
 from ...models.comparison_schema import (
     ChangeCategory,
@@ -178,18 +180,35 @@ def _content_matches(a: GeometrySnapshot, b: GeometrySnapshot) -> bool:
         return False
     if a.block_name != b.block_name:
         return False
-    # Check key attributes that affect identity (radius, angles, ratio)
-    for key in ("radius", "start_angle", "end_angle", "ratio"):
-        va = a.attributes.get(key)
-        vb = b.attributes.get(key)
-        if va != vb:
-            if isinstance(va, (int, float)) and isinstance(vb, (int, float)):
-                if not math.isclose(va, vb, abs_tol=1e-6):
-                    return False
-            else:
-                return False
+    if _geometry_changes(a, b):
+        return False
     # Check block ATTRIB text (door tags, room numbers, etc.)
     return a.attributes.get("attribs") == b.attributes.get("attribs")
+
+
+def _geometry_changes(a: GeometrySnapshot, b: GeometrySnapshot) -> dict[str, object]:
+    changes: dict[str, object] = {}
+    for key in ("radius", "ratio", "start_angle", "end_angle"):
+        left, right = a.attributes.get(key), b.attributes.get(key)
+        if left == right:
+            continue
+        if isinstance(left, (int, float)) and isinstance(right, (int, float)):
+            if key in ("start_angle", "end_angle"):
+                if abs(math.remainder(left - right, 360.0)) <= 1e-6:
+                    continue
+            elif math.isclose(left, right, abs_tol=1e-6):
+                continue
+        changes[key] = {"from": left, "to": right}
+    angles = ("start_angle", "end_angle")
+    if all(isinstance(s.attributes.get(k), (int, float)) for s in (a, b) for k in angles):
+        old_span = arc_angle_span_deg(*(a.attributes[k] for k in angles))
+        new_span = arc_angle_span_deg(*(b.attributes[k] for k in angles))
+        # Equivalent individual bearings can still describe a full turn versus an empty arc.
+        if not math.isclose(old_span, new_span, abs_tol=1e-6):
+            for k in angles:
+                if a.attributes[k] != b.attributes[k]:
+                    changes[k] = {"from": a.attributes[k], "to": b.attributes[k]}
+    return changes
 
 
 def _describe_modifications(
@@ -210,7 +229,7 @@ def _describe_modifications(
     if m_tg and r_tg:
         if m_tg.height != r_tg.height:
             mods["text_height"] = {"from": m_tg.height, "to": r_tg.height}
-        if abs(m_tg.rotation - r_tg.rotation) > 0.01:
+        if abs(math.remainder(m_tg.rotation - r_tg.rotation, 360.0)) > 0.01:
             mods["text_rotation"] = {
                 "from": m_tg.rotation,
                 "to": r_tg.rotation,
@@ -239,11 +258,7 @@ def _describe_modifications(
         if changed_points:
             mods["changed_point_indices"] = changed_points
 
-    for key in ("radius", "start_angle", "end_angle", "ratio"):
-        va = m_snap.attributes.get(key)
-        vb = r_snap.attributes.get(key)
-        if va != vb:
-            mods[key] = {"from": va, "to": vb}
+    mods.update(_geometry_changes(m_snap, r_snap))
 
     # Report block ATTRIB text changes
     m_attribs = m_snap.attributes.get("attribs", {})
