@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Literal
+from typing import Literal, TextIO
 from uuid import UUID
 
 import ezdxf
@@ -312,9 +312,16 @@ def save_manifest(manifest: DrawingManifest, output: Path) -> None:
     save_sidecar(manifest, output)
 
 
-def save_sidecar(report: BaseModel, output: Path) -> None:
-    """Publish a complete sidecar, refusing to overwrite any existing path."""
+@contextmanager
+def new_text_output(output: Path) -> Iterator[TextIO]:
+    """Publish a complete UTF-8 file, refusing to overwrite any existing path."""
     with TemporaryDirectory(dir=output.parent) as staging:
-        staged = Path(staging) / "manifest.json"
-        staged.write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        staged = Path(staging) / "report"
+        with staged.open("w", encoding="utf-8", newline="") as stream:
+            yield stream
         os.link(staged, output)
+
+
+def save_sidecar(report: BaseModel, output: Path) -> None:
+    with new_text_output(output) as stream:
+        stream.write(report.model_dump_json(indent=2) + "\n")

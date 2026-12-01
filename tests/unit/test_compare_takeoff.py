@@ -186,3 +186,86 @@ def test_terminal_preserves_two_decimals_for_large_quantities(capsys):
     assert area["delta"] == 0.04
     text = _call(capsys, before, after, "--unit", "ft").out
     assert f"{area['before']:.2f} → {area['after']:.2f} (+0.04 sq_ft)" in text
+
+
+def test_direct_exports_preserve_unicode_and_source_files(tmp_path, capsys):
+    before, after = tmp_path / "初版.dxf", tmp_path / "更新.dxf"
+    doc = ezdxf.new()
+    doc.units = ezdxf.units.FT
+    doc.layers.new("隔壁")
+    doc.saveas(before)
+    doc.modelspace().add_line((0, 0), (20, 0), dxfattribs={"layer": "隔壁"})
+    doc.saveas(after)
+    source_bytes = [f.read_bytes() for f in (before, after)]
+    schedule, table = tmp_path / "schedule.JSON", tmp_path / "quantity.csv"
+    args = ["compare-takeoff", str(before), str(after), "--unit", "ft"]
+    for path in (schedule, table):
+        assert main([*args, "--output", str(path)]) == 0
+        initial = path.read_bytes()
+        assert main([*args, "--output", str(path)]) == 2 and path.read_bytes() == initial
+    (row,) = json.loads(schedule.read_text(encoding="utf-8"))["rows"]
+    (exported,) = csv.DictReader(io.StringIO(table.read_text(encoding="utf-8")))
+    assert exported["Scope"] == row["scope"] == "隔壁" and float(exported["Delta"]) == 20
+    assert (
+        main(
+            [
+                "review-takeoff",
+                str(schedule),
+                "--row",
+                row["row_id"],
+                "--accept",
+                "--reviewer",
+                "Tester",
+                "--save",
+                str(tmp_path / "reviewed.json"),
+            ]
+        )
+        == 0
+    )
+    assert main(["review-takeoff", str(tmp_path / "reviewed.json"), "--row", row["row_id"]]) == 0
+    capsys.readouterr()
+    missing = tmp_path / "new.json"
+    assert main([*args, "--csv", "--output", str(missing)]) == 2
+    assert (
+        main(
+            [
+                "compare-takeoff",
+                str(tmp_path / "bad.dxf"),
+                str(after),
+                "--unit",
+                "ft",
+                "--output",
+                str(missing),
+            ]
+        )
+        == 2
+    )
+    assert not missing.exists()
+    assert source_bytes == [f.read_bytes() for f in (before, after)]
+
+
+def test_legacy_stream_keeps_json_and_explains_unrepresentable_csv(tmp_path, monkeypatch):
+    import sys
+
+    doc = ezdxf.new()
+    doc.units = ezdxf.units.FT
+    before, after = tmp_path / "issued.dxf", tmp_path / "更新.dxf"
+    doc.saveas(before)
+    doc.layers.new("隔壁")
+    doc.modelspace().add_line((0, 0), (2, 0), dxfattribs={"layer": "隔壁"})
+    doc.saveas(after)
+    for fmt in ([], ["--json"], ["--csv"]):
+        raw = io.BytesIO()
+        stream = io.TextIOWrapper(
+            raw, encoding="cp1252", errors="backslashreplace", write_through=True
+        )
+        with monkeypatch.context() as patch:
+            patch.setattr(sys, "stdout", stream)
+            rc = main(["compare-takeoff", str(before), str(after), "--unit", "ft", *fmt])
+        text = raw.getvalue().decode("cp1252")
+        if fmt == ["--csv"]:
+            assert rc == 2 and text == ""
+        elif fmt == ["--json"]:
+            assert rc == 0 and json.loads(text)["rows"][0]["scope"] == "隔壁"
+        else:
+            assert rc == 0 and " -> " in text and r"\u9694\u58c1" in text

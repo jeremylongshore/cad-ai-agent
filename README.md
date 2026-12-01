@@ -283,8 +283,8 @@ For unitless drawings, omit
 
 ```bash
 cad-analyze compare-takeoff before.dxf after.dxf --unit ft
-cad-analyze compare-takeoff before.dxf after.dxf --unit ft --csv > changes.csv
-cad-analyze compare-takeoff before.dxf after.dxf --unit ft --json > evidence.json
+cad-analyze compare-takeoff before.dxf after.dxf --unit ft --output changes.csv
+cad-analyze compare-takeoff before.dxf after.dxf --unit ft --output evidence.json
 ```
 
 Both drawings need known DXF units. They may use different units. The report compares
@@ -293,6 +293,8 @@ and total detected room area. A positive delta means the revision gained quantit
 Block arrays count distinct placements; nested block contents are outside the count.
 Renaming a layer or block produces separate removed and added scopes for review.
 Moving a text label leaves these quantities unchanged.
+
+Use `--output quantities.csv` or `--output evidence.json` to save a new UTF-8 file directly on Windows, macOS or Linux. Existing files are preserved.
 
 CSV includes unchanged rows, numeric signed deltas, stable row IDs and both source hashes.
 JSON also records excluded entity types, individual takeoff items, source handles and room
@@ -304,7 +306,7 @@ omitted geometry or interpret a material substitution.
 
 ### Review a quantity schedule
 
-Save the comparison with `compare-takeoff --json`, then list its rows and copy a row ID.
+Save the comparison with `compare-takeoff --output evidence.json`, then list its rows and copy a row ID.
 
 ```bash
 cad-analyze review-takeoff evidence.json

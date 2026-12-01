@@ -47,6 +47,17 @@ class InstalledExampleTest(unittest.TestCase):
                 ).stdout
             )
             self.assertEqual(schedule, actual)
+            compared = ["compare-takeoff", "issued.dxf", "addendum.dxf", "--unit", "ft"]
+            legacy = subprocess.run(
+                [str(cli), *compared],
+                cwd=cwd,
+                capture_output=True,
+                check=True,
+                env={**os.environ, "PYTHONIOENCODING": "cp1252"},
+            )
+            self.assertIn("0.00 -> 20.00 (+20.00 ft)", legacy.stdout.decode("cp1252"))
+            run(*compared, "--output", "measured.json")
+            self.assertEqual(json.loads((cwd / "measured.json").read_bytes()), schedule)
             for side, name in [("before", "issued.dxf"), ("after", "addendum.dxf")]:
                 digest = hashlib.sha256((cwd / name).read_bytes()).hexdigest()
                 self.assertEqual(schedule[side]["sha256"], digest)

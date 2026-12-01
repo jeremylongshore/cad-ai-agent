@@ -15,6 +15,7 @@ From the extracted directory, use the installed CLI to reproduce the measurement
 
 ```sh
 cad-analyze compare-takeoff issued.dxf addendum.dxf --unit ft
+cad-analyze compare-takeoff issued.dxf addendum.dxf --unit ft --output measured.json
 cad-analyze review-takeoff schedule.json --row 9581978c280f
 cad-analyze review-takeoff schedule.json --row 9581978c280f --accept --reviewer "Example reviewer" --save reviewed.json
 cad-analyze review-takeoff reviewed.json --csv
