@@ -100,3 +100,49 @@ class TestPlan:
             json={"session_id": "anything", "prompt": "move"},
         )
         assert resp.status_code == 401
+
+
+@pytest.mark.web
+@pytest.mark.parametrize("endpoint", ["/api/plan", "/api/v2/prompt"])
+def test_slow_planning_keeps_health_responsive_and_clear_ordered(
+    client, upload_dxf, auth_user, monkeypatch, endpoint
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from web.backend.main import session_mgr
+
+    from cad_dxf_agent.llm import planner
+
+    session_id, _ = upload_dxf
+    started, release = Event(), Event()
+    run_planner = planner.run_planner
+
+    def waiting_planner(**kwargs):
+        started.set()
+        if not release.wait(10):
+            raise RuntimeError("Test did not release the planner")
+        return run_planner(**kwargs)
+
+    monkeypatch.setattr(planner, "run_planner", waiting_planner)
+    session_body = {"session_id": session_id}
+    with ThreadPoolExecutor(max_workers=3) as requests:
+        plan = requests.submit(
+            client.post, endpoint, json={**session_body, "prompt": "move entity A1 by 10,0"}
+        )
+        try:
+            assert started.wait(5)
+            clear = requests.submit(client.post, "/api/clear-history", json=session_body)
+            health = requests.submit(client.get, "/api/health")
+            assert health.result(timeout=3).status_code == 200
+            with pytest.raises(TimeoutError):
+                clear.result(timeout=0.1)
+        finally:
+            release.set()
+        assert plan.result(timeout=5).status_code == 200
+        assert clear.result(timeout=5).status_code == 200
+
+    session = session_mgr.get(session_id, auth_user["uid"])
+    assert session.conversation_history == []
+    assert session.changeset is None
+    assert session.edit_plan is None

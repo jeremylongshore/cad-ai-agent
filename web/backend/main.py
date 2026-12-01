@@ -1216,6 +1216,11 @@ async def plan(body: PlanRequest, user: dict = Depends(get_user)):
     except (KeyError, PermissionError) as e:
         raise HTTPException(status_code=404, detail=str(e)) from None
 
+    async with session_mgr.session_lock(body.session_id):
+        return await _plan_legacy_edit(session, body.prompt)
+
+
+async def _plan_legacy_edit(session: Session, prompt: str):
     if session.context is None:
         raise HTTPException(status_code=400, detail="No file loaded in session")
 
@@ -1230,8 +1235,9 @@ async def plan(body: PlanRequest, user: dict = Depends(get_user)):
         rule_config = RuleConfig(protected_layers=cad_settings.protected_layers)
         image_path = session.original_render if cad_settings.vision_enabled else None
 
-        changeset = run_planner(
-            prompt=body.prompt,
+        changeset = await asyncio.to_thread(
+            run_planner,
+            prompt=prompt,
             drawing_context=planner_context,
             image_path=image_path,
             context=session.context,
@@ -1269,7 +1275,7 @@ async def plan(body: PlanRequest, user: dict = Depends(get_user)):
 
         # Track conversation history for multi-turn context (cap at 10 entries)
         history_text = llm_message if llm_message else summary
-        session.conversation_history.append({"role": "user", "text": body.prompt})
+        session.conversation_history.append({"role": "user", "text": prompt})
         session.conversation_history.append({"role": "model", "text": history_text})
         if len(session.conversation_history) > MAX_CONVERSATION_HISTORY:
             session.conversation_history = session.conversation_history[-MAX_CONVERSATION_HISTORY:]
@@ -1690,7 +1696,8 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                     )
 
                     llm_start = _time.monotonic()
-                    changeset = run_planner(
+                    changeset = await asyncio.to_thread(
+                        run_planner,
                         prompt=effective_prompt,
                         drawing_context=planner_context,
                         image_path=image_path,
@@ -2110,8 +2117,9 @@ async def clear_history(body: ClearHistoryRequest, user: dict = Depends(get_user
     except (KeyError, PermissionError) as e:
         raise HTTPException(status_code=404, detail=str(e)) from None
 
-    session.conversation_history = []
-    session.clear_pending_edits()
+    async with session_mgr.session_lock(body.session_id):
+        session.conversation_history = []
+        session.clear_pending_edits()
     return {"message": "Conversation cleared."}
 
 

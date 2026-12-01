@@ -26,15 +26,15 @@ function friendlyError(err) {
 async function request(path, options = {}) {
   const token = await getToken();
   const url = `${API_BASE}${path}`;
-  const timeoutMs = options._timeout || DEFAULT_TIMEOUT_MS;
+  const { _timeout: timeoutMs = DEFAULT_TIMEOUT_MS, ...fetchOptions } = options;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
   let res;
   try {
     res = await fetch(url, {
-      ...options,
+      ...fetchOptions,
       signal: controller.signal,
       headers: {
         ...options.headers,
@@ -86,6 +86,7 @@ export async function uploadFile(file) {
 
 export async function planEdit(sessionId, prompt) {
   const res = await request('/api/plan', {
+    _timeout: 0, // The API enforces the configured planner deadline.
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ session_id: sessionId, prompt }),
@@ -98,6 +99,7 @@ export async function v2Prompt(sessionId, prompt, selectedRegions = null, client
   if (selectedRegions) body.selected_regions = selectedRegions;
   if (clientMetadata) body.client_metadata = clientMetadata;
   const res = await request('/api/v2/prompt', {
+    _timeout: 0, // The API enforces the configured planner deadline.
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
