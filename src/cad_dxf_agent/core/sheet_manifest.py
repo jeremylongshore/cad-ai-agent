@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import mmap
 import os
 from collections import Counter
 from collections.abc import Iterator
@@ -10,6 +11,7 @@ from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
+from uuid import UUID
 
 import ezdxf
 from ezdxf import bbox, units
@@ -47,6 +49,7 @@ class PageSheet(Sheet):
     reviewed_labels: list[ReviewedLabel] = Field(default_factory=list)
     page_label: str | None
     visual_sha256: str
+    content_sha256: str | None = None
     to_display: tuple[int, int, int, int, float, float]
     media_box: Bounds
     crop_box: Bounds
@@ -61,6 +64,7 @@ class DrawingManifest(BaseModel):
     source_sha256: str
     source_format: Literal["dxf", "pdf"]
     supplied_revision: str | None
+    drawing_fingerprint: str | None = None
     sheets: list[LayoutSheet | PageSheet]
 
 
@@ -68,8 +72,23 @@ class ManifestError(ValueError):
     """The input could not be inventoried reliably."""
 
 
-def _layout_sheets(path: Path, revision: str | None) -> list[LayoutSheet]:
-    doc = ezdxf.readfile(path)
+def _drawing_fingerprint(doc: ezdxf.document.Drawing, path: Path) -> str | None:
+    raw = doc.header.get("$FINGERPRINTGUID", "")
+    if not isinstance(raw, str) or not raw.isascii():
+        return None
+    try:
+        guid = UUID(raw)
+    except ValueError:
+        return None
+    if not guid.int:
+        return None
+    # ezdxf creates a random GUID on read for absent and zero-valued headers.
+    # Only retain a parsed GUID if its original spelling occurs in the snapshot.
+    with path.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        return str(guid) if data.find(raw.encode("ascii")) >= 0 else None
+
+
+def _layout_sheets(doc: ezdxf.document.Drawing, revision: str | None) -> list[LayoutSheet]:
     sheets = []
     for layout in doc.layouts:
         numbers: set[str] = set()
@@ -127,6 +146,22 @@ def _layout_sheets(path: Path, revision: str | None) -> list[LayoutSheet]:
     return sheets
 
 
+def _image_hash(image) -> str:
+    digest = hashlib.sha256(f"rgb:{image.width}x{image.height}:".encode())
+    digest.update(image.tobytes())
+    return digest.hexdigest()
+
+
+def _content_hash(image) -> str | None:
+    """Ignore white page margins; a uniform page carries no distinguishing marks."""
+    from PIL import Image, ImageChops
+
+    if all(low == high for low, high in image.getextrema()):
+        return None
+    bounds = ImageChops.difference(image, Image.new("RGB", image.size, "white")).getbbox()
+    return _image_hash(image.crop(bounds)) if bounds else None
+
+
 def _pdf_sheets(path: Path, revision: str | None, labels: list[ReviewedLabel]) -> list[PageSheet]:
     try:
         import pdfplumber
@@ -159,10 +194,17 @@ def _pdf_sheets(path: Path, revision: str | None, labels: list[ReviewedLabel]) -
                 longest = max(size)
                 if longest <= 0:
                     raise ManifestError(f"invalid visible dimensions on page {index}")
-                with closing(visible.render(scale=min(1.0, 1024 / longest))) as bitmap:
+                scale = min(1.0, 1024 / longest)
+                with closing(visible.render(scale=scale)) as bitmap:
                     image = bitmap.to_pil().convert("RGB")
-                    digest = hashlib.sha256(f"rgb:{image.width}x{image.height}:".encode())
-                    digest.update(image.tobytes())
+                    visual_hash = _image_hash(image)
+                if raw.rotate:
+                    # Render in the original orientation so glyph rasterization is comparable.
+                    with closing(
+                        visible.render(scale=scale, rotation=(-raw.rotate) % 360)
+                    ) as bitmap:
+                        image = bitmap.to_pil().convert("RGB")
+                content_hash = _content_hash(image)
             numbers = {v.text for v in reviewed if v.field == "sheet_number"}
             titles = {v.text for v in reviewed if v.field == "sheet_title"}
             review = ["uncalibrated_drawing_scale"]
@@ -192,7 +234,8 @@ def _pdf_sheets(path: Path, revision: str | None, labels: list[ReviewedLabel]) -
                     sheet_number=next(iter(numbers)) if len(numbers) == 1 else None,
                     sheet_title=next(iter(titles)) if len(titles) == 1 else None,
                     page_label=raw.label,
-                    visual_sha256=digest.hexdigest(),
+                    visual_sha256=visual_hash,
+                    content_sha256=content_hash,
                     media_box=(mx0, my0, mx1, my1),
                     crop_box=(cx0, cy0, cx1, cy1),
                     bounds=(x0, y0, x1, y1),
@@ -244,8 +287,11 @@ def build_manifest(
         # Parsers raise different exceptions for malformed binaries and unavailable renderers.
         try:
             sheets: list[LayoutSheet | PageSheet] = []
+            fingerprint = None
             if suffix == ".dxf":
-                sheets.extend(_layout_sheets(snapshot, revision or None))
+                doc = ezdxf.readfile(snapshot)
+                fingerprint = _drawing_fingerprint(doc, snapshot)
+                sheets.extend(_layout_sheets(doc, revision or None))
             else:
                 sheets.extend(_pdf_sheets(snapshot, revision or None, labels))
         except ManifestError:
@@ -257,6 +303,7 @@ def build_manifest(
         source_sha256=source_hash,
         source_format="dxf" if suffix == ".dxf" else "pdf",
         supplied_revision=revision or None,
+        drawing_fingerprint=fingerprint,
         sheets=sheets,
     )
 

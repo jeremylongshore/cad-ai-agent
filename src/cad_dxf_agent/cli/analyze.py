@@ -12,6 +12,7 @@ Subcommands:
   summary     plain-English drawing summary
   rfi         RFIs generated from detected ambiguities
   manifest    inventory DXF layouts and PDF pages
+  match-sheets  pair layouts or pages across revisions
   zones       closed-loop room/zone detection
 """
 
@@ -256,9 +257,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     manifest.set_defaults(handler=cmd_manifest)
 
+    from .match_sheets import add_match_sheets_command
     from .pdf_measure import add_pdf_measure_commands
     from .sheet_label import add_sheet_label_command
 
+    add_match_sheets_command(sub)
     add_pdf_measure_commands(sub)
     add_sheet_label_command(sub)
     return parser

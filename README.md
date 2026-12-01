@@ -88,6 +88,28 @@ the media and crop boxes, visible bounds, rotation, and PDF UserUnit. The six va
 `to_display` map a source point to the visible page measured from the top left as
 `(a*x + c*y + e, b*x + d*y + f)` in page units. Real-world quantities require a calibrated scale.
 
+### Match sheets across drawing revisions
+
+Run `cad-analyze match-sheets before.pdf after.pdf` to see which pages correspond
+after a set is reordered. For two native DXFs, a shared drawing fingerprint and
+layout block-record handle can identify a renamed layout. You can also compare a printed
+PDF with a DXF title block. Supply confirmed PDF labels to match changed pages by
+sheet number or title. [DXF header field reference](https://help.autodesk.com/cloudhelp/2026/ENU/AutoCAD-DXF/files/GUID-A85E8E67-27CD-4C59-BE61-4DC9FADBE74A.htm)
+
+```bash
+cad-analyze match-sheets tests/fixtures/revision/clean_realworld/master.dxf tests/fixtures/revision/clean_realworld/revision.dxf
+cad-analyze match-sheets before.pdf after.pdf --before-label original-number.json --after-label revised-number.json --output matches.json
+cad-analyze match-sheets before.pdf revised.dxf --pair page:2 "layout:Roof plan" --json
+```
+
+The JSON includes both source hashes and sheet manifests, each accepted pair, the
+basis for it, and unresolved sheets on each side. Equivalent printed content can
+match across quarter turns and changes to white margins. Thumbnail resolution and
+cropping through drawing content can affect that evidence. Repeated or competing
+identifiers go to review. Inspect the originals and use a repeatable `--pair` to
+confirm a correspondence yourself. Sheet pairing establishes which sheets to compare.
+Quantities and geometric alignment require their own evidence.
+
 ### Read a printed sheet number or title
 
 With the PDF extras installed, run these commands against your own drawing. Replace
