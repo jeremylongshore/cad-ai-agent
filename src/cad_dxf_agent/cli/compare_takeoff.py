@@ -65,8 +65,8 @@ def _compare(args: argparse.Namespace) -> int:
         for row in report.rows:
             if row.status != "unchanged":
                 difference = f"{row.delta:+.2f}" if row.delta is not None else "review"
-                before = "unavailable" if row.before is None else f"{row.before:g}"
-                after = "unavailable" if row.after is None else f"{row.after:g}"
+                before = "unavailable" if row.before is None else f"{row.before:.2f}"
+                after = "unavailable" if row.after is None else f"{row.after:.2f}"
                 print(
                     f"{row.scope} [{row.category.value}]: {before} → {after} "
                     f"({difference} {row.unit})"

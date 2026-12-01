@@ -3,6 +3,7 @@ import hashlib
 import io
 import json
 import math
+from pathlib import Path
 
 import ezdxf
 import pytest
@@ -174,3 +175,14 @@ def test_skipped_room_geometry_abstains_without_hiding_other_rows(tmp_path, caps
     )
     assert data["after"]["room_warnings"]
     assert linear["delta"] == 5
+    assert "9.00 → unavailable (review sq_m)" in _call(capsys, a, b, "--unit", "m").out
+
+
+def test_terminal_preserves_two_decimals_for_large_quantities(capsys):
+    directory = Path(__file__).resolve().parents[1] / "fixtures/revision/nasty/rotation_shift"
+    before, after = directory / "master.dxf", directory / "revision.dxf"
+    data = json.loads(_call(capsys, before, after, "--unit", "ft", "--json").out)
+    area = next(row for row in data["rows"] if row["category"] == "area")
+    assert area["delta"] == 0.04
+    text = _call(capsys, before, after, "--unit", "ft").out
+    assert f"{area['before']:.2f} → {area['after']:.2f} (+0.04 sq_ft)" in text
