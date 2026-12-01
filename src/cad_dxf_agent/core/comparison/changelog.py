@@ -224,7 +224,12 @@ def _describe_modified(change: EntityChange) -> str:
         if "radius" in change.modifications:
             r = change.modifications["radius"]
             parts.append(f"radius: {r['from']} → {r['to']}")
+        if "vertex_shape" in change.modifications:
+            parts.append("polyline segment width or curvature changed")
         for key in (
+            "closed",
+            "const_width",
+            "polyline_plane",
             "text_rotation",
             "insert_rotation",
             "major_axis",

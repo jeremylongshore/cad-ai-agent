@@ -111,6 +111,13 @@ def scale_snapshots(snapshots: list[GeometrySnapshot], factor: float) -> list[Ge
         attributes = dict(snap.attributes)
         if "radius" in attributes:
             attributes["radius"] = float(attributes["radius"]) * factor
+        if "const_width" in attributes:
+            attributes["const_width"] *= factor
+        if "vertex_shape" in attributes:
+            attributes["vertex_shape"] = [
+                (start * factor, end * factor, bulge)
+                for start, end, bulge in attributes["vertex_shape"]
+            ]
         if "major_axis" in attributes:
             axis = attributes["major_axis"]
             attributes["major_axis"] = tuple(float(value) * factor for value in axis)
@@ -353,9 +360,18 @@ def _extract_one(
             points = [_point(start), _point(end)]
 
         elif dxf_type == "LWPOLYLINE":
-            raw = list(entity.get_points(format="xy"))  # type: ignore[attr-defined]
+            raw = list(entity.get_points(format="xyseb"))  # type: ignore[attr-defined]
             elevation = _elevation(entity.dxf.get("elevation", None))
-            points = [_point(p, z=elevation) for p in raw]
+            points = [_point(p[:2], z=elevation) for p in raw]
+            normal = entity.dxf.extrusion.normalize()
+            if tuple(normal) != (0, 0, 1):
+                # Register world coordinates and retain the native plane for replay.
+                points = [_point(p) for p in entity.vertices_in_wcs()]  # type: ignore[attr-defined]
+                attributes["extrusion"] = tuple(normal)
+            attributes["closed"] = bool(entity.closed)  # type: ignore[attr-defined]
+            attributes["const_width"] = entity.dxf.get("const_width", 0.0)
+            if any(any(p[2:]) for p in raw):
+                attributes["vertex_shape"] = [tuple(p[2:]) for p in raw]
 
         elif dxf_type == "TEXT":
             insert = entity.dxf.insert

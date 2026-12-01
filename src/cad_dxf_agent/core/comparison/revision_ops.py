@@ -9,6 +9,7 @@ from ...models.comparison_schema import (
     ChangeCategory,
     ComparisonResult,
     EntityChange,
+    GeometrySnapshot,
     RevisionOp,
     RevisionOpType,
 )
@@ -140,6 +141,18 @@ def _ops_for_added(change: EntityChange, change_index: int) -> list[RevisionOp]:
     ]
 
 
+def _geometry_payload(snap: GeometrySnapshot) -> dict:
+    payload: dict = {"new_points": [_point_dict(p) for p in snap.points]}
+    if snap.entity_type.value == "LWPOLYLINE" and "closed" in snap.attributes:
+        payload["polyline"] = {
+            "closed": snap.attributes["closed"],
+            "extrusion": snap.attributes.get("extrusion", (0, 0, 1)),
+            "const_width": snap.attributes.get("const_width", 0.0),
+            "vertex_shape": snap.attributes.get("vertex_shape", []),
+        }
+    return payload
+
+
 def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionOp]:
     assert change.master_snapshot is not None
     assert change.revision_snapshot is not None
@@ -165,7 +178,14 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
         )
 
     # Geometry modification (point changes)
-    geom_keys = {"point_count", "changed_point_indices"}
+    geom_keys = {
+        "point_count",
+        "changed_point_indices",
+        "closed",
+        "const_width",
+        "vertex_shape",
+        "polyline_plane",
+    }
     if geom_keys & mods.keys():
         ops.append(
             RevisionOp(
@@ -174,8 +194,8 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
                 change_index=change_index,
                 target_handle=change.master_snapshot.handle,
                 target_layer=change.master_snapshot.layer,
-                forward={"new_points": [_point_dict(p) for p in change.revision_snapshot.points]},
-                reverse={"new_points": [_point_dict(p) for p in change.master_snapshot.points]},
+                forward=_geometry_payload(change.revision_snapshot),
+                reverse=_geometry_payload(change.master_snapshot),
                 confidence=change.confidence,
                 match_method=change.match_method,
                 description=f"Modify geometry on {change.master_snapshot.layer}",

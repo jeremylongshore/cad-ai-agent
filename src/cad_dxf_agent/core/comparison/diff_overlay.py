@@ -16,6 +16,7 @@ from ...models.comparison_schema import (
     GeometrySnapshot,
 )
 from ...otel import get_tracer
+from .polyline import native_polyline
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
@@ -132,8 +133,10 @@ def _draw_snapshot(
         )
 
     elif etype == "LWPOLYLINE" and len(snap.points) >= 2:
-        pts = [(p.x, p.y) for p in snap.points]
-        msp.add_lwpolyline(pts, dxfattribs={"layer": layer})
+        pts, attrs, closed = native_polyline(
+            [p.model_dump(exclude_none=True) for p in snap.points], snap.attributes
+        )
+        msp.add_lwpolyline(pts, format="xyseb", close=closed, dxfattribs={"layer": layer, **attrs})
 
     elif etype in ("TEXT", "MTEXT") and snap.points:
         text = snap.text_content or ""

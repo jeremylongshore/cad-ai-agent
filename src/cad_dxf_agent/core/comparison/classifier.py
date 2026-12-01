@@ -16,6 +16,7 @@ from ...models.comparison_schema import (
     MatchResult,
 )
 from ...otel import get_tracer
+from .polyline import active_segments
 
 tracer = get_tracer(__name__)
 
@@ -226,6 +227,18 @@ def _ellipse_changes(a: GeometrySnapshot, b: GeometrySnapshot) -> dict[str, obje
 
 def _geometry_changes(a: GeometrySnapshot, b: GeometrySnapshot) -> dict[str, object]:
     changes: dict[str, object] = {}
+    if a.entity_type == b.entity_type == EntityType.LWPOLYLINE:
+        for key, default in (("closed", False), ("const_width", 0.0)):
+            old, new = a.attributes.get(key, default), b.attributes.get(key, default)
+            if not math.isclose(old, new, abs_tol=1e-9):
+                changes[key] = {"from": old, "to": new}
+        old_normal = Vec3(a.attributes.get("extrusion", (0, 0, 1)))
+        new_normal = Vec3(b.attributes.get("extrusion", (0, 0, 1)))
+        if not old_normal.isclose(new_normal, abs_tol=1e-9):
+            changes["polyline_plane"] = {"from": tuple(old_normal), "to": tuple(new_normal)}
+        old_shape, new_shape = active_segments(a.attributes), active_segments(b.attributes)
+        if old_shape != new_shape:
+            changes["vertex_shape"] = {"from": old_shape, "to": new_shape}
     if a.entity_type == EntityType.ELLIPSE and b.entity_type == EntityType.ELLIPSE:
         changes.update(_ellipse_changes(a, b))
     if a.text_geometry and b.text_geometry:

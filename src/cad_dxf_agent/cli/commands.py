@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from argparse import Namespace
 from pathlib import Path
 from typing import Any
@@ -91,7 +92,8 @@ def cmd_diff(args: Namespace) -> int:
 
     if getattr(args, "output_dir", None):
         ComparisonEngine().generate_outputs(master_path, revision_path, result, args.output_dir)
-        print(f"\nOutputs written to: {args.output_dir}")
+        stream = sys.stderr if getattr(args, "json", False) else sys.stdout
+        print(f"\nOutputs written to: {args.output_dir}", file=stream)
 
     return 0 if result.total_changes == 0 else 1
 
@@ -143,7 +145,8 @@ def cmd_dry_run(args: Namespace) -> int:
 
     if getattr(args, "output_dir", None):
         ComparisonEngine().generate_outputs(master_path, revision_path, result, args.output_dir)
-        print(f"\nOutputs written to: {args.output_dir}")
+        stream = sys.stderr if getattr(args, "json", False) else sys.stdout
+        print(f"\nOutputs written to: {args.output_dir}", file=stream)
 
     return 0 if result.total_changes == 0 else 1
 

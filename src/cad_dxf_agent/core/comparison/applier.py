@@ -15,6 +15,7 @@ from ...models.comparison_schema import (
     RevisionOp,
     RevisionOpType,
 )
+from .polyline import native_polyline
 
 logger = logging.getLogger(__name__)
 
@@ -157,6 +158,10 @@ class RevisionApplier:
         layer = snapshot.get("layer", op.target_layer)
         points = snapshot.get("points", [])
 
+        polyline = None
+        if entity_type == "LWPOLYLINE" and points:
+            polyline = native_polyline(points, snapshot.get("attributes", {}))
+
         # Ensure layer exists
         if layer not in self.doc.layers:
             self.doc.layers.add(layer)
@@ -167,9 +172,11 @@ class RevisionApplier:
             start = (points[0]["x"], points[0]["y"])
             end = (points[1]["x"], points[1]["y"])
             new_entity = self.msp.add_line(start, end, dxfattribs={"layer": layer})
-        elif entity_type == "LWPOLYLINE" and points:
-            pts = [(p["x"], p["y"]) for p in points]
-            new_entity = self.msp.add_lwpolyline(pts, dxfattribs={"layer": layer})
+        elif polyline is not None:
+            pts, attrs, closed = polyline
+            new_entity = self.msp.add_lwpolyline(
+                pts, format="xyseb", close=closed, dxfattribs={"layer": layer, **attrs}
+            )
         elif entity_type == "TEXT":
             text = snapshot.get("text_content", "")
             insert = (points[0]["x"], points[0]["y"]) if points else (0, 0)
@@ -273,18 +280,11 @@ class RevisionApplier:
                 new_points[1].get("z", 0),
             )
         elif dxf_type == "LWPOLYLINE":
-            pts = [(p["x"], p["y"]) for p in new_points]
-            elevations = {p.get("z") for p in new_points if p.get("z") is not None}
-            if len(elevations) > 1:
-                return AppliedRevisionOp(
-                    op_id=op.op_id,
-                    op_type=op.op_type,
-                    success=False,
-                    error="LWPOLYLINE vertices cannot carry different elevations",
-                )
-            entity.set_points(pts, format="xy")
-            if elevations:
-                entity.dxf.elevation = elevations.pop()
+            pts, attrs, closed = native_polyline(new_points, op.forward.get("polyline", {}), entity)
+            entity.set_points(pts, format="xyseb")
+            entity.closed = closed
+            for key, value in attrs.items():
+                setattr(entity.dxf, key, value)
         else:
             return AppliedRevisionOp(
                 op_id=op.op_id,
