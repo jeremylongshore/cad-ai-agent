@@ -269,7 +269,12 @@ cad-analyze takeoff floor-plan.dxf --unit m --json
 
 With `--unit`, the report measures model space using the drawing’s `$INSUNITS`.
 Choose `mm`, `cm`, `m`, `in`, `ft`, or `yd`. Length and perimeter use that unit,
-area uses its square, and symbol counts use `ea`. For unitless drawings, omit
+area uses its square, and symbol counts use `ea`. Linear takeoff measures LINE and
+LWPOLYLINE paths. Curved LWPOLYLINE segments contribute their arc lengths, and closed
+room boundaries include their circular-segment areas. The boundary displayed for a
+curved room samples the arcs at intervals of up to two degrees. [DXF polyline bulges](https://ezdxf.readthedocs.io/en/stable/dxfentities/lwpolyline.html#bulge-value)
+
+For unitless drawings, omit
 `--unit` to export the native all-layout report.
 
 ### Run All Quality Checks

@@ -10,6 +10,7 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.base import BaseGeometry
 
 from ..models.cad_schema import EntityRef, GeometryKind, Point2D
+from .polyline_geometry import polyline_boundary
 
 
 def _legacy_point(value: Any) -> Point2D:
@@ -55,6 +56,11 @@ def to_shapely(entity: EntityRef) -> BaseGeometry | None:
     if geometry.kind is GeometryKind.LINE:
         return LineString(coords)
     if geometry.kind in {GeometryKind.POLYLINE, GeometryKind.SPLINE}:
+        if geometry.kind is GeometryKind.POLYLINE and entity.attributes.get("bulges"):
+            boundary = polyline_boundary(
+                geometry.points, entity.attributes["bulges"], geometry.closed
+            )
+            coords = [(p.x, p.y) for p in boundary]
         if geometry.closed and len(coords) >= 3:
             return Polygon(coords)
         return LineString(coords) if len(coords) >= 2 else Point(coords[0])

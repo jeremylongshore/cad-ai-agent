@@ -24,6 +24,7 @@ from cad_dxf_agent.models.cad_schema import DrawingContext, EntityType, Point2D
 from cad_dxf_agent.models.zone_schema import DetectedZone, ZoneDetectionResult
 
 from .entity_geometry import entity_is_closed, entity_points
+from .polyline_geometry import polyline_area, polyline_boundary, polyline_length
 
 # Intersecting detail strokes can produce quadratically many faces during noding.
 _MAX_WALL_CROSSINGS = 20_000
@@ -140,27 +141,31 @@ def _extract_closed_polylines(
             continue
 
         vertices = entity_points(entity)
-        if len(vertices) < 3:
+        if len(vertices) < 2:
             continue
-
-        # Check closure: explicit is_closed flag OR first vertex ≈ last vertex
         is_closed = entity_is_closed(entity)
         if not is_closed and not _points_close(vertices[0], vertices[-1], tolerance):
             continue
 
-        # Remove duplicated closing vertex if present
-        working = vertices[:]
-        if len(working) > 1 and _points_close(working[0], working[-1], tolerance):
-            working = working[:-1]
-
-        if len(working) < 3:
+        bulges = entity.attributes.get("bulges", ())
+        if any(bulges if is_closed else bulges[:-1]):
+            working = polyline_boundary(vertices, bulges, is_closed)
+            area = polyline_area(vertices, bulges, is_closed)
+            perimeter = polyline_length(vertices, bulges, is_closed)
+            if not is_closed:
+                perimeter += math.hypot(
+                    vertices[-1].x - vertices[0].x, vertices[-1].y - vertices[0].y
+                )
+        else:
+            working = vertices
+            if _points_close(working[0], working[-1], tolerance):
+                working = working[:-1]
+            if len(working) < 3:
+                continue
+            area = _shoelace_area(working)
+            perimeter = _polygon_perimeter(working)
+        if area <= 0 or len(working) < 3:
             continue
-
-        area = _shoelace_area(working)
-        if area <= 0:
-            continue
-
-        perimeter = _polygon_perimeter(working)
         centroid = _polygon_centroid(working)
 
         zones.append(

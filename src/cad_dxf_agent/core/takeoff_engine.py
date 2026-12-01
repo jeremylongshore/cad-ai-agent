@@ -24,6 +24,7 @@ from cad_dxf_agent.models.zone_schema import ZoneDetectionResult
 
 from .entity_geometry import entity_is_closed, entity_points
 from .pdf_classifier import pdf_takeoff_review
+from .polyline_geometry import polyline_length
 
 TAKEOFF_UNITS = {
     "mm": DrawingUnit.MILLIMETERS,
@@ -241,18 +242,4 @@ def _line_length(entity: EntityRef) -> float:
 def _polyline_length(entity: EntityRef) -> float:
     """Compute total length of a LWPOLYLINE from its vertices."""
     vertices = entity_points(entity)
-    if len(vertices) < 2:
-        return 0.0
-    total = 0.0
-    for i in range(len(vertices) - 1):
-        dx = vertices[i + 1].x - vertices[i].x
-        dy = vertices[i + 1].y - vertices[i].y
-        total += math.hypot(dx, dy)
-
-    # Add closing segment if closed
-    if entity_is_closed(entity) and len(vertices) >= 3:
-        dx = vertices[0].x - vertices[-1].x
-        dy = vertices[0].y - vertices[-1].y
-        total += math.hypot(dx, dy)
-
-    return total
+    return polyline_length(vertices, entity.attributes.get("bulges", ()), entity_is_closed(entity))

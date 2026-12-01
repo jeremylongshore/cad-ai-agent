@@ -201,10 +201,13 @@ def _parse_entity(
         if end_point.z is not None:
             attributes["end_z"] = end_point.z
     elif dxf_type == "LWPOLYLINE":
-        points = list(entity.get_points(format="xy"))  # type: ignore[attr-defined]
+        points = list(entity.get_points(format="xyb"))  # type: ignore[attr-defined]
         elevation = _elevation(entity.dxf.get("elevation", None))
         if points:
-            vertices = [_point(p, z=elevation) for p in points]
+            vertices = [_point(p[:2], z=elevation) for p in points]
+            bulges = [float(p[2]) for p in points]
+            if any(bulges):
+                attributes["bulges"] = bulges
             insert_point = vertices[0]
             _store_vertices(attributes, vertices)
             attributes["is_closed"] = entity.closed  # type: ignore[attr-defined]
