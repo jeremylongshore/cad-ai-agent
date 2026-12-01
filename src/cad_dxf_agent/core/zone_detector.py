@@ -2,7 +2,7 @@
 
 Deterministic (no LLM). Two detection strategies:
 1. Closed LWPOLYLINE extraction — entities where first vertex ≈ last vertex
-2. Connected LINE tracing — build endpoint graph, find minimal cycles
+2. Polygonization of LINE walls, grouped by drawing space
 
 Each detected zone gets area (shoelace formula), perimeter, centroid,
 and a heuristic type label based on area ranges + nearby text.
@@ -12,8 +12,12 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from itertools import pairwise
 
+from shapely import STRtree
+from shapely.geometry import LineString, Point, box
 from shapely.geometry import Polygon as ShapelyPolygon
+from shapely.ops import polygonize, unary_union
 
 from cad_dxf_agent.core.primitive_extractors import LayerClassification, classify_layers
 from cad_dxf_agent.models.cad_schema import DrawingContext, EntityType, Point2D
@@ -21,10 +25,8 @@ from cad_dxf_agent.models.zone_schema import DetectedZone, ZoneDetectionResult
 
 from .entity_geometry import entity_is_closed, entity_points
 
-# --- Detection limits ---
-_MAX_GRAPH_NODES = 500  # Skip cycle detection for graphs larger than this
-_MAX_CYCLES = 50  # Stop cycle search after this many results
-_MAX_CYCLE_LENGTH = 20  # Maximum edges in a single cycle
+# Intersecting detail strokes can produce quadratically many faces during noding.
+_MAX_WALL_CROSSINGS = 20_000
 
 # --- Zone classification thresholds (area in drawing units²) ---
 _AREA_CLOSET_MAX = 20
@@ -69,17 +71,19 @@ def detect_zones(
     zones.extend(polyline_zones)
 
     # Strategy 2: connected LINE tracing
-    line_zones = _extract_line_cycles(context, structural_layers, tolerance)
+    warnings: list[str] = []
+    line_zones = _extract_line_cycles(context, structural_layers, tolerance, warnings)
     zones.extend(line_zones)
 
     # Classify zone types based on area + nearby text
     for zone in zones:
-        zone.inferred_type = _classify_zone(zone, text_entities)
+        zone.inferred_type = _classify_zone(zone, text_entities.get(zone.space, []))
 
     total_area = sum(z.area for z in zones)
     confidence = min(1.0, len(zones) * 0.2) if zones else 0.0
 
     return ZoneDetectionResult(
+        warnings=warnings,
         zones=zones,
         total_area=total_area,
         zone_count=len(zones),
@@ -109,14 +113,14 @@ def _get_structural_layers(layer_cls: LayerClassification) -> set[str]:
 
 def _collect_text_entities(
     context: DrawingContext,
-) -> list[tuple[Point2D, str]]:
-    """Collect (position, text) pairs from TEXT and MTEXT entities."""
-    results = []
+) -> dict[str, list[tuple[Point2D, str]]]:
+    """Group room labels by drawing space."""
+    results: dict[str, list[tuple[Point2D, str]]] = defaultdict(list)
     for entity in context.entities:
         if entity.entity_type not in (EntityType.TEXT, EntityType.MTEXT):
             continue
         if entity.text_content and entity.insert_point:
-            results.append((entity.insert_point, entity.text_content.strip().upper()))
+            results[entity.space].append((entity.insert_point, entity.text_content.strip().upper()))
     return results
 
 
@@ -161,6 +165,7 @@ def _extract_closed_polylines(
 
         zones.append(
             DetectedZone(
+                space=entity.space,
                 boundary=working,
                 area=area,
                 perimeter=perimeter,
@@ -176,12 +181,10 @@ def _extract_line_cycles(
     context: DrawingContext,
     structural_layers: set[str],
     tolerance: float,
+    warnings: list[str],
 ) -> list[DetectedZone]:
-    """Find cycles formed by connected LINE segments."""
-    # Build adjacency graph from LINE endpoints
-    graph: dict[tuple[float, float], list[tuple[tuple[float, float], str]]] = defaultdict(list)
-    line_entities = []
-
+    """Node wall intersections and extract the bounded faces in each layout."""
+    by_space: dict[str, list[tuple[LineString, str]]] = defaultdict(list)
     for entity in context.entities:
         if entity.entity_type != EntityType.LINE:
             continue
@@ -190,112 +193,64 @@ def _extract_line_cycles(
         points = entity_points(entity)
         if len(points) < 2:
             continue
-
-        start = _snap_point(points[0].x, points[0].y, tolerance)
-        end = _snap_point(points[1].x, points[1].y, tolerance)
-
-        if start == end:
-            continue
-
-        graph[start].append((end, entity.handle))
-        graph[end].append((start, entity.handle))
-        line_entities.append(entity)
-
-    if len(graph) < 3:
-        return []
-
-    # Find minimal cycles using DFS
-    cycles = _find_minimal_cycles(graph)
+        start, end = (_snap_point(p.x, p.y, tolerance) for p in points[:2])
+        if start != end:
+            by_space[entity.space].append((LineString([start, end]), entity.handle))
 
     zones = []
-    for cycle_points, cycle_handles in cycles:
-        vertices = [Point2D(x=p[0], y=p[1]) for p in cycle_points]
-        if len(vertices) < 3:
-            continue
-
-        area = _shoelace_area(vertices)
-        if area <= 0:
-            continue
-
-        perimeter = _polygon_perimeter(vertices)
-        centroid = _polygon_centroid(vertices)
-
-        zones.append(
-            DetectedZone(
-                boundary=vertices,
-                area=area,
-                perimeter=perimeter,
-                centroid=centroid,
-                source_handles=list(cycle_handles),
-                confidence=0.8,  # lower than polyline zones
+    for space, walls in by_space.items():
+        lines = [line for line, _ in walls]
+        index = STRtree(lines)
+        if _too_many_crossings(lines, index):
+            warnings.append(
+                f"Skipped LINE zones in {space}: more than {_MAX_WALL_CROSSINGS} wall crossings."
             )
-        )
-
+            continue
+        # Union splits walls at T-junctions and crossings and dissolves duplicate edges.
+        for face in polygonize(unary_union(lines)):
+            polygon = face.normalize()
+            handles: set[str] = set()
+            for ring in (polygon.exterior, *polygon.interiors):
+                for start, end in pairwise(ring.coords):
+                    # A GEOS intersection can lie a few ulps off its original line.
+                    # Both endpoints must lie on the source, excluding corner touches.
+                    epsilon = 8 * max(math.ulp(v) for v in (*start, *end))
+                    a, b = Point(start), Point(end)
+                    for i in index.query(
+                        box(a.x - epsilon, a.y - epsilon, a.x + epsilon, a.y + epsilon)
+                    ):
+                        line, handle = walls[i]
+                        if line.distance(a) <= epsilon and line.distance(b) <= epsilon:
+                            handles.add(handle)
+            zones.append(
+                DetectedZone(
+                    space=space,
+                    boundary=[Point2D(x=x, y=y) for x, y in polygon.exterior.coords[:-1]],
+                    holes=[
+                        [Point2D(x=x, y=y) for x, y in ring.coords[:-1]]
+                        for ring in polygon.interiors
+                    ],
+                    area=polygon.area,
+                    perimeter=polygon.length,
+                    centroid=Point2D(x=polygon.centroid.x, y=polygon.centroid.y),
+                    source_handles=sorted(handles),
+                    confidence=0.8,
+                )
+            )
     return zones
 
 
-def _find_minimal_cycles(
-    graph: dict[tuple[float, float], list[tuple[tuple[float, float], str]]],
-) -> list[tuple[list[tuple[float, float]], set[str]]]:
-    """Find minimal cycles in the LINE endpoint graph.
-
-    Returns list of (ordered_vertices, handle_set) pairs.
-    Uses bounded DFS to avoid combinatorial explosion.
-    """
-    found: list[tuple[list[tuple[float, float]], set[str]]] = []
-    seen_cycles: set[frozenset[tuple[float, float]]] = set()
-
-    nodes = list(graph.keys())
-    if len(nodes) > _MAX_GRAPH_NODES:
-        return []  # Too many nodes, skip cycle detection
-
-    for start_node in nodes:
-        if len(found) >= _MAX_CYCLES:
-            break
-        _dfs_cycles(graph, start_node, _MAX_CYCLE_LENGTH, found, seen_cycles)
-
-    return found
-
-
-def _dfs_cycles(
-    graph: dict[tuple[float, float], list[tuple[tuple[float, float], str]]],
-    start: tuple[float, float],
-    max_depth: int,
-    found: list[tuple[list[tuple[float, float]], set[str]]],
-    seen_cycles: set[frozenset[tuple[float, float]]],
-) -> None:
-    """DFS from start to find cycles back to start."""
-    # Stack: (current_node, path, handles, visited)
-    stack: list[
-        tuple[
-            tuple[float, float],
-            list[tuple[float, float]],
-            set[str],
-            set[tuple[float, float]],
-        ]
-    ] = [(start, [start], set(), {start})]
-
-    while stack:
-        if len(found) >= _MAX_CYCLES:
-            return
-
-        node, path, handles, visited = stack.pop()
-
-        for neighbor, handle in graph[node]:
-            if neighbor == start and len(path) >= 3:
-                # Found a cycle
-                cycle_key = frozenset(path)
-                if cycle_key not in seen_cycles:
-                    seen_cycles.add(cycle_key)
-                    found.append((list(path), handles | {handle}))
-                continue
-
-            if neighbor in visited:
-                continue
-            if len(path) >= max_depth:
-                continue
-
-            stack.append((neighbor, path + [neighbor], handles | {handle}, visited | {neighbor}))
+def _too_many_crossings(lines: list[LineString], index: STRtree) -> bool:
+    """Bound face creation on dense cross-hatching without capping sparse floor plans."""
+    if len(lines) * (len(lines) - 1) // 2 <= _MAX_WALL_CROSSINGS:
+        return False
+    crossings = 0
+    for i, line in enumerate(lines):
+        # Each pair is returned twice; count it only at its lower index.
+        crossings += int((index.query(line, predicate="crosses") > i).sum())
+        if crossings > _MAX_WALL_CROSSINGS:
+            return True
+    return False
 
 
 def _classify_zone(
