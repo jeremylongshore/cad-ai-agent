@@ -313,6 +313,14 @@ cad-analyze review-takeoff review-2.json --csv > reviewed-quantities.csv
 
 A unique prefix of the row ID works. Use `--rfi "Question for the designer"` to record an unresolved question or `--reopen` to return a row to pending. Each saved JSON file carries the original measurements, source evidence, and the complete decision history. Each save uses a new filename. The CSV includes all rows, measured and reviewed quantities, the latest reviewer and note, and the total minutes recorded for each row. Pending and RFI rows have blank reviewed quantities.
 
+With the drawing extra installed (`pip install '.[draw]'` from the checkout), give the same row and both original DXFs to the PDF exporter.
+
+```bash
+cad-analyze review-takeoff review-2.json --row "$ROW_ID" --before before.dxf --after after.dxf --pdf quantity-detail.pdf
+```
+
+The two-page PDF shows the before and after model-space plan views with contributing entities in red. Each page identifies the drawing by its SHA-256 hash and shows the source coordinates, measured quantity and current review decision. A scope present in only one revision has an explicitly labeled empty selection on the other page. The tool checks both drawings against the schedule and writes a new file. These views show native DXF geometry. Paper-space sheets and linked raster images are outside the export.
+
 ### Run All Quality Checks
 
 ```bash

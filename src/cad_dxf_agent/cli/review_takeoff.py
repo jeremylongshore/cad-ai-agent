@@ -7,6 +7,8 @@ import csv
 import sys
 from pathlib import Path
 
+from ezdxf.lldxf.const import DXFError
+
 from ..core.sheet_manifest import save_sidecar
 from ..core.takeoff_review import QuantityReview, ReviewAction, load_review, reviewed_amounts
 from .formatters import spreadsheet_text
@@ -68,6 +70,29 @@ def _run(args: argparse.Namespace) -> int:
     try:
         review = load_review(args.schedule)
         row = review.find_row(args.row) if args.row is not None else None
+        if args.pdf:
+            if row is None or not args.before or not args.after:
+                raise ValueError("PDF highlights require --row, --before and --after")
+            if any(
+                v is not None
+                for v in (
+                    args.decision,
+                    args.correct,
+                    args.rfi,
+                    args.reviewer,
+                    args.minutes,
+                    args.note,
+                    args.save,
+                )
+            ):
+                raise ValueError("Save decisions in a review before exporting its PDF")
+            from ..core.takeoff_highlights import export_row_pdf
+
+            export_row_pdf(review, row.row_id, args.before, args.after, args.pdf)
+            print(f"Saved {args.pdf}")
+            return 0
+        if args.before or args.after:
+            raise ValueError("--before and --after are used with --pdf")
         if args.decision or args.correct is not None or args.rfi is not None:
             if row is None or not args.reviewer:
                 raise ValueError("Supply --row and --reviewer when recording a decision")
@@ -99,7 +124,7 @@ def _run(args: argparse.Namespace) -> int:
             raise ValueError("Reviewer, note and minutes require a decision")
         if args.save:
             save_sidecar(review, args.save)
-    except (ValueError, OSError) as exc:
+    except (ValueError, OSError, DXFError) as exc:
         print(f"cad-analyze: {exc}", file=sys.stderr)
         return 2
     if args.csv:
@@ -138,7 +163,12 @@ def add_review_takeoff_command(sub) -> None:
     parser.add_argument("--note", help="Reason for a correction or optional note")
     parser.add_argument("--minutes", type=float, help="Minutes spent on this action")
     parser.add_argument("--save", type=Path, help="Write the complete review to a new JSON file")
+    parser.add_argument("--before", type=Path, help="Original DXF for a highlighted PDF")
+    parser.add_argument("--after", type=Path, help="Revised DXF for a highlighted PDF")
     formats = parser.add_mutually_exclusive_group()
+    formats.add_argument(
+        "--pdf", type=Path, help="Write both source views for one row to a new PDF"
+    )
     formats.add_argument("--csv", action="store_true", help="Export measured and reviewed rows")
     formats.add_argument(
         "--json", action="store_true", help="Print the complete review and history"
