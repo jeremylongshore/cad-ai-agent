@@ -12,8 +12,9 @@ from __future__ import annotations
 import math
 from collections import Counter
 
+from cad_dxf_agent.core.units import DrawingUnitMismatchError, conversion_factor
 from cad_dxf_agent.core.zone_detector import detect_zones
-from cad_dxf_agent.models.cad_schema import DrawingContext, EntityRef, EntityType
+from cad_dxf_agent.models.cad_schema import DrawingContext, DrawingUnit, EntityRef, EntityType
 from cad_dxf_agent.models.takeoff_schema import (
     TakeoffCategory,
     TakeoffReport,
@@ -23,21 +24,52 @@ from cad_dxf_agent.models.zone_schema import ZoneDetectionResult
 
 from .entity_geometry import entity_is_closed, entity_points
 
+TAKEOFF_UNITS = {
+    "mm": DrawingUnit.MILLIMETERS,
+    "cm": DrawingUnit.CENTIMETERS,
+    "m": DrawingUnit.METERS,
+    "in": DrawingUnit.INCHES,
+    "ft": DrawingUnit.FEET,
+    "yd": DrawingUnit.YARDS,
+}
+
 
 def generate_takeoff(
     context: DrawingContext,
     *,
     zones: ZoneDetectionResult | None = None,
+    unit: str | None = None,
 ) -> TakeoffReport:
     """Generate a comprehensive takeoff report from a drawing.
 
     Args:
         context: Drawing context with entities.
-        zones: Pre-computed zone detection result (computed if None).
+        zones: Pre-computed zone detection for this context, if available.
+        unit: Physical output unit for model space. Omit for the native all-layout report.
 
     Returns:
         TakeoffReport with categorized items.
     """
+    factor = 1.0
+    if unit is not None:
+        if unit not in TAKEOFF_UNITS:
+            raise ValueError(f"Unknown takeoff unit {unit!r}")
+        if context.drawing_unit == DrawingUnit.UNITLESS:
+            raise DrawingUnitMismatchError(
+                "Physical takeoff requires a DXF with known $INSUNITS. "
+                "Set the drawing units or omit --unit for native quantities."
+            )
+        factor = conversion_factor(context.drawing_unit, TAKEOFF_UNITS[unit])
+        # Paper-space geometry describes printed sheets and may have a different scale.
+        if any(entity.space != "Model" for entity in context.entities):
+            context = DrawingContext(
+                file_path=context.file_path,
+                drawing_unit=context.drawing_unit,
+                layers=context.layers,
+                entities=[entity for entity in context.entities if entity.space == "Model"],
+            )
+            zones = None
+
     if zones is None:
         zones = detect_zones(context)
 
@@ -47,10 +79,10 @@ def generate_takeoff(
     items.extend(_count_symbols(context))
 
     # 2. Linear measurements (wall lengths, pipe runs, etc.)
-    items.extend(_measure_linear(context))
+    items.extend(_measure_linear(context, factor=factor, unit=unit))
 
     # 3. Zone areas (room square footage)
-    items.extend(_measure_zone_areas(zones))
+    items.extend(_measure_zone_areas(zones, factor=factor, unit=unit))
 
     # 4. Entity counts per layer
     items.extend(_count_by_layer(context))
@@ -93,7 +125,9 @@ def _count_symbols(context: DrawingContext) -> list[TakeoffReportItem]:
     return items
 
 
-def _measure_linear(context: DrawingContext) -> list[TakeoffReportItem]:
+def _measure_linear(
+    context: DrawingContext, *, factor: float = 1.0, unit: str | None = None
+) -> list[TakeoffReportItem]:
     """Measure total linear length of LINE and LWPOLYLINE entities per layer."""
     items: list[TakeoffReportItem] = []
     layer_lengths: dict[str, float] = {}
@@ -113,8 +147,8 @@ def _measure_linear(context: DrawingContext) -> list[TakeoffReportItem]:
             TakeoffReportItem(
                 name=f"Linear on '{layer}'",
                 category=TakeoffCategory.LINEAR,
-                quantity=round(total_length, 2),
-                unit="drawing_units",
+                quantity=round(total_length * factor, 2),
+                unit=unit or "drawing_units",
                 source_layer=layer,
                 entity_handles=handles[:20],
                 notes=f"{len(handles)} segment(s)",
@@ -124,7 +158,9 @@ def _measure_linear(context: DrawingContext) -> list[TakeoffReportItem]:
     return items
 
 
-def _measure_zone_areas(zones: ZoneDetectionResult) -> list[TakeoffReportItem]:
+def _measure_zone_areas(
+    zones: ZoneDetectionResult, *, factor: float = 1.0, unit: str | None = None
+) -> list[TakeoffReportItem]:
     """Extract area measurements from detected zones."""
     items: list[TakeoffReportItem] = []
 
@@ -134,11 +170,11 @@ def _measure_zone_areas(zones: ZoneDetectionResult) -> list[TakeoffReportItem]:
             TakeoffReportItem(
                 name=f"{zone_type.replace('_', ' ').title()} ({zone.zone_id[:8]})",
                 category=TakeoffCategory.AREA,
-                quantity=round(zone.area, 2),
-                unit="sq_drawing_units",
+                quantity=round(zone.area * factor**2, 2),
+                unit=f"sq_{unit or 'drawing_units'}",
                 zone_id=zone.zone_id,
                 entity_handles=zone.source_handles,
-                notes=f"Perimeter: {zone.perimeter:.1f}",
+                notes=f"Perimeter: {zone.perimeter * factor:.1f}" + (f" {unit}" if unit else ""),
             )
         )
 

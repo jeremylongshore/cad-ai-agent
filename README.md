@@ -142,6 +142,18 @@ make scorecard         # mock mode
 make smoke
 ```
 
+### Export a quantity takeoff
+
+```bash
+cad-analyze takeoff floor-plan.dxf --unit ft --csv > quantities.csv
+cad-analyze takeoff floor-plan.dxf --unit m --json
+```
+
+With `--unit`, the report measures model space using the drawing’s `$INSUNITS`.
+Choose `mm`, `cm`, `m`, `in`, `ft`, or `yd`. Length and perimeter use that unit,
+area uses its square, and symbol counts use `ea`. For unitless drawings, omit
+`--unit` to export the native all-layout report.
+
 ### Run All Quality Checks
 
 ```bash

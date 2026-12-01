@@ -17,6 +17,7 @@ Subcommands:
 from __future__ import annotations
 
 import argparse
+import csv
 import sys
 from argparse import Namespace
 from pathlib import Path
@@ -29,7 +30,8 @@ from ..core.drawing_summarizer import summarize_drawing
 from ..core.dxf_reader import load_dxf
 from ..core.health_checker import check_drawing_health
 from ..core.rfi_generator import generate_rfi
-from ..core.takeoff_engine import generate_takeoff
+from ..core.takeoff_engine import TAKEOFF_UNITS, generate_takeoff
+from ..core.units import DrawingUnitMismatchError
 from ..core.zone_detector import detect_zones
 
 
@@ -82,9 +84,23 @@ def cmd_health(args: Namespace) -> int:
 
 def cmd_takeoff(args: Namespace) -> int:
     ctx = _load_context(args.dxf)
-    zones = detect_zones(ctx)
-    report = generate_takeoff(ctx, zones=zones)
-    _emit(report, title="Quantity Takeoff", as_json=args.json)
+    try:
+        report = generate_takeoff(ctx, unit=args.unit)
+    except DrawingUnitMismatchError as exc:
+        print(f"cad-analyze: {exc}", file=sys.stderr)
+        return 2
+    if args.csv:
+        writer = csv.writer(sys.stdout, lineterminator="\n", quoting=csv.QUOTE_ALL)
+        for row in report.to_csv_rows():
+            # Drawing-supplied names must remain literal cells in spreadsheet applications.
+            writer.writerow(
+                [
+                    "'" + cell if cell.lstrip().startswith(("=", "+", "-", "@")) else cell
+                    for cell in row
+                ]
+            )
+    else:
+        _emit(report, title="Quantity Takeoff", as_json=args.json)
     return 0
 
 
@@ -122,12 +138,24 @@ def build_parser() -> argparse.ArgumentParser:
     def _add(name: str, handler, help_text: str) -> argparse.ArgumentParser:
         sp = sub.add_parser(name, help=help_text)
         sp.add_argument("dxf", help="Path to the DXF file to analyze")
-        sp.add_argument("--json", action="store_true", help="Emit the structured report as JSON")
+        formats = sp.add_mutually_exclusive_group()
+        formats.add_argument(
+            "--json", action="store_true", help="Emit the structured report as JSON"
+        )
+        if name == "takeoff":
+            formats.add_argument(
+                "--csv", action="store_true", help="Write spreadsheet CSV to stdout"
+            )
         sp.set_defaults(handler=handler)
         return sp
 
     _add("health", cmd_health, "Drawing quality / health report")
-    _add("takeoff", cmd_takeoff, "Automated quantity takeoff")
+    takeoff = _add("takeoff", cmd_takeoff, "Automated quantity takeoff")
+    takeoff.add_argument(
+        "--unit",
+        choices=TAKEOFF_UNITS,
+        help="Convert model-space quantities using DXF $INSUNITS (default: native, all layouts)",
+    )
     _add("summary", cmd_summary, "Plain-English drawing summary")
     _add("rfi", cmd_rfi, "Generate RFIs from detected ambiguities")
 
