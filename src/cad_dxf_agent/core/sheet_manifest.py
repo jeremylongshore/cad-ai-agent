@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 import os
 from collections import Counter
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal
@@ -185,18 +186,25 @@ def _pdf_sheets(path: Path, revision: str | None) -> list[PageSheet]:
     return pages
 
 
+@contextmanager
+def drawing_snapshot(source: Path) -> Iterator[tuple[Path, str]]:
+    """Yield a private copy and the digest of the bytes in that copy."""
+    digest = hashlib.sha256()
+    with TemporaryDirectory() as directory:
+        snapshot = Path(directory) / ("drawing" + source.suffix.lower())
+        with source.open("rb") as reader, snapshot.open("wb") as writer:
+            while chunk := reader.read(1024 * 1024):
+                digest.update(chunk)
+                writer.write(chunk)
+        yield snapshot, digest.hexdigest()
+
+
 def build_manifest(source: Path, revision: str | None = None) -> DrawingManifest:
     suffix = source.suffix.lower()
     if suffix not in {".dxf", ".pdf"}:
         raise ManifestError("expected a DXF or PDF file")
     revision = revision.strip() if revision else None
-    digest = hashlib.sha256()
-    with TemporaryDirectory() as directory:
-        snapshot = Path(directory) / ("drawing" + suffix)
-        with source.open("rb") as reader, snapshot.open("wb") as writer:
-            while chunk := reader.read(1024 * 1024):
-                digest.update(chunk)
-                writer.write(chunk)
+    with drawing_snapshot(source) as (snapshot, source_hash):
         # Parsers raise different exceptions for malformed binaries and unavailable renderers.
         try:
             sheets: list[LayoutSheet | PageSheet] = []
@@ -210,7 +218,7 @@ def build_manifest(source: Path, revision: str | None = None) -> DrawingManifest
             raise ManifestError(f"unable to read {source.name}: {exc}") from exc
     return DrawingManifest(
         filename=source.name,
-        source_sha256=digest.hexdigest(),
+        source_sha256=source_hash,
         source_format="dxf" if suffix == ".dxf" else "pdf",
         supplied_revision=revision or None,
         sheets=sheets,
@@ -218,8 +226,12 @@ def build_manifest(source: Path, revision: str | None = None) -> DrawingManifest
 
 
 def save_manifest(manifest: DrawingManifest, output: Path) -> None:
+    save_sidecar(manifest, output)
+
+
+def save_sidecar(report: BaseModel, output: Path) -> None:
     """Publish a complete sidecar, refusing to overwrite any existing path."""
     with TemporaryDirectory(dir=output.parent) as staging:
         staged = Path(staging) / "manifest.json"
-        staged.write_text(manifest.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        staged.write_text(report.model_dump_json(indent=2) + "\n", encoding="utf-8")
         os.link(staged, output)

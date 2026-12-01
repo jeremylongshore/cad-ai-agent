@@ -79,6 +79,32 @@ the media and crop boxes, visible bounds, rotation, and PDF UserUnit. The six va
 `to_display` map a source point to the visible page measured from the top left as
 `(a*x + c*y + e, b*x + d*y + f)` in page units. Real-world quantities require a calibrated scale.
 
+### Measure a length on a scaled PDF detail
+
+Choose a clearly labeled dimension and a rectangle containing only geometry drawn at that
+scale. For example, if the printed reference reads **12 feet**, run these commands on a
+desktop with a display. The first command opens the page twice. Click opposite corners
+of the detail, then the two ends of the 12-foot dimension. The second command opens the
+same page with the confirmed viewport outlined. Click the endpoints of the length you need.
+
+```bash
+python -m pip install -e '.[convert,draw,gui]'
+cad-analyze calibrate-pdf drawing.pdf --page 1 --distance 12 --unit ft --output plan.json
+cad-analyze measure-pdf drawing.pdf --page 1 --calibration plan.json --unit mm --json
+```
+
+For another detail or page, add `--extend plan.json` to the calibration command and write
+a new file with `--output`. Pass that combined file when measuring. A result includes the
+source hash, page, selected endpoints, reference dimension, and unit. Segments outside a
+confirmed viewport or crossing a conflicting inset require review. Calibrate again for a
+revised file. A single reference assumes uniform scale within the selected rectangle.
+
+For a headless workflow, install `.[convert]` and pass `--viewport X1 Y1 X2 Y2` and
+`--reference X1 Y1 X2 Y2` when calibrating, then `--line X1 Y1 X2 Y2` when measuring.
+Coordinates are displayed PDF page units, measured right and down from the top left of
+the rotated, cropped page. Newly converted PDF-to-DXF files store unitless paper geometry.
+Regenerate older conversions from the source PDF before relying on the DXF units header.
+
 ### Geospatial coordinates
 
 `load_dxf()` resolves coordinate references in fail-closed precedence order: an explicit caller

@@ -174,6 +174,9 @@ def build_parser() -> argparse.ArgumentParser:
     manifest.add_argument("--json", action="store_true", help="Print the full JSON manifest")
     manifest.set_defaults(handler=cmd_manifest)
 
+    from .pdf_measure import add_pdf_measure_commands
+
+    add_pdf_measure_commands(sub)
     return parser
 
 

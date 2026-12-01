@@ -227,7 +227,10 @@ def _convert_pdf(source_path: Path, output_dir: str | Path | None) -> Conversion
         )
 
     output_path = _get_output_path(source_path, output_dir)
-    warnings: list[str] = [_PDF_WARNING]
+    warnings: list[str] = [
+        _PDF_WARNING,
+        "DXF coordinates are unitless PDF page geometry. Calibrate the source PDF for lengths.",
+    ]
 
     # Run classifier if PyMuPDF is available
     classifications = None
@@ -245,7 +248,8 @@ def _convert_pdf(source_path: Path, output_dir: str | Path | None) -> Conversion
             logger.warning("PDF classification failed (non-fatal): %s", e)
 
     try:
-        doc = ezdxf.new(dxfversion=_version_to_acdb(settings.target_dxf_version))
+        # Extractors produce paper coordinates; each detail can have its own print scale.
+        doc = ezdxf.new(dxfversion=_version_to_acdb(settings.target_dxf_version), units=0)
         # Ensure layer "0" has explicit color
         doc.layers.get("0").color = PDF_ENTITY_COLOR
         msp = doc.modelspace()
