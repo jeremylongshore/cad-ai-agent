@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import yaml
@@ -19,13 +20,20 @@ def _frontmatter() -> dict:
 
 def test_skill_and_plugin_versions_match() -> None:
     manifest = json.loads((ROOT / "plugin" / ".claude-plugin" / "plugin.json").read_text())
-    assert _frontmatter()["version"] == manifest["version"] == "0.2.0"
+    assert _frontmatter()["version"] == manifest["version"] == "0.3.0"
 
 
 def test_skill_install_is_consent_bound_and_commit_pinned() -> None:
     text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     assert "ask for approval with `AskUserQuestion`" in text
-    assert "cad-ai-agent.git@6393e61869187eec7416f7fe54bd2cec861ad39a" in text
+    readme = (ROOT / "plugin" / "README.md").read_text(encoding="utf-8")
+    pins = re.compile(r"cad-ai-agent\.git@([0-9a-f]{40})")
+    assert (
+        pins.findall(text) == pins.findall(readme) == ["e8ce29c98cbaa8efb53daa86cdcacf3b6cf43548"]
+    )
+    for guide in (text, readme):
+        assert "cad-analyze compare-takeoff --help" in guide
+        assert "cad-analyze review-takeoff --help" in guide
     assert 'cad-ai-agent.git"' not in text
     assert "pip install cad-dxf-agent" not in text
 

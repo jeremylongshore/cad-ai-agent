@@ -1,9 +1,9 @@
 ---
 name: cad-dxf-agent
-description: Analyzes DXF drawings deterministically — ADA/IBC screening, drawing health and QA, quantity takeoff, plain-English summaries, RFI generation, room/zone detection, and revision comparison — with no LLM or API key at runtime. Use when a user has one or two .dxf files and wants evidence-grounded drawing analysis. Trigger with "analyze this DXF", "check compliance", "drawing health", "quantity takeoff", "summarize this drawing", "generate RFIs", "detect zones", "compare revisions", or "/cad-dxf-agent".
-allowed-tools: Read, Glob, Bash(cad-analyze:*), Bash(cad-revision:*), Bash(python3:*), AskUserQuestion
-argument-hint: a path to a .dxf file (and optionally which check — compliance, health, takeoff, summary, rfi, zones)
-version: 0.2.0
+description: Analyzes DXF drawings deterministically — ADA/IBC screening, drawing health and QA, quantity takeoff, plain-English summaries, RFI generation, room/zone detection, and revision comparison — with no LLM or API key at runtime. Use when a user has a DXF, two DXF revisions or a saved quantity schedule and wants evidence-grounded drawing analysis. Trigger with "analyze this DXF", "check compliance", "drawing health", "quantity takeoff", "summarize this drawing", "generate RFIs", "detect zones", "compare revisions", or "/cad-dxf-agent".
+allowed-tools: Read, Glob, Bash(cad-analyze:*), Bash(cad-revision:*), Bash(python -m pip install:*), AskUserQuestion
+argument-hint: a DXF, two DXF revisions, or a saved quantity schedule and the requested check
+version: 0.3.0
 author: Jeremy Longshore <jeremy@intentsolutions.io>
 license: Apache-2.0
 compatibility: Claude Code with Python 3.11+ and the cad-dxf-agent CLI; portable instructions can be adapted for hosts that support Agent Skills and equivalent shell/file tools.
@@ -34,39 +34,36 @@ reporting the findings in prose.
 | **summary** | What is this drawing, in plain English? | `cad-analyze summary FILE` |
 | **rfi** | What's ambiguous / needs clarification? | `cad-analyze rfi FILE` |
 | **zones** | What rooms/areas are enclosed, and how big? | `cad-analyze zones FILE` |
-| **compare** | What changed between two revisions? | `cad-revision diff MASTER REVISION` |
+| **compare** | What changed between two revisions? | `cad-revision --json diff MASTER REVISION` |
 
 ## Prerequisites
 
-The CLI ships with the `cad-dxf-agent` Python package. Check it first:
+Check the executable in the active Python environment and its help for the requested command. A source build and an older release can report the same version. For a quantity review, for example, check:
 
 ```bash
 cad-analyze --version
+cad-analyze compare-takeoff --help
+cad-analyze review-takeoff --help
 ```
 
-If it is missing, explain that installation downloads and executes a Python
-package, ask for approval with `AskUserQuestion`, and only after approval run
-the repository revision audited with this skill:
+Look for `--unit` and `--output` on the comparison and `--row` on the review. For a source highlight also check for `--pdf` and the optional drawing dependencies. For entity comparisons check `cad-revision --help` and `cad-revision diff --help`.
+
+If a required capability is missing, explain the gap and the network installation, ask for approval with `AskUserQuestion`, and only after approval install the tested revision into the active virtual environment:
 
 ```bash
-python3 -m pip install \
-  "git+https://github.com/jeremylongshore/cad-ai-agent.git@6393e61869187eec7416f7fe54bd2cec861ad39a"
+python -m pip install "cad-dxf-agent @ git+https://github.com/jeremylongshore/cad-ai-agent.git@e8ce29c98cbaa8efb53daa86cdcacf3b6cf43548"
 ```
 
-Do not claim a PyPI release exists and do not silently install from a mutable
-branch. A user may instead provide an already-installed compatible build.
+For PDF highlights use `cad-dxf-agent[draw]` before the ` @ ` in the same pinned requirement. Repeat the capability check after installation. An already-installed compatible build works offline.
 
 ## Instructions
 
-1. **Locate the DXF.** If the user named a file, use it; otherwise `Glob` for
-   `**/*.dxf` and, if several match, ask which one with `AskUserQuestion`.
-2. **Pick the capability** from the trigger words. If unclear, ask.
-3. **Run the CLI with `--json`** and capture stdout, e.g. `cad-analyze health DRAWING.dxf --json`.
-4. **Parse the JSON and report in prose** (see Output). For **compliance**, pass
-   only a supported built-in `--profile`; default `ada`. State the drawing-unit
-   assumption and screening limitations before the findings.
+1. Identify the input for the requested task. A drawing analysis takes one DXF. A comparison takes two ordered DXFs. A quantity review takes the saved comparison or review JSON. Ask which revision came first if this is unclear.
+2. Quote paths supplied to the shell. For a single drawing, run the selected `cad-analyze` command with `--json`. For entity changes, run `cad-revision --json diff "issued.dxf" "addendum.dxf"`. Its JSON contains counts by category.
+3. For a change in quantity, use the requested physical unit. To save evidence use `cad-analyze compare-takeoff "issued.dxf" "addendum.dxf" --unit ft --output "evidence.json"`. Choose a new filename. Use `cad-analyze review-takeoff "evidence.json" --json` to read the schedule and its history. Attribute an acceptance, correction or RFI only when a reviewer supplies that decision.
+4. Report the observed values and supporting handles or row IDs where the command supplies them. For compliance, name the selected profile, threshold units and scope of the implemented checks.
 
-See `references/capabilities.md` for each report's JSON shape.
+See `references/capabilities.md` for the report fields and exit codes.
 
 ## Output
 
@@ -83,13 +80,14 @@ Report in prose, not raw JSON. Lead with the headline, then the notable entries:
 - **zones** → detected areas with `inferred_type`, area, confidence, and source
   handles; do not turn an inferred type into a confirmed room label.
 
-Always quote the drawing's own evidence (entity handles, layers) so the user can act.
+Use the handles and layers present in the report. The entity diff summary supplies counts.
 
 ## Error Handling
 
 - `cad-analyze` exit `0` = completed without compliance violations; exit `1`
   = compliance violations present (valid JSON remains on stdout); exit `2` =
   invalid arguments, missing file, or unreadable DXF.
+- `cad-revision --json diff` exits 1 for detected changes and still returns valid JSON.
 - `cad-analyze: command not found` → run the Prerequisites install, then retry.
 - Empty `findings`/`issues` means no finding was produced by the implemented
   checks. Report that exact boundary; it is not proof of code compliance or a
@@ -102,7 +100,7 @@ Always quote the drawing's own evidence (entity handles, layers) so the user can
 cad-analyze compliance ./plans/level-1.dxf --profile ada --json
 ```
 Read `violation_count`; if `> 0`, summarize each violation with its rule and
-evidence handles, then state the drawing fails ADA on N items.
+evidence handles, and report the number flagged by this screening profile.
 
 **"How clean is drawing.dxf?"**
 ```bash

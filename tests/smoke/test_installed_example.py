@@ -92,6 +92,52 @@ class InstalledExampleTest(unittest.TestCase):
             self.assertEqual(partition["Review status"], "accepted")
             self.assertEqual(float(partition["Reviewed delta"]), 20)
 
+            self._check_plugin_commands(cwd, cli, schedule)
+
+    def _check_plugin_commands(self, cwd, cli, schedule):
+        # The skill reads these JSON fields to explain the office addendum.
+        cases = [
+            ("compliance", ["--profile", "ada"], {"profile_name": "ada", "entity_count": 8}),
+            ("health", [], {"entity_count": 8}),
+            ("takeoff", ["--unit", "ft"], {"entity_count": 8, "zone_count": 2}),
+            ("summary", [], {"total_area": 600, "room_count": 2}),
+            ("rfi", [], {"entity_count": 8, "zone_count": 2}),
+            ("zones", [], {"total_area": 600, "zone_count": 2}),
+        ]
+        for command, options, fields in cases:
+            with self.subTest(command=command):
+                result = subprocess.run(
+                    [cli, command, "addendum.dxf", *options, "--json"],
+                    cwd=cwd,
+                    capture_output=True,
+                    check=True,
+                )
+                data = json.loads(result.stdout)
+                for key, expected in fields.items():
+                    self.assertEqual(data[key], expected)
+        revision = cli.with_name("cad-revision" + cli.suffix)
+        for after, changes in [("issued.dxf", 0), ("addendum.dxf", 2)]:
+            result = subprocess.run(
+                [revision, "--json", "diff", "issued.dxf", after], cwd=cwd, capture_output=True
+            )
+            self.assertEqual(result.returncode, int(changes > 0), result.stderr)
+            data = json.loads(result.stdout)
+            self.assertEqual(data["total_changes"], changes)
+            self.assertEqual(data["summary"]["added"], changes)
+        result = subprocess.run(
+            [cli, "review-takeoff", "reviewed.json", "--json"],
+            cwd=cwd,
+            capture_output=True,
+            check=True,
+        )
+        review = json.loads(result.stdout)
+        self.assertEqual(review["schedule"], schedule)
+        self.assertEqual(review["actions"][-1]["decision"], "accepted")
+        for side, name in [("before", "issued.dxf"), ("after", "addendum.dxf")]:
+            self.assertEqual(
+                hashlib.sha256((cwd / name).read_bytes()).hexdigest(), schedule[side]["sha256"]
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,6 @@
 # Capability reference — `cad-analyze` JSON shapes
 
-Each subcommand prints one JSON object on stdout under `--json`. Lead your
-summary with the **headline** field, then surface the **list** entries. All
+Use `--json` after each `cad-analyze` subcommand. For `cad-revision` place the global flag before `diff`. Summarize the fields listed for the selected command. All
 fields come straight from the drawing — never invent them.
 
 ## compliance — `cad-analyze compliance <file> [--profile ada|ibc-2021|residential]`
@@ -63,6 +62,10 @@ before and after, signed delta, unit, status and supporting items. Resolve each 
 against its own source SHA-256 and model space. Inspect unmeasured types and room warnings.
 Use `--csv` for spreadsheet output and `--join-mm` to set a common physical join tolerance.
 
+## Estimator review
+
+Run `cad-analyze review-takeoff evidence.json --json` on the schedule saved by `compare-takeoff --output evidence.json`. The returned object contains `schedule`, `schedule_sha256` and `actions`. The last action for each `row_id` supplies its current decision. A row with no action or a final reopening is pending. Pending and RFI rows have blank reviewed quantities in CSV. Use the recorded measurements alongside the reviewer's correction.
+
 ## summary — `cad-analyze summary <file>`
 
 ```jsonc
@@ -111,8 +114,8 @@ Report detected areas, inference confidence, method, warnings, and source
 handles. Increasing `--tolerance` changes topology and must be user-directed;
 do not silently tune it until a desired answer appears.
 
-## compare — `cad-revision diff <master> <revision> [--json]`
+## compare — `cad-revision --json diff <master> <revision>`
 
-Separate CLI. Exit codes: `0` = no changes, `1` = changes found, `2` = error.
+Read `total_changes` and the category counts in `summary`. Exit codes: `0` = no changes, `1` = changes found, `2` = error.
 This skill uses `diff` only. `apply` and `bundle` write output files and are
 outside its read-only scope.
