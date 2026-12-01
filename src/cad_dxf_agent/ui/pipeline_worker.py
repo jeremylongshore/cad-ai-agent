@@ -189,7 +189,7 @@ class PipelineWorker(QThread):
         if (
             self._dxf_path
             and settings.vision_enabled
-            and settings.llm_provider not in ("mock", "mock-agent")
+            and settings.llm_provider.lower() not in ("mock", "mock-agent", "chat-completions")
         ):
             try:
                 from ..core.renderer import render_dxf_to_png

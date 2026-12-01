@@ -29,7 +29,7 @@ Upload a DXF or vector PDF—or a DWG when the optional ODA File Converter is in
 | **Zone Detection** | Closed-loop room/area detection with area calculation |
 | **Revision Comparison** | Diff two DXF versions, review changes, apply approved edits |
 | **Georeferencing** | Resolve caller, `.prj`, or supported DXF GEODATA CRS metadata and transform drawing points to/from WGS84 |
-| **Agent Mode** | Iterative multi-turn tool-use loop for complex requests (max 10 turns) |
+| **Agent Mode** | Offline tool-use example and a query/edit tool executor for custom agent providers |
 
 ### Key Principles
 
@@ -54,7 +54,7 @@ Upload a DXF or vector PDF—or a DWG when the optional ODA File Converter is in
 | RFI generation | |
 | Zone/room detection with area calc | |
 | Optional entity elevations and projected/geographic CRS metadata | Full 3D solids and surfaces |
-| Agent-mode iterative tool-use | |
+| Offline agent tool loop and custom provider support | |
 | Protected layers + AI revision notes | |
 | Revision comparison (CLI + web) | |
 | Local or self-hosted web app | |
@@ -412,19 +412,42 @@ The mock provider responds to keywords like "move", "delete", "text", "rename" i
 
 ## Bring Your Own LLM Provider
 
-The default `mock` provider only keyword-matches — it's for exercising the pipeline offline, not for real results. The LLM is **fully pluggable**: the planner never sees raw DXF, it only returns a structured `ChangeSet`, so any model that can follow that contract works. Point `CAD_LLM_PROVIDER` at your own provider — no fork required.
+### Plan edits with a local model
 
-The engine is model-agnostic. You bring the provider, model, endpoint, and credentials; the engine only accepts and validates the structured `ChangeSet`. For portability, providers may use these shared environment variables:
+Start a model server that supports the Chat Completions API with JSON Schema output.
+For example, with Ollama running locally, install the example model once and launch the desktop app
+from an activated environment with the GUI extra installed.
 
-| Variable | Meaning |
-|---|---|
-| `CAD_LLM_MODEL` | Model identifier (optional) |
-| `CAD_LLM_API_KEY` | Provider API key (optional; never logged) |
-| `CAD_LLM_BASE_URL` | OpenAI-compatible or provider API endpoint (optional) |
+```bash
+ollama pull qwen2.5:3b
+export CAD_LLM_PROVIDER=chat-completions
+export CAD_LLM_BASE_URL=http://127.0.0.1:11434/v1
+export CAD_LLM_MODEL=qwen2.5:3b
+export CAD_PLANNER_TIMEOUT=600
+cad-dxf-agent
+```
 
-Provider-specific variables are also supported. `CAD_GEMINI_API_KEY` takes precedence over the generic key when requested through `get_api_key("gemini-key")`.
+Open a DXF with a text label, request a change such as “Rename the room label STORE to ARCHIVE,”
+then review the target handle and proposed text before applying it to a copy. For a label edit the model must supply the original text on that handle. A mismatch stops the proposal. The same settings
+work in the browser when you set them on the API server before starting it.
+The adapter sends the request, conversation history and a structured drawing summary including
+drawing units, entity handles, layers, positions and text to the configured endpoint. It connects directly to that endpoint and omits the local DXF path,
+raw file and rendered image. With the desktop app or API backend and model server on the same machine, the loopback URL keeps
+the exchange local.
 
-### 1. Implement the provider interface
+For a different compatible server, set its API base including any path prefix (such as `/v1`).
+The adapter appends `/chat/completions`. Use `CAD_LLM_API_KEY` if the server requires bearer
+authentication. Use HTTPS for remote servers. `CAD_LLM_MAX_OUTPUT_TOKENS` limits each completion
+and `CAD_PLANNER_TIMEOUT` sets the planner timeout in seconds (default 60). On CPU-only machines,
+a cold model may need a longer timeout. The desktop reports why an endpoint call failed.
+[Ollama API compatibility](https://docs.ollama.com/api/openai-compatibility)
+
+### Write a custom provider
+
+For a different protocol, supply a Python provider that returns a structured `ChangeSet`.
+Custom providers can use the same model, base URL and key settings.
+
+#### 1. Implement the provider interface
 
 Subclass `PlannerProvider` (`src/cad_dxf_agent/llm/providers.py`):
 
@@ -453,7 +476,7 @@ class MyProvider(PlannerProvider):
 
 The contract is small (`plan()` + a `name`) and the provider must be constructible with no arguments.
 
-### 2. Point the app at it
+#### 2. Point the app at it
 
 `CAD_LLM_PROVIDER` accepts a dotted import path — `package.module:ClassName`:
 
@@ -466,7 +489,7 @@ The class is imported and validated as a `PlannerProvider` at startup. A bad pat
 
 > The `src/cad_dxf_agent/llm/` package contains existing provider implementations you can copy as a starting point.
 
-Both paths use tool-use with vision — the planner analyzes DXF renders and, for complex multi-step requests, runs an iterative agent loop (up to 10 turns) over 20+ query/edit tools. The `mock` provider remains available for offline pipeline testing.
+The built-in chat adapter produces text-based edit proposals. A custom provider can implement a tool loop using the drawing query and edit tools.
 
 ## AI Revision Notes
 
@@ -628,15 +651,9 @@ The `StrategyRegistry` maps each (RequestClass, ObjectiveTag) pair to a `StagePi
 
 ### Agent Mode
 
-For complex requests, the `AgentProvider` runs an iterative tool-use loop:
-
-1. Sends prompt + drawing context + tool definitions to the LLM provider
-2. The provider returns tool calls (query tools: list entities, find by layer; edit tools: move, delete, add)
-3. `ToolExecutor` dispatches each call, enforcing protected-layer rules
-4. Results feed back to the provider for the next iteration (max 10 turns)
-5. Final ChangeSet extracted from accumulated tool calls
-
-20+ tools split into query (read-only) and edit (state-changing) categories.
+The built-in `mock-agent` exercises an offline tool loop. A custom agent provider can use
+`ToolExecutor` to query drawing entities, check protected layers and accumulate proposed edits.
+The standard chat adapter requests structured operations in a single completion per planning attempt.
 
 ## Project Structure
 

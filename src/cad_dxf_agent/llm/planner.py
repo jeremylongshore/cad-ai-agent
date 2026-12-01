@@ -117,6 +117,11 @@ def get_provider(
     if name == "mock":
         return MockProvider()
 
+    if name == "chat-completions":
+        from .chat_provider import ChatCompletionsProvider
+
+        return ChatCompletionsProvider()
+
     if name == "mock-agent":
         from .agent_provider import MockAgentProvider
 

@@ -1,0 +1,12 @@
+{
+  "choices": [
+    {
+      "index": 0,
+      "message": {
+        "role": "assistant",
+        "content": "{\n  \"operations\": [\n    {\n      \"op_type\": \"edit_text\",\n      \"target_handle\": \"2F\",\n      \"params\": {\n        \"new_text\": \"ARCHIVE\"\n     ,\n        \"current_text\": \"STORE\"\n      }\n    }\n  ]\n}"
+      },
+      "finish_reason": "stop"
+    }
+  ]
+}

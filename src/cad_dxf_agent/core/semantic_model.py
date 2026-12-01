@@ -61,6 +61,7 @@ def build_planner_context(context: DrawingContext) -> dict:
 
         result = {
             "file_path": context.file_path,
+            "drawing_unit": context.drawing_unit.name.lower(),
             "entity_count": context.entity_count,
             "layers": layer_summary,
             "entities": entity_summary,

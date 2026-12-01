@@ -236,7 +236,9 @@ Both are kept in sync via CI tests (`test_all_tools_typed`, schema-matching asse
 - `MockProvider` — keyword-matching (offline / CI / default)
 - `MockAgentProvider` — offline mock of the tool-use loop
 
-Real AI is **bring-your-own**: set `CAD_LLM_PROVIDER` to a dotted import path
+- `ChatCompletionsProvider` — text proposals from the configured model and API base. [Local model setup](README.md#plan-edits-with-a-local-model)
+
+For a custom Python provider, set `CAD_LLM_PROVIDER` to a dotted import path
 (`package.module:YourProvider`); `get_provider()` (`llm/planner.py`) imports and
 validates it as a `PlannerProvider`. Bad specs raise; bare unknown names fall
 back to mock.
@@ -247,7 +249,7 @@ All settings via environment variables (`.env` file, `.gitignore`d):
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `CAD_LLM_PROVIDER` | `mock` | Planner backend: `mock`, `mock-agent`, or a bring-your-own dotted path `package.module:YourProvider` |
+| `CAD_LLM_PROVIDER` | `mock` | Planner backend: `mock`, `mock-agent`, `chat-completions`, or a bring-your-own dotted path `package.module:YourProvider` |
 | `CAD_GCP_PROJECT` | _(unset)_ | GCP project for generic cloud integrations (e.g. OTel `gcp-trace` exporter) |
 | `CAD_PROTECTED_LAYERS` | `TITLE,TITLEBLOCK,SEAL,REVISION` | Comma-separated protected layers |
 | `CAD_REVISION_NOTES_ENABLED` | `true` | Insert revision notes after edits |

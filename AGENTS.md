@@ -21,6 +21,8 @@ Run `cad-analyze example` to check an installed CLI against the bundled office p
 temporary in-memory library. Both work without a domain or Firebase credentials.
 [CLI quickstart](README.md#quickstart) · [Local browser](README.md#run-the-browser-app-locally)
 
+For model-backed edit proposals, configure the desktop or API server with the [chat endpoint settings](README.md#plan-edits-with-a-local-model). Review the proposed operations against the drawing before applying.
+
 For a shared workspace, the operator hosts the frontend and API and supplies Firebase
 Auth, Firestore and a Google Cloud Storage bucket. A provider-issued HTTPS hostname works.
 [Shared hosting](README.md#host-the-browser-app-for-a-team)

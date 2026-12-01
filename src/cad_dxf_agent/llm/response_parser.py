@@ -40,6 +40,9 @@ def parse_planner_response(raw_response: str, prompt: str = "") -> ChangeSet:
     else:
         raise ValueError(f"Unexpected response type: {type(data).__name__}")
 
+    if not isinstance(data["operations"], list):
+        raise ValueError("Planner operations must be a JSON array")
+
     # Validate each operation
     try:
         ops = [EditOperation.model_validate(op) for op in data["operations"]]

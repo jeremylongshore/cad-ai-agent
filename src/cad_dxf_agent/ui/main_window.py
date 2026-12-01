@@ -295,7 +295,11 @@ class MainWindow(QMainWindow):
     @property
     def _vision_active(self) -> bool:
         """Whether the vision render stage will run."""
-        return settings.vision_enabled and settings.llm_provider not in ("mock", "mock-agent")
+        return settings.vision_enabled and settings.llm_provider.lower() not in (
+            "mock",
+            "mock-agent",
+            "chat-completions",
+        )
 
     # ── Helpers ───────────────────────────────────────────────────
 
