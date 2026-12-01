@@ -29,6 +29,7 @@ reporting the findings in prose.
 | **compliance** | What does the selected built-in screening profile flag? | `cad-analyze compliance FILE [--profile ada\|ibc-2021\|residential]` |
 | **health** | Is the drawing clean? (overlaps, text, orphan layers) | `cad-analyze health FILE` |
 | **takeoff** | How much of everything? (counts, lengths, areas) | `cad-analyze takeoff FILE` |
+| **compare-takeoff** | Which measured quantities changed in model space? | `cad-analyze compare-takeoff BEFORE AFTER --unit ft` |
 | **summary** | What is this drawing, in plain English? | `cad-analyze summary FILE` |
 | **rfi** | What's ambiguous / needs clarification? | `cad-analyze rfi FILE` |
 | **zones** | What rooms/areas are enclosed, and how big? | `cad-analyze zones FILE` |
@@ -73,6 +74,7 @@ Report in prose, not raw JSON. Lead with the headline, then the notable entries:
 - **compliance** → `violation_count` + each `findings[]` (`rule_id`,
   `code_reference`, measurements, and `entity_handles`).
 - **health** → `score` (0–100) + `issues[]` grouped by `severity`.
+- **compare-takeoff** → report signed deltas with their unit, source hashes and any unmeasured geometry.
 - **takeoff** → the `items[]` quantities (name / quantity / unit) by category.
 - **summary** → `headline`, `plain_description`, key features, and room list.
 - **rfi** → the generated questions with severity, location, and entity handles.

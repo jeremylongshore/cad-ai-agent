@@ -9,6 +9,11 @@ if TYPE_CHECKING:
     from ..models.comparison_schema import ApprovalSet, ComparisonResult, RevisionOp
 
 
+def spreadsheet_text(text: str) -> str:
+    """Keep drawing-supplied names literal when importing CSV into a spreadsheet."""
+    return "'" + text if text.lstrip().startswith(("=", "+", "-", "@")) else text
+
+
 def format_summary(result: ComparisonResult) -> str:
     """Format category counts as a table."""
     lines: list[str] = []

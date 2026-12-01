@@ -43,7 +43,7 @@ Pair the original and revised pages or layouts with `cad-analyze match-sheets` b
 
 The browser's **PDF page 1** view uses PDFium to show the source. **Imported geometry**
 shows the working DXF. Check `cad-analyze inspect-import` for omitted paths. Check model
-units before exporting a DXF takeoff. For PDF lengths, use a reviewer-confirmed viewport
+units before exporting a DXF takeoff. Use `cad-analyze compare-takeoff` to review signed quantity changes in a common physical unit. For PDF lengths, use a reviewer-confirmed viewport
 and known dimension. [PDF measurement](README.md#measure-a-length-on-a-scaled-pdf-detail)
 
 Follow the repository workflow for Beads planning, feature branches and module sweeps.

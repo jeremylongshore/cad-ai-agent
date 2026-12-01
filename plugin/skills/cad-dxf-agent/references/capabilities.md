@@ -56,6 +56,13 @@ Report the quantities table grouped by category. For physical quantities, pass
 `$INSUNITS`. Omit the option for native all-layout quantities. Use `--csv` to
 export the seven-column takeoff table, or `--json` to include entity handles.
 
+## Signed quantities across revisions
+
+Run `cad-analyze compare-takeoff BEFORE AFTER --unit ft --json`. Each row includes the quantity
+before and after, signed delta, unit, status and supporting items. Resolve each item’s handles
+against its own source SHA-256 and model space. Inspect unmeasured types and room warnings.
+Use `--csv` for spreadsheet output and `--join-mm` to set a common physical join tolerance.
+
 ## summary — `cad-analyze summary <file>`
 
 ```jsonc

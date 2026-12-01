@@ -277,6 +277,29 @@ curved room samples the arcs at intervals of up to two degrees. [DXF polyline bu
 For unitless drawings, omit
 `--unit` to export the native all-layout report.
 
+### Compare quantities across two DXF revisions
+
+```bash
+cad-analyze compare-takeoff before.dxf after.dxf --unit ft
+cad-analyze compare-takeoff before.dxf after.dxf --unit ft --csv > changes.csv
+cad-analyze compare-takeoff before.dxf after.dxf --unit ft --json > evidence.json
+```
+
+Both drawings need known DXF units. They may use different units. The report compares
+model-space LINE and LWPOLYLINE lengths by layer, direct block placements by block name,
+and total detected room area. A positive delta means the revision gained quantity.
+Block arrays count distinct placements; nested block contents are outside the count.
+Renaming a layer or block produces separate removed and added scopes for review.
+Moving a text label leaves these quantities unchanged.
+
+CSV includes unchanged rows, numeric signed deltas, stable row IDs and both source hashes.
+JSON also records excluded entity types, individual takeoff items, source handles and room
+IDs. Quantities reconcile to the two takeoff reports at their published two-decimal
+precision. Use the same output unit and `--join-mm 0.5` in each standalone takeoff to
+reproduce the default room tolerance. If room detection skips geometry, the affected
+room total and delta are blank in CSV and null in JSON. Open the original DXF to review
+omitted geometry or interpret a material substitution.
+
 ### Run All Quality Checks
 
 ```bash

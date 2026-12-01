@@ -1,0 +1,176 @@
+import csv
+import hashlib
+import io
+import json
+import math
+
+import ezdxf
+import pytest
+
+from cad_dxf_agent.cli.analyze import main
+from cad_dxf_agent.core.pdf_classifier import PDF_IMPORT_SCOPE_KEY
+
+
+def _plan(path, *, revision):
+    doc = ezdxf.new()
+    doc.units = ezdxf.units.IN if revision else ezdxf.units.FT
+    scale = 12 if revision else 1
+    model = doc.modelspace()
+
+    def point(x, y):
+        return (x * scale, y * scale)
+
+    for layer in ["WALLS", "PIPE", "-AC", "DEMO", "NOTE"]:
+        doc.layers.new(layer)
+    # Two adjacent 10 x 10 rooms sharing a single wall. One grows by 2 ft.
+    width = 22 if revision else 20
+    for start, end in [
+        ((0, 0), (width, 0)),
+        ((width, 0), (width, 10)),
+        ((width, 10), (0, 10)),
+        ((0, 10), (0, 0)),
+        ((10, 0), (10, 10)),
+    ]:
+        model.add_line(point(*start), point(*end), dxfattribs={"layer": "WALLS"})
+    for i in range(25):
+        model.add_line(point(i, 20), point(i + 1, 20), dxfattribs={"layer": "PIPE"})
+    model.add_lwpolyline(
+        [(*point(0, 40), 1), (*point(2 if revision else 4, 40), 0)],
+        format="xyb",
+        dxfattribs={"layer": "-AC"},
+    )
+    if not revision:
+        model.add_line(point(0, 60), point(8, 60), dxfattribs={"layer": "DEMO"})
+    doc.blocks.new("VALVE").add_circle((0, 0), 1)
+    for i in range(2 if revision else 1):
+        model.add_blockref("VALVE", point(i, 28))
+    if revision:
+        doc.blocks.new("TEE").add_circle((0, 0), 1)
+        model.add_blockref("TEE", point(5, 28))
+    model.add_text("NOTE", dxfattribs={"insert": point(6 if revision else 0, 80), "layer": "NOTE"})
+    model.add_arc(point(0, 95), scale, 0, 90)
+    doc.layout().add_line((0, 0), (50000 if revision else 2, 0), dxfattribs={"layer": "WALLS"})
+    doc.saveas(path)
+
+
+def _call(capsys, before, after, *args):
+    assert main(["compare-takeoff", str(before), str(after), *args]) == 0
+    return capsys.readouterr()
+
+
+def test_signed_schedule_reconciles_mixed_units_and_evidence(tmp_path, capsys):
+    before, after = tmp_path / "issued.dxf", tmp_path / "addendum.dxf"
+    _plan(before, revision=False)
+    _plan(after, revision=True)
+    data = json.loads(_call(capsys, before, after, "--unit", "ft", "--json").out)
+    assert data["before"]["sha256"] == hashlib.sha256(before.read_bytes()).hexdigest()
+    assert data["after"]["sha256"] == hashlib.sha256(after.read_bytes()).hexdigest()
+    assert data["before"]["drawing_unit"] == "feet" and data["after"]["drawing_unit"] == "inches"
+    for source in (data["before"], data["after"]):
+        assert source["excluded_paper_entities"] == 1
+        assert source["unmeasured_model_entities"] == {"ARC": 1, "TEXT": 1}
+    rows = {r["scope"]: r for r in data["rows"]}
+    assert rows["WALLS"]["delta"] == 4 and rows["WALLS"]["before"] == 70
+    assert rows["Detected room area"]["delta"] == pytest.approx(20, abs=0.04)
+    assert rows["Detected room area"]["before"] == pytest.approx(200, abs=0.04)
+    assert len(rows["Detected room area"]["before_items"]) == 2
+    assert rows["PIPE"]["status"] == "unchanged"
+    assert len(rows["PIPE"]["before_items"][0]["entity_handles"]) == 25
+    assert rows["VALVE"]["delta"] == 1
+    assert rows["TEE"]["status"] == "added"
+    assert rows["DEMO"]["status"] == "removed" and rows["DEMO"]["delta"] == -8
+    assert rows["-AC"]["delta"] == round(math.pi, 2) - round(2 * math.pi, 2)
+    for row in rows.values():
+        assert row["before"] + row["delta"] == pytest.approx(row["after"])
+    for side, path in (("before", before), ("after", after)):
+        assert main(["takeoff", str(path), "--unit", "ft", "--join-mm", "0.5", "--json"]) == 0
+        items = json.loads(capsys.readouterr().out)["items"]
+        for category in ("area", "symbol", "linear"):
+            assert sum(x["quantity"] for x in items if x["category"] == category) == pytest.approx(
+                sum(r[side] for r in rows.values() if r["category"] == category)
+            )
+    swapped = json.loads(_call(capsys, after, before, "--unit", "ft", "--json").out)
+    for row in swapped["rows"]:
+        assert row["row_id"] == rows[row["scope"]]["row_id"]
+        assert row["delta"] == -rows[row["scope"]]["delta"]
+    stream = _call(capsys, before, after, "--unit", "ft", "--csv")
+    entries = list(csv.DictReader(io.StringIO(stream.out)))
+    assert any(row["Scope"] == "'-AC" and float(row["Delta"]) < 0 for row in entries)
+    assert "ARC (1)" in stream.err
+
+
+def test_moved_annotation_has_no_material_delta_and_case_does_not_split_scope(tmp_path, capsys):
+    a, b = tmp_path / "a.dxf", tmp_path / "b.dxf"
+    for i, path in enumerate((a, b)):
+        doc = ezdxf.new()
+        doc.units = ezdxf.units.M
+        name = "duct" if i else "DUCT"
+        doc.layers.new(name)
+        doc.modelspace().add_line((0, 0), (10, 0), dxfattribs={"layer": name})
+        doc.modelspace().add_text("shifted", dxfattribs={"insert": (10 * i, 20 * i)})
+        doc.saveas(path)
+    data = json.loads(_call(capsys, a, b, "--unit", "m", "--json").out)
+    (row,) = data["rows"]
+    assert row["status"] == "unchanged" and row["delta"] == 0
+    assert data["after"]["unmeasured_model_entities"] == {"TEXT": 1}
+
+
+@pytest.mark.parametrize("mode", ["unitless", "pdf-import", "pdf", "invalid-tolerance", "missing"])
+def test_unmeasurable_input_does_not_produce_zero_quantity_rows(tmp_path, capsys, mode):
+    a, b = tmp_path / "first.dxf", tmp_path / "revised.dxf"
+    doc = ezdxf.new()
+    doc.units = ezdxf.units.FT
+    doc.saveas(a)
+    if mode == "unitless":
+        doc.units = 0
+    elif mode == "pdf-import":
+        doc.ezdxf_metadata()[PDF_IMPORT_SCOPE_KEY] = "partial"
+    elif mode == "pdf":
+        b = b.with_suffix(".pdf")
+    if mode != "missing":
+        doc.saveas(b)
+    args = ["--join-mm", "nan"] if mode == "invalid-tolerance" else []
+    assert main(["compare-takeoff", str(a), str(b), "--unit", "ft", "--json", *args]) == 2
+    out = capsys.readouterr()
+    assert not out.out and out.err
+
+
+def test_array_insert_counts_distinct_native_placements(tmp_path, capsys):
+    a, b = tmp_path / "single.dxf", tmp_path / "array.dxf"
+    doc = ezdxf.new()
+    doc.units = ezdxf.units.M
+    doc.blocks.new("FITTING").add_line((0, 0), (1, 0))
+    insert = doc.modelspace().add_blockref("FITTING", (0, 0))
+    doc.saveas(a)
+    insert.grid((3, 4), (0, 2))
+    actual_instances = len(list(insert.multi_insert()))
+    assert actual_instances == 4
+    doc.saveas(b)
+    (row,) = json.loads(_call(capsys, a, b, "--unit", "m", "--json").out)["rows"]
+    assert row["before"] == 1 and row["after"] == actual_instances
+    assert row["after_items"][0]["entity_handles"] == [insert.dxf.handle]
+
+
+def test_skipped_room_geometry_abstains_without_hiding_other_rows(tmp_path, capsys, monkeypatch):
+    from cad_dxf_agent.core import zone_detector
+
+    a, b = tmp_path / "issued.dxf", tmp_path / "revision.dxf"
+    doc = ezdxf.new()
+    doc.units = ezdxf.units.M
+    model = doc.modelspace()
+    for start, end in [((0, 0), (3, 0)), ((3, 0), (3, 3)), ((3, 3), (0, 3)), ((0, 3), (0, 0))]:
+        model.add_line(start, end)
+    doc.saveas(a)
+    model.add_line((-1, 1), (4, 1))
+    doc.saveas(b)
+    monkeypatch.setattr(zone_detector, "_MAX_WALL_CROSSINGS", 0)
+    data = json.loads(_call(capsys, a, b, "--unit", "m", "--json").out)
+    room, linear = data["rows"]
+    assert (
+        room["status"] == "review"
+        and room["before"] == 9
+        and room["after"] is None
+        and room["delta"] is None
+    )
+    assert data["after"]["room_warnings"]
+    assert linear["delta"] == 5

@@ -1,0 +1,159 @@
+"""Reconcile measured model-space quantities across two immutable DXF revisions."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections import Counter, defaultdict
+from decimal import Decimal
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel
+
+from ..models.cad_schema import EntityType
+from ..models.takeoff_schema import TakeoffCategory, TakeoffReportItem
+from .dxf_reader import load_dxf
+from .pdf_classifier import pdf_takeoff_review
+from .sheet_manifest import drawing_snapshot
+from .takeoff_engine import generate_takeoff, takeoff_zone_tolerance
+from .zone_detector import detect_zones
+
+DeltaStatus = Literal["added", "removed", "changed", "unchanged", "review"]
+
+
+class QuantitySource(BaseModel):
+    filename: str
+    sha256: str
+    layout: str = "Model"
+    drawing_unit: str
+    excluded_paper_entities: int
+    unmeasured_model_entities: dict[str, int]
+    unsupported_types_in_file: list[str]
+    room_warnings: list[str]
+
+
+class QuantityDelta(BaseModel):
+    row_id: str
+    category: TakeoffCategory
+    scope: str
+    unit: str
+    before: float | None
+    after: float | None
+    delta: float | None
+    status: DeltaStatus
+    before_items: list[TakeoffReportItem]
+    after_items: list[TakeoffReportItem]
+
+
+class TakeoffComparison(BaseModel):
+    version: Literal[1] = 1
+    unit: str
+    join_mm: float
+    before: QuantitySource
+    after: QuantitySource
+    rows: list[QuantityDelta]
+
+
+def _measure(
+    path: Path, unit: str, join_mm: float
+) -> tuple[QuantitySource, list[TakeoffReportItem]]:
+    if path.suffix.lower() != ".dxf":
+        raise ValueError(f"{path.name}: quantity comparison requires a model-space DXF")
+    with drawing_snapshot(path) as (snapshot, digest):
+        ctx = load_dxf(snapshot)
+    if review := pdf_takeoff_review(ctx.metadata):
+        raise ValueError(f"{path.name}: {review}")
+    model_entities = [e for e in ctx.entities if e.space == "Model"]
+    model = ctx.model_copy(update={"entities": model_entities})
+    try:
+        tolerance = takeoff_zone_tolerance(model, join_mm)
+        zones = detect_zones(model, tolerance=tolerance)
+        report = generate_takeoff(model, zones=zones, unit=unit, full_evidence=True)
+    except ValueError as exc:
+        raise ValueError(f"{path.name}: {exc}") from exc
+    measured_types = {EntityType.LINE, EntityType.LWPOLYLINE, EntityType.INSERT}
+    unmeasured = Counter(
+        e.entity_type.value for e in model_entities if e.entity_type not in measured_types
+    )
+    source = QuantitySource(
+        filename=path.name,
+        sha256=digest,
+        drawing_unit=ctx.drawing_unit.name.lower(),
+        excluded_paper_entities=len(ctx.entities) - len(model_entities),
+        unmeasured_model_entities=dict(sorted(unmeasured.items())),
+        unsupported_types_in_file=ctx.unsupported_entity_types,
+        room_warnings=zones.warnings,
+    )
+    return source, report.items
+
+
+def _scope(item: TakeoffReportItem) -> str:
+    if item.category == TakeoffCategory.LINEAR:
+        return item.source_layer or ""
+    if item.category == TakeoffCategory.SYMBOL:
+        return item.name
+    return "Detected room area"
+
+
+def _group(
+    items: list[TakeoffReportItem],
+) -> dict[tuple[TakeoffCategory, str], list[TakeoffReportItem]]:
+    groups: dict[tuple[TakeoffCategory, str], list[TakeoffReportItem]] = defaultdict(list)
+    for item in items:
+        if item.category in (TakeoffCategory.LINEAR, TakeoffCategory.SYMBOL, TakeoffCategory.AREA):
+            groups[item.category, _scope(item).casefold()].append(item)
+    return groups
+
+
+def _sum(items: list[TakeoffReportItem]) -> Decimal:
+    return sum((Decimal(str(item.quantity)) for item in items), Decimal(0))
+
+
+def compare_takeoff(
+    before: Path, after: Path, *, unit: str, join_mm: float = 0.5
+) -> TakeoffComparison:
+    first, before_items = _measure(before, unit, join_mm)
+    second, after_items = _measure(after, unit, join_mm)
+    old, new = _group(before_items), _group(after_items)
+    keys = old.keys() | new.keys()
+    if first.room_warnings or second.room_warnings:
+        keys.add((TakeoffCategory.AREA, "detected room area"))
+    rows = []
+    for category, key in sorted(keys):
+        left, right = old.get((category, key), []), new.get((category, key), [])
+        example = right or left
+        scope = _scope(example[0]) if example else "Detected room area"
+        quantity_unit = example[0].unit if example else f"sq_{unit}"
+        old_value = None if category == TakeoffCategory.AREA and first.room_warnings else _sum(left)
+        new_value = (
+            None if category == TakeoffCategory.AREA and second.room_warnings else _sum(right)
+        )
+        diff = None if old_value is None or new_value is None else new_value - old_value
+        status: DeltaStatus
+        if diff is None:
+            status = "review"
+        elif not left:
+            status = "added"
+        elif not right:
+            status = "removed"
+        else:
+            status = "changed" if diff else "unchanged"
+        identity = json.dumps(
+            ["takeoff-v1", "Model", category.value, key], ensure_ascii=False
+        ).encode()
+        rows.append(
+            QuantityDelta(
+                row_id=hashlib.sha256(identity).hexdigest(),
+                category=category,
+                scope=scope,
+                unit=quantity_unit,
+                before=float(old_value) if old_value is not None else None,
+                after=float(new_value) if new_value is not None else None,
+                delta=float(diff) if diff is not None else None,
+                status=status,
+                before_items=left,
+                after_items=right,
+            )
+        )
+    return TakeoffComparison(unit=unit, join_mm=join_mm, before=first, after=second, rows=rows)

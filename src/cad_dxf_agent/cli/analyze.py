@@ -9,6 +9,7 @@ Subcommands:
   compliance  built-in ADA/IBC/residential rule screening
   health      drawing quality / health report
   takeoff     automated quantity takeoff
+  compare-takeoff  signed changes in model-space quantities
   summary     plain-English drawing summary
   rfi         RFIs generated from detected ambiguities
   manifest    inventory DXF layouts and PDF pages
@@ -32,9 +33,9 @@ from ..core.drawing_summarizer import summarize_drawing
 from ..core.dxf_reader import load_dxf
 from ..core.health_checker import check_drawing_health
 from ..core.rfi_generator import generate_rfi
-from ..core.takeoff_engine import TAKEOFF_UNITS, PdfTakeoffUnavailableError, generate_takeoff
-from ..core.units import DrawingUnitMismatchError
+from ..core.takeoff_engine import TAKEOFF_UNITS, generate_takeoff
 from ..core.zone_detector import detect_zones
+from .formatters import spreadsheet_text
 
 
 def _load_context(path: str):
@@ -87,20 +88,15 @@ def cmd_health(args: Namespace) -> int:
 def cmd_takeoff(args: Namespace) -> int:
     ctx = _load_context(args.dxf)
     try:
-        report = generate_takeoff(ctx, unit=args.unit)
-    except (DrawingUnitMismatchError, PdfTakeoffUnavailableError) as exc:
+        report = generate_takeoff(ctx, unit=args.unit, join_mm=args.join_mm)
+    except ValueError as exc:
         print(f"cad-analyze: {exc}", file=sys.stderr)
         return 2
     if args.csv:
         writer = csv.writer(sys.stdout, lineterminator="\n", quoting=csv.QUOTE_ALL)
         for row in report.to_csv_rows():
             # Drawing-supplied names must remain literal cells in spreadsheet applications.
-            writer.writerow(
-                [
-                    "'" + cell if cell.lstrip().startswith(("=", "+", "-", "@")) else cell
-                    for cell in row
-                ]
-            )
+            writer.writerow([spreadsheet_text(cell) for cell in row])
     else:
         _emit(report, title="Quantity Takeoff", as_json=args.json)
     return 0
@@ -222,6 +218,9 @@ def build_parser() -> argparse.ArgumentParser:
         choices=TAKEOFF_UNITS,
         help="Convert model-space quantities using DXF $INSUNITS (default: native, all layouts)",
     )
+    takeoff.add_argument(
+        "--join-mm", type=float, help="Room boundary join tolerance in millimeters"
+    )
     _add("summary", cmd_summary, "Plain-English drawing summary")
     _add("rfi", cmd_rfi, "Generate RFIs from detected ambiguities")
 
@@ -257,10 +256,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     manifest.set_defaults(handler=cmd_manifest)
 
+    from .compare_takeoff import add_compare_takeoff_command
     from .match_sheets import add_match_sheets_command
     from .pdf_measure import add_pdf_measure_commands
     from .sheet_label import add_sheet_label_command
 
+    add_compare_takeoff_command(sub)
     add_match_sheets_command(sub)
     add_pdf_measure_commands(sub)
     add_sheet_label_command(sub)

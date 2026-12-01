@@ -228,6 +228,9 @@ def _parse_entity(
         insert = entity.dxf.insert
         insert_point = _point(insert)
         block_name = entity.dxf.name
+        instances = entity.mcount  # type: ignore[attr-defined]
+        if instances > 1:
+            attributes["insert_count"] = instances
         insert_xscale = entity.dxf.get("xscale", 1.0)
         insert_yscale = entity.dxf.get("yscale", 1.0)
         insert_rotation = _normalize_rotation(entity.dxf.get("rotation", 0.0))

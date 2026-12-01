@@ -45,6 +45,8 @@ def generate_takeoff(
     *,
     zones: ZoneDetectionResult | None = None,
     unit: str | None = None,
+    join_mm: float | None = None,
+    full_evidence: bool = False,
 ) -> TakeoffReport:
     """Generate a comprehensive takeoff report from a drawing.
 
@@ -52,6 +54,8 @@ def generate_takeoff(
         context: Drawing context with entities.
         zones: Pre-computed zone detection for this context, if available.
         unit: Physical output unit for model space. Omit for the native all-layout report.
+        join_mm: Room boundary tolerance in millimeters. Defaults to 0.5 native units.
+        full_evidence: Include every contributing linear handle in the report.
 
     Returns:
         TakeoffReport with categorized items.
@@ -80,7 +84,7 @@ def generate_takeoff(
             zones = None
 
     if zones is None:
-        zones = detect_zones(context)
+        zones = detect_zones(context, tolerance=takeoff_zone_tolerance(context, join_mm))
 
     items: list[TakeoffReportItem] = []
 
@@ -88,7 +92,7 @@ def generate_takeoff(
     items.extend(_count_symbols(context))
 
     # 2. Linear measurements (wall lengths, pipe runs, etc.)
-    items.extend(_measure_linear(context, factor=factor, unit=unit))
+    items.extend(_measure_linear(context, factor=factor, unit=unit, full_evidence=full_evidence))
 
     # 3. Zone areas (room square footage)
     items.extend(_measure_zone_areas(zones, factor=factor, unit=unit))
@@ -102,6 +106,17 @@ def generate_takeoff(
         zone_count=zones.zone_count,
         entity_count=context.entity_count,
     )
+
+
+def takeoff_zone_tolerance(context: DrawingContext, join_mm: float | None) -> float:
+    if join_mm is None:
+        return 0.5
+    if not math.isfinite(join_mm) or join_mm <= 0:
+        raise ValueError("Room join tolerance in millimeters must be positive and finite")
+    tolerance = join_mm * conversion_factor(DrawingUnit.MILLIMETERS, context.drawing_unit)
+    if not math.isfinite(tolerance) or tolerance <= 0 or not math.isfinite(1.0 / tolerance):
+        raise ValueError("Room join tolerance exceeds the numeric range of the drawing units")
+    return tolerance
 
 
 def _count_symbols(context: DrawingContext) -> list[TakeoffReportItem]:
@@ -123,7 +138,7 @@ def _count_symbols(context: DrawingContext) -> list[TakeoffReportItem]:
             TakeoffReportItem(
                 name=block_name,
                 category=TakeoffCategory.SYMBOL,
-                quantity=len(entities),
+                quantity=sum(entity.attributes.get("insert_count", 1) for entity in entities),
                 unit="ea",
                 source_layer=layers[0] if layers else None,
                 entity_handles=handles,
@@ -135,7 +150,11 @@ def _count_symbols(context: DrawingContext) -> list[TakeoffReportItem]:
 
 
 def _measure_linear(
-    context: DrawingContext, *, factor: float = 1.0, unit: str | None = None
+    context: DrawingContext,
+    *,
+    factor: float = 1.0,
+    unit: str | None = None,
+    full_evidence: bool = False,
 ) -> list[TakeoffReportItem]:
     """Measure total linear length of LINE and LWPOLYLINE entities per layer."""
     items: list[TakeoffReportItem] = []
@@ -159,7 +178,7 @@ def _measure_linear(
                 quantity=round(total_length * factor, 2),
                 unit=unit or "drawing_units",
                 source_layer=layer,
-                entity_handles=handles[:20],
+                entity_handles=handles if full_evidence else handles[:20],
                 notes=f"{len(handles)} segment(s)",
             )
         )
