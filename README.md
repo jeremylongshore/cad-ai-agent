@@ -52,6 +52,13 @@ Upload a DXF or vector PDF—or a DWG when the optional ODA File Converter is in
 | RFI generation | |
 | Zone/room detection with area calc | |
 | Optional entity elevations and projected/geographic CRS metadata | Full 3D solids and surfaces |
+| Agent-mode iterative tool-use | |
+| Protected layers + AI revision notes | |
+| Revision comparison (CLI + web) | |
+| Local or self-hosted web app | |
+| Desktop app (Windows + Linux) | |
+| Pluggable LLM provider (bring your own) | |
+| OpenTelemetry tracing (console, OTLP, GCP Trace) | |
 
 ### Geospatial coordinates
 
@@ -68,13 +75,6 @@ from cad_dxf_agent.models.cad_schema import Point2D
 context = load_dxf("site.dxf", crs="EPSG:26916")
 longitude_latitude = drawing_to_wgs84(Point2D(x=500000, y=3600000), context.crs)
 ```
-| Agent-mode iterative tool-use | |
-| Protected layers + AI revision notes | |
-| Revision comparison (CLI + web) | |
-| Web app (Firebase + Cloud Run, auto-deploy) | |
-| Desktop app (Windows + Linux) | |
-| Pluggable LLM provider (bring your own) | |
-| OpenTelemetry tracing (console, OTLP, GCP Trace) | |
 
 For full details see:
 - [Full Application Audit (v0.9.0)](https://gist.github.com/jeremylongshore/0303189683f9547c79e1fc1fc68be711) — complete feature documentation, architecture, and DevOps playbook
@@ -84,21 +84,22 @@ For full details see:
 
 ## Quickstart
 
-### Prerequisites
+### Analyze your first drawing
 
-- Python 3.11 or 3.12
-- pip
-
-### Install
+Install from the public repository with Git and Python 3.11 or 3.12. The CLI runs on your computer and analyzes DXF files offline. It requires no domain, account, or model API key.
 
 ```bash
 git clone https://github.com/jeremylongshore/cad-ai-agent.git
 cd cad-ai-agent
-python -m venv .venv
-source .venv/bin/activate  # Windows: .venv\Scripts\activate
-pip install -e ".[dev]"
-pre-commit install
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install .
+cad-analyze health tests/fixtures/revision/clean/master.dxf --json
 ```
+
+On Windows PowerShell, create the environment with `py -m venv .venv` and activate it with `.\.venv\Scripts\Activate.ps1`. Replace the sample path with your drawing. Use `cad-analyze summary` for a description, `cad-analyze takeoff` for quantities, or `cad-revision diff` to compare two DXFs.
+
+To ask Claude Code about a drawing, keep the virtual environment active and run `claude --plugin-dir ./plugin` from the repository root. For example, ask it to run a health report on the sample DXF. The plugin invokes the local analysis commands. [Plugin guide](plugin/README.md)
 
 ### Optional DWG support
 
@@ -113,6 +114,13 @@ python -c "from ezdxf.addons import odafc; print('DWG ready' if odafc.is_install
 If the result is `DWG unavailable`, install ODA File Converter and make its executable discoverable to `ezdxf`, or set `CAD_ODA_PATH`. The planned cloud-conversion fallback is not implemented; the application will fail clearly instead of uploading the drawing elsewhere.
 
 ### Run Tests (Mock Mode — No API Key Needed)
+
+Contributors can install the development dependencies in the activated environment:
+
+```bash
+python -m pip install -e ".[dev]"
+pre-commit install
+```
 
 ```bash
 # All tests (~4700 tests across 10 tiers)
@@ -153,32 +161,43 @@ make smoke       # smoke test script
 make security    # bandit + pip-audit
 ```
 
-### Launch the Desktop App
+### Launch the desktop app
+
+From the repository root with the virtual environment active:
 
 ```bash
-make run
-# or: python -m cad_dxf_agent.app
+python -m pip install ".[gui]"
+cad-dxf-agent
 ```
 
-This opens the PySide6 desktop window. You can:
-1. Click **Open DXF** to load a file
-2. Type a prompt (e.g., "Move the column east by 2 feet")
-3. Click **Plan & Preview** to see proposed changes
-4. Click **Apply & Save As** to save the edited DXF
+Choose **Open File…**, enter an edit request, and click **Plan & Preview**. Select the operations you want and use **Apply Selected** to save an edited copy. The default planner uses mock responses. For model-backed editing, configure a provider as described below. [Bring your own LLM provider](#bring-your-own-llm-provider)
 
-### Web App (self-hosted)
+### Run the browser app locally
 
-The repo ships a full web UI — React + Vite frontend, FastAPI backend — that you run locally or self-host. There is no public hosted instance.
+The browser UI runs on your computer at `http://localhost:3000`. Use Python from the quickstart and Node.js 22 with npm. The following commands use a POSIX shell and two terminals.
+
+In the first terminal, from the repository root with the virtual environment active:
 
 ```bash
-# Frontend (React + Vite)
-cd web/frontend && npm run dev    # http://localhost:3000
-
-# Backend (FastAPI) — CAD_WEB_DEV_MODE=1 skips Firebase auth for local testing
-CAD_WEB_DEV_MODE=1 uvicorn web.backend.main:app --port 8322
+python -m pip install ".[draw,convert]" fastapi uvicorn python-multipart
+CAD_WEB_DEV_MODE=1 python -m uvicorn web.backend.main:app --host 127.0.0.1 --port 8322
 ```
 
-The backend reuses the same pipeline as the CLI and desktop app, so configure `CAD_LLM_PROVIDER` the same way (see [Bring Your Own LLM Provider](#bring-your-own-llm-provider)). A `deploy-web.yml` workflow exists for deploying to Cloud Run + Firebase Hosting, but it is wired to its operator's cloud project — repoint it at your own before using it.
+In the second terminal, start from the repository root:
+
+```bash
+cd web/frontend
+npm ci
+VITE_DEV_AUTH=1 npm run dev
+```
+
+Open `http://localhost:3000`, choose **Upload a drawing**, and select `tests/fixtures/revision/clean/master.dxf` or your own file. These development settings use one local test identity and an in-memory document library. Restarting the backend clears that library. Keep this mode on localhost.
+
+### Host the browser app for a team
+
+The public demo was retired. To offer a shared URL, serve the Vite production build (`web/frontend/dist`, generated by `npm run build`) over HTTPS, serve the SPA entry point for browser routes, and route `/api/` requests to your FastAPI backend. A hosting provider’s HTTPS address works without a custom domain.
+
+For authenticated use, leave both development flags unset. Configure your own Firebase Auth project, enable the sign-in methods your team uses, and authorize the frontend hostname. At frontend build time set `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, and `VITE_FIREBASE_MESSAGING_SENDER_ID`. The backend uses Firebase Admin credentials for that project, Firestore for user records, and the Google Cloud Storage bucket selected by `CAD_DOCUMENT_BUCKET` for documents. If the API has a separate origin, configure `VITE_API_URL` for the frontend and `CAD_WEB_CORS_ORIGIN` for the backend. [Hosting retirement and retained auth code](https://github.com/jeremylongshore/cad-ai-agent/pull/190)
 
 ## Testing Without an API Key (Mock Mode)
 
@@ -433,11 +452,11 @@ cad-dxf-agent/
     core/                   # 41 modules — DXF I/O, validation, editing, analysis
     llm/                    # 22 modules — intent classification, planning, agent loop
     models/                 # 30 Pydantic schemas
-    cli/                    # Revision CLI (cad-revision)
+    cli/                    # cad-analyze and cad-revision
     ui/                     # PySide6 desktop UI
   web/
-    frontend/               # React + Vite SPA (Firebase Hosting)
-    backend/                # FastAPI on Cloud Run (20+ endpoints)
+    frontend/               # React + Vite SPA (local or self-hosted)
+    backend/                # FastAPI web backend
   tests/
     unit/                   # ~3600 unit tests
     integration/            # ~100 integration tests

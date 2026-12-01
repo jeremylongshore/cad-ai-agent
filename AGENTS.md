@@ -9,7 +9,8 @@ bd ready              # Find available work
 bd show <id>          # View issue details
 bd update <id> --claim  # Claim work atomically
 bd close <id>         # Complete work
-bd sync               # Sync with git
+bd dolt pull          # Get shared issue updates
+bd dolt push          # Publish local issue commits
 ```
 
 ## Non-Interactive Shell Commands
@@ -101,13 +102,11 @@ bd close bd-42 --reason "Completed" --json
    - `bd create "Found bug" --description="Details about what was found" -p 1 --deps discovered-from:<parent-id>`
 5. **Complete**: `bd close <id> --reason "Done"`
 
-### Auto-Sync
+### Issue synchronization
 
-bd automatically syncs with git:
-
-- Exports to `.beads/issues.jsonl` after changes (5s debounce)
-- Imports from JSONL when newer (e.g., after `git pull`)
-- No manual export/import needed!
+Beads stores issues in Dolt. Run `bd dolt pull` to receive shared updates and
+`bd dolt push` to publish local issue commits. Git pushes publish the source
+branch separately. The `.beads/issues.jsonl` file is a passive export.
 
 ### Important Rules
 
@@ -119,7 +118,7 @@ bd automatically syncs with git:
 - ❌ Do NOT use external issue trackers
 - ❌ Do NOT duplicate tracking systems
 
-For more details, see README.md and docs/QUICKSTART.md.
+See the [project quickstart](README.md#quickstart) for installation and usage.
 
 ## Landing the Plane (Session Completion)
 
@@ -133,7 +132,8 @@ For more details, see README.md and docs/QUICKSTART.md.
 4. **PUSH TO REMOTE** - This is MANDATORY:
    ```bash
    git pull --rebase
-   bd sync
+   bd dolt pull
+   bd dolt push
    git push
    git status  # MUST show "up to date with origin"
    ```
