@@ -379,6 +379,10 @@ class DiffSummaryData(BaseModel):
 class ComparisonResult(BaseModel):
     """Full result of comparing two DXF files."""
 
+    source_sha256: tuple[str, str] | None = Field(
+        default=None, description="SHA-256 of the master and revision used for comparison, in order"
+    )
+
     changes: list[EntityChange] = Field(default_factory=list)
     summary: dict[str, int] = Field(
         default_factory=lambda: {

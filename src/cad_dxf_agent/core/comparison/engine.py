@@ -10,6 +10,7 @@ import ezdxf
 
 from ...models.comparison_schema import ComparisonConfig, ComparisonResult, MatchSummary
 from ...otel import get_tracer
+from ..plan_converter import drawing_digest
 from ..save_as import staged_artifacts
 from ..units import conversion_factor, inches_to_drawing_units, read_drawing_unit
 from .alignment import align_drawings, apply_alignment
@@ -42,7 +43,7 @@ class ComparisonEngine:
 
         engine = ComparisonEngine()
         result = engine.compare("master.dxf", "revision.dxf")
-        outputs = engine.generate_outputs("master.dxf", result, output_dir)
+        outputs = engine.generate_outputs("master.dxf", "revision.dxf", result, output_dir)
     """
 
     def compare(
@@ -70,6 +71,7 @@ class ComparisonEngine:
 
             profile_warnings: list[str] = []
 
+            source_sha256 = (drawing_digest(master_path), drawing_digest(revision_path))
             master_unit = read_drawing_unit(master_path)
             revision_unit = read_drawing_unit(revision_path)
             unit_scale = conversion_factor(revision_unit, master_unit)
@@ -193,6 +195,7 @@ class ComparisonEngine:
                 final_changes = sort_changes(final_changes)
 
             result = ComparisonResult(
+                source_sha256=source_sha256,
                 changes=final_changes,
                 summary=classified.summary,
                 config=classified.config,
@@ -234,7 +237,12 @@ class ComparisonEngine:
 
                 diff_overlay_path = None
                 try:
-                    write_diff_overlay(master_path, result, staging / "diff_overlay.dxf")
+                    write_diff_overlay(
+                        master_path,
+                        result,
+                        staging / "diff_overlay.dxf",
+                        revision_path=revision_path,
+                    )
                     diff_overlay_path = output_dir / "diff_overlay.dxf"
                 except Exception as e:
                     span.record_exception(e)

@@ -618,6 +618,8 @@ cad-revision diff master.dxf revision.dxf \
 
 ### Web App
 
+Open `diff_overlay.dxf` in your CAD viewer and toggle `AI_ADDED`, `AI_REMOVED`, `AI_MODIFIED` and `AI_MOVED` in the layer panel. Modified entities appear in both positions or shapes. Moved entities appear at their revised position with a line connecting the old and new centers. The overlay copies the detected entities from the source drawings, including elevations, curve planes and block definitions. Revision geometry is shown in master drawing units with the accepted alignment applied.
+
 For `cad-revision apply`, choose an output DXF separate from both input drawings. For `diff`, `dry-run`, and `bundle`, choose an output directory whose report and overlay filenames are distinct from both inputs. The CLI checks file identity, including links, before it publishes the generated files. Concurrent publishers to the same directory may receive a reservation error. Retry when the other export finishes. If its process was killed during publication, verify it has stopped and inspect the delivered files before removing the empty `.cad-revision-publishing` directory and rerunning the export.
 
 After applying reviewed changes in the browser, download the ZIP for the displayed run ID. A partial run includes a partial drawing and the operation receipt. A run where every approved operation failed includes the receipt and comparison reports. Choose **Review decisions** to return to the operation list. Changing the revision, alignment or approvals requires a new apply before downloading. Sessions created by older versions can recover matching receipts and their run-specific drawing; apply again to regenerate the full archive.

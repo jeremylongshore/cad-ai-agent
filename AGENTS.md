@@ -23,6 +23,8 @@ SQLite library when `CAD_LOCAL_LIBRARY_DIR` is set. Verify a library change by r
 
 For model-backed edit proposals, configure the desktop or API server with the [chat endpoint settings](README.md#plan-edits-with-a-local-model). Review the proposed operations against the drawing before applying. For viewer selections, check the proposed handles and reopen the downloaded DXF to verify that only the approved geometry changed. After a browser edit, verify the next preview and download against the active revision. Use Undo and Redo to check the restored geometry.
 
+For revision overlay changes, reopen the exported DXF and inspect the change layers. Verify both endpoints of a sloped line, a moved entity’s displacement in world coordinates, and block references with same-name definitions in the two drawings.
+
 For browser revision bundles, apply twice and verify the downloaded ZIP against the displayed run ID. Reopen the updated or partial DXF, check its native coordinates, and compare the operation counts with the receipt.
 
 For a shared workspace, the operator hosts the frontend and API and supplies Firebase
