@@ -268,6 +268,8 @@ make scorecard         # mock mode
 make smoke
 ```
 
+To inventory the published CAD revision fixtures, run `python scripts/check_revision_corpus.py --smoke`. For independently reviewed projects, the same tool can freeze private inputs and check for overlap between tuning and blind drawings. [Revision benchmark instructions](tests/fixtures/revision/README.md#inventory-and-private-benchmarks)
+
 ### Export a quantity takeoff
 
 ```bash

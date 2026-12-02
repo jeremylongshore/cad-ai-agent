@@ -65,3 +65,49 @@ Each subdirectory contains its own master/revision pair and expected output.
 3. Run the pipeline with `UPDATE_GOLDENS=1` to generate `expected.json`
 4. Review the golden output, commit
 5. The golden test harness (cad-wcn.4) will catch any future drift
+
+## Inventory and private benchmarks
+
+From a development checkout, run the following to list the SHA-256 of each regression input and golden, its fixture type and any seed attribution. The inventory also identifies the packaged office walkthrough and hashes standalone DXF and PDF files tracked in Git or installed in the optional end-to-end fixture directory. These published examples contribute zero independently reviewed benchmark pairs.
+
+```sh
+python scripts/check_revision_corpus.py --smoke
+```
+
+For an estimator benchmark, keep drawings, permission records, reviewer observations, reconciled labels and manifests in a private directory outside Git. Assign each project to either `tuning` or `blind`. Use project and pair identifiers suitable for an internal report. Preserve each reviewer's observations of material changes, quantities, units and severity, then record how the two reviews were reconciled. A curator must confirm the permission applies to the inputs, that the observations were independent, and that the labels describe the sheets.
+
+A draft for one pair can look like this. Paths may be absolute or relative to the draft.
+
+```json
+{
+  "version": 1,
+  "projects": [{
+    "id": "project-01",
+    "split": "blind",
+    "permission": {"path": "records/permission.pdf"},
+    "pairs": [{
+      "id": "addendum-02",
+      "provenance": "Bid issue and second addendum supplied by project custodian",
+      "before": {"path": "issued/A101.pdf", "format": "vector-pdf"},
+      "after": {"path": "revised/A102.pdf", "format": "vector-pdf"},
+      "features": ["renamed-sheets"],
+      "reviews": [
+        {"reviewer": "reviewer-a", "path": "reviews/observation-a.json"},
+        {"reviewer": "reviewer-b", "path": "reviews/observation-b.json"}
+      ],
+      "reconciled": {"path": "reviews/reconciled.json"}
+    }]
+  }]
+}
+```
+
+Use `native-dxf`, `vector-pdf`, `scanned-pdf` or `mixed-pdf` for each drawing. The curator declares the formats and features. Use `mixed-scales`, `renamed-sheets` and `unchanged-control` when applicable. Byte-identical drawings qualify as an unchanged control. Files with different bytes can also represent unchanged geometry.
+
+```sh
+python scripts/check_revision_corpus.py --manifest /private/corpus/draft.json --freeze-to /private/corpus/frozen.json
+python scripts/check_revision_corpus.py --manifest /private/corpus/frozen.json --expect-manifest-sha256 "$FROZEN_SHA256"
+```
+
+Keep the first command’s `frozen_sha256` separately and use it as `FROZEN_SHA256` when verifying the split. Freezing fills missing hashes for the drawings and evidence files and creates a new manifest. It checks any existing pins. A saved manifest can live in a different directory. The verifier checks the bytes, drawing headers, distinct reviewer records, repeated pairs and reuse of an input on both sides of the split. It reports matching public regression drawings and generated goldens. Related revisions from one project can share an input within that project's split.
+
+A clean but partial collection can be frozen. The command returns **1** and reports how many of the target 30 pairs, six projects and ten blind pairs remain, plus any missing coverage. Findings identify affected pairs by project and pair ID and prevent publication of the frozen file. Exit **0** on a private manifest means the recorded evidence and coverage passed these checks. Exit **2** indicates an invalid manifest, a changed manifest hash, or a file error. Accuracy, reviewer agreement and elapsed review time require separate measurement.
