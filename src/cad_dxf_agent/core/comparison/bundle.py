@@ -20,6 +20,7 @@ from ...models.comparison_schema import (
     RevisionOp,
     RunBundle,
 )
+from ..save_as import staged_artifacts
 from .engine import ComparisonEngine, ComparisonOutputs
 
 logger = logging.getLogger(__name__)
@@ -73,11 +74,8 @@ def export_bundle(
     Never overwrites the original master file.
     """
     output_dir = Path(output_dir)
-    output_dir.mkdir(parents=True, exist_ok=True)
-
     run_id = apply_result.run_id
     now = datetime.now(UTC).isoformat()
-
     updated_path = None
     partial_path = None
     if apply_result.failure_count:
@@ -85,19 +83,13 @@ def export_bundle(
         if apply_result.success_count:
             outcome = "partial"
             partial_path = output_dir / f"master.partial.{run_id}.dxf"
-            updated_doc.saveas(str(partial_path))
     else:
         outcome = "applied" if apply_result.success_count else "no_operations_applied"
         updated_path = output_dir / f"master.updated.{run_id}.dxf"
-        updated_doc.saveas(str(updated_path))
 
-    # Delegate overlay + changelog to ComparisonEngine
-    outputs = _engine.generate_outputs(master_path, revision_path, comparison_result, output_dir)
-    overlay_path_str = str(outputs.diff_overlay_path) if outputs.diff_overlay_path else None
-
-    # Write apply result
-    apply_result_path = output_dir / "apply_result.json"
-    apply_result_path.write_text(apply_result.model_dump_json(indent=2), encoding="utf-8")
+    drawing_path = partial_path or updated_path
+    if drawing_path and drawing_path.parent != output_dir:
+        raise ValueError("The run ID must fit in a filename.")
 
     try:
         pipeline_version = importlib.metadata.version("cad-dxf-agent")
@@ -122,16 +114,26 @@ def export_bundle(
         "ezdxf_version": ezdxf.version,
         "pipeline_version": pipeline_version,
     }
-    metadata_path = output_dir / "run_metadata.json"
-    metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
-
-    alignment_result_path_str: str | None = None
     ar = alignment_result or comparison_result.alignment_result
-    if ar is not None:
-        ar_path = output_dir / "alignment_result.json"
-        ar_path.write_text(ar.model_dump_json(indent=2), encoding="utf-8")
-        alignment_result_path_str = str(ar_path)
+    ar_path = output_dir / "alignment_result.json"
+    apply_result_path = output_dir / "apply_result.json"
+    with staged_artifacts(output_dir, Path(master_path), Path(revision_path)) as staging:
+        if drawing_path:
+            original_filename = updated_doc.filename
+            try:
+                updated_doc.saveas(str(staging / drawing_path.name))
+            finally:
+                updated_doc.filename = original_filename
+        outputs = _engine.generate_outputs(master_path, revision_path, comparison_result, staging)
+        (staging / apply_result_path.name).write_text(
+            apply_result.model_dump_json(indent=2), encoding="utf-8"
+        )
+        (staging / "run_metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+        if ar is not None:
+            (staging / ar_path.name).write_text(ar.model_dump_json(indent=2), encoding="utf-8")
 
+    if drawing_path:
+        updated_doc.filename = str(drawing_path)
     changelog_json_path = output_dir / "changelog.json"
     changelog_text_path = output_dir / "changelog.txt"
 
@@ -141,11 +143,13 @@ def export_bundle(
         master_path=str(master_path),
         revision_path=str(revision_path),
         updated_master_path=str(updated_path) if updated_path else None,
-        overlay_path=overlay_path_str,
+        overlay_path=str(output_dir / outputs.diff_overlay_path.name)
+        if outputs.diff_overlay_path
+        else None,
         changelog_json_path=str(changelog_json_path),
         changelog_text_path=str(changelog_text_path),
         apply_result_path=str(apply_result_path),
-        alignment_result_path=alignment_result_path_str,
+        alignment_result_path=str(ar_path) if ar is not None else None,
         bundle_dir=str(output_dir),
         metadata=metadata,
     )
@@ -168,27 +172,28 @@ def export_compare_package(
         ComparePackage manifest.
     """
     output_dir = Path(output_dir)
-    outputs = _engine.generate_outputs(master_path, revision_path, comparison_result, output_dir)
-    now = datetime.now(UTC).isoformat()
+    with staged_artifacts(output_dir, Path(master_path), Path(revision_path)) as staging:
+        outputs = _engine.generate_outputs(master_path, revision_path, comparison_result, staging)
+        now = datetime.now(UTC).isoformat()
 
-    try:
-        pipeline_version = importlib.metadata.version("cad-dxf-agent")
-    except importlib.metadata.PackageNotFoundError:
-        pipeline_version = "unknown"
+        try:
+            pipeline_version = importlib.metadata.version("cad-dxf-agent")
+        except importlib.metadata.PackageNotFoundError:
+            pipeline_version = "unknown"
 
-    metadata = {
-        "created_at": now,
-        "master_path": str(master_path),
-        "revision_path": str(revision_path),
-        "total_changes": comparison_result.total_changes,
-        "summary": comparison_result.summary,
-        "master_hash": _file_hash(master_path),
-        "revision_hash": _file_hash(revision_path),
-        "ezdxf_version": ezdxf.version,
-        "pipeline_version": pipeline_version,
-    }
-    metadata_path = output_dir / "compare_metadata.json"
-    metadata_path.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
+        metadata = {
+            "created_at": now,
+            "master_path": str(master_path),
+            "revision_path": str(revision_path),
+            "total_changes": comparison_result.total_changes,
+            "summary": comparison_result.summary,
+            "master_hash": _file_hash(master_path),
+            "revision_hash": _file_hash(revision_path),
+            "ezdxf_version": ezdxf.version,
+            "pipeline_version": pipeline_version,
+        }
+        metadata_path = output_dir / "compare_metadata.json"
+        (staging / metadata_path.name).write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 
     changelog_json_path = output_dir / "changelog.json"
     changelog_text_path = output_dir / "changelog.txt"
@@ -196,7 +201,9 @@ def export_compare_package(
     return ComparePackage(
         master_path=str(master_path),
         revision_path=str(revision_path),
-        overlay_path=str(outputs.diff_overlay_path) if outputs.diff_overlay_path else None,
+        overlay_path=str(output_dir / outputs.diff_overlay_path.name)
+        if outputs.diff_overlay_path
+        else None,
         changelog_json_path=str(changelog_json_path),
         changelog_text_path=str(changelog_text_path),
         metadata_path=str(metadata_path),

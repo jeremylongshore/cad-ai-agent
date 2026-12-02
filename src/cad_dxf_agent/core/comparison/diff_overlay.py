@@ -16,6 +16,7 @@ from ...models.comparison_schema import (
     GeometrySnapshot,
 )
 from ...otel import get_tracer
+from ..save_as import staged_save
 from .polyline import native_polyline
 
 logger = logging.getLogger(__name__)
@@ -71,7 +72,8 @@ def write_diff_overlay(
 
         span.set_attribute("cad.compare.changes_drawn", changes_drawn)
 
-        doc.saveas(str(output_path))
+        with staged_save(output_path, ".dxf", master_path, overwrite=True) as staged:
+            doc.saveas(str(staged))
         return output_path
 
 

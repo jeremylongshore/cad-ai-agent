@@ -18,6 +18,7 @@ from ..core.comparison.engine import ComparisonEngine
 from ..core.comparison.geometry import extract_snapshots
 from ..core.comparison.revision_ops import comparison_result_to_ops
 from ..core.profiles import load_profile
+from ..core.save_as import check_save_path, staged_save
 from ..models.comparison_schema import (
     AlignmentConfig,
     ApplyResult,
@@ -168,6 +169,7 @@ def cmd_apply(args: Namespace) -> int:
     """
     master_path, revision_path = _validate_inputs(args.master, args.revision)
     output_path = Path(args.output)
+    check_save_path(output_path, master_path, revision_path)
 
     result = _compare_with_profile(master_path, revision_path, args)
     ops = comparison_result_to_ops(result)
@@ -189,8 +191,8 @@ def cmd_apply(args: Namespace) -> int:
         print(f"Output was not written: {output_path}", file=sys.stderr)
         return 2
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    doc.saveas(str(output_path))
+    with staged_save(output_path, ".dxf", master_path, revision_path, overwrite=True) as staged:
+        doc.saveas(str(staged))
 
     print(f"Applied {apply_result.success_count} ops, {apply_result.failure_count} failures.")
     print(f"Output: {output_path}")

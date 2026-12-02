@@ -618,6 +618,8 @@ cad-revision diff master.dxf revision.dxf \
 
 ### Web App
 
+For `cad-revision apply`, choose an output DXF separate from both input drawings. For `diff`, `dry-run`, and `bundle`, choose an output directory whose report and overlay filenames are distinct from both inputs. The CLI checks file identity, including links, before it publishes the generated files. Concurrent publishers to the same directory may receive a reservation error. Retry when the other export finishes. If its process was killed during publication, verify it has stopped and inspect the delivered files before removing the empty `.cad-revision-publishing` directory and rerunning the export.
+
 The web revision workflow is a 5-step wizard in the **Compare** tab:
 
 1. **Upload** — Upload a revision DXF to compare against the current master

@@ -10,6 +10,7 @@ import ezdxf
 
 from ...models.comparison_schema import ComparisonConfig, ComparisonResult, MatchSummary
 from ...otel import get_tracer
+from ..save_as import staged_artifacts
 from ..units import conversion_factor, inches_to_drawing_units, read_drawing_unit
 from .alignment import align_drawings, apply_alignment
 from .canonical import QuantizationConfig, assign_stable_ids, sort_changes, sort_snapshots
@@ -226,31 +227,20 @@ class ComparisonEngine:
         """
         with tracer.start_as_current_span("cad.compare.engine.generate_outputs") as span:
             output_dir = Path(output_dir)
-            output_dir.mkdir(parents=True, exist_ok=True)
-
-            # Generate change log
             changelog = generate_changelog(result)
+            with staged_artifacts(output_dir, Path(master_path), Path(revision_path)) as staging:
+                (staging / "changelog.json").write_text(changelog.to_json(), encoding="utf-8")
+                (staging / "changelog.txt").write_text(changelog.to_text(), encoding="utf-8")
 
-            # Write change log files
-            changelog_json_path = output_dir / "changelog.json"
-            changelog_json_path.write_text(changelog.to_json(), encoding="utf-8")
-
-            changelog_text_path = output_dir / "changelog.txt"
-            changelog_text_path.write_text(changelog.to_text(), encoding="utf-8")
-
-            # Generate diff overlay DXF
-            overlay_target = output_dir / "diff_overlay.dxf"
-            diff_overlay_path: Path | None = overlay_target
-            overlay_generated = False
-            try:
-                write_diff_overlay(master_path, result, overlay_target)
-                overlay_generated = True
-            except Exception as e:
-                span.record_exception(e)
-                logger.error("Failed to generate diff overlay", exc_info=True)
                 diff_overlay_path = None
+                try:
+                    write_diff_overlay(master_path, result, staging / "diff_overlay.dxf")
+                    diff_overlay_path = output_dir / "diff_overlay.dxf"
+                except Exception as e:
+                    span.record_exception(e)
+                    logger.error("Failed to generate diff overlay", exc_info=True)
 
-            span.set_attribute("cad.compare.overlay_generated", overlay_generated)
+            span.set_attribute("cad.compare.overlay_generated", diff_overlay_path is not None)
             span.set_attribute("cad.compare.changelog_entries", len(changelog.entries))
 
             return ComparisonOutputs(

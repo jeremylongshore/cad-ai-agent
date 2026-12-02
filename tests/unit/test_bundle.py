@@ -10,7 +10,8 @@ import pytest
 
 from cad_dxf_agent.core.comparison.applier import RevisionApplier
 from cad_dxf_agent.core.comparison.approval import build_initial_approvals
-from cad_dxf_agent.core.comparison.bundle import dry_run, export_bundle
+from cad_dxf_agent.core.comparison.bundle import dry_run, export_bundle, export_compare_package
+from cad_dxf_agent.core.comparison.diff_overlay import write_diff_overlay
 from cad_dxf_agent.core.comparison.engine import ComparisonEngine
 from cad_dxf_agent.core.comparison.revision_ops import comparison_result_to_ops
 from cad_dxf_agent.models.comparison_schema import (
@@ -179,3 +180,26 @@ class TestExportBundle:
 
         assert Path(bundle.updated_master_path).exists()
         assert bundle.run_id == "empty000"
+
+
+def test_compare_package_metadata_alias_is_refused_before_publication(comparison_pair, tmp_path):
+    master, revision, result = comparison_pair
+    out = tmp_path / "package"
+    out.mkdir()
+    (out / "compare_metadata.json").hardlink_to(revision)
+    sources = [p.read_bytes() for p in (master, revision)]
+    with pytest.raises(ValueError, match="output file must differ"):
+        export_compare_package(master, revision, result, out)
+    assert [p.read_bytes() for p in (master, revision)] == sources
+    assert [p.name for p in out.iterdir()] == ["compare_metadata.json"]
+
+
+def test_standalone_overlay_protects_its_master(comparison_pair, tmp_path):
+    master, _, result = comparison_pair
+    output = tmp_path / "overlay.dxf"
+    output.hardlink_to(master)
+    before = master.read_bytes()
+    with pytest.raises(ValueError, match="output file must differ"):
+        write_diff_overlay(master, result, output)
+    assert master.read_bytes() == before
+    assert master.samefile(output)
