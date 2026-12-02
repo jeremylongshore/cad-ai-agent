@@ -13,7 +13,12 @@ from cad_dxf_agent.models.work_progress_schema import WorkProgress
 @pytest.fixture
 def hosted(monkeypatch):
     store = GCSDocumentStore()
-    doc = UserDocument(user_id="one", filename="source.dxf", file_size_bytes=6)
+    doc = UserDocument(
+        user_id="one",
+        filename="source.dxf",
+        file_size_bytes=6,
+        last_accessed="2020-01-01T00:00:00+00:00",
+    )
     prefix = f"documents/one/{doc.doc_id}/"
     bucket = Mock()
     objects = {}
