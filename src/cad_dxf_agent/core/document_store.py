@@ -322,17 +322,13 @@ class GCSDocumentStore(DocumentStore):
         return doc
 
     def get_document(self, user_id: str, doc_id: str) -> UserDocument | None:
-        try:
-            meta_blob = self._bucket().blob(f"{self._doc_prefix(user_id, doc_id)}metadata.json")
-            if not meta_blob.exists():
-                return None
-            doc = UserDocument.model_validate_json(meta_blob.download_as_text())
-            if doc.status != "active":
-                return None
-            return doc
-        except Exception:
-            logger.warning("Failed to fetch document from GCS", exc_info=True)
+        meta_blob = self._bucket().blob(f"{self._doc_prefix(user_id, doc_id)}metadata.json")
+        if not meta_blob.exists():
             return None
+        doc = UserDocument.model_validate_json(meta_blob.download_as_text())
+        if doc.status != "active":
+            return None
+        return doc
 
     def list_documents(self, user_id: str) -> list[UserDocument]:
         results = []
@@ -388,14 +384,10 @@ class GCSDocumentStore(DocumentStore):
         doc = self.get_document(user_id, doc_id)
         if doc is None:
             return None
-        try:
-            file_blob = self._bucket().blob(f"{self._doc_prefix(user_id, doc_id)}original.dxf")
-            if not file_blob.exists():
-                return None
-            return bytes(file_blob.download_as_bytes())
-        except Exception:
-            logger.warning("Failed to download document from GCS", exc_info=True)
+        file_blob = self._bucket().blob(f"{self._doc_prefix(user_id, doc_id)}original.dxf")
+        if not file_blob.exists():
             return None
+        return bytes(file_blob.download_as_bytes())
 
     def save_work_progress(
         self,
@@ -435,26 +427,18 @@ class GCSDocumentStore(DocumentStore):
             logger.warning("Failed to save work progress", exc_info=True)
 
     def get_work_progress(self, user_id: str, doc_id: str) -> WorkProgress | None:
-        try:
-            prefix = self._doc_prefix(user_id, doc_id)
-            blob = self._bucket().blob(f"{prefix}work_progress.json")
-            if not blob.exists():
-                return None
-            return WorkProgress.model_validate_json(blob.download_as_text())
-        except Exception:
-            logger.warning("Failed to load work progress", exc_info=True)
+        prefix = self._doc_prefix(user_id, doc_id)
+        blob = self._bucket().blob(f"{prefix}work_progress.json")
+        if not blob.exists():
             return None
+        return WorkProgress.model_validate_json(blob.download_as_text())
 
     def get_working_dxf(self, user_id: str, doc_id: str) -> bytes | None:
-        try:
-            prefix = self._doc_prefix(user_id, doc_id)
-            blob = self._bucket().blob(f"{prefix}working.dxf")
-            if not blob.exists():
-                return None
-            return bytes(blob.download_as_bytes())
-        except Exception:
-            logger.warning("Failed to load working DXF", exc_info=True)
+        prefix = self._doc_prefix(user_id, doc_id)
+        blob = self._bucket().blob(f"{prefix}working.dxf")
+        if not blob.exists():
             return None
+        return bytes(blob.download_as_bytes())
 
     def clear_work_progress(self, user_id: str, doc_id: str) -> bool:
         try:

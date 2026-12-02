@@ -251,3 +251,31 @@ test.describe('Document Library', () => {
     }
   });
 });
+
+test('reconnect remembers the drawing through an outage and clears a confirmed missing document', async ({ page }) => {
+  const key = 'intentcad_active_document_id';
+  const doc = {doc_id: 'recovery-fixture', filename: 'recovery.dxf', file_size_bytes: 120};
+  await page.addInitScript(({key, id}) => {
+    if (!sessionStorage.getItem('recovery-test-started')) {
+      localStorage.setItem(key, id);
+      sessionStorage.setItem('recovery-test-started', '1');
+    }
+  }, {key, id: doc.doc_id});
+  await page.route('**/api/documents', route => route.fulfill({json: {documents: [doc]}}));
+  let missing = false;
+  await page.route('**/api/session/reconnect', route => {
+    expect(route.request().postDataJSON().document_id).toBe(doc.doc_id);
+    return route.fulfill({
+      status: missing ? 404 : 503,
+      json: {detail: missing ? 'Library document not found.' : 'Saved work progress is unavailable.'},
+    });
+  });
+  await page.goto('/');
+  await expect(page.getByText('Saved work progress is unavailable.')).toBeVisible();
+  await expect(page.getByRole('button', {name: doc.filename, exact: true})).toBeVisible();
+  expect(await page.evaluate(k => localStorage.getItem(k), key)).toBe(doc.doc_id);
+  missing = true;
+  await page.reload();
+  await expect(page.getByText('Library document not found.')).toBeVisible();
+  expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+});

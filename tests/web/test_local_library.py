@@ -179,3 +179,103 @@ def test_cancelled_save_finishes_before_the_next_revision(tmp_path, monkeypatch)
         assert store.get_work_progress("one", record.doc_id).last_prompt == "second"
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("route", ["load", "reconnect"])
+def test_failed_library_open_preserves_other_session_and_can_retry(
+    client, auth_user, sample_dxf_bytes, tmp_path, monkeypatch, route
+):
+    import sqlite3
+    from contextlib import closing
+
+    import ezdxf
+    from web.backend import main
+
+    from cad_dxf_agent.models.work_progress_schema import WorkProgress
+
+    store = LocalDocumentStore(tmp_path / "library")
+    monkeypatch.setattr(main, "_document_store", store)
+    uid = auth_user["uid"]
+    healthy = store.save_document(uid, "open.dxf", sample_dxf_bytes)
+    active = client.post(f"/api/documents/{healthy.doc_id}/load").json()["session_id"]
+
+    def open_document(doc):
+        if route == "reconnect":
+            return client.post("/api/session/reconnect", json={"document_id": doc.doc_id})
+        return client.post(f"/api/documents/{doc.doc_id}/load")
+
+    bad = store.save_document(uid, "truncated.dxf", b"truncated drawing")
+    for _ in range(2):
+        response = open_document(bad)
+        assert response.status_code == 422 and "original DXF" in response.json()["detail"]
+    assert store.get_file_data(uid, bad.doc_id) == b"truncated drawing"
+    assert store.get_document(uid, bad.doc_id).last_accessed == bad.last_accessed
+    doc = store.save_document(uid, "saved.dxf", sample_dxf_bytes)
+    progress = WorkProgress(user_id=uid, doc_id=doc.doc_id, has_working_dxf=True)
+    edited = tmp_path / "edited.dxf"
+
+    drawing = ezdxf.new(units=4)
+    drawing.modelspace().add_line((12, 0), (22, 0))
+    drawing.saveas(edited)
+    store.save_work_progress(uid, doc.doc_id, progress, edited)
+    for working, status in [(None, 503), (b"incomplete revision", 422)]:
+        with closing(sqlite3.connect(store.path)) as db, db:
+            db.execute("UPDATE documents SET working=? WHERE doc_id=?", (working, doc.doc_id))
+        response = open_document(doc)
+        assert response.status_code == status and "working DXF" in response.json()["detail"]
+        assert store.get_work_snapshot(uid, doc.doc_id) == (progress, working)
+        assert store.get_document(uid, doc.doc_id).last_accessed == doc.last_accessed
+        assert client.post(f"/api/documents/{doc.doc_id}/save-progress").status_code == 404
+        sessions = client.get("/api/sessions/active").json()["sessions"]
+        assert [s["session_id"] for s in sessions] == [active]
+        assert client.get("/api/dxf", params={"session_id": active}).content == sample_dxf_bytes
+
+    store.save_work_progress(uid, doc.doc_id, progress, edited)
+    opened = open_document(doc).json()
+    assert opened["restored"] and opened["has_edited"]
+    sid = {"session_id": opened["session_id"]}
+    assert open_document(doc).json()["session_id"] == sid["session_id"]
+    assert client.get("/api/download", params=sid).content == edited.read_bytes()
+    assert client.get("/api/dxf", params={**sid, "type": "original"}).content == sample_dxf_bytes
+
+
+@pytest.mark.parametrize(
+    "name", ["metadata.json", "original.dxf", "work_progress.json", "working.dxf"]
+)
+def test_hosted_library_read_error_returns_retryable_status(
+    client, auth_user, sample_dxf_bytes, monkeypatch, name
+):
+    from unittest.mock import Mock
+
+    from web.backend import main
+
+    from cad_dxf_agent.models.document_schema import UserDocument
+    from cad_dxf_agent.models.work_progress_schema import WorkProgress
+
+    uid = auth_user["uid"]
+    doc = UserDocument(user_id=uid, filename="hosted.dxf", file_size_bytes=len(sample_dxf_bytes))
+    progress = WorkProgress(user_id=uid, doc_id=doc.doc_id, has_working_dxf=True)
+    blobs = {}
+    for key, payload in [
+        ("metadata.json", doc.model_dump_json()),
+        ("original.dxf", sample_dxf_bytes),
+        ("work_progress.json", progress.model_dump_json()),
+        ("working.dxf", sample_dxf_bytes),
+    ]:
+        blob = Mock()
+        blob.exists.return_value = True
+        download = blob.download_as_text if isinstance(payload, str) else blob.download_as_bytes
+        download.return_value = payload
+        if key == name:
+            download.side_effect = OSError("temporary storage failure")
+        blobs[key] = blob
+    bucket = Mock()
+    bucket.blob.side_effect = lambda path: blobs[path.rsplit("/", 1)[1]]
+    store = GCSDocumentStore()
+    monkeypatch.setattr(store, "_bucket", lambda: bucket)
+    monkeypatch.setattr(main, "_document_store", store)
+    response = client.post("/api/session/reconnect", json={"document_id": doc.doc_id})
+    assert response.status_code == 503
+    assert client.get("/api/sessions/active").json()["sessions"] == []
+    for blob in blobs.values():
+        blob.upload_from_string.assert_not_called()

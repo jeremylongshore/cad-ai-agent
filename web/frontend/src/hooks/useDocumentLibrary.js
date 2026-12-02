@@ -21,15 +21,7 @@ export function useDocumentLibrary(isAuthenticated) {
     setLibraryLoading(true);
     try {
       const data = await listDocuments();
-      const docs = data.documents || [];
-      setDocuments(docs);
-
-      // Validate persisted activeDocumentId — clear if document was deleted server-side
-      const savedId = localStorage.getItem('intentcad_active_document_id');
-      if (savedId && !docs.some((d) => d.id === savedId)) {
-        localStorage.removeItem('intentcad_active_document_id');
-        setActiveDocumentId(null);
-      }
+      setDocuments(data.documents || []);
     } catch (err) {
       setLibraryError(err.message);
     } finally {
@@ -117,10 +109,13 @@ export function useDocumentLibrary(isAuthenticated) {
     if (!savedDocId || !isAuthenticated) return null;
     try {
       const data = await reconnectSession(savedDocId);
+      if (localStorage.getItem('intentcad_active_document_id') !== savedDocId) return null;
       setActiveDocumentId(savedDocId);
       return data;
     } catch (err) {
-      localStorage.removeItem('intentcad_active_document_id');
+      if (localStorage.getItem('intentcad_active_document_id') !== savedDocId) return null;
+      if (err.status === 404) localStorage.removeItem('intentcad_active_document_id');
+      setLibraryError(err.message);
       return null;
     }
   }, [isAuthenticated]);

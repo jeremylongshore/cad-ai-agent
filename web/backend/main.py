@@ -35,7 +35,7 @@ import logging
 import os
 import shutil
 import sys
-from contextlib import asynccontextmanager, closing
+from contextlib import ExitStack, asynccontextmanager, closing
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -694,6 +694,12 @@ def _restore_work_progress(session: Session, user_id: str, store) -> bool:
     if progress is None:
         return False
 
+    if progress.has_working_dxf and not working_data:
+        raise HTTPException(
+            status_code=503,
+            detail="The saved working DXF is unavailable. Retry opening this document.",
+        )
+
     session.conversation_history = progress.conversation_history
     session.audit_events = progress.audit_events
 
@@ -933,71 +939,82 @@ def _drawing_file_info(filename: str | None, context: DrawingContext) -> dict[st
     return info
 
 
+def _open_library_session(doc_id: str, user: dict) -> tuple[Session, bool, bool]:
+    """Return the usable session, whether reused, and whether saved work was restored."""
+    from ezdxf import DXFError
+
+    from cad_dxf_agent.core.dxf_reader import load_dxf
+
+    uid = user["uid"]
+    try:
+        store = _get_document_store()
+        doc = store.get_document(uid, doc_id)
+        if doc is None:
+            raise HTTPException(status_code=404, detail="Library document not found.")
+
+        existing = session_mgr.find_by_document(uid, doc_id)
+        if existing is not None:
+            store.touch_document(uid, doc_id)
+            return existing, True, False
+
+        original = store.get_file_data(uid, doc_id)
+        if original is None:
+            raise HTTPException(
+                status_code=503,
+                detail="The original DXF is unavailable. Retry opening the document.",
+            )
+
+        with ExitStack() as rollback:
+            session = session_mgr.create(uid)
+            rollback.callback(session_mgr.delete, session.session_id)
+            session.document_id = doc_id
+            session.tenant_id = user.get("tenant_id", "")
+            session.original_path.write_bytes(original)
+            restored = _restore_work_progress(session, uid, store)
+            if doc.has_work_progress and not restored:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Saved work progress is unavailable. Retry opening this document.",
+                )
+
+            path = session.working_path or session.original_path
+            try:
+                ctx = load_dxf(path)
+            except (DXFError, ValueError, OSError) as exc:
+                if isinstance(exc, OSError) and exc.errno is not None:
+                    raise
+                source = "saved working" if session.working_path else "original"
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"The {source} DXF could not be read. "
+                        "Check the drawing or restore a library backup."
+                    ),
+                ) from exc
+
+            session.context = ctx
+            session.file_info = _drawing_file_info(doc.filename, ctx)
+            session.edit_history = EditHistory(path, max_snapshots=cad_settings.max_undo_snapshots)
+            session_mgr.save_metadata(session)
+            store.touch_document(uid, doc_id)
+            rollback.pop_all()
+        return session, False, restored
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Unable to open library document", exc_info=True)
+        raise HTTPException(
+            status_code=503, detail="The library could not open this drawing. Please retry."
+        ) from exc
+
+
 @app.post("/api/documents/{doc_id}/load")
 async def load_document(doc_id: str, user: dict = Depends(get_user)):
-    """Load a library document into a working session.
-
-    If the user already has an active session for this document, returns
-    that existing session instead of creating a duplicate. Otherwise, copies
-    the stored DXF to a new session directory. Returns session_id + file_info
-    just like /api/upload.
-    """
-    store = _get_document_store()
-    doc = store.get_document(user["uid"], doc_id)
-    if doc is None:
-        raise HTTPException(status_code=404, detail="Document not found")
-
-    # Return existing session if one is already bound to this document
-    existing = session_mgr.find_by_document(user["uid"], doc_id)
-    if existing is not None:
-        store.touch_document(user["uid"], doc_id)
-        return {
-            "session_id": existing.session_id,
-            "file_info": existing.file_info,
-            "has_edited": existing.edited_path is not None,
-            "document_id": doc_id,
-            "restored": False,
-        }
-
-    file_data = store.get_file_data(user["uid"], doc_id)
-    if file_data is None:
-        raise HTTPException(status_code=404, detail="Document file not found")
-
-    # Create a session linked to this document
-    session = session_mgr.create(user["uid"])
-    session.document_id = doc_id
-    session.tenant_id = user.get("tenant_id", "")
-    Path(session.original_path).write_bytes(file_data)
-
-    # Persist document binding in durable metadata
-    session_mgr.save_metadata(session)
-
-    # Touch the document's last_accessed (persists to GCS in production)
-    store.touch_document(user["uid"], doc_id)
-
-    # Restore work progress if available
-    restored = _restore_work_progress(session, user["uid"], store)
-
-    # Load drawing info
-    try:
-        from cad_dxf_agent.core.dxf_reader import load_dxf
-
-        # Use working DXF if restored, otherwise original
-        dxf_to_load = session.working_path or session.original_path
-        ctx = load_dxf(str(dxf_to_load))
-        session.context = ctx
-        session.edit_history = EditHistory(
-            dxf_to_load, max_snapshots=cad_settings.max_undo_snapshots
-        )
-        file_info = _drawing_file_info(doc.filename, ctx)
-        session.file_info = file_info
-    except Exception:
-        logger.warning("Failed to load DXF from library document", exc_info=True)
-        file_info = {"filename": doc.filename, "error": "Unable to load drawing"}
-
+    """Open the active library revision or reuse its existing session."""
+    session, _, restored = _open_library_session(doc_id, user)
     return {
         "session_id": session.session_id,
-        "file_info": file_info,
+        "file_info": session.file_info,
         "document_id": doc_id,
         "restored": restored,
         "has_edited": session.edited_path is not None,
@@ -1023,66 +1040,14 @@ async def list_active_sessions(user: dict = Depends(get_user)):
 
 @app.post("/api/session/reconnect")
 async def reconnect_session(body: ReconnectRequest, user: dict = Depends(get_user)):
-    """Reconnect to an existing session for a library document, or create a new one.
-
-    First tries to find an active session already bound to this document.
-    If found, returns it (reconnected=True). If not found but the document
-    exists, creates a fresh session from the library (reconnected=False).
-    Returns 404 if the document does not exist or belongs to another user.
-    """
-    store = _get_document_store()
-    doc = store.get_document(user["uid"], body.document_id)
-    if doc is None:
-        raise HTTPException(status_code=404, detail="Document not found")
-
-    # Try to find existing active session bound to this document
-    existing = session_mgr.find_by_document(user["uid"], body.document_id)
-    if existing is not None:
-        store.touch_document(user["uid"], body.document_id)
-        return {
-            "session_id": existing.session_id,
-            "file_info": existing.file_info,
-            "has_edited": existing.edited_path is not None,
-            "document_id": body.document_id,
-            "reconnected": True,
-        }
-
-    # No existing session — create one from the library document
-    file_data = store.get_file_data(user["uid"], body.document_id)
-    if file_data is None:
-        raise HTTPException(status_code=404, detail="Document file not found")
-
-    session = session_mgr.create(user["uid"])
-    session.document_id = body.document_id
-    session.tenant_id = user.get("tenant_id", "")
-    Path(session.original_path).write_bytes(file_data)
-    session_mgr.save_metadata(session)
-    store.touch_document(user["uid"], body.document_id)
-
-    # Restore work progress if available
-    restored = _restore_work_progress(session, user["uid"], store)
-
-    try:
-        from cad_dxf_agent.core.dxf_reader import load_dxf
-
-        dxf_to_load = session.working_path or session.original_path
-        ctx = load_dxf(str(dxf_to_load))
-        session.context = ctx
-        session.edit_history = EditHistory(
-            dxf_to_load, max_snapshots=cad_settings.max_undo_snapshots
-        )
-        file_info = _drawing_file_info(doc.filename, ctx)
-        session.file_info = file_info
-    except Exception:
-        logger.warning("Failed to load DXF for reconnect", exc_info=True)
-        file_info = {"filename": doc.filename, "error": "Unable to load drawing"}
-
+    """Reuse the active library session or restore and verify the saved drawing."""
+    session, reused, restored = _open_library_session(body.document_id, user)
     return {
         "session_id": session.session_id,
-        "file_info": file_info,
+        "file_info": session.file_info,
         "document_id": body.document_id,
-        "reconnected": False,
-        "restored": restored,
+        "reconnected": reused,
+        **({} if reused else {"restored": restored}),
         "has_edited": session.edited_path is not None,
     }
 
