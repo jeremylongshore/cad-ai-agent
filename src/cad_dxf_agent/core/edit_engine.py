@@ -11,6 +11,7 @@ from ezdxf.math import Matrix44
 
 from ..models.ops_schema import AppliedChange, ChangeSet, EditOperation, OpType
 from ..otel import get_tracer
+from .dxf_writer import save_dxf_document
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
@@ -24,7 +25,7 @@ class EditEngine:
     """
 
     def __init__(self, dxf_path: str | Path) -> None:
-        self.dxf_path = Path(dxf_path)
+        self.dxf_path = Path(dxf_path).resolve()
         self.doc = ezdxf.readfile(str(self.dxf_path))
         self.msp = self.doc.modelspace()
         self._applied: list[AppliedChange] = []
@@ -58,8 +59,7 @@ class EditEngine:
         """Save the modified document to a new path."""
         with tracer.start_as_current_span("cad.save") as span:
             output_path = Path(output_path)
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            self.doc.saveas(str(output_path))
+            save_dxf_document(self.doc, self.dxf_path, output_path)
             span.set_attribute("cad.save.output_basename", output_path.name)
             logger.info("Saved edited DXF to: %s", output_path)
             return output_path

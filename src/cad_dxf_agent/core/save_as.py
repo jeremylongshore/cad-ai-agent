@@ -14,11 +14,18 @@ def check_save_path(output: Path, *inputs: Path | None) -> None:
         if output.resolve() == source.resolve() or (
             output.exists() and source.exists() and output.samefile(source)
         ):
-            raise ValueError("Choose a different output file to preserve the open drawing.")
+            raise ValueError("The output file must differ from the open drawing.")
 
 
 @contextmanager
-def staged_save(output: Path, suffix: str, *inputs: Path | None) -> Iterator[Path]:
+def staged_save(
+    output: Path, suffix: str, *inputs: Path | None, overwrite: bool = False
+) -> Iterator[Path]:
+    """Replace an existing output only after writing succeeds.
+
+    By default a destination created concurrently wins. Writers with overwrite
+    semantics use atomic replacement even if the destination appears during save.
+    """
     check_save_path(output, *inputs)
     existed = output.exists()
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -28,7 +35,7 @@ def staged_save(output: Path, suffix: str, *inputs: Path | None) -> Iterator[Pat
         if not staged.is_file() or staged.stat().st_size == 0:
             raise ValueError("The export did not produce a drawing.")
         check_save_path(output, *inputs)
-        if existed:
+        if overwrite or existed:
             os.replace(staged, output)
         else:
             os.link(staged, output)
