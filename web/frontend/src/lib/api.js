@@ -50,8 +50,8 @@ async function request(path, options = {}) {
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    const libraryOpen = path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
-    const missingSession = !libraryOpen && (res.status === 404 || /not found/i.test(body.detail || ''));
+    const libraryRequest = path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
+    const missingSession = !libraryRequest && (res.status === 404 || /not found/i.test(body.detail || ''));
     const error = new Error(missingSession
       ? "Your session has expired. Please click 'New File' and re-upload your drawing."
       : (body.detail || `API error: ${res.status}`));
@@ -195,6 +195,10 @@ export async function downloadFile(sessionId) {
   const match = disposition.match(/filename="?(.+?)"?$/);
   const filename = match ? match[1] : 'edited.dxf';
 
+  saveBlob(blob, filename);
+}
+
+export function saveBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -310,13 +314,13 @@ export async function getStorageUsage() {
   return res.json();
 }
 
-export async function compareLibraryDocuments(masterDocId, revisionDocId, profile = null) {
-  const res = await request('/api/documents/compare', {
+export async function compareLibraryDocuments(masterDocId, revisionDocId, profile = null, output = 'report') {
+  const res = await request(`/api/documents/compare?output=${output}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ master_doc_id: masterDocId, revision_doc_id: revisionDocId, profile }),
   });
-  return res.json();
+  return output === 'overlay' ? res.blob() : res.json();
 }
 
 // --- Profile + Workspace (EPIC-CAD-30) ---

@@ -70,14 +70,6 @@ export default function Workspace({ user, onSignOut }) {
     }
   }, [library, session]);
 
-  // Compare two library documents (result flows into session's comparisonResult)
-  const handleLibraryCompare = useCallback(async (masterDocId, revisionDocId, profile) => {
-    const data = await library.compareDocuments(masterDocId, revisionDocId, profile);
-    // Surface the result in the session's comparison UI
-    session.compareRevision && console.info('[cad] Library compare result:', data);
-    return data;
-  }, [library, session]);
-
   const selectEntity = useCallback((entity, extend) => {
     setPickChoices(null);
     if (extend && selectedEntities.some(item => item.handle === entity.handle)) {
@@ -429,7 +421,7 @@ export default function Workspace({ user, onSignOut }) {
       {compareLibraryOpen && (
         <CompareFromLibrary
           documents={library.documents}
-          onCompare={handleLibraryCompare}
+          onCompare={library.compareDocuments}
           onClose={() => setCompareLibraryOpen(false)}
         />
       )}

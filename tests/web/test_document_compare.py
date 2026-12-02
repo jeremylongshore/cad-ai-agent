@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
+from pathlib import Path
+
+import ezdxf
 import pytest
 
 from cad_dxf_agent.core.document_store import InMemoryDocumentStore
@@ -24,25 +29,85 @@ def _use_inmemory_doc_store(monkeypatch):
 
 @pytest.mark.web
 class TestCompareLibraryDocuments:
-    def test_compare_two_valid_documents_returns_comparison_results(
-        self, client, sample_dxf_bytes, _use_inmemory_doc_store
+    def test_compare_reports_originals_and_returns_native_overlay(
+        self, client, tmp_path, _use_inmemory_doc_store
     ):
-        """Comparing two valid library documents returns a structured result."""
-        store = _use_inmemory_doc_store
-        master = store.save_document("test-user-123", "master.dxf", sample_dxf_bytes)
-        revision = store.save_document("test-user-123", "revision.dxf", sample_dxf_bytes)
+        from web.backend.main import session_mgr
 
-        resp = client.post(
-            "/api/documents/compare",
-            json={
-                "master_doc_id": master.doc_id,
-                "revision_doc_id": revision.doc_id,
-            },
+        from cad_dxf_agent.models.work_progress_schema import WorkProgress
+
+        store = _use_inmemory_doc_store
+        user = "test-user-123"
+        fixtures = Path(__file__).parents[1] / "fixtures" / "revision" / "clean"
+        master_bytes = (fixtures / "master.dxf").read_bytes()
+        revision_bytes = (fixtures / "revision.dxf").read_bytes()
+        master = store.save_document(user, "issued A.dxf", master_bytes)
+        revision = store.save_document(user, "issued B.dxf", revision_bytes)
+        store.save_work_progress(
+            user,
+            master.doc_id,
+            WorkProgress(user_id=user, doc_id=master.doc_id, has_working_dxf=True),
+            fixtures / "revision.dxf",
         )
-        assert resp.status_code == 200
-        data = resp.json()
-        # The compare response wraps results; verify it has the expected envelope shape
-        assert "status" in data or "type" in data or "data" in data or "total_changes" in data
+        active = session_mgr.list_user_sessions(user)
+        body = {"master_doc_id": master.doc_id, "revision_doc_id": revision.doc_id}
+        response = client.post("/api/documents/compare", json=body)
+        assert response.status_code == 200
+        report = response.json()["data"]
+        assert report["total_changes"] == 4
+        assert report["sources"] == {
+            role: {
+                "doc_id": doc.doc_id,
+                "filename": doc.filename,
+                "sha256": hashlib.sha256(raw).hexdigest(),
+            }
+            for role, doc, raw in (
+                ("master", master, master_bytes),
+                ("revision", revision, revision_bytes),
+            )
+        }
+        entries = json.loads(report["changelog"])["entries"]
+        move = next(entry for entry in entries if entry["master_handle"] == "56")
+        assert (move["category"], move["revision_handle"], move["layer"]) == (
+            "moved",
+            "56",
+            "STRUCTURAL",
+        )
+        overlay = client.post("/api/documents/compare?output=overlay", json=body)
+        assert overlay.status_code == 200
+        path = tmp_path / "download.dxf"
+        path.write_bytes(overlay.content)
+        layers = {entity.dxf.layer for entity in ezdxf.readfile(path).modelspace()}
+        assert {"AI_ADDED", "AI_MOVED", "AI_MODIFIED"} <= layers
+        assert store.get_working_dxf(user, master.doc_id) == revision_bytes
+        assert store.get_file_data(user, master.doc_id) == master_bytes
+        assert session_mgr.list_user_sessions(user) == active
+
+    def test_failure_removes_working_files_and_leaves_sessions_alone(
+        self, client, sample_dxf_bytes, _use_inmemory_doc_store, monkeypatch
+    ):
+        from web.backend.main import session_mgr
+
+        from cad_dxf_agent.core.comparison.engine import ComparisonEngine
+
+        directories = []
+
+        def fail(self, master, revision, config):
+            directories.append(master.parent)
+            raise OSError("comparison interrupted")
+
+        monkeypatch.setattr(ComparisonEngine, "compare", fail)
+        user = "test-user-123"
+        doc = _use_inmemory_doc_store.save_document(user, "floor.dxf", sample_dxf_bytes)
+        active = session_mgr.list_user_sessions(user)
+        response = client.post(
+            "/api/documents/compare",
+            json={"master_doc_id": doc.doc_id, "revision_doc_id": doc.doc_id},
+        )
+        assert response.status_code == 500
+        assert len(directories) == 1
+        assert not directories[0].exists()
+        assert session_mgr.list_user_sessions(user) == active
 
     def test_compare_with_nonexistent_master_returns_404(
         self, client, sample_dxf_bytes, _use_inmemory_doc_store
@@ -89,6 +154,8 @@ class TestCompareLibraryDocuments:
             },
         )
         assert resp.status_code == 200
+        assert resp.json()["data"]["total_changes"] == 0
+        assert json.loads(resp.json()["data"]["changelog"])["entries"] == []
 
     def test_compare_respects_user_isolation(self, sample_dxf_bytes, _use_inmemory_doc_store):
         """User B cannot use user A's documents in a compare."""

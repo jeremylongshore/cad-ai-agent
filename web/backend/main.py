@@ -31,12 +31,14 @@ Routes:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import shutil
 import sys
 from contextlib import ExitStack, asynccontextmanager, closing
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
@@ -46,7 +48,7 @@ if TYPE_CHECKING:
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel, Field, FiniteFloat
 
 # Add src/ to path so we can import the existing pipeline
@@ -1056,16 +1058,19 @@ async def reconnect_session(body: ReconnectRequest, user: dict = Depends(get_use
     }
 
 
-@app.post("/api/documents/compare")
-async def compare_library_documents(
+@app.post(
+    "/api/documents/compare",
+    responses={200: {"content": {"application/dxf": {"schema": {"type": "string", "format": "binary"}}}}},
+)
+def compare_library_documents(
     body: CompareLibraryRequest,
+    output: Literal["report", "overlay"] = "report",
     user: dict = Depends(get_user),
 ):
-    """Compare two library documents without uploading files.
+    """Compare the owned original DXFs and return their report or native overlay.
 
-    Fetches both documents from the store, validates ownership, then runs
-    the same comparison pipeline as /api/compare. The master document is
-    used as the baseline; the revision document is compared against it.
+    The JSON report identifies both sources by document ID, filename and SHA-256.
+    Request output=overlay with the same pair and profile for an annotated DXF.
     """
     store = _get_document_store()
 
@@ -1085,39 +1090,52 @@ async def compare_library_documents(
     if revision_data is None:
         raise HTTPException(status_code=404, detail="Revision document file not found")
 
-    # Create a temporary session to hold the files during comparison
-    session = session_mgr.create(user["uid"])
-    session_dir = Path("/tmp/cad-sessions") / session.session_id
-
-    master_path = session.original_path
-    revision_path = session_dir / "revision.dxf"
-    Path(master_path).write_bytes(master_data)
-    revision_path.write_bytes(revision_data)
-    session.revision_path = revision_path
+    from cad_dxf_agent.core.comparison.engine import ComparisonEngine
+    from cad_dxf_agent.core.profiles import load_profile
+    from cad_dxf_agent.models.comparison_schema import ComparisonConfig
 
     try:
-        from cad_dxf_agent.core.comparison.engine import ComparisonEngine
-        from cad_dxf_agent.models.comparison_schema import ComparisonConfig
+        config = ComparisonConfig(profile=load_profile(body.profile) if body.profile else None)
+    except (KeyError, ValueError):
+        raise HTTPException(status_code=400, detail="Unknown comparison profile") from None
 
-        config = ComparisonConfig()
-        if body.profile:
-            from cad_dxf_agent.core.profiles import load_profile
+    try:
+        with TemporaryDirectory(prefix="cad-library-compare-") as directory:
+            work = Path(directory)
+            master_path, revision_path = work / "master.dxf", work / "revision.dxf"
+            master_path.write_bytes(master_data)
+            revision_path.write_bytes(revision_data)
+            engine = ComparisonEngine()
+            result = engine.compare(master_path, revision_path, config)
+            outputs = engine.generate_outputs(master_path, revision_path, result, work / "comparison")
 
-            config = ComparisonConfig(profile=load_profile(body.profile))
+            if output == "overlay":
+                if outputs.diff_overlay_path is None:
+                    raise HTTPException(status_code=503, detail="Comparison overlay unavailable")
+                return Response(
+                    outputs.diff_overlay_path.read_bytes(),
+                    media_type="application/dxf",
+                    headers={"Content-Disposition": 'attachment; filename="comparison-overlay.dxf"'},
+                )
 
-        engine = ComparisonEngine()
-        result = engine.compare(master_path, revision_path, config)
-
-        output_dir = session_dir / "comparison"
-        outputs = engine.generate_outputs(master_path, revision_path, result, output_dir)
-
+            response = _build_typed_compare_response(result, outputs)
+            response["data"]["profile"] = body.profile
+            response["data"]["sources"] = {
+                role: {
+                    "doc_id": document.doc_id,
+                    "filename": document.filename,
+                    "sha256": hashlib.sha256(original).hexdigest(),
+                }
+                for role, document, original in (
+                    ("master", master_doc, master_data),
+                    ("revision", revision_doc, revision_data),
+                )
+            }
         store.touch_document(user["uid"], body.master_doc_id)
         store.touch_document(user["uid"], body.revision_doc_id)
-
-        return _build_typed_compare_response(result, outputs)
-
-    except FileNotFoundError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from None
+        return response
+    except HTTPException:
+        raise
     except Exception as e:
         logger.error("Library comparison failed: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Comparison failed") from None
