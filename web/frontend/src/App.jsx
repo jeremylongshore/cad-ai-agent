@@ -1,13 +1,13 @@
 import { Component, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { DEV_AUTH } from './lib/authMode';
+import { LOCAL_WORKSPACE } from './lib/authMode';
 import Workspace from './components/Workspace';
 import Privacy from './components/Privacy';
 import Terms from './components/Terms';
 import NotFound from './components/NotFound';
 
-const HostedWorkspace = lazy(() => import('./components/HostedWorkspace'));
-const localUser = { uid: 'dev-user', email: 'dev@localhost', displayName: 'Dev User' };
+const HostedWorkspace = LOCAL_WORKSPACE ? null : lazy(() => import('./components/HostedWorkspace'));
+const localUser = { uid: 'dev-user', displayName: 'Local workstation' };
 
 class ErrorBoundary extends Component {
   constructor(props) {
@@ -58,7 +58,7 @@ export default function App() {
         <Routes>
           <Route
             path="/"
-            element={DEV_AUTH ? <Workspace user={localUser} /> : (
+            element={LOCAL_WORKSPACE ? <Workspace user={localUser} /> : (
               <Suspense fallback={<div role="status">Loading workspace…</div>}>
                 <HostedWorkspace />
               </Suspense>

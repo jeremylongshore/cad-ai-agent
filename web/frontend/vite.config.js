@@ -2,7 +2,10 @@ import process from 'node:process';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-export default defineConfig({
+export default defineConfig(({ command }) => ({
+  define: {
+    'import.meta.env.CAD_DEV_SERVER': command === 'serve',
+  },
   plugins: [react()],
   server: {
     port: 3000,
@@ -17,4 +20,4 @@ export default defineConfig({
     outDir: 'dist',
     sourcemap: false,
   },
-});
+}));

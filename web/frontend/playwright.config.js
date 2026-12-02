@@ -24,6 +24,7 @@ const PROJECT_ROOT = path.resolve(import.meta.dirname, '..', '..');
 // TARGET=local (default) tests against local dev servers
 const TARGET = process.env.TARGET || 'local';
 const isProduction = TARGET === 'production';
+const isWorkstation = TARGET === 'workstation';
 
 // REALWORLD=1 uses real Gemini instead of mock provider for local backend
 const useRealGemini = !!process.env.REALWORLD;
@@ -40,7 +41,9 @@ function deploymentOrigin() {
   }
   return url.origin;
 }
-const LOCAL_URL = 'http://localhost:3000';
+const LOCAL_URL = isWorkstation
+  ? `http://127.0.0.1:${process.env.CAD_BROWSER_PORT || 3000}`
+  : 'http://localhost:3000';
 
 const AUTH_STATE_PATH = path.join(import.meta.dirname, 'test-results', '.auth-state.json');
 
@@ -58,7 +61,7 @@ export default defineConfig({
   workers: 1,
   timeout: testTimeout,
 
-  globalSetup: './e2e/global-setup.js',
+  globalSetup: isWorkstation ? undefined : './e2e/global-setup.js',
 
   reporter: [
     ['list'],
@@ -67,7 +70,7 @@ export default defineConfig({
 
   use: {
     baseURL: isProduction ? deploymentOrigin() : LOCAL_URL,
-    storageState: AUTH_STATE_PATH,
+    storageState: isWorkstation ? undefined : AUTH_STATE_PATH,
     trace: 'on',
     screenshot: 'on',
     video: 'retain-on-failure',
@@ -83,8 +86,8 @@ export default defineConfig({
 
   outputDir: './test-results',
 
-  // Only start local servers when not testing production
-  ...(isProduction ? {} : {
+  // Compose and hosted targets already have running servers.
+  ...(isProduction || isWorkstation ? {} : {
     webServer: [
       {
         command: [

@@ -5,3 +5,4 @@
 !vite.config.js
 !public/
 !src/
+!Caddyfile

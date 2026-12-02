@@ -30,6 +30,27 @@ jobs:
           curl -fsS "$base/api/dxf?type=original&session_id=$session" -o "$RUNNER_TEMP/office.dxf"
           cmp src/cad_dxf_agent/examples/office/issued.dxf "$RUNNER_TEMP/office.dxf"
           curl -fsS "$base/api/documents" | jq -e '.documents | length == 0'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
+      - name: Verify compiled workstation and hosted sign-in builds
+        working-directory: web/frontend
+        run: |
+          set -eu
+          npm ci
+          VITE_DEV_AUTH=1 npm run build
+          grep -rlF 'Missing Firebase config' dist/assets --include='*.js' >/dev/null
+          if grep -rlF 'dev-token' dist/assets --include='*.js'; then exit 1; fi
+          docker compose exec -T browser sh -ec '
+            test "$(id -u)" != 0
+            if command -v node; then exit 1; fi
+            grep -q "/assets/" /srv/workstation/index.html
+            if grep -rlF "Missing Firebase config" /srv/workstation/assets; then exit 1; fi
+          '
+          npx playwright install --with-deps chromium
+          TARGET=workstation npx playwright test e2e/office-example.spec.js e2e/local-data-boundary.spec.js
       - name: Reopen a library DXF after replacing both containers
         run: |
           base=http://127.0.0.1:3000

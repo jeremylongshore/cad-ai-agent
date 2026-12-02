@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:workstation": "vite build --mode workstation",
     "preview": "vite preview",
     "lint": "eslint . --quiet",
     "e2e": "playwright test",
