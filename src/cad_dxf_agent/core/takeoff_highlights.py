@@ -1,4 +1,4 @@
-"""Produce a two-page model-space PDF for one reviewed DXF quantity."""
+"""Export verified model-space quantity highlights from both source DXFs."""
 
 from __future__ import annotations
 
@@ -9,15 +9,24 @@ from textwrap import shorten
 
 import ezdxf
 from ezdxf import bbox
+from ezdxf.document import Drawing
 from ezdxf.entities import DXFGraphic, Insert
 from ezdxf.math import BoundingBox
 
 from .takeoff_comparison import QuantityDelta, QuantitySource
-from .takeoff_review import QuantityReview, reviewed_amounts, verified_source_drawings
+from .takeoff_review import QuantityReview, ReviewAction, reviewed_amounts, verified_source_drawings
 
 
 def _draw_source(
-    pdf, path, source: QuantitySource, row: QuantityDelta, review: QuantityReview, *, before: bool
+    pdf,
+    doc: Drawing,
+    source: QuantitySource,
+    row: QuantityDelta,
+    version: int,
+    action: ReviewAction | None,
+    *,
+    before: bool,
+    page_number: int | None = None,
 ) -> None:
     from ezdxf.addons.drawing import Frontend, RenderContext
     from ezdxf.addons.drawing.config import (
@@ -29,7 +38,6 @@ def _draw_source(
     from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
     from matplotlib.figure import Figure
 
-    doc = ezdxf.readfile(path)
     model = doc.modelspace()
     items = row.before_items if before else row.after_items
     handles = list(dict.fromkeys(h for item in items for h in item.entity_handles))
@@ -116,8 +124,8 @@ def _draw_source(
         ax.set_xlim(left - padding, right + padding)
         ax.set_ylim(bottom - padding, top + padding)
         location = f"Selected X [{left:.12g}, {right:.12g}]   Y [{bottom:.12g}, {top:.12g}]"
-        if (row.category.value == "area" and review.schedule.version >= 5) or (
-            row.category.value == "linear" and review.schedule.version >= 4 and extent.size.z > 0
+        if (row.category.value == "area" and version >= 5) or (
+            row.category.value == "linear" and version >= 4 and extent.size.z > 0
         ):
             location += f"   Z [{extent.extmin.z:.12g}, {extent.extmax.z:.12g}]"
         location += f"   in {source.drawing_unit}"
@@ -139,7 +147,6 @@ def _draw_source(
     if len(handles) > 10:
         shown += f"  (+{len(handles) - 10} in schedule)"
     page.text(0.07, 0.181, f"Handles: {shown}", size=8)
-    action = review.latest().get(row.row_id)
     decision = action.decision if action and action.decision != "reopened" else "pending"
     reviewed_before, reviewed_after, reviewed = reviewed_amounts(row, action)
     approved = reviewed_before if before else reviewed_after
@@ -166,12 +173,94 @@ def _draw_source(
         page.text(0.94, 0.06, "Excluded types listed in schedule", size=8, ha="right")
     page.text(0.07, 0.085, f"Row     {row.row_id}", family="monospace", size=8)
     page.text(0.07, 0.06, f"SHA-256 {source.sha256}", family="monospace", size=8)
+    if page_number is not None:
+        page.text(0.94, 0.025, f"Page {page_number}", ha="right", size=8)
     pdf.savefig(page)
+
+
+def _draw_index(
+    pdf, review: QuantityReview, rows: list[QuantityDelta], latest: dict[str, ReviewAction]
+) -> None:
+    from matplotlib.figure import Figure
+
+    per_page = 16
+    index_pages = max(1, (len(rows) + per_page - 1) // per_page)
+    schedule = review.schedule
+    for sheet in range(index_pages):
+        page = Figure(figsize=(11.7, 8.3), facecolor="white")
+        page.text(0.07, 0.92, "Quantity change review", size=22, weight="bold")
+        page.text(0.07, 0.867, f"Before   {schedule.before.filename[:90]}", size=11)
+        page.text(0.07, 0.832, f"After      {schedule.after.filename[:90]}", size=11)
+        page.text(
+            0.07, 0.77, f"{len(rows)} of {len(schedule.rows)} schedule rows included", size=10
+        )
+        if rows:
+            for x, label in (
+                (0.07, "Scope"),
+                (0.33, "Row ID"),
+                (0.45, "Change"),
+                (0.54, "Review"),
+                (0.73, "Measured delta"),
+                (0.85, "Reviewed delta"),
+                (0.94, "Pages"),
+            ):
+                page.text(
+                    x, 0.71, label, size=9, weight="bold", ha="right" if x >= 0.73 else "left"
+                )
+        else:
+            page.text(
+                0.07,
+                0.69,
+                "No measured changes, unresolved quantities, or recorded decisions.",
+                size=12,
+            )
+        start = sheet * per_page
+        for i, row in enumerate(rows[start : start + per_page], start):
+            y = 0.668 - (i - start) * 0.033
+            action = latest.get(row.row_id)
+            decision = action.decision if action and action.decision != "reopened" else "pending"
+            _, _, reviewed = reviewed_amounts(row, action)
+            first = index_pages + 2 * i + 1
+            scope = " ".join(row.scope.split())
+            page.text(0.07, y, scope if len(scope) <= 28 else scope[:27] + "…", size=9)
+            page.text(0.33, y, row.row_id[:12], family="monospace", size=8)
+            page.text(0.45, y, "unresolved" if row.status == "review" else row.status, size=9)
+            page.text(0.54, y, decision, size=9)
+            page.text(
+                0.73,
+                y,
+                f"{row.delta:+,.2f} {row.unit}" if row.delta is not None else "Unavailable",
+                ha="right",
+                size=9,
+            )
+            page.text(
+                0.85,
+                y,
+                f"{reviewed:+,.2f} {row.unit}" if reviewed is not None else "—",
+                ha="right",
+                size=9,
+            )
+            page.text(0.94, y, f"{first}–{first + 1}", ha="right", size=9)
+        page.text(
+            0.07, 0.09, f"Before SHA-256  {schedule.before.sha256}", family="monospace", size=8
+        )
+        page.text(
+            0.07, 0.06, f"After  SHA-256  {schedule.after.sha256}", family="monospace", size=8
+        )
+        page.text(0.94, 0.025, f"Index {sheet + 1} of {index_pages}", ha="right", size=8)
+        pdf.savefig(page)
 
 
 def export_row_pdf(
     review: QuantityReview, row_id: str, before: Path, after: Path, output: Path
 ) -> None:
+    export_highlight_pdf(review, before, after, output, row_id=row_id)
+
+
+def export_highlight_pdf(
+    review: QuantityReview, before: Path, after: Path, output: Path, *, row_id: str | None = None
+) -> None:
+    """Export a selected row, or an index and two source pages per changed/reviewed row."""
     try:
         from matplotlib import rc_context
         from matplotlib.backends.backend_pdf import PdfPages
@@ -181,14 +270,36 @@ def export_row_pdf(
         ) from exc
     if output.exists():
         raise FileExistsError(f"Output already exists: {output}")
-    row = review.find_row(row_id)
     schedule = review.schedule
+    latest = review.latest()
+    rows = (
+        [review.find_row(row_id)]
+        if row_id is not None
+        else [r for r in schedule.rows if r.status != "unchanged" or r.row_id in latest]
+    )
     with (
         verified_source_drawings(review, before, after) as (first, second),
         TemporaryDirectory(dir=output.parent) as directory,
     ):
         staging = Path(directory) / "highlight.pdf"
         with rc_context({"text.parse_math": False, "text.usetex": False}), PdfPages(staging) as pdf:
-            _draw_source(pdf, first, schedule.before, row, review, before=True)
-            _draw_source(pdf, second, schedule.after, row, review, before=False)
+            if row_id is None:
+                _draw_index(pdf, review, rows, latest)
+            if rows:
+                sources = (
+                    (ezdxf.readfile(first), schedule.before, True),
+                    (ezdxf.readfile(second), schedule.after, False),
+                )
+                for row in rows:
+                    for doc, source, is_before in sources:
+                        _draw_source(
+                            pdf,
+                            doc,
+                            source,
+                            row,
+                            schedule.version,
+                            latest.get(row.row_id),
+                            before=is_before,
+                            page_number=pdf.get_pagecount() + 1 if row_id is None else None,
+                        )
         os.link(staging, output)

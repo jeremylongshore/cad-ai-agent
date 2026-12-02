@@ -364,6 +364,14 @@ cad-analyze review-takeoff review-2.json --row "$ROW_ID" --before before.dxf --a
 
 The two-page PDF shows the before and after model-space plan views with contributing entities in red. Each page identifies the drawing by its SHA-256 hash and shows the source coordinates, measured quantity and current review decision. A scope present in only one revision has an explicitly labeled empty selection on the other page. The tool checks both drawings against the schedule and writes a new file. These views show native DXF geometry. Paper-space sheets and linked raster images are outside the export.
 
+To send an estimator one PDF covering the whole addendum, run this command.
+
+```bash
+cad-analyze review-takeoff review-2.json --before before.dxf --after after.dxf --pdf-changes addendum.pdf
+```
+
+The index lists each added, removed, changed or unresolved quantity, plus any unchanged row with a recorded review decision. Look up the row by scope or ID prefix and turn to its numbered before/after pages. The index shows the change type, latest decision and both deltas. The saved review JSON carries the full decision history and unabridged notes. An unchanged schedule with no decisions produces a verified one-page summary. Both exports require the original drawing pair and a new output filename.
+
 ### Run All Quality Checks
 
 ```bash

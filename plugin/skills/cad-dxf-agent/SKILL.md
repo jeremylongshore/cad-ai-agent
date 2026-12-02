@@ -73,7 +73,7 @@ Report in prose, not raw JSON. Lead with the headline, then the notable entries:
   `code_reference`, measurements, and `entity_handles`).
 - **health** → `score` (0–100) + `issues[]` grouped by `severity`.
 - **compare-takeoff** → report signed deltas with their unit, source hashes and any unmeasured geometry.
-- **review-takeoff** → use a row ID from the saved schedule. To show its source geometry, supply both original DXFs with `--before` and `--after` and a new filename with `--pdf`.
+- **review-takeoff** → use a row ID from the saved schedule. To show its source geometry, supply both original DXFs with `--before` and `--after` and a new filename with `--pdf`. For an entire addendum, check that the installed CLI lists `--pdf-changes`, then use it with both sources and a new filename to export an indexed PDF of changed and reviewed rows.
 - **takeoff** → the `items[]` quantities (name / quantity / unit) by category.
 - **summary** → `headline`, `plain_description`, key features, and room list.
 - **rfi** → the generated questions with severity, location, and entity handles.

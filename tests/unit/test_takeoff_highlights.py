@@ -137,6 +137,22 @@ def test_missing_drawing_extra_explains_install(inputs, tmp_path, capsys, monkey
     result = tmp_path / "missing.pdf"
     assert render(schedule, "f0210548", before, after, result) == 2
     assert "cad-dxf-agent[draw]" in capsys.readouterr().err and not result.exists()
+    assert (
+        main(
+            [
+                "review-takeoff",
+                str(schedule),
+                "--before",
+                str(before),
+                "--after",
+                str(after),
+                "--pdf-changes",
+                str(result),
+            ]
+        )
+        == 2
+    )
+    assert "cad-dxf-agent[draw]" in capsys.readouterr().err and not result.exists()
 
 
 def test_skipped_room_geometry_labeled_on_affected_page(tmp_path, capsys, monkeypatch):
@@ -161,6 +177,25 @@ def test_skipped_room_geometry_labeled_on_affected_page(tmp_path, capsys, monkey
     (first, _), (second, _) = pages(result)
     assert "Room detection is incomplete" not in first
     assert "Room detection is incomplete" in second and "Unavailable" in second
+    packet = tmp_path / "room-packet.pdf"
+    assert (
+        main(
+            [
+                "review-takeoff",
+                str(schedule),
+                "--before",
+                str(before),
+                "--after",
+                str(after),
+                "--pdf-changes",
+                str(packet),
+            ]
+        )
+        == 0
+    )
+    with pdfium.PdfDocument(packet) as pdf:
+        index = pdf[0].get_textpage().get_text_bounded()
+        assert room_id[:12] in index and "Unavailable" in index
 
 
 def test_original_curve_exclusions_reproduce_the_saved_v1_schedule(tmp_path):
@@ -197,3 +232,142 @@ def test_vertical_riser_is_visible_on_both_plan_highlights(tmp_path, capsys):
     for (text, red), top in zip(pages(pdf), (10, 12), strict=True):
         assert f"Z [2, {top}]" in text
         assert red > 10
+
+
+def test_packet_indexes_changed_and_reviewed_rows_across_pages(tmp_path, capsys, monkeypatch):
+    from cad_dxf_agent.core.takeoff_review import ReviewAction, load_review
+
+    before, after = tmp_path / "issued.dxf", tmp_path / "addendum.dxf"
+    for path, scale in ((before, 1), (after, 12)):
+        doc = ezdxf.new(units=ezdxf.units.FT if scale == 1 else ezdxf.units.IN)
+        model = doc.modelspace()
+        for i in range(19):
+            layer = f"Segment {i:02}"
+            doc.layers.add(layer)
+            if (i == 1 and path == before) or (i == 2 and path == after):
+                continue
+            # Last three physical lengths match across the two drawings.
+            length = 5 if scale == 1 or i >= 16 else 7
+            model.add_line((0, i * scale), (length * scale, i * scale), dxfattribs={"layer": layer})
+        doc.saveas(path)
+    saved = schedule_for(before, after, tmp_path, capsys)
+    review = load_review(saved)
+    by_scope = {r.scope: r for r in review.schedule.rows}
+    for scope, decision in (
+        ("Segment 00", {"decision": "accepted"}),
+        (
+            "Segment 16",
+            {"decision": "corrected", "before": 4, "after": 7, "note": "Site measurement"},
+        ),
+        ("Segment 17", {"decision": "rfi", "note": "Check the layout"}),
+    ):
+        review = review.record(
+            ReviewAction(row_id=by_scope[scope].row_id, reviewer="Estimator", **decision)
+        )
+    saved = tmp_path / "reviewed.json"
+    saved.write_text(review.model_dump_json())
+    originals = [p.read_bytes() for p in (before, after, saved)]
+    # Two reads to remeasure, then two to render all 36 source views.
+    from unittest.mock import Mock
+
+    reads = Mock(wraps=ezdxf.readfile)
+    monkeypatch.setattr(ezdxf, "readfile", reads)
+    out = tmp_path / "changes.pdf"
+    assert (
+        main(
+            [
+                "review-takeoff",
+                str(saved),
+                "--before",
+                str(before),
+                "--after",
+                str(after),
+                "--pdf-changes",
+                str(out),
+            ]
+        )
+        == 0
+    )
+    assert reads.call_count == 4
+    with pdfium.PdfDocument(out) as doc:
+        assert len(doc) == 38
+        texts = [p.get_textpage().get_text_bounded() for p in doc]
+        assert "Index 1 of 2" in texts[0] and "Index 2 of 2" in texts[1]
+        assert "18 of 19 schedule rows included" in texts[0]
+        assert "added" in texts[0] and "removed" in texts[0]
+        assert by_scope["Segment 18"].row_id[:12] not in "".join(texts)
+        for i in range(18):
+            row = by_scope[f"Segment {i:02}"]
+            index = texts[i // 16]
+            first = 3 + 2 * i
+            assert row.row_id[:12] in index and f"{first}–{first + 1}" in index
+            for offset, source in enumerate((review.schedule.before, review.schedule.after)):
+                text = texts[first - 1 + offset]
+                assert (
+                    row.row_id in text
+                    and source.sha256 in text
+                    and f"Page {first + offset}" in text
+                )
+        assert "corrected" in texts[1] and "+3.00 ft" in texts[1] and "rfi" in texts[1]
+        assert "No contributing geometry" in texts[4] and "No contributing geometry" in texts[7]
+        assert "Site measurement" in texts[-4] and "Check the layout" in texts[-1]
+    assert originals == [p.read_bytes() for p in (before, after, saved)]
+
+
+def test_empty_packet_checks_sources_and_keeps_existing_files(tmp_path, capsys):
+    src = FIXTURES / "master.dxf"
+    schedule = schedule_for(src, src, tmp_path, capsys)
+    output = tmp_path / "no-changes.pdf"
+    command = [
+        "review-takeoff",
+        str(schedule),
+        "--before",
+        str(src),
+        "--after",
+        str(src),
+        "--pdf-changes",
+        str(output),
+    ]
+    assert main(command) == 0
+    data = output.read_bytes()
+    with pdfium.PdfDocument(output) as pdf:
+        assert len(pdf) == 1
+        assert "No measured changes" in pdf[0].get_textpage().get_text_bounded()
+    assert main(command) == 2 and output.read_bytes() == data
+    command[-1] = str(tmp_path / "wrong-source.pdf")
+    command[5] = str(FIXTURES / "revision.dxf")
+    assert main(command) == 2 and not Path(command[-1]).exists()
+    assert "source hash differs" in capsys.readouterr().err
+
+
+def test_packet_render_failure_does_not_publish_partial_file(inputs, tmp_path, monkeypatch):
+    from cad_dxf_agent.core import takeoff_highlights
+
+    schedule, before, after = inputs
+    output = tmp_path / "partial.pdf"
+    calls = []
+
+    def fail_after_first_page(pdf, *args, **kwargs):
+        calls.append(pdf.get_pagecount())
+        if len(calls) == 2:
+            raise ValueError("cannot draw second source")
+        original(pdf, *args, **kwargs)
+
+    original = takeoff_highlights._draw_source
+    monkeypatch.setattr(takeoff_highlights, "_draw_source", fail_after_first_page)
+    assert (
+        main(
+            [
+                "review-takeoff",
+                str(schedule),
+                "--before",
+                str(before),
+                "--after",
+                str(after),
+                "--pdf-changes",
+                str(output),
+            ]
+        )
+        == 2
+    )
+    assert calls == [1, 2] and not output.exists()

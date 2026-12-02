@@ -77,8 +77,12 @@ def _run(args: argparse.Namespace) -> int:
     try:
         review = load_review(args.schedule)
         row = review.find_row(args.row) if args.row is not None else None
-        if args.pdf:
-            if row is None or not args.before or not args.after:
+        if args.pdf or args.pdf_changes:
+            if args.pdf_changes and row is not None:
+                raise ValueError("Use --pdf for one row or omit --row for --pdf-changes")
+            if args.pdf_changes and not (args.before and args.after):
+                raise ValueError("--pdf-changes requires both --before and --after")
+            if args.pdf and (row is None or not args.before or not args.after):
                 raise ValueError("PDF highlights require --row, --before and --after")
             if any(
                 v is not None
@@ -93,10 +97,13 @@ def _run(args: argparse.Namespace) -> int:
                 )
             ):
                 raise ValueError("Save decisions in a review before exporting its PDF")
-            from ..core.takeoff_highlights import export_row_pdf
+            from ..core.takeoff_highlights import export_highlight_pdf
 
-            export_row_pdf(review, row.row_id, args.before, args.after, args.pdf)
-            print(f"Saved {args.pdf}")
+            output = args.pdf or args.pdf_changes
+            export_highlight_pdf(
+                review, args.before, args.after, output, row_id=row.row_id if row else None
+            )
+            print(f"Saved {output}")
             return 0
         if args.csv_file and args.save:
             raise ValueError("Save the JSON review first, then export it with --csv-file")
@@ -192,6 +199,9 @@ def add_review_takeoff_command(sub) -> None:
     parser.add_argument("--before", type=Path, help="Original DXF for verification or highlights")
     parser.add_argument("--after", type=Path, help="Revised DXF for verification or highlights")
     formats = parser.add_mutually_exclusive_group()
+    formats.add_argument(
+        "--pdf-changes", type=Path, help="Write an indexed PDF of changed and reviewed rows"
+    )
     formats.add_argument(
         "--pdf", type=Path, help="Write both source views for one row to a new PDF"
     )
