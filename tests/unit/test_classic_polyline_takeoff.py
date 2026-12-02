@@ -32,7 +32,7 @@ def test_nested_sourced_contours_have_individual_areas_and_no_net_total(capsys):
     (linear,) = [item for item in report["items"] if item["category"] == "linear"]
     assert linear["entity_handles"] == ["6F", "79"] and linear["quantity"] == 2259.88
     schedule = compare_takeoff(path, other, unit="mm")
-    assert schedule.version == 4 and schedule.before.unmeasured_model_entities == {}
+    assert schedule.version == 5 and schedule.before.unmeasured_model_entities == {}
     area = next(r for r in schedule.rows if r.category.value == "area")
     assert area.before is None and area.delta is None and area.status == "review"
     assert len(area.before_items) == 2
@@ -179,7 +179,7 @@ def test_spatial_run_handles_and_projected_schedule_replay(tmp_path):
     }
 
     current = compare_takeoff(*paths, unit="ft")
-    assert current.version == 4
+    assert current.version == 5
     assert current.before.unmeasured_model_entities == {"POLYLINE": 2}
     assert current.after.excluded_paper_entities == 1
     assert {r.scope: (r.before, r.after, r.delta) for r in current.rows} == {

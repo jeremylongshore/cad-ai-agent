@@ -19,7 +19,7 @@ from .sheet_manifest import drawing_snapshot
 from .takeoff_engine import PATH_TYPES, generate_takeoff, is_measured_path, takeoff_zone_tolerance
 from .zone_detector import detect_zones
 
-MeasurementVersion = Literal[1, 2, 3, 4]
+MeasurementVersion = Literal[1, 2, 3, 4, 5]
 
 # Freeze the entities measured by each published schedule format for source verification.
 _V1_PATHS = frozenset({EntityType.LINE, EntityType.LWPOLYLINE})
@@ -28,6 +28,7 @@ _VERSION_PATHS: dict[MeasurementVersion, frozenset[EntityType]] = {
     2: _V1_PATHS | {EntityType.ARC, EntityType.CIRCLE},
     3: PATH_TYPES,
     4: PATH_TYPES,
+    5: PATH_TYPES,
 }
 
 DeltaStatus = Literal["added", "removed", "changed", "unchanged", "review"]
@@ -86,6 +87,7 @@ def _measure(
             model,
             tolerance=tolerance,
             replay_legacy_schedule=EntityType.POLYLINE not in linear_types,
+            separate_elevations=version >= 5,
         )
         report = generate_takeoff(
             model,
@@ -138,7 +140,7 @@ def _sum(items: list[TakeoffReportItem]) -> Decimal:
 
 
 def compare_takeoff(
-    before: Path, after: Path, *, unit: str, join_mm: float = 0.5, version: MeasurementVersion = 4
+    before: Path, after: Path, *, unit: str, join_mm: float = 0.5, version: MeasurementVersion = 5
 ) -> TakeoffComparison:
     first, before_items = _measure(before, unit, join_mm, version)
     second, after_items = _measure(after, unit, join_mm, version)

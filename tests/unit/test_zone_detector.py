@@ -639,3 +639,60 @@ class TestGeometryHelpers:
         c = _polygon_centroid(points)
         assert c.x == pytest.approx(30.0)
         assert c.y == pytest.approx(7.5)
+
+
+def test_projection_of_disconnected_levels_never_closes_a_floor(tmp_path):
+    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+
+    path = tmp_path / "separate-walls.dxf"
+    d = ezdxf.new(units=ezdxf.units.FT)
+    points = [(0, 0), (5, 0), (5, 5), (0, 5)]
+    for i, start in enumerate(points):
+        z = 8 * (i % 2)
+        d.modelspace().add_line((*start, z), (*points[(i + 1) % 4], z))
+    # A sloping replacement for a missing horizontal edge still cannot close the room.
+    d.modelspace().add_line((5, 0, 0), (5, 5, 8))
+    d.saveas(path)
+    assert detect_zones(load_dxf(path)).zone_count == 0
+    assert all(r.category.value != "area" for r in compare_takeoff(path, path, unit="ft").rows)
+    for version in (1, 2, 3, 4):
+        old = compare_takeoff(path, path, unit="ft", version=version)
+        assert [r.before for r in old.rows if r.category.value == "area"] == [25]
+
+
+def test_stacked_floors_have_independent_topology_overlaps_and_labels(tmp_path):
+    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+
+    path = tmp_path / "floors.dxf"
+    d = ezdxf.new(units=ezdxf.units.FT)
+    d.layers.add("WALLS")
+    m = d.modelspace()
+    points = [(0, 0), (5, 0), (5, 5), (0, 5)]
+    lower = {
+        m.add_line((*p, 0), (*points[(i + 1) % 4], 0), dxfattribs={"layer": "WALLS"}).dxf.handle
+        for i, p in enumerate(points)
+    }
+    # Reversed OCS reflects X and Z into world space.
+    upper = m.add_lwpolyline(
+        [(-x, y) for x, y in points],
+        close=True,
+        dxfattribs={"layer": "WALLS", "extrusion": (0, 0, -1), "elevation": -8},
+    )
+    m.add_lwpolyline(points, close=True, dxfattribs={"layer": "WALLS", "extrusion": (0, 1, 0)})
+    m.add_text("KITCHEN", dxfattribs={"insert": (2, 2, 0)})
+    m.add_text("OFFICE", dxfattribs={"insert": (-2, 2, -8), "extrusion": (0, 0, -1)})
+    d.saveas(path)
+    result = detect_zones(load_dxf(path))
+    assert result.total_area == 50 and not result.warnings
+    by_z = {z.centroid.z: z for z in result.zones}
+    assert set(by_z[0].source_handles) == lower
+    assert by_z[0].inferred_type == "kitchen"
+    assert by_z[8].source_handles == [upper.dxf.handle]
+    assert by_z[8].centroid.x == 2.5 and by_z[8].inferred_type == "office"
+    # Convert both floor elevations and quantities to the schedule units.
+    (row,) = (r for r in compare_takeoff(path, path, unit="in").rows if r.category.value == "area")
+    assert row.before == 7200 and row.delta == 0
+    assert {i.notes for i in row.before_items} == {
+        "Perimeter: 240.0 in, floor elevation 0 in",
+        "Perimeter: 240.0 in, floor elevation 96 in",
+    }

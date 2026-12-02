@@ -244,6 +244,10 @@ def _measure_zone_areas(
 
     for zone in zones.zones:
         zone_type = zone.inferred_type or "unknown"
+        suffix = f" {unit}" if unit else ""
+        notes = f"Perimeter: {zone.perimeter * factor:.1f}{suffix}"
+        if zone.centroid.z is not None:
+            notes += f", floor elevation {zone.centroid.z * factor:.12g}{suffix}"
         items.append(
             TakeoffReportItem(
                 name=f"{zone_type.replace('_', ' ').title()} ({zone.zone_id[:8]})",
@@ -252,7 +256,7 @@ def _measure_zone_areas(
                 unit=f"sq_{unit or 'drawing_units'}",
                 zone_id=zone.zone_id,
                 entity_handles=zone.source_handles,
-                notes=f"Perimeter: {zone.perimeter * factor:.1f}" + (f" {unit}" if unit else ""),
+                notes=notes,
             )
         )
 

@@ -314,10 +314,10 @@ Use `--output quantities.csv` or `--output evidence.json` to save a new UTF-8 fi
 
 CSV includes unchanged rows, numeric signed deltas, stable row IDs and both source hashes.
 JSON also records excluded entity types, individual takeoff items, source handles and room
-IDs. New schedules use measurement version 4. LINE and ordinary 3D POLYLINE runs use their XYZ endpoints. For example, a pipe with 3 feet of horizontal run and 4 feet of rise measures 5 feet. A vertical riser contributes its full height. A closed 3D polyline includes the segment back to its first vertex. The highlight PDF marks a vertical run at its plan location and gives the selected elevation range.
+IDs. New schedules use measurement version 5. LINE and ordinary 3D POLYLINE runs use their XYZ endpoints. For example, a pipe with 3 feet of horizontal run and 4 feet of rise measures 5 feet. A vertical riser contributes its full height. A closed 3D polyline includes the segment back to its first vertex. The highlight PDF marks a vertical run at its plan location and gives the selected elevation range.
 
-Versions 1–3 verify against their original rules, including projected XY line lengths. Generate a new comparison to measure elevation changes. Tilted 2D paths contribute their in-plane length. Horizontal closed contours on eligible layers can contribute room candidates. Fitted polylines, meshes and polyfaces remain outside the linear takeoff.
-If candidates overlap in the same layout, standalone takeoff lists the individual
+Versions 1–4 verify against their original rules. Versions 1–3 use projected XY line lengths. Version 4 measures spatial lengths but projects room boundaries across elevations. Generate a new comparison for elevation-aware room quantities. Version 5 traces walls and matches labels at the same model-space elevation. Its XY join tolerance operates within each floor. A sloping wall or tilted outline can contribute drawn length. Floor area requires a horizontal enclosure on an eligible layer. The room evidence gives its elevation in the selected unit. Fitted polylines, meshes and polyfaces remain outside the linear takeoff.
+If candidates overlap at the same elevation in the same layout, standalone takeoff lists the individual
 areas and a warning. The signed schedule marks the affected area total for review.
 Nested outlines can describe a boundary and a cutout. Use the source handles to
 decide which geometry belongs in the estimate.

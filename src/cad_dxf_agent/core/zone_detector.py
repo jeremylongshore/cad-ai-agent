@@ -48,6 +48,7 @@ def detect_zones(
     *,
     tolerance: float = 0.5,
     replay_legacy_schedule: bool = False,
+    separate_elevations: bool = True,
 ) -> ZoneDetectionResult:
     """Detect enclosed zones/rooms from drawing geometry.
 
@@ -55,6 +56,7 @@ def detect_zones(
         context: Drawing context with entities.
         tolerance: Distance threshold for point matching (default 0.5 units).
         replay_legacy_schedule: Reproduce the room and warning rules of v1/v2 evidence.
+        separate_elevations: Find floor boundaries and labels in their horizontal world plane (v5).
 
     Returns:
         ZoneDetectionResult with detected zones, total area, and confidence.
@@ -66,27 +68,33 @@ def detect_zones(
     structural_layers = _get_structural_layers(layer_cls)
 
     # Collect text entities for zone label inference
-    text_entities = _collect_text_entities(context)
+    separate_elevations = separate_elevations and not replay_legacy_schedule
+    text_entities = _collect_text_entities(context, separate_elevations)
 
     zones: list[DetectedZone] = []
 
     # Strategy 1: closed planar polyline boundaries
     polyline_zones = _extract_closed_polylines(
-        context, structural_layers, tolerance, not replay_legacy_schedule
+        context, structural_layers, tolerance, not replay_legacy_schedule, separate_elevations
     )
     zones.extend(polyline_zones)
 
     # Strategy 2: connected LINE tracing
     warnings: list[str] = []
-    line_zones = _extract_line_cycles(context, structural_layers, tolerance, warnings)
+    line_zones = _extract_line_cycles(
+        context, structural_layers, tolerance, warnings, separate_elevations
+    )
     zones.extend(line_zones)
     # Replaying older schedules must reproduce their original boundary and warning rules.
-    ambiguous = [] if replay_legacy_schedule else _overlapping_room_warnings(zones)
+    ambiguous = (
+        [] if replay_legacy_schedule else _overlapping_room_warnings(zones, separate_elevations)
+    )
     warnings.extend(ambiguous)
 
     # Classify zone types based on area + nearby text
     for zone in zones:
-        zone.inferred_type = _classify_zone(zone, text_entities.get(zone.space, []))
+        plane = (zone.space, (zone.centroid.z or 0.0) if separate_elevations else None)
+        zone.inferred_type = _classify_zone(zone, text_entities.get(plane, []))
 
     total_area = None if ambiguous else sum(z.area for z in zones)
     confidence = min(1.0, len(zones) * 0.2) if zones else 0.0
@@ -100,13 +108,14 @@ def detect_zones(
     )
 
 
-def _overlapping_room_warnings(zones: list[DetectedZone]) -> list[str]:
-    """Find an ambiguous room total per layout, respecting interior rings and shared walls."""
-    by_space: dict[str, list[DetectedZone]] = defaultdict(list)
+def _overlapping_room_warnings(zones: list[DetectedZone], separate_elevations: bool) -> list[str]:
+    """Check for overlap within each measured plane, respecting interior rings and shared walls."""
+    by_plane: dict[tuple[str, float | None], list[DetectedZone]] = defaultdict(list)
     for zone in zones:
-        by_space[zone.space].append(zone)
+        elevation = (zone.centroid.z or 0.0) if separate_elevations else None
+        by_plane[zone.space, elevation].append(zone)
     warnings = []
-    for space, candidates in by_space.items():
+    for (space, _), candidates in by_plane.items():
         polygons = [
             ShapelyPolygon(
                 [(p.x, p.y) for p in zone.boundary],
@@ -162,14 +171,19 @@ def _get_structural_layers(layer_cls: LayerClassification) -> set[str]:
 
 def _collect_text_entities(
     context: DrawingContext,
-) -> dict[str, list[tuple[Point2D, str]]]:
-    """Group room labels by drawing space."""
-    results: dict[str, list[tuple[Point2D, str]]] = defaultdict(list)
+    separate_elevations: bool,
+) -> dict[tuple[str, float | None], list[tuple[Point2D, str]]]:
+    """Group room labels by layout and, for current measurements, their world elevation."""
+    results: dict[tuple[str, float | None], list[tuple[Point2D, str]]] = defaultdict(list)
     for entity in context.entities:
         if entity.entity_type not in (EntityType.TEXT, EntityType.MTEXT):
             continue
         if entity.text_content and entity.insert_point:
-            results[entity.space].append((entity.insert_point, entity.text_content.strip().upper()))
+            point = entity.insert_point
+            if separate_elevations and (world := entity.attributes.get("world_insert")):
+                point = Point2D(x=world[0], y=world[1], z=world[2])
+            elevation = (point.z or 0.0) if separate_elevations else None
+            results[entity.space, elevation].append((point, entity.text_content.strip().upper()))
     return results
 
 
@@ -178,6 +192,7 @@ def _extract_closed_polylines(
     structural_layers: set[str],
     tolerance: float,
     include_classic_polylines: bool,
+    separate_elevations: bool,
 ) -> list[DetectedZone]:
     """Find planar closed boundaries eligible for floor-area detection."""
     zones = []
@@ -201,6 +216,12 @@ def _extract_closed_polylines(
             continue
 
         bulges = entity.attributes.get("bulges", ())
+        if separate_elevations and (normal := entity.attributes.get("lwpolyline_normal")):
+            if normal[0] != 0 or normal[1] != 0 or not normal[2]:
+                continue
+            if normal[2] < 0:
+                vertices = [Point2D(x=-p.x, y=p.y, z=-(p.z or 0.0)) for p in vertices]
+                bulges = [-b for b in bulges]
         if any(bulges if is_closed else bulges[:-1]):
             working = polyline_boundary(vertices, bulges, is_closed)
             area = polyline_area(vertices, bulges, is_closed)
@@ -220,6 +241,8 @@ def _extract_closed_polylines(
         if area <= 0 or len(working) < 3:
             continue
         centroid = _polygon_centroid(working)
+        if separate_elevations:
+            centroid.z = working[0].z or 0.0
 
         zones.append(
             DetectedZone(
@@ -240,9 +263,10 @@ def _extract_line_cycles(
     structural_layers: set[str],
     tolerance: float,
     warnings: list[str],
+    separate_elevations: bool,
 ) -> list[DetectedZone]:
-    """Node wall intersections and extract the bounded faces in each layout."""
-    by_space: dict[str, list[tuple[LineString, str]]] = defaultdict(list)
+    """Node wall intersections and extract bounded faces within each horizontal plane."""
+    by_plane: dict[tuple[str, float | None], list[tuple[LineString, str]]] = defaultdict(list)
     for entity in context.entities:
         if entity.entity_type != EntityType.LINE:
             continue
@@ -251,12 +275,15 @@ def _extract_line_cycles(
         points = entity_points(entity)
         if len(points) < 2:
             continue
+        elevation = (points[0].z or 0.0) if separate_elevations else None
+        if separate_elevations and elevation != (points[1].z or 0.0):
+            continue
         start, end = (_snap_point(p.x, p.y, tolerance) for p in points[:2])
         if start != end:
-            by_space[entity.space].append((LineString([start, end]), entity.handle))
+            by_plane[entity.space, elevation].append((LineString([start, end]), entity.handle))
 
     zones = []
-    for space, walls in by_space.items():
+    for (space, elevation), walls in by_plane.items():
         lines = [line for line, _ in walls]
         index = STRtree(lines)
         if _too_many_crossings(lines, index):
@@ -283,14 +310,16 @@ def _extract_line_cycles(
             zones.append(
                 DetectedZone(
                     space=space,
-                    boundary=[Point2D(x=x, y=y) for x, y in polygon.exterior.coords[:-1]],
+                    boundary=[
+                        Point2D(x=x, y=y, z=elevation) for x, y in polygon.exterior.coords[:-1]
+                    ],
                     holes=[
-                        [Point2D(x=x, y=y) for x, y in ring.coords[:-1]]
+                        [Point2D(x=x, y=y, z=elevation) for x, y in ring.coords[:-1]]
                         for ring in polygon.interiors
                     ],
                     area=polygon.area,
                     perimeter=polygon.length,
-                    centroid=Point2D(x=polygon.centroid.x, y=polygon.centroid.y),
+                    centroid=Point2D(x=polygon.centroid.x, y=polygon.centroid.y, z=elevation),
                     source_handles=sorted(handles),
                     confidence=0.8,
                 )

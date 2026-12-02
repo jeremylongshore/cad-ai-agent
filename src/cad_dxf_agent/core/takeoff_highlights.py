@@ -116,7 +116,9 @@ def _draw_source(
         ax.set_xlim(left - padding, right + padding)
         ax.set_ylim(bottom - padding, top + padding)
         location = f"Selected X [{left:.12g}, {right:.12g}]   Y [{bottom:.12g}, {top:.12g}]"
-        if row.category.value == "linear" and review.schedule.version >= 4 and extent.size.z > 0:
+        if (row.category.value == "area" and review.schedule.version >= 5) or (
+            row.category.value == "linear" and review.schedule.version >= 4 and extent.size.z > 0
+        ):
             location += f"   Z [{extent.extmin.z:.12g}, {extent.extmax.z:.12g}]"
         location += f"   in {source.drawing_unit}"
     else:

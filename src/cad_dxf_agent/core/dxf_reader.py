@@ -203,6 +203,8 @@ def _parse_entity(
         if end_point.z is not None:
             attributes["end_z"] = end_point.z
     elif dxf_type == "LWPOLYLINE":
+        if entity.dxf.extrusion != (0, 0, 1):
+            attributes["lwpolyline_normal"] = tuple(entity.dxf.extrusion)
         points = list(entity.get_points(format="xyb"))  # type: ignore[attr-defined]
         elevation = _elevation(entity.dxf.get("elevation", None))
         if points:
@@ -216,6 +218,8 @@ def _parse_entity(
     elif dxf_type == "TEXT":
         insert = entity.dxf.insert
         insert_point = _point(insert)
+        if entity.dxf.extrusion != (0, 0, 1):
+            attributes["world_insert"] = tuple(entity.ocs().to_wcs(insert))
         text_content = entity.dxf.text
         text_geometry = _extract_text_geometry(entity)
     elif dxf_type == "MTEXT":
