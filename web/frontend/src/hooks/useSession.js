@@ -1,6 +1,6 @@
 import { useState, useCallback } from 'react';
 import {
-  uploadFile, v2Prompt, applyChanges, downloadFile, getRenderBlob, getDxfBlob,
+  uploadFile, openOfficeExample, v2Prompt, applyChanges, downloadFile, getRenderBlob, getDxfBlob,
   clearHistory, getEditHistory, restoreEdit, compareFiles, revisionUpload, revisionAlign, revisionDiff,
   revisionApprove, revisionApply, revisionDownloadBlob,
   v2Preview, v2Approve, v2Apply,
@@ -102,16 +102,18 @@ export function useSession() {
     setFileInfo({ ...data.file_info, page_classifications: data.page_classifications || data.file_info.page_classifications || null });
   }, [refreshEdited]);
 
-  const upload = useCallback(async (file) => {
+  const openTemporaryDrawing = useCallback(async (startSession, hint = '') => {
     setLoading(true);
     setLoadingStartTime(Date.now());
     setError(null);
     try {
-      const data = await uploadFile(file);
+      const data = await startSession();
       await loadDrawing(data);
-      const loaded = `Loaded ${file.name} (${data.file_info.entity_count} entities, ${data.file_info.layer_count} layers)`;
+      setDocumentId(null);
+      localStorage.removeItem('intentcad_active_document_id');
+      const loaded = `Loaded ${data.file_info.filename} (${data.file_info.entity_count} entities, ${data.file_info.layer_count} layers)`;
       const review = data.page_classifications?.some((page) => page.review?.length);
-      setMessages([msg('system', review ? `${loaded}. Review PDF import limits in Info.` : loaded)]);
+      setMessages([msg('system', review ? `${loaded}. Review PDF import limits in Info.` : loaded + hint)]);
       setOperations([]);
       setSelectedOps([]);
       setValidation(null);
@@ -122,6 +124,11 @@ export function useSession() {
       setLoadingStartTime(null);
     }
   }, [loadDrawing]);
+
+  const upload = useCallback((file) => openTemporaryDrawing(() => uploadFile(file)), [openTemporaryDrawing]);
+  const openExample = useCallback(() => openTemporaryDrawing(
+    openOfficeExample, '. Try “Summarize this drawing” to see what the plan contains.',
+  ), [openTemporaryDrawing]);
 
   const sendPrompt = useCallback(async (prompt, selectedRegions = null) => {
     if (!sessionId) return;
@@ -758,6 +765,7 @@ export function useSession() {
     error,
     clearError,
     upload,
+    openExample,
     sendPrompt,
     retryLastAi,
     toggleOp,

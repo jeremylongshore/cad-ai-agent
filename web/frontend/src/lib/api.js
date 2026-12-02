@@ -88,6 +88,11 @@ export async function uploadFile(file) {
   return res.json();
 }
 
+export async function openOfficeExample() {
+  const res = await request('/api/examples/office', { method: 'POST', _timeout: UPLOAD_TIMEOUT_MS });
+  return res.json();
+}
+
 export async function planEdit(sessionId, prompt) {
   const res = await request('/api/plan', {
     _timeout: 0, // The API enforces the configured planner deadline.

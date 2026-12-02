@@ -208,3 +208,52 @@ def test_image_only_upload_reports_omitted_geometry_and_withholds_takeoff(client
     assert report.status_code == 200, report.text
     assert report.json()["total_quantity_items"] is None
     assert report.json()["ambiguity_flags"] == ["incomplete_pdf_geometry"]
+
+
+@pytest.mark.web
+def test_office_example_uses_independent_user_sessions(client, auth_user):
+    from importlib.resources import files
+
+    from web.backend.main import session_mgr
+
+    source = files("cad_dxf_agent").joinpath("examples", "office", "issued.dxf")
+    original = source.read_bytes()
+    responses = [client.post("/api/examples/office") for _ in range(2)]
+    assert all(r.status_code == 200 for r in responses)
+    first, second = [r.json()["session_id"] for r in responses]
+    assert first != second
+    try:
+        for response in responses:
+            data = response.json()
+            assert data["file_info"]["filename"] == "office-issued.dxf"
+            assert data["file_info"]["entity_count"] > 0
+            session = session_mgr.get(data["session_id"], auth_user["uid"])
+            assert not session.document_id
+            assert session.working_path.read_bytes() == original
+            assert session.original_path.read_bytes() == original
+            with pytest.raises(PermissionError):
+                session_mgr.get(data["session_id"], "another-user")
+        session_mgr.get(first, auth_user["uid"]).working_path.write_bytes(b"independent edit")
+        assert session_mgr.get(second, auth_user["uid"]).working_path.read_bytes() == original
+        assert source.read_bytes() == original
+    finally:
+        for session_id in (first, second):
+            session_mgr.delete(session_id)
+
+
+@pytest.mark.web
+def test_unreadable_temporary_drawing_releases_session(client, auth_user):
+    from web.backend.main import session_mgr
+
+    def sessions():
+        return {s.session_id for s in session_mgr.list_user_sessions(auth_user["uid"])}
+
+    before = sessions()
+    response = client.post("/api/upload", files={"file": ("broken.dxf", b"unreadable DXF")})
+    assert response.status_code == 422
+    assert sessions() == before
+
+
+@pytest.mark.web
+def test_hosted_office_example_requires_auth(unauth_client):
+    assert unauth_client.post("/api/examples/office").status_code == 401

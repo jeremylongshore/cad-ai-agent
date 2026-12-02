@@ -12,6 +12,12 @@ Upload a DXF or vector PDF—or a DWG when the optional ODA File Converter is in
 
 [Analyze your first drawing](#analyze-your-first-drawing) · [Run the browser locally](#run-the-browser-app-locally) · [Measure a PDF](#measure-a-length-on-a-scaled-pdf-detail) · [Export a takeoff](#export-a-quantity-takeoff)
 
+## Try the browser with an example plan
+
+From the repository root, run `docker compose up --build` and open **http://localhost:3000**. Choose **Open example office plan**, then type **Summarize this drawing** in the chat. The example opens a temporary copy of a 30 × 20 ft office with two outlets. To work on your own drawing, choose **New File** and upload it.
+
+This single-user setup runs on your computer with a local SQLite document library. First launch needs internet access to build the containers. The walkthrough needs no domain, Firebase account or model API key. For shared access, see the separate [team hosting instructions](#host-the-browser-app-for-a-team).
+
 ## What Is This?
 
 **cad-dxf-agent** is a multi-capability platform that handles DXF drawings through natural language. Describe what you need — an edit, a compliance check, a quantity takeoff, a health report — and the platform classifies your intent, selects the right processing pipeline, and delivers structured results.
@@ -44,7 +50,7 @@ Upload a DXF or vector PDF—or a DWG when the optional ODA File Converter is in
 | Supported | Not Yet |
 |-----------|---------|
 | DXF files (2D) | DWG native editing; DWG import/export requires the separately installed ODA File Converter |
-| Model space + paper space layouts | 3D entities |
+| Model space + paper space layouts | |
 | LINE, LWPOLYLINE, TEXT, MTEXT, INSERT, CIRCLE, ARC | Dimension regeneration |
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | Xrefs |
 | Compliance validation (ADA/IBC/custom) | Title block revision table |

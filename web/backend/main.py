@@ -3,6 +3,7 @@
 Routes:
     GET  /api/health                  — Health check
     POST /api/upload                  — Upload DXF/PDF, get session + file info
+    POST /api/examples/office          — Open the packaged office plan in a temporary session
     POST /api/plan                    — Send prompt, get planned operations + preview
     POST /api/apply                   — Apply selected operations
     POST /api/compare                 — Upload revision DXF, compare against master
@@ -34,9 +35,11 @@ import asyncio
 import hashlib
 import logging
 import os
+import re
 import shutil
 import sys
 from contextlib import ExitStack, asynccontextmanager, closing
+from importlib.resources import files
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 from typing import TYPE_CHECKING, Any, Literal
@@ -1155,17 +1158,38 @@ async def upload(
     if ext not in (".dxf", ".pdf", ".dwg"):
         raise HTTPException(status_code=400, detail=f"Unsupported file type: {ext}")
 
-    session = session_mgr.create(user_id=user["uid"])
-    session_dir = Path("/tmp/cad-sessions") / session.session_id
-
-    # Save uploaded file — enforce size limit
-    upload_path = session_dir / f"upload{ext}"
-    content = await file.read()
+    content = await file.read(MAX_UPLOAD_SIZE + 1)
     if len(content) > MAX_UPLOAD_SIZE:
+        raise HTTPException(status_code=413, detail="File too large. Maximum is 25 MB.")
+    return _open_temporary_drawing(user["uid"], file.filename, content)
+
+
+@app.post("/api/examples/office")
+def open_office_example(user: dict = Depends(get_user)):
+    """Start a regular drawing session using the office plan shipped with the CLI."""
+    try:
+        content = files("cad_dxf_agent").joinpath("examples", "office", "issued.dxf").read_bytes()
+    except OSError as exc:
+        logger.exception("Could not read packaged office plan")
         raise HTTPException(
-            status_code=413,
-            detail=f"File too large ({len(content) / 1024 / 1024:.1f} MB). Maximum is 25 MB.",
-        )
+            status_code=503, detail="The office example is unavailable. You can upload a drawing."
+        ) from exc
+    return _open_temporary_drawing(user["uid"], "office-issued.dxf", content)
+
+
+def _open_temporary_drawing(user_id: str, filename: str, content: bytes):
+    session = session_mgr.create(user_id=user_id)
+    try:
+        return _initialize_temporary_drawing(session, filename, content)
+    except Exception:
+        session_mgr.delete(session.session_id)
+        raise
+
+
+def _initialize_temporary_drawing(session: Session, filename: str, content: bytes):
+    ext = Path(filename).suffix.lower()
+    session_dir = session.original_path.parent
+    upload_path = session_dir / f"upload{ext}"
     upload_path.write_bytes(content)
 
     # Convert if needed
@@ -1211,7 +1235,7 @@ async def upload(
         context = load_dxf(dxf_path)
         session.context = context
 
-        session.file_info = _drawing_file_info(file.filename, context)
+        session.file_info = _drawing_file_info(filename, context)
     except Exception as e:
         logger.error("Failed to load DXF: %s", e)
         raise HTTPException(
@@ -1677,28 +1701,42 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                 ).model_dump()
             )
 
-        # Handle summary — deterministic revision summary, no LLM
         if intent.family == TaskFamily.SUMMARY:
-            from cad_dxf_agent.core.design_ops import RevisionSummarizer
-
             ctx_start = _time.monotonic()
-            result = RevisionSummarizer().summarize(
-                comparison_result=session.comparison_result,
-                changeset=session.changeset,
-                context=session.context,
+            prompt = body.prompt.strip().lower().rstrip(".?!")
+            asks_for_changes = re.search(
+                r"\b(changes?|changed|revisions?|differences?|edits?|updates?|updated|"
+                r"modifications?|addend(?:um|a)|comparison)\b",
+                prompt,
             )
+            has_revision = session.comparison_result is not None or session.changeset is not None
+            bare_summary = prompt in {"summary", "summarize", "summarise"}
+            if asks_for_changes or (has_revision and bare_summary):
+                from cad_dxf_agent.core.design_ops import RevisionSummarizer
+
+                revision = RevisionSummarizer().summarize(
+                    comparison_result=session.comparison_result,
+                    changeset=session.changeset,
+                    context=session.context,
+                )
+                data = revision.model_dump()
+                confidence = min((e.confidence for e in revision.key_changes), default=0.5)
+                flags = revision.ambiguity_flags
+            else:
+                from cad_dxf_agent.core.drawing_summarizer import summarize_drawing
+
+                data = summarize_drawing(session.context).model_dump()
+                confidence = None
+                flags = []
+
             audit.context_build_time_ms = (_time.monotonic() - ctx_start) * 1000
             audit.total_request_time_ms = (_time.monotonic() - total_start) * 1000
-
             return _enrich(
                 ResponseBuilder.summary_result(
-                    message=result.headline,
-                    data=result.model_dump(),
-                    confidence=min(
-                        (e.confidence for e in result.key_changes),
-                        default=0.5,
-                    ),
-                    ambiguity_flags=result.ambiguity_flags,
+                    message=data["headline"],
+                    data=data,
+                    confidence=confidence,
+                    ambiguity_flags=flags,
                     audit=audit,
                 ).model_dump()
             )

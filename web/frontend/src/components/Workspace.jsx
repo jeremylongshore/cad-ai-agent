@@ -194,7 +194,7 @@ export default function Workspace({ user, onSignOut }) {
           >
             <DocumentLibrary
               documents={library.documents}
-              activeDocumentId={library.activeDocumentId}
+              activeDocumentId={session.documentId}
               storageUsage={library.storageUsage}
               loading={library.libraryLoading}
               error={library.libraryError}
@@ -212,6 +212,11 @@ export default function Workspace({ user, onSignOut }) {
                 Upload a drawing for this session
               </h2>
               <FileUpload onUpload={session.upload} loading={loading} />
+              <div style={{ textAlign: 'center' }}>
+                <button className="btn btn--secondary" onClick={session.openExample} disabled={loading}>
+                  Open example office plan
+                </button>
+              </div>
               <p className="text-sm text-secondary" style={{ textAlign: 'center' }}>
                 To keep a DXF in your library, use Upload under Documents.
               </p>
@@ -279,7 +284,7 @@ export default function Workspace({ user, onSignOut }) {
             }}>
               <DocumentLibrary
                 documents={library.documents}
-                activeDocumentId={library.activeDocumentId}
+                activeDocumentId={session.documentId}
                 storageUsage={library.storageUsage}
                 loading={library.libraryLoading}
                 error={library.libraryError}

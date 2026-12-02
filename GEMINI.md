@@ -4,6 +4,8 @@
 Local-first DXF layout editor evolving into a Drawing Intelligence Platform.
 LLM returns structured JSON operations (never raw DXF). Original files never modified.
 
+For a local first-run review, start the browser with `docker compose up --build`, open `http://localhost:3000`, choose **Open example office plan** and send **Summarize this drawing**. The temporary session should display six entities and leave the SQLite library unchanged. [Local and shared hosting](README.md#run-the-browser-app-locally)
+
 ## Review Priorities
 1. **Safety**: Protected layers (TITLE, TITLEBLOCK, SEAL, REVISION) must never be editable
 2. **LLM boundary**: LLM must never produce raw DXF — only structured EditOperation objects

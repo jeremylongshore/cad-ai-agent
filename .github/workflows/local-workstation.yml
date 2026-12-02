@@ -23,6 +23,13 @@ jobs:
       - uses: actions/checkout@v7
       - name: Build and start the loopback workspace
         run: docker compose up -d --build --wait
+      - name: Open the packaged example without populating the library
+        run: |
+          base=http://127.0.0.1:3000
+          session=$(curl -fsS -X POST "$base/api/examples/office" | jq -er .session_id)
+          curl -fsS "$base/api/dxf?type=original&session_id=$session" -o "$RUNNER_TEMP/office.dxf"
+          cmp src/cad_dxf_agent/examples/office/issued.dxf "$RUNNER_TEMP/office.dxf"
+          curl -fsS "$base/api/documents" | jq -e '.documents | length == 0'
       - name: Reopen a library DXF after replacing both containers
         run: |
           base=http://127.0.0.1:3000
