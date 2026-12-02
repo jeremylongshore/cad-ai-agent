@@ -28,7 +28,9 @@ from .entity_geometry import entity_is_closed, entity_points
 from .pdf_classifier import pdf_takeoff_review
 from .polyline_geometry import polyline_length
 
-PATH_TYPES = frozenset({EntityType.LINE, EntityType.LWPOLYLINE, EntityType.ARC, EntityType.CIRCLE})
+PATH_TYPES = frozenset(
+    {EntityType.LINE, EntityType.LWPOLYLINE, EntityType.POLYLINE, EntityType.ARC, EntityType.CIRCLE}
+)
 
 TAKEOFF_UNITS = {
     "mm": DrawingUnit.MILLIMETERS,
@@ -90,7 +92,11 @@ def generate_takeoff(
             zones = None
 
     if zones is None:
-        zones = detect_zones(context, tolerance=takeoff_zone_tolerance(context, join_mm))
+        zones = detect_zones(
+            context,
+            tolerance=takeoff_zone_tolerance(context, join_mm),
+            replay_legacy_schedule=EntityType.POLYLINE not in linear_types,
+        )
 
     items: list[TakeoffReportItem] = []
 
@@ -116,6 +122,7 @@ def generate_takeoff(
 
     return TakeoffReport(
         items=items,
+        warnings=zones.warnings,
         total_items=len(items),
         zone_count=zones.zone_count,
         entity_count=context.entity_count,
@@ -163,6 +170,13 @@ def _count_symbols(context: DrawingContext) -> list[TakeoffReportItem]:
     return items
 
 
+def is_measured_path(entity: EntityRef, linear_types: frozenset[EntityType]) -> bool:
+    plane = entity.attributes.get("polyline_plane")
+    if entity.entity_type == EntityType.POLYLINE and plane not in ("horizontal", "tilted"):
+        return False
+    return entity.entity_type in linear_types
+
+
 def _measure_linear(
     context: DrawingContext,
     *,
@@ -177,7 +191,7 @@ def _measure_linear(
     layer_handles: dict[str, list[str]] = {}
 
     for entity in context.entities:
-        if entity.entity_type not in linear_types:
+        if not is_measured_path(entity, linear_types):
             continue
         length = _entity_length(entity)
         if length <= 0:
@@ -260,7 +274,7 @@ def _entity_length(entity: EntityRef) -> float:
     """Compute the length of supported DXF path geometry."""
     if entity.entity_type == EntityType.LINE:
         return _line_length(entity)
-    if entity.entity_type == EntityType.LWPOLYLINE:
+    if entity.entity_type in (EntityType.LWPOLYLINE, EntityType.POLYLINE):
         return _polyline_length(entity)
     if entity.entity_type in (EntityType.ARC, EntityType.CIRCLE):
         geometry = entity.geometry

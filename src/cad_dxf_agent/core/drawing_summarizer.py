@@ -34,7 +34,8 @@ class DrawingSummary(BaseModel):
     drawing_type: str
     entity_count: int = 0
     layer_count: int = 0
-    total_area: float = 0.0
+    total_area: float | None = 0.0
+    zone_warnings: list[str] = Field(default_factory=list)
     room_count: int = 0
     rooms: list[RoomSummary] = Field(default_factory=list)
     key_features: list[str] = Field(default_factory=list)
@@ -101,7 +102,8 @@ def summarize_drawing(
         drawing_type=drawing_type,
         entity_count=context.entity_count,
         layer_count=len(context.layers),
-        total_area=round(zones.total_area, 1),
+        total_area=round(zones.total_area, 1) if zones.total_area is not None else None,
+        zone_warnings=zones.warnings,
         room_count=len(rooms),
         rooms=rooms,
         key_features=key_features,
@@ -238,10 +240,15 @@ def _build_description(
     )
 
     if zones.zone_count > 0:
-        sentences.append(
-            f"{zones.zone_count} enclosed space(s) detected "
-            f"with a total area of {zones.total_area:.0f} square units."
-        )
+        if zones.total_area is None:
+            sentences.append(
+                f"{zones.zone_count} enclosed contours detected. Review the floor-area total."
+            )
+        else:
+            sentences.append(
+                f"{zones.zone_count} enclosed space(s) detected "
+                f"with a total area of {zones.total_area:.0f} square units."
+            )
 
         if rooms:
             room_list = ", ".join(f"{r.name} ({r.area:.0f} sq units)" for r in rooms[:5])

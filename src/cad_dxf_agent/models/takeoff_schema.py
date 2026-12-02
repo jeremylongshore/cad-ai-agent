@@ -39,6 +39,7 @@ class TakeoffReport(BaseModel):
     """Aggregate takeoff report with categorized items."""
 
     items: list[TakeoffReportItem] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
     total_items: int = 0
     zone_count: int = 0
     entity_count: int = 0

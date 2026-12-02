@@ -1,7 +1,7 @@
 """Zone detector — finds enclosed spaces in architectural drawings.
 
 Deterministic (no LLM). Two detection strategies:
-1. Closed LWPOLYLINE extraction — entities where first vertex ≈ last vertex
+1. Closed planar polyline extraction — entities where first vertex ≈ last vertex
 2. Polygonization of LINE walls, grouped by drawing space
 
 Each detected zone gets area (shoelace formula), perimeter, centroid,
@@ -28,6 +28,7 @@ from .polyline_geometry import polyline_area, polyline_boundary, polyline_length
 
 # Intersecting detail strokes can produce quadratically many faces during noding.
 _MAX_WALL_CROSSINGS = 20_000
+_MAX_ZONE_OVERLAP_CHECKS = 20_000
 
 # --- Zone classification thresholds (area in drawing units²) ---
 _AREA_CLOSET_MAX = 20
@@ -46,12 +47,14 @@ def detect_zones(
     context: DrawingContext,
     *,
     tolerance: float = 0.5,
+    replay_legacy_schedule: bool = False,
 ) -> ZoneDetectionResult:
     """Detect enclosed zones/rooms from drawing geometry.
 
     Args:
         context: Drawing context with entities.
         tolerance: Distance threshold for point matching (default 0.5 units).
+        replay_legacy_schedule: Reproduce the room and warning rules of v1/v2 evidence.
 
     Returns:
         ZoneDetectionResult with detected zones, total area, and confidence.
@@ -67,20 +70,25 @@ def detect_zones(
 
     zones: list[DetectedZone] = []
 
-    # Strategy 1: closed LWPOLYLINE extraction
-    polyline_zones = _extract_closed_polylines(context, structural_layers, tolerance)
+    # Strategy 1: closed planar polyline boundaries
+    polyline_zones = _extract_closed_polylines(
+        context, structural_layers, tolerance, not replay_legacy_schedule
+    )
     zones.extend(polyline_zones)
 
     # Strategy 2: connected LINE tracing
     warnings: list[str] = []
     line_zones = _extract_line_cycles(context, structural_layers, tolerance, warnings)
     zones.extend(line_zones)
+    # Replaying older schedules must reproduce their original boundary and warning rules.
+    ambiguous = [] if replay_legacy_schedule else _overlapping_room_warnings(zones)
+    warnings.extend(ambiguous)
 
     # Classify zone types based on area + nearby text
     for zone in zones:
         zone.inferred_type = _classify_zone(zone, text_entities.get(zone.space, []))
 
-    total_area = sum(z.area for z in zones)
+    total_area = None if ambiguous else sum(z.area for z in zones)
     confidence = min(1.0, len(zones) * 0.2) if zones else 0.0
 
     return ZoneDetectionResult(
@@ -90,6 +98,46 @@ def detect_zones(
         zone_count=len(zones),
         confidence=confidence,
     )
+
+
+def _overlapping_room_warnings(zones: list[DetectedZone]) -> list[str]:
+    """Find an ambiguous room total per layout, respecting interior rings and shared walls."""
+    by_space: dict[str, list[DetectedZone]] = defaultdict(list)
+    for zone in zones:
+        by_space[zone.space].append(zone)
+    warnings = []
+    for space, candidates in by_space.items():
+        polygons = [
+            ShapelyPolygon(
+                [(p.x, p.y) for p in zone.boundary],
+                [[(p.x, p.y) for p in ring] for ring in zone.holes],
+            )
+            for zone in candidates
+        ]
+        tree = STRtree(polygons)
+        checks = 0
+        for i, poly in enumerate(polygons):
+            if not poly.is_valid:
+                warnings.append(
+                    f"{space}: invalid boundary for zone {candidates[i].zone_id}. Review room area."
+                )
+                break
+            nearby = tree.query(poly)
+            previous = nearby[nearby < i]
+            checks += len(previous)
+            if checks > _MAX_ZONE_OVERLAP_CHECKS:
+                warnings.append(f"{space}: too many possible room overlaps to verify the total.")
+                break
+            overlap = next(
+                (j for j in previous if poly.relate_pattern(polygons[j], "T********")), None
+            )
+            if overlap is not None:
+                warnings.append(
+                    f"{space}: zones {candidates[overlap].zone_id} and {candidates[i].zone_id} "
+                    "overlap in plan. Review the floor-area total before using it."
+                )
+                break
+    return warnings
 
 
 def _get_structural_layers(layer_cls: LayerClassification) -> set[str]:
@@ -129,11 +177,16 @@ def _extract_closed_polylines(
     context: DrawingContext,
     structural_layers: set[str],
     tolerance: float,
+    include_classic_polylines: bool,
 ) -> list[DetectedZone]:
-    """Find closed LWPOLYLINE entities and convert to zones."""
+    """Find planar closed boundaries eligible for floor-area detection."""
     zones = []
     for entity in context.entities:
-        if entity.entity_type != EntityType.LWPOLYLINE:
+        if entity.entity_type != EntityType.LWPOLYLINE and not (
+            include_classic_polylines
+            and entity.entity_type == EntityType.POLYLINE
+            and entity.attributes.get("polyline_plane") == "horizontal"
+        ):
             continue
 
         # Layer filtering: skip non-structural layers if we have structural ones

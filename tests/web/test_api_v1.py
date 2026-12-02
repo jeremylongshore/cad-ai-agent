@@ -219,6 +219,14 @@ class TestV1Zones:
             assert "x" in zone["centroid"]
             assert "y" in zone["centroid"]
 
+    def test_nested_classic_contours_withhold_the_combined_area(self, client):
+        drawing = Path(__file__).parents[1] / "fixtures/dxf_zoo/sourced/jscad-polylines.dxf"
+        response = _upload(client, "/api/v1/zones", drawing)
+        assert response.status_code == 200
+        data = response.json()
+        assert sorted(zone["area"] for zone in data["zones"]) == [73912, 89928]
+        assert data["total_area"] is None and "overlap" in data["warnings"][0]
+
     def test_zones_empty_drawing(self, client, tmp_path):
         dxf = create_empty_dxf(tmp_path)
         resp = _upload(client, "/api/v1/zones", dxf)

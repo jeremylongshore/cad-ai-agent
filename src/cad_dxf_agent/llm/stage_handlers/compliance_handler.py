@@ -12,7 +12,8 @@ from cad_dxf_agent.core.compliance_rules import check_compliance
 from cad_dxf_agent.models.cad_schema import DrawingContext
 from cad_dxf_agent.models.compliance_schema import ComplianceReport
 from cad_dxf_agent.models.objective_schema import ObjectiveClassification
-from cad_dxf_agent.models.zone_schema import ZoneDetectionResult
+
+from .detect_zones_handler import zones_from_stage_context
 
 
 class ComplianceHandler:
@@ -35,24 +36,8 @@ class ComplianceHandler:
         if not isinstance(drawing_context, DrawingContext):
             drawing_context = DrawingContext(**drawing_context)
 
-        # Use pre-computed zones from prior stage if available
-        zones = None
-        raw_zones = context.get("zones")
-        if raw_zones is not None:
-            if isinstance(raw_zones, ZoneDetectionResult):
-                zones = raw_zones
-            elif isinstance(raw_zones, list):
-                zones = ZoneDetectionResult(
-                    zones=raw_zones,
-                    total_area=context.get("total_area", 0.0),
-                    zone_count=context.get("zone_count", 0),
-                    confidence=context.get("zone_confidence", 0.0),
-                    warnings=context.get("zone_warnings", []),
-                )
-
-        # Determine profile from prompt keywords or default to "ibc"
+        zones = zones_from_stage_context(context)
         profile = _detect_profile(prompt)
-
         report = check_compliance(drawing_context, profile=profile, zones=zones)
 
         return {

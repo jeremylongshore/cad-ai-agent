@@ -252,6 +252,7 @@ class TestLineSegmentCycles:
         path = tmp_path / "nested.dxf"
         doc.saveas(path)
         result = detect_zones(load_dxf(path))
+        assert not result.warnings
         inner, outer = sorted(result.zones, key=lambda z: z.area)
         assert result.total_area == pytest.approx(400)
         assert (inner.area, outer.area, outer.perimeter) == (100, 300, 120)

@@ -92,6 +92,9 @@ def cmd_takeoff(args: Namespace) -> int:
     except ValueError as exc:
         print(f"cad-analyze: {exc}", file=sys.stderr)
         return 2
+    if not args.json:
+        for warning in report.warnings:
+            print(warning, file=sys.stderr)
     if args.csv:
         writer = csv.writer(sys.stdout, lineterminator="\n", quoting=csv.QUOTE_ALL)
         for row in report.to_csv_rows():
@@ -121,6 +124,9 @@ def cmd_rfi(args: Namespace) -> int:
 def cmd_zones(args: Namespace) -> int:
     ctx = _load_context(args.dxf)
     report = detect_zones(ctx, tolerance=args.tolerance)
+    if not args.json:
+        for warning in report.warnings:
+            print(warning, file=sys.stderr)
     _emit(report, title="Zone Detection", as_json=args.json)
     return 0
 

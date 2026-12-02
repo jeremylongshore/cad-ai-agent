@@ -16,10 +16,18 @@ from ..models.takeoff_schema import TakeoffCategory, TakeoffReportItem
 from .dxf_reader import load_dxf
 from .pdf_classifier import pdf_takeoff_review
 from .sheet_manifest import drawing_snapshot
-from .takeoff_engine import PATH_TYPES, generate_takeoff, takeoff_zone_tolerance
+from .takeoff_engine import PATH_TYPES, generate_takeoff, is_measured_path, takeoff_zone_tolerance
 from .zone_detector import detect_zones
 
-MeasurementVersion = Literal[1, 2]
+MeasurementVersion = Literal[1, 2, 3]
+
+# Freeze the entities measured by each published schedule format for source verification.
+_V1_PATHS = frozenset({EntityType.LINE, EntityType.LWPOLYLINE})
+_VERSION_PATHS: dict[MeasurementVersion, frozenset[EntityType]] = {
+    1: _V1_PATHS,
+    2: _V1_PATHS | {EntityType.ARC, EntityType.CIRCLE},
+    3: PATH_TYPES,
+}
 
 DeltaStatus = Literal["added", "removed", "changed", "unchanged", "review"]
 
@@ -71,15 +79,20 @@ def _measure(
     model = ctx.model_copy(update={"entities": model_entities})
     try:
         tolerance = takeoff_zone_tolerance(model, join_mm)
-        zones = detect_zones(model, tolerance=tolerance)
+        zones = detect_zones(
+            model,
+            tolerance=tolerance,
+            replay_legacy_schedule=EntityType.POLYLINE not in linear_types,
+        )
         report = generate_takeoff(
             model, zones=zones, unit=unit, full_evidence=True, linear_types=linear_types
         )
     except ValueError as exc:
         raise ValueError(f"{path.name}: {exc}") from exc
-    measured_types = linear_types | {EntityType.INSERT}
     unmeasured = Counter(
-        e.entity_type.value for e in model_entities if e.entity_type not in measured_types
+        e.entity_type.value
+        for e in model_entities
+        if e.entity_type != EntityType.INSERT and not is_measured_path(e, linear_types)
     )
     source = QuantitySource(
         filename=path.name,
@@ -116,11 +129,9 @@ def _sum(items: list[TakeoffReportItem]) -> Decimal:
 
 
 def compare_takeoff(
-    before: Path, after: Path, *, unit: str, join_mm: float = 0.5, version: MeasurementVersion = 2
+    before: Path, after: Path, *, unit: str, join_mm: float = 0.5, version: MeasurementVersion = 3
 ) -> TakeoffComparison:
-    linear_types = (
-        frozenset({EntityType.LINE, EntityType.LWPOLYLINE}) if version == 1 else PATH_TYPES
-    )
+    linear_types = _VERSION_PATHS[version]
     first, before_items = _measure(before, unit, join_mm, linear_types)
     second, after_items = _measure(after, unit, join_mm, linear_types)
     old, new = _group(before_items), _group(after_items)

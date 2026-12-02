@@ -271,10 +271,10 @@ cad-analyze takeoff floor-plan.dxf --unit m --json
 
 With `--unit`, the report measures model space using the drawing’s `$INSUNITS`.
 Choose `mm`, `cm`, `m`, `in`, `ft`, or `yd`. Length and perimeter use that unit,
-area uses its square, and symbol counts use `ea`. Linear takeoff sums LINE and LWPOLYLINE paths, native ARC lengths and full CIRCLE
+area uses its square, and symbol counts use `ea`. Linear takeoff sums LINE, lightweight and ordinary 2D POLYLINE paths, native ARC lengths and full CIRCLE
 circumferences by layer. ARC length uses its counterclockwise sweep and radius in the
 curve’s own plane. Check the layer and source handles before treating drawn lengths
-as material quantities. Curved LWPOLYLINE segments contribute their arc lengths, and closed
+as material quantities. Bulged segments in both polyline formats contribute their arc lengths, and closed
 room boundaries include their circular-segment areas. The boundary displayed for a
 curved room samples the arcs at intervals of up to two degrees. [DXF polyline bulges](https://ezdxf.readthedocs.io/en/stable/dxfentities/lwpolyline.html#bulge-value)
 
@@ -300,9 +300,19 @@ Use `--output quantities.csv` or `--output evidence.json` to save a new UTF-8 fi
 
 CSV includes unchanged rows, numeric signed deltas, stable row IDs and both source hashes.
 JSON also records excluded entity types, individual takeoff items, source handles and room
-IDs. New schedules use measurement version 2. Opening a saved version 1 schedule
-reproduces its original LINE and LWPOLYLINE quantities. Run a new comparison on the
-original DXFs to include native arcs and circles. Quantities reconcile to the two takeoff reports at their published two-decimal
+IDs. New schedules use measurement version 3. Versions 1 and 2 reopen with their
+original measurement rules. Run a new comparison to include ordinary classic 2D
+POLYLINEs. Tilted 2D paths contribute their in-plane length. Horizontal closed
+contours on eligible layers can contribute room candidates. Fitted paths, 3D
+polylines, meshes and polyfaces are excluded from these 2D measurements.
+If candidates overlap in the same layout, standalone takeoff lists the individual
+areas and a warning. The signed schedule marks the affected area total for review.
+Nested outlines can describe a boundary and a cutout. Use the source handles to
+decide which geometry belongs in the estimate.
+
+For example, `cad-analyze takeoff tests/fixtures/dxf_zoo/sourced/jscad-polylines.dxf --unit mm --json` reports 2,259.88 mm of drawn path. Handles `6F` and `79` enclose 73,912 and 89,928 mm². One contour sits inside the other, so the combined floor area requires review.
+
+Quantities reconcile to the two takeoff reports at their published two-decimal
 precision. Use the same output unit and `--join-mm 0.5` in each standalone takeoff to
 reproduce the default room tolerance. If room detection skips geometry, the affected
 room total and delta are blank in CSV and null in JSON. Open the original DXF to review
