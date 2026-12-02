@@ -324,17 +324,20 @@ class GCSDocumentStore(DocumentStore):
 
         return doc
 
-    def _get_document_record(self, user_id: str, doc_id: str) -> UserDocument | None:
-        meta_blob = self._bucket().blob(f"{self._doc_prefix(user_id, doc_id)}metadata.json")
-        if not meta_blob.exists():
+    def _get_document_record(self, user_id: str, doc_id: str) -> tuple[UserDocument, int] | None:
+        blob = self._bucket().get_blob(f"{self._doc_prefix(user_id, doc_id)}metadata.json")
+        if blob is None:
             return None
-        doc = UserDocument.model_validate_json(meta_blob.download_as_text())
-        return doc if doc.status == "active" else None
+        # Media downloads can replace blob properties with response headers.
+        generation = int(blob.generation)
+        doc = UserDocument.model_validate_json(blob.download_as_text())
+        return (doc, generation) if doc.status == "active" else None
 
     def get_document(self, user_id: str, doc_id: str) -> UserDocument | None:
-        doc = self._get_document_record(user_id, doc_id)
-        if doc is None:
+        record = self._get_document_record(user_id, doc_id)
+        if record is None:
             return None
+        doc, _ = record
         progress = self._bucket().get_blob(f"{self._doc_prefix(user_id, doc_id)}work_progress.json")
         if progress is not None:
             doc.has_work_progress = self._has_progress(progress)
@@ -363,42 +366,36 @@ class GCSDocumentStore(DocumentStore):
             doc.has_work_progress = progress_states.get(doc.doc_id, doc.has_work_progress)
         return results
 
-    def delete_document(self, user_id: str, doc_id: str) -> bool:
-        doc = self._get_document_record(user_id, doc_id)
-        if doc is None:
+    def _update_metadata(self, user_id: str, doc_id: str, *, delete: bool) -> bool:
+        record = self._get_document_record(user_id, doc_id)
+        if record is None:
             return False
+        doc, generation = record
+        if delete:
+            doc.status = "deleted"
+        else:
+            doc.touch()
+        blob = self._bucket().blob(f"{self._doc_prefix(user_id, doc_id)}metadata.json")
+        blob.upload_from_string(
+            doc.model_dump_json(),
+            content_type="application/json",
+            if_generation_match=generation,
+        )
+        return True
 
-        doc.status = "deleted"
-        try:
-            meta_blob = self._bucket().blob(f"{self._doc_prefix(user_id, doc_id)}metadata.json")
-            meta_blob.upload_from_string(
-                doc.model_dump_json(),
-                content_type="application/json",
-            )
-            return True
-        except Exception:
-            logger.exception("Failed to delete document from GCS")
-            return False
+    def delete_document(self, user_id: str, doc_id: str) -> bool:
+        return self._update_metadata(user_id, doc_id, delete=True)
 
     def touch_document(self, user_id: str, doc_id: str) -> bool:
-        doc = self._get_document_record(user_id, doc_id)
-        if doc is None:
-            return False
-        doc.touch()
         try:
-            meta_blob = self._bucket().blob(f"{self._doc_prefix(user_id, doc_id)}metadata.json")
-            meta_blob.upload_from_string(
-                doc.model_dump_json(),
-                content_type="application/json",
-            )
-            return True
+            return self._update_metadata(user_id, doc_id, delete=False)
         except Exception:
+            # Recording access is best effort. A later edit or deletion takes precedence.
             logger.warning("Failed to touch document in GCS", exc_info=True)
             return False
 
     def get_file_data(self, user_id: str, doc_id: str) -> bytes | None:
-        doc = self._get_document_record(user_id, doc_id)
-        if doc is None:
+        if self._get_document_record(user_id, doc_id) is None:
             return None
         file_blob = self._bucket().blob(f"{self._doc_prefix(user_id, doc_id)}original.dxf")
         if not file_blob.exists():

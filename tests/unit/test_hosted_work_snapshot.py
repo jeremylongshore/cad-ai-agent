@@ -25,12 +25,18 @@ def hosted(monkeypatch):
         generation, metadata, data = objects.get(name, (0, {}, b""))
         result.generation = generation
         result.metadata = metadata
-        result.download_as_text.side_effect = lambda: data.decode()
+
+        def read_text():
+            # The SDK refreshes properties from media response headers.
+            result.generation = None
+            return data.decode()
+
+        result.download_as_text.side_effect = read_text
         result.download_as_bytes.return_value = data
 
-        def write(value, *, content_type, if_generation_match):
+        def write(value, *, content_type, if_generation_match=None):
             current = objects.get(name, (0, {}, b""))[0]
-            if if_generation_match != current:
+            if if_generation_match is not None and if_generation_match != current:
                 raise RuntimeError("generation mismatch")
             objects[name] = (current + 1, result.metadata, value.encode())
 
@@ -149,3 +155,47 @@ def test_lost_acknowledgment_is_confirmed_from_the_committed_object(hosted, monk
     store.save_work_progress("one", doc.doc_id, progress)
     assert store.get_work_snapshot("one", doc.doc_id) == (progress, None)
     assert objects[prefix + "work_progress.json"][0] == 1
+
+
+@pytest.mark.parametrize("concurrent_change", ["delete", "update"])
+def test_stale_touch_preserves_newer_metadata(hosted, monkeypatch, concurrent_change):
+    store, doc, prefix, objects, bucket = hosted
+    second = GCSDocumentStore()
+    monkeypatch.setattr(second, "_bucket", lambda: bucket)
+    identity = ("one", doc.doc_id)
+    touch = UserDocument.touch
+
+    def interleave(record):
+        touch(record)
+        if concurrent_change == "delete":
+            assert second.delete_document(*identity)
+        else:
+            newer = doc.model_copy(update={"filename": "reviewed.dxf"})
+            bucket.blob(prefix + "metadata.json").upload_from_string(
+                newer.model_dump_json(), content_type="application/json", if_generation_match=1
+            )
+
+    monkeypatch.setattr(UserDocument, "touch", interleave)
+    assert not store.touch_document(*identity)
+    assert objects[prefix + "metadata.json"][0] == 2
+    if concurrent_change == "delete":
+        assert store.get_document(*identity) is None
+        assert store.list_documents("one") == []
+        assert store.get_file_data(*identity) is None
+    else:
+        assert store.get_document(*identity).filename == "reviewed.dxf"
+
+
+def test_hosted_touch_updates_only_the_access_time(hosted):
+    store, doc, prefix, objects, _ = hosted
+    identity = ("one", doc.doc_id)
+    assert store.touch_document(*identity)
+    updated = store.get_document(*identity)
+    assert updated.last_accessed > doc.last_accessed
+    assert updated.model_dump(exclude={"last_accessed"}) == doc.model_dump(
+        exclude={"last_accessed"}
+    )
+    assert objects[prefix + "metadata.json"][0] == 2
+    assert store.delete_document(*identity)
+    assert not store.touch_document(*identity)
+    assert not store.delete_document(*identity)

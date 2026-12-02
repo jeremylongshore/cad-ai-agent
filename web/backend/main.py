@@ -951,8 +951,15 @@ async def get_document_info(doc_id: str, user: dict = Depends(get_user)):
 @app.delete("/api/documents/{doc_id}")
 async def delete_document(doc_id: str, user: dict = Depends(get_user)):
     """Delete a document from the user's library."""
-    store = _get_document_store()
-    if not store.delete_document(user["uid"], doc_id):
+    try:
+        store = _get_document_store()
+        deleted = await asyncio.to_thread(store.delete_document, user["uid"], doc_id)
+    except Exception as exc:
+        logger.warning("Library document deletion could not be confirmed", exc_info=True)
+        raise HTTPException(
+            status_code=503, detail="Could not confirm the deletion. Refresh the library and retry."
+        ) from exc
+    if not deleted:
         raise HTTPException(status_code=404, detail="Document not found")
     return {"status": "deleted", "doc_id": doc_id}
 

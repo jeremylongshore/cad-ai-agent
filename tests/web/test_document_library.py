@@ -138,6 +138,25 @@ class TestDeleteDocument:
         resp = client.delete("/api/documents/nonexistent")
         assert resp.status_code == 404
 
+    def test_delete_failure_can_be_retried(self, client, _use_inmemory_doc_store, monkeypatch):
+        upload = client.post(
+            "/api/documents",
+            files={"file": ("test.dxf", SAMPLE_DXF_CONTENT, "application/octet-stream")},
+        )
+        upload.raise_for_status()
+        route = "/api/documents/" + upload.json()["document"]["doc_id"]
+
+        def unavailable(*args):
+            raise OSError("storage unavailable")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(_use_inmemory_doc_store, "delete_document", unavailable)
+            response = client.delete(route)
+        assert response.status_code == 503 and "retry" in response.json()["detail"]
+        assert client.get(route).status_code == 200
+        assert client.delete(route).status_code == 200
+        assert client.get(route).status_code == 404
+
     def test_delete_idempotent(self, client):
         upload_resp = client.post(
             "/api/documents",
