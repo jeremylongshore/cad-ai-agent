@@ -25,6 +25,7 @@ test('open the example office, recover from a failed open, and summarize the pla
   expect(result.task_family).toBe('summary');
   expect(result.data.entity_count).toBe(6);
   expect(result.data.total_area).toBe(600);
+  await expect(page.getByRole('region', { name: 'Drawing summary' })).toContainText('600 square feet');
   const auth = await original.request().headerValue('authorization');
   const after = await page.request.get(original.url(), { headers: auth ? { Authorization: auth } : {} });
   expect(after.ok()).toBe(true);

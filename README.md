@@ -14,7 +14,7 @@ Upload a DXF or vector PDF—or a DWG when the optional ODA File Converter is in
 
 ## Try the browser with an example plan
 
-From the repository root, run `docker compose up --build` and open **http://localhost:3000**. Choose **Open example office plan**, then type **Summarize this drawing** in the chat. The example opens a temporary copy of a 30 × 20 ft office with two outlets. To work on your own drawing, choose **New File** and upload it.
+From the repository root, run `docker compose up --build` and open **http://localhost:3000**. Choose **Open example office plan**, then type **Summarize this drawing** in the chat. The example opens a temporary copy of a 30 × 20 ft office with two outlets. The summary reports six entities and 600 square feet. To work on your own drawing, choose **New File** and upload it.
 
 This single-user setup runs on your computer with a local SQLite document library. First launch needs internet access to build the containers. The walkthrough needs no domain, Firebase account or model API key. For shared access, see the separate [team hosting instructions](#host-the-browser-app-for-a-team).
 
