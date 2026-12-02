@@ -50,6 +50,8 @@ def _draw_source(
                 anchor = insert.ocs().to_wcs(insert.dxf.insert)
                 extent.extend([anchor])
                 markers.append((anchor.x, anchor.y))
+        elif bounds.has_data and bounds.extmin.xy == bounds.extmax.xy:
+            markers.append((bounds.extmin.x, bounds.extmin.y))
         elif not bounds.has_data:
             raise ValueError(f"{source.filename}: cannot locate geometry for handle {handle}")
 
@@ -113,10 +115,10 @@ def _draw_source(
         padding = span * 0.12
         ax.set_xlim(left - padding, right + padding)
         ax.set_ylim(bottom - padding, top + padding)
-        location = (
-            f"Selected X [{left:.12g}, {right:.12g}]   Y [{bottom:.12g}, {top:.12g}]"
-            f"   in {source.drawing_unit}"
-        )
+        location = f"Selected X [{left:.12g}, {right:.12g}]   Y [{bottom:.12g}, {top:.12g}]"
+        if row.category.value == "linear" and review.schedule.version >= 4 and extent.size.z > 0:
+            location += f"   Z [{extent.extmin.z:.12g}, {extent.extmax.z:.12g}]"
+        location += f"   in {source.drawing_unit}"
     else:
         location = "No contributing geometry recorded on this side."
     ax.set_aspect("equal", adjustable="box")

@@ -181,3 +181,19 @@ def test_original_curve_exclusions_reproduce_the_saved_v1_schedule(tmp_path):
     row = next(row for row in schedule.rows if row.scope == "Title Block")
     assert render(saved, row.row_id, before, after, pdf) == 0
     assert all("185.75 in" in text for text, _ in pages(pdf))
+
+
+def test_vertical_riser_is_visible_on_both_plan_highlights(tmp_path, capsys):
+    before, after = tmp_path / "before.dxf", tmp_path / "after.dxf"
+    for path, top in ((before, 10), (after, 12)):
+        doc = ezdxf.new(units=ezdxf.units.FT)
+        doc.layers.add("RISER")
+        doc.modelspace().add_line((7, 9, 2), (7, 9, top), dxfattribs={"layer": "RISER"})
+        doc.saveas(path)
+    schedule = schedule_for(before, after, tmp_path, capsys)
+    (row,) = json.loads(schedule.read_text())["rows"]
+    pdf = tmp_path / "riser.pdf"
+    assert render(schedule, row["row_id"], before, after, pdf) == 0
+    for (text, red), top in zip(pages(pdf), (10, 12), strict=True):
+        assert f"Z [2, {top}]" in text
+        assert red > 10

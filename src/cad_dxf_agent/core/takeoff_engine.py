@@ -11,12 +11,19 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from itertools import pairwise
 
 from ezdxf.math import arc_angle_span_deg
 
 from cad_dxf_agent.core.units import DrawingUnitMismatchError, conversion_factor
 from cad_dxf_agent.core.zone_detector import detect_zones
-from cad_dxf_agent.models.cad_schema import DrawingContext, DrawingUnit, EntityRef, EntityType
+from cad_dxf_agent.models.cad_schema import (
+    DrawingContext,
+    DrawingUnit,
+    EntityRef,
+    EntityType,
+    Point2D,
+)
 from cad_dxf_agent.models.takeoff_schema import (
     TakeoffCategory,
     TakeoffReport,
@@ -55,6 +62,7 @@ def generate_takeoff(
     join_mm: float | None = None,
     full_evidence: bool = False,
     linear_types: frozenset[EntityType] = PATH_TYPES,
+    spatial_lengths: bool = True,
 ) -> TakeoffReport:
     """Generate a comprehensive takeoff report from a drawing.
 
@@ -64,6 +72,7 @@ def generate_takeoff(
         unit: Physical output unit for model space. Omit for the native all-layout report.
         join_mm: Room boundary tolerance in millimeters. Defaults to 0.5 native units.
         full_evidence: Include every contributing linear handle in the report.
+        spatial_lengths: Include elevation and ordinary 3D polylines (schedule version 4).
         linear_types: Path types to measure when reproducing an earlier schedule.
 
     Returns:
@@ -112,6 +121,7 @@ def generate_takeoff(
             unit=unit,
             full_evidence=full_evidence,
             linear_types=linear_types,
+            spatial_lengths=spatial_lengths,
         )
     )
 
@@ -171,11 +181,16 @@ def _count_symbols(context: DrawingContext) -> list[TakeoffReportItem]:
     return items
 
 
-def is_measured_path(entity: EntityRef, linear_types: frozenset[EntityType]) -> bool:
-    plane = entity.attributes.get("polyline_plane")
-    if entity.entity_type == EntityType.POLYLINE and plane not in ("horizontal", "tilted"):
+def is_measured_path(
+    entity: EntityRef, linear_types: frozenset[EntityType], *, spatial_lengths: bool
+) -> bool:
+    if entity.entity_type not in linear_types:
         return False
-    return entity.entity_type in linear_types
+    if entity.entity_type == EntityType.POLYLINE:
+        return entity.attributes.get("polyline_plane") in ("horizontal", "tilted") or (
+            spatial_lengths and entity.attributes.get("spatial_polyline") is True
+        )
+    return True
 
 
 def _measure_linear(
@@ -185,6 +200,7 @@ def _measure_linear(
     unit: str | None = None,
     full_evidence: bool = False,
     linear_types: frozenset[EntityType] = PATH_TYPES,
+    spatial_lengths: bool = True,
 ) -> list[TakeoffReportItem]:
     """Measure drawn path length per layer."""
     items: list[TakeoffReportItem] = []
@@ -192,9 +208,11 @@ def _measure_linear(
     layer_handles: dict[str, list[str]] = {}
 
     for entity in context.entities:
-        if not is_measured_path(entity, linear_types):
+        if not is_measured_path(entity, linear_types, spatial_lengths=spatial_lengths):
             continue
-        length = _entity_length(entity)
+        length = _entity_length(entity, spatial_lengths=spatial_lengths)
+        if not math.isfinite(length):
+            raise ValueError(f"{entity.handle}: non-finite path length")
         if length <= 0:
             continue
 
@@ -271,10 +289,21 @@ def _count_by_layer(context: DrawingContext) -> list[TakeoffReportItem]:
     return items
 
 
-def _entity_length(entity: EntityRef) -> float:
+def _entity_length(entity: EntityRef, *, spatial_lengths: bool = True) -> float:
     """Compute the length of supported DXF path geometry."""
     if entity.entity_type == EntityType.LINE:
-        return _line_length(entity)
+        points = entity_points(entity)
+        if len(points) < 2:
+            return 0.0
+        first, last = points[:2]
+        if spatial_lengths:
+            return _spatial_distance(first, last)
+        return math.hypot(last.x - first.x, last.y - first.y)
+    if entity.entity_type == EntityType.POLYLINE and entity.attributes.get("spatial_polyline"):
+        points = entity_points(entity)
+        if entity_is_closed(entity) and points:
+            points.append(points[0])
+        return math.fsum(_spatial_distance(a, b) for a, b in pairwise(points))
     if entity.entity_type in (EntityType.LWPOLYLINE, EntityType.POLYLINE):
         return _polyline_length(entity)
     if entity.entity_type in (EntityType.ARC, EntityType.CIRCLE):
@@ -292,14 +321,8 @@ def _entity_length(entity: EntityRef) -> float:
     return 0.0
 
 
-def _line_length(entity: EntityRef) -> float:
-    """Compute length of a LINE entity from start/end points."""
-    points = entity_points(entity)
-    if len(points) < 2:
-        return 0.0
-    dx = points[1].x - points[0].x
-    dy = points[1].y - points[0].y
-    return math.hypot(dx, dy)
+def _spatial_distance(start: Point2D, end: Point2D) -> float:
+    return math.hypot(end.x - start.x, end.y - start.y, (end.z or 0.0) - (start.z or 0.0))
 
 
 def _polyline_length(entity: EntityRef) -> float:

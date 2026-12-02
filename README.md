@@ -279,10 +279,10 @@ cad-analyze takeoff floor-plan.dxf --unit m --json
 
 With `--unit`, the report measures model space using the drawing’s `$INSUNITS`.
 Choose `mm`, `cm`, `m`, `in`, `ft`, or `yd`. Length and perimeter use that unit,
-area uses its square, and symbol counts use `ea`. Linear takeoff sums LINE, lightweight and ordinary 2D POLYLINE paths, native ARC lengths and full CIRCLE
+area uses its square, and symbol counts use `ea`. Linear takeoff sums LINE, lightweight and ordinary 2D polylines, straight-segment 3D polylines, native ARC lengths and full CIRCLE
 circumferences by layer. ARC length uses its counterclockwise sweep and radius in the
 curve’s own plane. Check the layer and source handles before treating drawn lengths
-as material quantities. Bulged segments in both polyline formats contribute their arc lengths, and closed
+as material quantities. Bulged segments in both 2D polyline formats contribute their arc lengths, and closed
 room boundaries include their circular-segment areas. The boundary displayed for a
 curved room samples the arcs at intervals of up to two degrees. [DXF polyline bulges](https://ezdxf.readthedocs.io/en/stable/dxfentities/lwpolyline.html#bulge-value)
 
@@ -314,11 +314,9 @@ Use `--output quantities.csv` or `--output evidence.json` to save a new UTF-8 fi
 
 CSV includes unchanged rows, numeric signed deltas, stable row IDs and both source hashes.
 JSON also records excluded entity types, individual takeoff items, source handles and room
-IDs. New schedules use measurement version 3. Versions 1 and 2 reopen with their
-original measurement rules. Run a new comparison to include ordinary classic 2D
-POLYLINEs. Tilted 2D paths contribute their in-plane length. Horizontal closed
-contours on eligible layers can contribute room candidates. Fitted paths, 3D
-polylines, meshes and polyfaces are excluded from these 2D measurements.
+IDs. New schedules use measurement version 4. LINE and ordinary 3D POLYLINE runs use their XYZ endpoints. For example, a pipe with 3 feet of horizontal run and 4 feet of rise measures 5 feet. A vertical riser contributes its full height. A closed 3D polyline includes the segment back to its first vertex. The highlight PDF marks a vertical run at its plan location and gives the selected elevation range.
+
+Versions 1–3 verify against their original rules, including projected XY line lengths. Generate a new comparison to measure elevation changes. Tilted 2D paths contribute their in-plane length. Horizontal closed contours on eligible layers can contribute room candidates. Fitted polylines, meshes and polyfaces remain outside the linear takeoff.
 If candidates overlap in the same layout, standalone takeoff lists the individual
 areas and a warning. The signed schedule marks the affected area total for review.
 Nested outlines can describe a boundary and a cutout. Use the source handles to

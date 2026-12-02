@@ -9,7 +9,11 @@ from typing import Any, cast
 
 import ezdxf
 from ezdxf.entities import Insert, Polyline
-from ezdxf.lldxf.const import POLYLINE_CURVE_FIT_VERTICES_ADDED, POLYLINE_SPLINE_FIT_VERTICES_ADDED
+from ezdxf.lldxf.const import (
+    POLYLINE_CURVE_FIT_VERTICES_ADDED,
+    POLYLINE_SPLINE_FIT_VERTICES_ADDED,
+    VTX_3D_POLYLINE_VERTEX,
+)
 
 from ..models.cad_schema import (
     DrawingContext,
@@ -395,10 +399,10 @@ def _read_classic_polyline(entity: Polyline, attributes: dict[str, Any]) -> Poin
     if not vertices:
         return None
     points = [_point(v.dxf.location) for v in vertices]
+    fit_flags = POLYLINE_CURVE_FIT_VERTICES_ADDED | POLYLINE_SPLINE_FIT_VERTICES_ADDED
     if entity.is_2d_polyline:
         bulges = [float(v.dxf.get("bulge", 0)) for v in vertices]
         normal = entity.dxf.extrusion
-        fit_flags = POLYLINE_CURVE_FIT_VERTICES_ADDED | POLYLINE_SPLINE_FIT_VERTICES_ADDED
         # Fitted paths may mix generated and control vertices. Their chain is not a length.
         if (
             not (entity.dxf.flags & fit_flags)
@@ -415,6 +419,14 @@ def _read_classic_polyline(entity: Polyline, attributes: dict[str, Any]) -> Poin
             bulges = [sign * b for b in bulges]
         if any(bulges):
             attributes["bulges"] = bulges
+    elif (
+        entity.is_3d_polyline
+        and not entity.is_polygon_mesh
+        and not entity.is_poly_face_mesh
+        and not (entity.dxf.flags & fit_flags)
+        and all(v.dxf.flags in (0, VTX_3D_POLYLINE_VERTEX) for v in vertices)
+    ):
+        attributes["spatial_polyline"] = True
     _store_vertices(attributes, points)
     attributes["is_closed"] = bool(entity.is_closed)
     return points[0]

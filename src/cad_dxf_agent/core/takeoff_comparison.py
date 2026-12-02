@@ -19,7 +19,7 @@ from .sheet_manifest import drawing_snapshot
 from .takeoff_engine import PATH_TYPES, generate_takeoff, is_measured_path, takeoff_zone_tolerance
 from .zone_detector import detect_zones
 
-MeasurementVersion = Literal[1, 2, 3]
+MeasurementVersion = Literal[1, 2, 3, 4]
 
 # Freeze the entities measured by each published schedule format for source verification.
 _V1_PATHS = frozenset({EntityType.LINE, EntityType.LWPOLYLINE})
@@ -27,6 +27,7 @@ _VERSION_PATHS: dict[MeasurementVersion, frozenset[EntityType]] = {
     1: _V1_PATHS,
     2: _V1_PATHS | {EntityType.ARC, EntityType.CIRCLE},
     3: PATH_TYPES,
+    4: PATH_TYPES,
 }
 
 DeltaStatus = Literal["added", "removed", "changed", "unchanged", "review"]
@@ -67,8 +68,10 @@ class TakeoffComparison(BaseModel):
 
 
 def _measure(
-    path: Path, unit: str, join_mm: float, linear_types: frozenset[EntityType]
+    path: Path, unit: str, join_mm: float, version: MeasurementVersion
 ) -> tuple[QuantitySource, list[TakeoffReportItem]]:
+    linear_types = _VERSION_PATHS[version]
+    spatial_lengths = version >= 4
     if path.suffix.lower() != ".dxf":
         raise ValueError(f"{path.name}: quantity comparison requires a model-space DXF")
     with drawing_snapshot(path) as (snapshot, digest):
@@ -85,14 +88,20 @@ def _measure(
             replay_legacy_schedule=EntityType.POLYLINE not in linear_types,
         )
         report = generate_takeoff(
-            model, zones=zones, unit=unit, full_evidence=True, linear_types=linear_types
+            model,
+            zones=zones,
+            unit=unit,
+            full_evidence=True,
+            linear_types=linear_types,
+            spatial_lengths=spatial_lengths,
         )
     except ValueError as exc:
         raise ValueError(f"{path.name}: {exc}") from exc
     unmeasured = Counter(
         e.entity_type.value
         for e in model_entities
-        if e.entity_type != EntityType.INSERT and not is_measured_path(e, linear_types)
+        if e.entity_type != EntityType.INSERT
+        and not is_measured_path(e, linear_types, spatial_lengths=spatial_lengths)
     )
     source = QuantitySource(
         filename=path.name,
@@ -129,11 +138,10 @@ def _sum(items: list[TakeoffReportItem]) -> Decimal:
 
 
 def compare_takeoff(
-    before: Path, after: Path, *, unit: str, join_mm: float = 0.5, version: MeasurementVersion = 3
+    before: Path, after: Path, *, unit: str, join_mm: float = 0.5, version: MeasurementVersion = 4
 ) -> TakeoffComparison:
-    linear_types = _VERSION_PATHS[version]
-    first, before_items = _measure(before, unit, join_mm, linear_types)
-    second, after_items = _measure(after, unit, join_mm, linear_types)
+    first, before_items = _measure(before, unit, join_mm, version)
+    second, after_items = _measure(after, unit, join_mm, version)
     old, new = _group(before_items), _group(after_items)
     keys = old.keys() | new.keys()
     if first.room_warnings or second.room_warnings:
