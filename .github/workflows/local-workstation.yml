@@ -17,7 +17,8 @@ permissions:
 
 jobs:
   workstation:
-    runs-on: ubuntu-latest
+    # The locked Playwright Chromium build supports Ubuntu 24.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
