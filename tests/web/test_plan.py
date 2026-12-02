@@ -175,3 +175,29 @@ def test_planner_failure_is_actionable_and_the_session_can_plan_again(
     assert "private endpoint diagnostics" not in detail
     assert client.post("/api/apply", json=sid).status_code == 400
     assert client.post(endpoint, json=body).status_code == 200
+
+
+@pytest.mark.web
+@pytest.mark.parametrize("endpoint", ["/api/plan", "/api/v2/prompt"])
+def test_explicit_move_survives_unavailable_model_plugin(
+    client, upload_dxf, sample_dxf, tmp_path, monkeypatch, endpoint
+):
+    import ezdxf
+
+    from cad_dxf_agent.llm import planner
+
+    monkeypatch.setattr(planner.settings, "llm_provider", "missing_cad_plugin:Provider")
+    sid = {"session_id": upload_dxf[0]}
+    line = ezdxf.readfile(sample_dxf).modelspace().query("LINE").first
+    handle = line.dxf.handle
+    prompt = f"move {handle} by (10, 5)"
+    planned = client.post(endpoint, json={**sid, "prompt": prompt})
+    planned.raise_for_status()
+    client.post("/api/apply", json={**sid, "selected_ops": [0]}).raise_for_status()
+    download = client.get("/api/dxf", params={**sid, "type": "edited"})
+    download.raise_for_status()
+    delivered = tmp_path / "offline-move.dxf"
+    delivered.write_bytes(download.content)
+    moved = ezdxf.readfile(delivered).entitydb[handle]
+    assert moved.dxf.start == line.dxf.start + (10, 5, 0)
+    assert moved.dxf.end == line.dxf.end + (10, 5, 0)

@@ -5,8 +5,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Callable
-from concurrent.futures import Future
-from concurrent.futures import TimeoutError as FuturesTimeoutError
+from concurrent.futures import Future, wait
 from contextvars import copy_context
 from pathlib import Path
 from threading import BoundedSemaphore, Thread
@@ -164,6 +163,7 @@ def _run_with_timeout(run: Callable[[float], ChangeSet], timeout: int) -> Change
             changeset = run(deadline)
             _remaining_seconds(deadline, timeout)
         except BaseException as exc:
+            # This thread owns execution. Propagate its exact failure to the waiting caller.
             future.set_exception(exc)
         else:
             future.set_result(changeset)
@@ -178,10 +178,10 @@ def _run_with_timeout(run: Callable[[float], ChangeSet], timeout: int) -> Change
         slots.release()
         raise
 
-    try:
-        return future.result(timeout=max(0.0, deadline - time.monotonic()))
-    except FuturesTimeoutError as exc:
-        raise PlannerTimeoutError(timeout) from exc
+    completed, _ = wait([future], timeout=max(0.0, deadline - time.monotonic()))
+    if not completed:
+        raise PlannerTimeoutError(timeout)
+    return future.result()
 
 
 def _format_validation_feedback(
@@ -238,10 +238,6 @@ def run_planner(
         PlannerRetryExhaustedError: If all retry attempts fail.
     """
     with tracer.start_as_current_span("cad.run_planner") as span:
-        if provider is None:
-            provider = get_provider(image_path=image_path, request_class=request_class)
-
-        # Try deterministic planner first (no LLM call needed)
         from .deterministic_planner import deterministic_plan
 
         det_result = deterministic_plan(prompt, drawing_context)
@@ -260,12 +256,15 @@ def run_planner(
             )
             return det_result
 
-        span.set_attribute("cad.mode", provider.name)
-        logger.info("Running planner")
-
         timeout = settings.planner_timeout
 
         def run_attempts(deadline: float) -> ChangeSet:
+            active_provider = provider
+            if active_provider is None:
+                active_provider = get_provider(image_path=image_path, request_class=request_class)
+            _remaining_seconds(deadline, timeout)
+            span.set_attribute("cad.mode", active_provider.name)
+            logger.info("Running planner")
             max_retries = settings.planner_max_retries
             retry_delay = settings.planner_retry_delay
             last_error: Exception | None = None
@@ -273,7 +272,7 @@ def run_planner(
             for attempt in range(1, max_retries + 1):
                 try:
                     _remaining_seconds(deadline, timeout)
-                    changeset = provider.plan(prompt, drawing_context, conversation_history)
+                    changeset = active_provider.plan(prompt, drawing_context, conversation_history)
                     _remaining_seconds(deadline, timeout)
                     span.set_attribute("cad.planner.attempt", attempt)
                     logger.info(
@@ -303,7 +302,7 @@ def run_planner(
                                 break
                             corrective = _format_validation_feedback(prompt, result.blockers)
                             _remaining_seconds(deadline, timeout)
-                            changeset = provider.plan(
+                            changeset = active_provider.plan(
                                 corrective, drawing_context, conversation_history
                             )
                             _remaining_seconds(deadline, timeout)

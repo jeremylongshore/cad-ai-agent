@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import time
-from unittest.mock import patch
+from threading import BoundedSemaphore
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -97,7 +98,7 @@ class TestPlannerTimeout:
 
 def test_expired_calls_keep_their_slots_until_the_provider_finishes(monkeypatch):
     from concurrent.futures import ThreadPoolExecutor
-    from threading import BoundedSemaphore, Event
+    from threading import Event
 
     monkeypatch.setattr(planner.settings, "planner_timeout", 1)
     monkeypatch.setattr(planner, "_provider_slots", BoundedSemaphore(1))
@@ -182,3 +183,60 @@ def test_retries_and_corrections_share_one_deadline(monkeypatch, sample_context,
         assert len(prompts) == 2
         if retry_kind == "correction":
             assert "rejected by validation" in prompts[1]
+
+
+def test_provider_startup_consumes_the_job_deadline(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    entered, release = Event(), Event()
+    late_provider = Mock(spec=FastProvider)
+
+    def slow_setup(**kwargs):
+        entered.set()
+        assert release.wait(5)
+        return late_provider
+
+    monkeypatch.setattr(planner, "get_provider", slow_setup)
+    monkeypatch.setattr(planner.settings, "planner_timeout", 1)
+    monkeypatch.setattr(planner, "_provider_slots", BoundedSemaphore(1))
+    with ThreadPoolExecutor(max_workers=1) as caller:
+        job = caller.submit(planner.run_planner, "annotate this plan", {})
+        try:
+            assert entered.wait(2)
+            with pytest.raises(PlannerTimeoutError):
+                job.result(timeout=3)
+            assert not planner._provider_slots.acquire(blocking=False)
+        finally:
+            release.set()
+    assert planner.run_planner("next", {}, FastProvider()).prompt == "next"
+    late_provider.plan.assert_not_called()
+
+
+@pytest.mark.parametrize("failure", [TimeoutError("provider setup"), SystemExit(3)])
+def test_startup_failure_reaches_caller_and_releases_slot(monkeypatch, failure):
+    def failed_setup(**kwargs):
+        raise failure
+
+    monkeypatch.setattr(planner, "_provider_slots", BoundedSemaphore(1))
+    monkeypatch.setattr(planner, "get_provider", failed_setup)
+    with pytest.raises(type(failure)) as exc:
+        planner.run_planner("annotate this plan", {})
+    assert exc.value is failure
+    assert planner.run_planner("next", {}, FastProvider()).prompt == "next"
+
+
+def test_model_retry_reuses_configured_provider(monkeypatch, tmp_path):
+
+    provider = Mock(spec=FastProvider)
+    provider.name = "test"
+    provider.plan.side_effect = [OSError("temporary"), ChangeSet(prompt="done")]
+    factory = Mock(return_value=provider)
+    monkeypatch.setattr(planner, "get_provider", factory)
+    monkeypatch.setattr(planner.settings, "planner_max_retries", 2)
+    monkeypatch.setattr(planner.settings, "planner_retry_delay", 0)
+    image = tmp_path / "view.png"
+    result = planner.run_planner("annotate this plan", {}, image_path=image, request_class="add")
+    assert result.prompt == "done"
+    factory.assert_called_once_with(image_path=image, request_class="add")
+    assert provider.plan.call_count == 2
