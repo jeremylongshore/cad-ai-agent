@@ -12,6 +12,8 @@ from __future__ import annotations
 import math
 from collections import Counter
 
+from ezdxf.math import arc_angle_span_deg
+
 from cad_dxf_agent.core.units import DrawingUnitMismatchError, conversion_factor
 from cad_dxf_agent.core.zone_detector import detect_zones
 from cad_dxf_agent.models.cad_schema import DrawingContext, DrawingUnit, EntityRef, EntityType
@@ -25,6 +27,8 @@ from cad_dxf_agent.models.zone_schema import ZoneDetectionResult
 from .entity_geometry import entity_is_closed, entity_points
 from .pdf_classifier import pdf_takeoff_review
 from .polyline_geometry import polyline_length
+
+PATH_TYPES = frozenset({EntityType.LINE, EntityType.LWPOLYLINE, EntityType.ARC, EntityType.CIRCLE})
 
 TAKEOFF_UNITS = {
     "mm": DrawingUnit.MILLIMETERS,
@@ -47,6 +51,7 @@ def generate_takeoff(
     unit: str | None = None,
     join_mm: float | None = None,
     full_evidence: bool = False,
+    linear_types: frozenset[EntityType] = PATH_TYPES,
 ) -> TakeoffReport:
     """Generate a comprehensive takeoff report from a drawing.
 
@@ -56,6 +61,7 @@ def generate_takeoff(
         unit: Physical output unit for model space. Omit for the native all-layout report.
         join_mm: Room boundary tolerance in millimeters. Defaults to 0.5 native units.
         full_evidence: Include every contributing linear handle in the report.
+        linear_types: Path types to measure when reproducing an earlier schedule.
 
     Returns:
         TakeoffReport with categorized items.
@@ -92,7 +98,15 @@ def generate_takeoff(
     items.extend(_count_symbols(context))
 
     # 2. Linear measurements (wall lengths, pipe runs, etc.)
-    items.extend(_measure_linear(context, factor=factor, unit=unit, full_evidence=full_evidence))
+    items.extend(
+        _measure_linear(
+            context,
+            factor=factor,
+            unit=unit,
+            full_evidence=full_evidence,
+            linear_types=linear_types,
+        )
+    )
 
     # 3. Zone areas (room square footage)
     items.extend(_measure_zone_areas(zones, factor=factor, unit=unit))
@@ -155,13 +169,16 @@ def _measure_linear(
     factor: float = 1.0,
     unit: str | None = None,
     full_evidence: bool = False,
+    linear_types: frozenset[EntityType] = PATH_TYPES,
 ) -> list[TakeoffReportItem]:
-    """Measure total linear length of LINE and LWPOLYLINE entities per layer."""
+    """Measure drawn path length per layer."""
     items: list[TakeoffReportItem] = []
     layer_lengths: dict[str, float] = {}
     layer_handles: dict[str, list[str]] = {}
 
     for entity in context.entities:
+        if entity.entity_type not in linear_types:
+            continue
         length = _entity_length(entity)
         if length <= 0:
             continue
@@ -240,11 +257,23 @@ def _count_by_layer(context: DrawingContext) -> list[TakeoffReportItem]:
 
 
 def _entity_length(entity: EntityRef) -> float:
-    """Compute length of a LINE or LWPOLYLINE entity."""
+    """Compute the length of supported DXF path geometry."""
     if entity.entity_type == EntityType.LINE:
         return _line_length(entity)
     if entity.entity_type == EntityType.LWPOLYLINE:
         return _polyline_length(entity)
+    if entity.entity_type in (EntityType.ARC, EntityType.CIRCLE):
+        geometry = entity.geometry
+        radius = geometry.radius if geometry else entity.attributes.get("radius")
+        if radius is None or not math.isfinite(radius) or radius < 0:
+            raise ValueError(f"{entity.handle}: missing or invalid circular path radius")
+        if entity.entity_type == EntityType.CIRCLE:
+            return math.tau * radius
+        start = geometry.start_angle if geometry else entity.attributes.get("start_angle")
+        end = geometry.end_angle if geometry else entity.attributes.get("end_angle")
+        if start is None or end is None or not math.isfinite(start) or not math.isfinite(end):
+            raise ValueError(f"{entity.handle}: missing or invalid ARC sweep angles")
+        return radius * math.radians(arc_angle_span_deg(start, end))
     return 0.0
 
 

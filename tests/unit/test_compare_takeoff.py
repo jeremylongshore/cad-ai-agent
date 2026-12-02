@@ -69,8 +69,10 @@ def test_signed_schedule_reconciles_mixed_units_and_evidence(tmp_path, capsys):
     assert data["before"]["drawing_unit"] == "feet" and data["after"]["drawing_unit"] == "inches"
     for source in (data["before"], data["after"]):
         assert source["excluded_paper_entities"] == 1
-        assert source["unmeasured_model_entities"] == {"ARC": 1, "TEXT": 1}
+        assert source["unmeasured_model_entities"] == {"TEXT": 1}
     rows = {r["scope"]: r for r in data["rows"]}
+    assert data["version"] == 2
+    assert rows["0"]["before"] == rows["0"]["after"] == 1.57
     assert rows["WALLS"]["delta"] == 4 and rows["WALLS"]["before"] == 70
     assert rows["Detected room area"]["delta"] == pytest.approx(20, abs=0.04)
     assert rows["Detected room area"]["before"] == pytest.approx(200, abs=0.04)
@@ -97,7 +99,7 @@ def test_signed_schedule_reconciles_mixed_units_and_evidence(tmp_path, capsys):
     stream = _call(capsys, before, after, "--unit", "ft", "--csv")
     entries = list(csv.DictReader(io.StringIO(stream.out)))
     assert any(row["Scope"] == "'-AC" and float(row["Delta"]) < 0 for row in entries)
-    assert "ARC (1)" in stream.err
+    assert "TEXT (1)" in stream.err and "ARC (1)" not in stream.err
 
 
 def test_moved_annotation_has_no_material_delta_and_case_does_not_split_scope(tmp_path, capsys):

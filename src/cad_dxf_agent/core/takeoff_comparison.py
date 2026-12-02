@@ -16,8 +16,10 @@ from ..models.takeoff_schema import TakeoffCategory, TakeoffReportItem
 from .dxf_reader import load_dxf
 from .pdf_classifier import pdf_takeoff_review
 from .sheet_manifest import drawing_snapshot
-from .takeoff_engine import generate_takeoff, takeoff_zone_tolerance
+from .takeoff_engine import PATH_TYPES, generate_takeoff, takeoff_zone_tolerance
 from .zone_detector import detect_zones
+
+MeasurementVersion = Literal[1, 2]
 
 DeltaStatus = Literal["added", "removed", "changed", "unchanged", "review"]
 
@@ -47,7 +49,8 @@ class QuantityDelta(BaseModel):
 
 
 class TakeoffComparison(BaseModel):
-    version: Literal[1] = 1
+    # Schedules without an explicit version used the original line/polyline rules.
+    version: MeasurementVersion = 1
     unit: str
     join_mm: float
     before: QuantitySource
@@ -56,7 +59,7 @@ class TakeoffComparison(BaseModel):
 
 
 def _measure(
-    path: Path, unit: str, join_mm: float
+    path: Path, unit: str, join_mm: float, linear_types: frozenset[EntityType]
 ) -> tuple[QuantitySource, list[TakeoffReportItem]]:
     if path.suffix.lower() != ".dxf":
         raise ValueError(f"{path.name}: quantity comparison requires a model-space DXF")
@@ -69,10 +72,12 @@ def _measure(
     try:
         tolerance = takeoff_zone_tolerance(model, join_mm)
         zones = detect_zones(model, tolerance=tolerance)
-        report = generate_takeoff(model, zones=zones, unit=unit, full_evidence=True)
+        report = generate_takeoff(
+            model, zones=zones, unit=unit, full_evidence=True, linear_types=linear_types
+        )
     except ValueError as exc:
         raise ValueError(f"{path.name}: {exc}") from exc
-    measured_types = {EntityType.LINE, EntityType.LWPOLYLINE, EntityType.INSERT}
+    measured_types = linear_types | {EntityType.INSERT}
     unmeasured = Counter(
         e.entity_type.value for e in model_entities if e.entity_type not in measured_types
     )
@@ -111,10 +116,13 @@ def _sum(items: list[TakeoffReportItem]) -> Decimal:
 
 
 def compare_takeoff(
-    before: Path, after: Path, *, unit: str, join_mm: float = 0.5
+    before: Path, after: Path, *, unit: str, join_mm: float = 0.5, version: MeasurementVersion = 2
 ) -> TakeoffComparison:
-    first, before_items = _measure(before, unit, join_mm)
-    second, after_items = _measure(after, unit, join_mm)
+    linear_types = (
+        frozenset({EntityType.LINE, EntityType.LWPOLYLINE}) if version == 1 else PATH_TYPES
+    )
+    first, before_items = _measure(before, unit, join_mm, linear_types)
+    second, after_items = _measure(after, unit, join_mm, linear_types)
     old, new = _group(before_items), _group(after_items)
     keys = old.keys() | new.keys()
     if first.room_warnings or second.room_warnings:
@@ -156,4 +164,6 @@ def compare_takeoff(
                 after_items=right,
             )
         )
-    return TakeoffComparison(unit=unit, join_mm=join_mm, before=first, after=second, rows=rows)
+    return TakeoffComparison(
+        version=version, unit=unit, join_mm=join_mm, before=first, after=second, rows=rows
+    )

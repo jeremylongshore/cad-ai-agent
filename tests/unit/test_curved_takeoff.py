@@ -86,3 +86,27 @@ def test_single_vertex_with_bulge_preserves_point_geometry(tmp_path, capsys):
     entity = load_dxf(path).entities[0]
     assert to_shapely(entity).geom_type == "Point"
     assert report(capsys, "zones", path)["zone_count"] == 0
+
+
+def test_native_arcs_and_circles_include_only_measured_model_handles(tmp_path, capsys):
+    path = tmp_path / "round.dxf"
+    doc = ezdxf.new(units=ezdxf.units.IN)
+    model = doc.modelspace()
+    doc.layers.add("PIPE")
+    layer = {"layer": "PIPE"}
+    entities = [
+        model.add_arc((10, 0), 12, 350, 10, dxfattribs=layer),
+        model.add_arc((30, 0), 12, 45, 405, dxfattribs=layer),
+        model.add_circle((60, 0), 12, dxfattribs={**layer, "extrusion": (0, 1, 0)}),
+        model.add_arc((85, 0), 12, 85, 25, dxfattribs=layer),
+    ]
+    model.add_arc((100, 0), 1000, 45, 45, dxfattribs=layer)
+    doc.layout().add_circle((0, 0), 1200, dxfattribs=layer)
+    doc.saveas(path)
+    original = path.read_bytes()
+    result = report(capsys, "takeoff", path, "--unit", "ft")
+    (linear,) = [item for item in result["items"] if item["category"] == "linear"]
+    assert linear["quantity"] == round(math.radians(20 + 360 + 360 + 300), 2)
+    assert linear["source_layer"] == "PIPE" and linear["unit"] == "ft"
+    assert linear["entity_handles"] == [e.dxf.handle for e in entities]
+    assert result["zone_count"] == 0 and path.read_bytes() == original

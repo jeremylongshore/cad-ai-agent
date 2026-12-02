@@ -161,3 +161,23 @@ def test_skipped_room_geometry_labeled_on_affected_page(tmp_path, capsys, monkey
     (first, _), (second, _) = pages(result)
     assert "Room detection is incomplete" not in first
     assert "Room detection is incomplete" in second and "Unavailable" in second
+
+
+def test_original_curve_exclusions_reproduce_the_saved_v1_schedule(tmp_path):
+    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+    from cad_dxf_agent.core.takeoff_review import schedule_digest
+
+    sourced = FIXTURES.parents[1] / "dxf_zoo" / "sourced"
+    before, after = sourced / "jscad-2Darcs.dxf", sourced / "jscad-2Dcircles.dxf"
+    schedule = compare_takeoff(before, after, unit="in", version=1)
+    # Produced by the original measurement rules at commit 466aae4 for these source files.
+    assert (
+        schedule_digest(schedule)
+        == "1f301fff8cbcda149db66514121b604edb63cf4e0ca9d5a65d1c4920cfb9d381"
+    )
+    saved = tmp_path / "v1.json"
+    saved.write_text(schedule.model_dump_json(), encoding="utf-8")
+    pdf = tmp_path / "v1.pdf"
+    row = next(row for row in schedule.rows if row.scope == "Title Block")
+    assert render(saved, row.row_id, before, after, pdf) == 0
+    assert all("185.75 in" in text for text, _ in pages(pdf))

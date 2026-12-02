@@ -271,8 +271,10 @@ cad-analyze takeoff floor-plan.dxf --unit m --json
 
 With `--unit`, the report measures model space using the drawing’s `$INSUNITS`.
 Choose `mm`, `cm`, `m`, `in`, `ft`, or `yd`. Length and perimeter use that unit,
-area uses its square, and symbol counts use `ea`. Linear takeoff measures LINE and
-LWPOLYLINE paths. Curved LWPOLYLINE segments contribute their arc lengths, and closed
+area uses its square, and symbol counts use `ea`. Linear takeoff sums LINE and LWPOLYLINE paths, native ARC lengths and full CIRCLE
+circumferences by layer. ARC length uses its counterclockwise sweep and radius in the
+curve’s own plane. Check the layer and source handles before treating drawn lengths
+as material quantities. Curved LWPOLYLINE segments contribute their arc lengths, and closed
 room boundaries include their circular-segment areas. The boundary displayed for a
 curved room samples the arcs at intervals of up to two degrees. [DXF polyline bulges](https://ezdxf.readthedocs.io/en/stable/dxfentities/lwpolyline.html#bulge-value)
 
@@ -288,7 +290,7 @@ cad-analyze compare-takeoff before.dxf after.dxf --unit ft --output evidence.jso
 ```
 
 Both drawings need known DXF units. They may use different units. The report compares
-model-space LINE and LWPOLYLINE lengths by layer, direct block placements by block name,
+model-space drawn lengths by layer, direct block placements by block name,
 and total detected room area. A positive delta means the revision gained quantity.
 Block arrays count distinct placements; nested block contents are outside the count.
 Renaming a layer or block produces separate removed and added scopes for review.
@@ -298,7 +300,9 @@ Use `--output quantities.csv` or `--output evidence.json` to save a new UTF-8 fi
 
 CSV includes unchanged rows, numeric signed deltas, stable row IDs and both source hashes.
 JSON also records excluded entity types, individual takeoff items, source handles and room
-IDs. Quantities reconcile to the two takeoff reports at their published two-decimal
+IDs. New schedules use measurement version 2. Opening a saved version 1 schedule
+reproduces its original LINE and LWPOLYLINE quantities. Run a new comparison on the
+original DXFs to include native arcs and circles. Quantities reconcile to the two takeoff reports at their published two-decimal
 precision. Use the same output unit and `--join-mm 0.5` in each standalone takeoff to
 reproduce the default room tolerance. If room detection skips geometry, the affected
 room total and delta are blank in CSV and null in JSON. Open the original DXF to review

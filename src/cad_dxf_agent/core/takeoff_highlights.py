@@ -190,7 +190,13 @@ def export_row_pdf(
             if digest != source.sha256:
                 raise ValueError(f"{path.name}: source hash differs from the quantity schedule")
             paths.append(private)
-        fresh = compare_takeoff(paths[0], paths[1], unit=schedule.unit, join_mm=schedule.join_mm)
+        fresh = compare_takeoff(
+            paths[0],
+            paths[1],
+            unit=schedule.unit,
+            join_mm=schedule.join_mm,
+            version=schedule.version,
+        )
         fresh.before.filename, fresh.after.filename = (
             schedule.before.filename,
             schedule.after.filename,
