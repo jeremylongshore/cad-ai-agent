@@ -204,10 +204,26 @@ cad-analyze measure-area-pdf drawing.pdf --calibration plan.json --unit ft \
   --vertex 70 40 --vertex 70 70 --vertex 10 70
 ```
 
-The output unit is squared (`ft2`, `m2`, etc.). JSON includes the source hash, page,
-ordered vertices and calibration references. Trace one simple perimeter per measurement.
-Openings or holes require separate traces and deductions. The entire filled area must lie
-inside a confirmed viewport and use one scale, including any inset inside the outline.
+To deduct stairwells, shafts or other openings, add one `--opening` per outline.
+On a desktop, leave that option empty to click the opening's corners and press Enter.
+The picker shows the exterior and any earlier openings. For a headless takeoff, list
+each opening's X Y pairs together. At the same scale as above, this 4 by 3 foot slab
+with two 1 square foot openings yields **10 ft² net**.
+
+```bash
+cad-analyze measure-area-pdf drawing.pdf --calibration plan.json --unit ft \
+  --vertex 5 5 --vertex 125 5 --vertex 125 95 --vertex 5 95 \
+  --opening 15 15 45 15 45 45 15 45 \
+  --opening 65 45 65 75 95 75 95 45
+```
+
+Add `--json` to print a record of the gross area (`gross_area`), each opening's
+vertices and area (`openings`), total deductions (`deducted_area`) and net area
+(`physical_area`). All areas use the reported square unit, such as `ft2` or `m2`.
+The record includes the source hash, page, exterior vertices and calibration references.
+Trace each opening strictly inside the exterior, with space between openings. Include
+edge recesses in the exterior trace. The entire gross footprint, including openings,
+must lie within a confirmed viewport and use one scale.
 
 ### Geospatial coordinates
 

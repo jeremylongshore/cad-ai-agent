@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Annotated, Literal
@@ -74,10 +75,16 @@ class LengthMeasurement(BaseModel):
     calibrations: list[ViewportCalibration]
 
 
-class AreaMeasurement(BaseModel):
-    frame: PageFrame
+class TracedArea(BaseModel):
     vertices: list[Point]
     physical_area: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+
+
+class AreaMeasurement(TracedArea):
+    frame: PageFrame
+    gross_area: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    deducted_area: Annotated[float, Field(ge=0, allow_inf_nan=False)]
+    openings: list[TracedArea]
     unit: str
     calibrations: list[ViewportCalibration]
 
@@ -126,9 +133,7 @@ def measure_length(
     )
 
 
-def measure_area(
-    frame: PageFrame, vertices: list[Point], records: list[ViewportCalibration], unit: Unit
-) -> AreaMeasurement:
+def _trace_polygon(frame: PageFrame, vertices: list[Point]) -> tuple[list[Point], Polygon]:
     if len(vertices) > 1 and vertices[0] == vertices[-1]:
         vertices = vertices[:-1]
     if len(vertices) < 3 or len(set(vertices)) != len(vertices):
@@ -138,11 +143,42 @@ def measure_area(
     polygon = Polygon(vertices)
     if not polygon.is_valid or polygon.area <= 0:
         raise ValueError("trace one non-self-intersecting outline with positive area")
+    return vertices, polygon
+
+
+def measure_area(
+    frame: PageFrame,
+    vertices: list[Point],
+    records: list[ViewportCalibration],
+    unit: Unit,
+    *,
+    openings: Sequence[list[Point]] = (),
+) -> AreaMeasurement:
+    vertices, polygon = _trace_polygon(frame, vertices)
+    # Gross and deducted quantities both depend on the scale across the full footprint.
     scale, calibrations = _measurement_scale(frame, polygon, records, unit)
+    holes: list[Polygon] = []
+    deductions: list[TracedArea] = []
+    for number, ring in enumerate(openings, start=1):
+        try:
+            corners, hole = _trace_polygon(frame, ring)
+        except ValueError as exc:
+            raise ValueError(f"opening {number}: {exc}") from exc
+        if not polygon.contains_properly(hole):
+            raise ValueError(f"opening {number} must lie strictly inside the exterior boundary")
+        for previous, other in enumerate(holes, start=1):
+            if hole.intersects(other):
+                raise ValueError(f"openings {previous} and {number} overlap or touch")
+        holes.append(hole)
+        deductions.append(TracedArea(vertices=corners, physical_area=hole.area * scale * scale))
+    net = math.fsum([polygon.area, *(-hole.area for hole in holes)])
     return AreaMeasurement(
         frame=frame,
         vertices=vertices,
-        physical_area=polygon.area * scale * scale,
+        physical_area=net * scale * scale,
+        gross_area=polygon.area * scale * scale,
+        deducted_area=math.fsum(item.physical_area for item in deductions),
+        openings=deductions,
         unit=f"{unit}2",
         calibrations=calibrations,
     )
