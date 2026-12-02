@@ -184,6 +184,31 @@ The default PDF importer preserves the drawn endpoints of straight walls, includ
 diagonals on rotated pages. Regenerate older PDF conversions before relying on their
 wall junctions or DXF units header.
 
+### Measure an area on a scaled PDF detail
+
+After calibrating the detail, trace the perimeter of a room or slab. Click each corner
+in order, including the corners of any recess. Press Enter to finish, right-click to
+undo the last point, or press Esc to cancel.
+
+```bash
+cad-analyze measure-area-pdf drawing.pdf --page 1 --calibration plan.json --unit ft --json
+```
+
+For a headless trace, supply each corner with a repeated `--vertex X Y` argument.
+The command closes the outline for you. For example, if 60 displayed page units
+represent 2 feet, this L-shaped outline measures 5 square feet:
+
+```bash
+cad-analyze measure-area-pdf drawing.pdf --calibration plan.json --unit ft \
+  --vertex 10 10 --vertex 100 10 --vertex 100 40 \
+  --vertex 70 40 --vertex 70 70 --vertex 10 70
+```
+
+The output unit is squared (`ft2`, `m2`, etc.). JSON includes the source hash, page,
+ordered vertices and calibration references. Trace one simple perimeter per measurement.
+Openings or holes require separate traces and deductions. The entire filled area must lie
+inside a confirmed viewport and use one scale, including any inset inside the outline.
+
 ### Geospatial coordinates
 
 `load_dxf()` resolves coordinate references in fail-closed precedence order: an explicit caller

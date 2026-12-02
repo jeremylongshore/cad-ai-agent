@@ -8,10 +8,10 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from shapely.geometry import LineString, box
+from shapely.geometry import LineString, Polygon, box
 
 from ..models.cad_schema import DrawingUnit
-from ..models.pdf_page import PageFrame, PositiveLength, Rectangle, Segment
+from ..models.pdf_page import PageFrame, Point, PositiveLength, Rectangle, Segment
 from .sheet_manifest import drawing_snapshot
 from .units import conversion_factor
 
@@ -74,6 +74,14 @@ class LengthMeasurement(BaseModel):
     calibrations: list[ViewportCalibration]
 
 
+class AreaMeasurement(BaseModel):
+    frame: PageFrame
+    vertices: list[Point]
+    physical_area: Annotated[float, Field(gt=0, allow_inf_nan=False)]
+    unit: str
+    calibrations: list[ViewportCalibration]
+
+
 @contextmanager
 def open_pdf_page(source: Path, number: int):
     """Read only the requested page from a snapshot; keep its renderer alive for picking."""
@@ -108,6 +116,44 @@ def measure_length(
     if line[0] == line[1]:
         raise ValueError("measurement endpoints must be distinct")
     geometry = LineString(line)
+    scale, intersecting = _measurement_scale(frame, geometry, records, unit)
+    return LengthMeasurement(
+        frame=frame,
+        line=line,
+        physical_length=math.dist(*line) * scale,
+        unit=unit,
+        calibrations=intersecting,
+    )
+
+
+def measure_area(
+    frame: PageFrame, vertices: list[Point], records: list[ViewportCalibration], unit: Unit
+) -> AreaMeasurement:
+    if len(vertices) > 1 and vertices[0] == vertices[-1]:
+        vertices = vertices[:-1]
+    if len(vertices) < 3 or len(set(vertices)) != len(vertices):
+        raise ValueError("trace at least three distinct vertices without repeating a corner")
+    if any(not (0 <= x <= frame.width and 0 <= y <= frame.height) for x, y in vertices):
+        raise ValueError("all polygon vertices must lie inside the displayed crop")
+    polygon = Polygon(vertices)
+    if not polygon.is_valid or polygon.area <= 0:
+        raise ValueError("trace one non-self-intersecting outline with positive area")
+    scale, calibrations = _measurement_scale(frame, polygon, records, unit)
+    return AreaMeasurement(
+        frame=frame,
+        vertices=vertices,
+        physical_area=polygon.area * scale * scale,
+        unit=f"{unit}2",
+        calibrations=calibrations,
+    )
+
+
+def _measurement_scale(
+    frame: PageFrame,
+    geometry: LineString | Polygon,
+    records: list[ViewportCalibration],
+    unit: Unit,
+) -> tuple[float, list[ViewportCalibration]]:
     intersecting = []
     covered = False
     for record in records:
@@ -126,10 +172,4 @@ def measure_length(
     scale = intersecting[0].scale(unit)
     if any(not math.isclose(record.scale(unit), scale, rel_tol=1e-9) for record in intersecting):
         raise ValueError("measurement intersects viewports with conflicting scales")
-    return LengthMeasurement(
-        frame=frame,
-        line=line,
-        physical_length=math.dist(*line) * scale,
-        unit=unit,
-        calibrations=intersecting,
-    )
+    return scale, intersecting

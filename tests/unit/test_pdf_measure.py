@@ -182,6 +182,10 @@ def test_rotated_crop_in_display_coordinates(plans, tmp_path, capsys):
     capsys.readouterr()
     assert measure(path, record, (35, 5, 35, 95)) == 0
     assert json.loads(capsys.readouterr().out)["physical_length"] == pytest.approx(3)
+    assert trace(path, record, [(35, 5), (75, 5), (75, 95), (35, 95)], unit="in") == 0
+    area = json.loads(capsys.readouterr().out)
+    assert area["physical_area"] == pytest.approx(4)
+    assert (area["frame"]["width"], area["frame"]["height"]) == (100, 140)
 
 
 def test_pdf_conversion_keeps_paper_geometry_unitless(plans, tmp_path):
@@ -207,3 +211,88 @@ def test_overlapping_references_agree_after_unit_conversion(plans, tmp_path, cap
     result = json.loads(capsys.readouterr().out)
     assert result["physical_length"] == pytest.approx(3)
     assert len(result["calibrations"]) == 2
+
+
+def trace(path, scales, vertices, unit="ft", page=1, evidence=True):
+    args = [
+        "measure-area-pdf",
+        str(path),
+        "--calibration",
+        str(scales),
+        "--unit",
+        unit,
+        "--page",
+        str(page),
+    ]
+    for x, y in vertices:
+        args.extend(["--vertex", str(x), str(y)])
+    return main([*args, "--json"] if evidence else args)
+
+
+def test_concave_area_and_source_evidence(plans, tmp_path, capsys):
+    scale = tmp_path / "scale.json"
+    original = plans.read_bytes()
+    assert calibrate(plans, scale, unit="ft") == 0
+    capsys.readouterr()
+    outline = [(10, 10), (100, 10), (100, 40), (70, 40), (70, 70), (10, 70)]
+    assert trace(plans, scale, outline) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["physical_area"] == pytest.approx(5)
+    assert report["unit"] == "ft2"
+    assert report["vertices"] == [list(p) for p in outline]
+    assert report["frame"]["source_sha256"] == hashlib.sha256(original).hexdigest()
+    assert report["frame"]["page"] == 1
+    assert report["calibrations"] == json.loads(scale.read_bytes())["viewports"]
+    assert trace(plans, scale, [outline[0], *reversed(outline)], unit="m", evidence=False) == 0
+    assert capsys.readouterr().out.strip() == "0.4645152 m2"
+    assert plans.read_bytes() == original
+
+
+def test_area_checks_entire_filled_region_for_insets(plans, tmp_path, capsys):
+    first, both = tmp_path / "first", tmp_path / "both"
+    assert calibrate(plans, first) == 0
+    assert (
+        calibrate(
+            plans, both, (45, 45, 55, 55), (45, 50, 55, 50), 40, "mm", ("--extend", str(first))
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert trace(plans, both, [(0, 0), (100, 0), (100, 100), (0, 100)]) == 2
+    captured = capsys.readouterr()
+    assert "conflicting" in captured.err and not captured.out
+    # The same inset is wholly outside the filled part of this L.
+    assert trace(plans, both, [(0, 0), (100, 0), (100, 20), (20, 20), (20, 100), (0, 100)]) == 0
+    assert len(json.loads(capsys.readouterr().out)["calibrations"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("vertices", "message"),
+    [
+        ([(1, 1), (2, 2)], "three distinct"),
+        ([(0, 0), (40, 40), (40, 0), (0, 40)], "non-self-intersecting"),
+        ([(0, 0), (10, 10), (20, 20)], "positive area"),
+        ([(0, 0), (10, 10), (-1, 20)], "inside"),
+        ([(0, 0), (10, 10), (10, "nan")], "inside"),
+        ([(0, 0), (10, 10), (145, 20)], "whole measurement"),
+    ],
+)
+def test_invalid_area_has_no_quantity(plans, tmp_path, capsys, vertices, message):
+    record = tmp_path / "scale"
+    assert calibrate(plans, record) == 0
+    capsys.readouterr()
+    assert trace(plans, record, vertices) == 2
+    captured = capsys.readouterr()
+    assert message in captured.err and not captured.out
+
+
+def test_area_rejects_another_page_or_source_revision(plans, tmp_path, capsys):
+    record = tmp_path / "scale"
+    outline = [(10, 10), (40, 10), (10, 70)]
+    assert calibrate(plans, record) == 0
+    capsys.readouterr()
+    assert trace(plans, record, outline, page=2) == 2
+    assert "no confirmed viewport" in capsys.readouterr().err
+    plans.write_bytes(plans.read_bytes() + b"\n")
+    assert trace(plans, record, outline) == 2
+    assert "different source revision" in capsys.readouterr().err
