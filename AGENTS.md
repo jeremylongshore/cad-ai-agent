@@ -21,7 +21,7 @@ Run `cad-analyze example` to check an installed CLI against the bundled office p
 temporary in-memory library. Both work without a domain or Firebase credentials.
 [CLI quickstart](README.md#quickstart) · [Local browser](README.md#run-the-browser-app-locally)
 
-For model-backed edit proposals, configure the desktop or API server with the [chat endpoint settings](README.md#plan-edits-with-a-local-model). Review the proposed operations against the drawing before applying. After a browser edit, verify the next preview and download against the active revision. Use Undo and Redo to check the restored geometry.
+For model-backed edit proposals, configure the desktop or API server with the [chat endpoint settings](README.md#plan-edits-with-a-local-model). Review the proposed operations against the drawing before applying. For viewer selections, check the proposed handles and reopen the downloaded DXF to verify that only the approved geometry changed. After a browser edit, verify the next preview and download against the active revision. Use Undo and Redo to check the restored geometry.
 
 For a shared workspace, the operator hosts the frontend and API and supplies Firebase
 Auth, Firestore and a Google Cloud Storage bucket. A provider-issued HTTPS hostname works.

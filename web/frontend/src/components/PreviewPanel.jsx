@@ -713,6 +713,9 @@ export default function PreviewPanel({
                 <span className="comparison-badge comparison-badge--removed" style={{ marginLeft: 'var(--space-2)' }}>Blocked</span>
               )}
             </h4>
+            {editPreview.data?.selected_entity_handles?.length > 0 && (
+              <p className="text-xs text-secondary">Source selection {editPreview.data.selected_entity_handles.join(', ')}</p>
+            )}
             {editPreview.operations?.map((op, i) => (
               <div key={op.action_id || i} className="revision-op-item" data-testid="edit-op-item" style={{ cursor: 'pointer' }} onClick={() => handleFocusEditOp(op)}>
                 <div className="revision-op-item__header">

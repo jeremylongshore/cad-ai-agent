@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 
 # Patterns for deterministic operations
 _DELETE_PATTERN = re.compile(
-    r"delete\s+entity\s+([A-Fa-f0-9]+)",
+    r"delete\s+entity\s+([A-Fa-f0-9]+)\b",
     re.IGNORECASE,
 )
 _MOVE_PATTERN = re.compile(
@@ -32,6 +32,22 @@ _EDIT_TEXT_PATTERN = re.compile(
 )
 
 
+_SELECTION = r"(?:the\s+)?selected(?:\s+(?:entity|entities|objects?|items?))?"
+_NUMBER = r"([+-]?(?:\d+(?:\.\d*)?|\.\d+))"
+_SELECTED_DELETE = re.compile(rf"(?:delete|remove)\s+{_SELECTION}", re.IGNORECASE)
+_SELECTED_MOVE = re.compile(
+    rf"move\s+{_SELECTION}\s+by\s*\(\s*{_NUMBER}\s*,\s*{_NUMBER}\s*\)", re.IGNORECASE
+)
+
+
+def explicit_target_handle(prompt: str) -> str | None:
+    """Return the handle named by a supported explicit edit command."""
+    for pattern in (_DELETE_PATTERN, _MOVE_PATTERN, _EDIT_TEXT_PATTERN):
+        if match := pattern.search(prompt):
+            return match.group(1).upper()
+    return None
+
+
 def deterministic_plan(prompt: str, drawing_context: dict) -> ChangeSet | None:
     """Try to produce a ChangeSet without calling the LLM.
 
@@ -40,6 +56,22 @@ def deterministic_plan(prompt: str, drawing_context: dict) -> ChangeSet | None:
     """
     # Collect known handles from the drawing context
     known_handles = {e["handle"] for e in drawing_context.get("entities", []) if "handle" in e}
+
+    selected = drawing_context.get("selected_handles", [])
+    command = prompt.strip()
+    move = _SELECTED_MOVE.fullmatch(command)
+    if move or _SELECTED_DELETE.fullmatch(command):
+        if not selected or any(handle not in known_handles for handle in selected):
+            return ChangeSet(prompt=prompt, message="Select the drawing entities to edit first.")
+        op_type = OpType.MOVE_ENTITY if move else OpType.DELETE_ENTITY
+        params = {"dx": float(move[1]), "dy": float(move[2])} if move else {}
+        return ChangeSet(
+            prompt=prompt,
+            operations=[
+                EditOperation(op_type=op_type, target_handle=handle, params=params)
+                for handle in selected
+            ],
+        )
 
     # Try delete pattern
     m = _DELETE_PATTERN.search(prompt)

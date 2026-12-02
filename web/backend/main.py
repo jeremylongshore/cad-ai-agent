@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    from cad_dxf_agent.models.cad_schema import DrawingContext
+    from cad_dxf_agent.models.cad_schema import DrawingContext, EntityRef
     from cad_dxf_agent.models.objective_schema import ObjectiveClassification
     from cad_dxf_agent.models.ops_schema import ChangeSet
 
@@ -1740,19 +1740,31 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
 
                     session.clear_pending_edits()
                     ctx_start = _time.monotonic()
-                    planner_context = build_planner_context(session.context)
+                    targets = _resolve_edit_selection(body.selected_regions, session.context)
+                    handles = [entity.handle for entity in targets]
+                    planner_context = build_planner_context(
+                        session.context, selected_entities=targets or None
+                    )
+                    if targets:
+                        from cad_dxf_agent.llm.deterministic_planner import explicit_target_handle
+
+                        named = explicit_target_handle(body.prompt)
+                        if named and named not in handles:
+                            raise EditSelectionError(
+                                f"Handle {named} is outside your selection. Select it or clear "
+                                "the selection before requesting the edit."
+                            )
+                        planner_context["selection_description"] = _augment_prompt_with_selection(
+                            "", [{"handles": handles}], session.context
+                        ).strip()
                     rule_config = RuleConfig(protected_layers=cad_settings.protected_layers)
                     audit.context_build_time_ms = (_time.monotonic() - ctx_start) * 1000
                     image_path = session.current_render if cad_settings.vision_enabled else None
 
-                    effective_prompt = _augment_prompt_with_selection(
-                        body.prompt, body.selected_regions, session.context
-                    )
-
                     llm_start = _time.monotonic()
                     changeset = await asyncio.to_thread(
                         run_planner,
-                        prompt=effective_prompt,
+                        prompt=body.prompt,
                         drawing_context=planner_context,
                         image_path=image_path,
                         context=session.context,
@@ -1760,6 +1772,19 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                         conversation_history=session.conversation_history or None,
                     )
                     audit.llm_time_ms = (_time.monotonic() - llm_start) * 1000
+                    if targets:
+                        by_handle = {entity.handle: entity for entity in targets}
+                        for op in changeset.operations:
+                            if not op.target_handle:
+                                continue
+                            target = by_handle.get(op.target_handle.upper())
+                            if target is None:
+                                raise EditSelectionError(
+                                    "The planner proposed editing an entity outside your "
+                                    "selection. Select the intended entities and try again."
+                                )
+                            op.target_handle = target.handle
+                            op.target_space = target.space
                     val_start = _time.monotonic()
                     precision_candidates = None
                     precision_action_details = None
@@ -1777,6 +1802,7 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                         changeset, validation, request_id=getattr(body, "request_id", ""),
                         source_sha256=drawing_digest(session.working_path or session.original_path),
                     )
+                    edit_plan.selected_entity_handles = handles
                     audit.validation_time_ms = (_time.monotonic() - val_start) * 1000
 
                     operations = []
@@ -1836,6 +1862,12 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                         ).model_dump()
                     )
 
+                except EditSelectionError as exc:
+                    audit.total_request_time_ms = (_time.monotonic() - total_start) * 1000
+                    return _enrich(ResponseBuilder.needs_clarification(
+                        message=str(exc), family=TaskFamily.EDIT_PLAN, audit=audit,
+                    ).model_dump())
+
                 except Exception as e:
                     logger.error("v2 plan failed: %s", e, exc_info=True)
                     raise _planning_error(e) from None
@@ -1887,6 +1919,7 @@ async def v2_preview(body: V2PreviewRequest, user: dict = Depends(get_user)):
                 selected, validate_changeset(selected, session.context, rules),
                 request_id=session.edit_plan.request_id, source_sha256=session.edit_plan.source_sha256,
             )
+            selected_plan.selected_entity_handles = session.edit_plan.selected_entity_handles
             selected_plan.operation_indices = indices
             for action, op in zip(selected_plan.actions, selected.operations, strict=True):
                 action.rationale = _describe_op(op)
@@ -3099,6 +3132,35 @@ def _enrich_with_precision(
 MAX_SELECTION_ENTITIES = 50
 
 
+class EditSelectionError(ValueError):
+    """A browser edit cannot be grounded in the active drawing selection."""
+
+
+def _resolve_edit_selection(regions: list[dict] | None, context: DrawingContext) -> list[EntityRef]:
+    handles: dict[str, None] = {}
+    for region in regions or []:
+        values = region.get("handles", [])
+        if not isinstance(values, list):
+            raise EditSelectionError("Select entities in the drawing and try again.")
+        for value in values:
+            if not isinstance(value, str) or not value.strip():
+                raise EditSelectionError("A selected entity has no handle. Select it again.")
+            handles[value.strip().upper()] = None
+            if len(handles) > MAX_SELECTION_ENTITIES:
+                raise EditSelectionError(f"Select at most {MAX_SELECTION_ENTITIES} entities per edit.")
+    if not handles:
+        return []
+    targets = []
+    for handle in handles:
+        entity = context.index.get_by_handle(handle)
+        if entity is None:
+            raise EditSelectionError(
+                "A selected entity is missing from the current drawing. Select it again."
+            )
+        targets.append(entity)
+    return targets
+
+
 def _augment_prompt_with_selection(
     prompt: str,
     selected_regions: list[dict] | None,
@@ -3122,11 +3184,8 @@ def _augment_prompt_with_selection(
     if truncated:
         handles = handles[:MAX_SELECTION_ENTITIES]
 
-    entity_map = {e.handle: e for e in context.entities}
-    from cad_dxf_agent.settings import Settings as CadSettings
-
-    _settings = CadSettings()
-    protected = {layer.upper() for layer in _settings.protected_layers}
+    entity_map = {h: context.index.get_by_handle(h) for h in handles}
+    protected = {layer.upper() for layer in cad_settings.protected_layers}
 
     has_protected = any(
         entity_map.get(h) and entity_map[h].layer.upper() in protected for h in handles

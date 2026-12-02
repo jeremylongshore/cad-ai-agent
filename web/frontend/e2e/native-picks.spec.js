@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
 
 // Symmetric extents keep the first LINE's native anchor at the fitted canvas center.
@@ -87,4 +88,57 @@ test('a wall can be picked along its length and overlapping handles can be chose
   await canvas.click({position:{x:rect.width / 2 + 80, y:rect.height / 2}});
   const hits = (await (await result).json()).entities;
   expect(hits.map(hit => hit.handle)).toEqual(['101']);
+});
+
+
+// Read the native LINE handle and XY group codes from the downloaded ASCII fixture.
+function lineGeometry(text) {
+  const rows = text.trimEnd().split(/\r?\n/);
+  const lines = new Map();
+  let line;
+  for (let i = 0; i < rows.length; i += 2) {
+    const code = Number(rows[i]), value = rows[i + 1].trim();
+    if (code === 0) line = value === 'LINE' ? {} : null;
+    if (!line) continue;
+    if (code === 5) lines.set(value.toUpperCase(), line);
+    if ([10, 20, 11, 21].includes(code)) line[code] = Number(value);
+  }
+  return lines;
+}
+
+test('retry and approval move only the picked wall in the downloaded native drawing', async ({ page }, testInfo) => {
+  const source = drawing('walls.dxf', 701234.5678, 4498765.4321);
+  const original = lineGeometry(source.buffer.toString());
+  await page.goto('/');
+  await page.getByTestId('file-upload-input').setInputFiles(source);
+  const viewer = page.getByTestId('dxf-viewer');
+  const canvas = viewer.locator('canvas');
+  await expect(canvas).toBeVisible();
+  await expect(viewer.locator('.dxf-viewer__overlay')).toHaveCount(0);
+  const rect = await canvas.boundingBox();
+  await canvas.click({position:{x:rect.width / 2 + 80, y:rect.height / 2}});
+  await expect(page.getByTestId('entity-tag-count')).toHaveText('1 selected');
+  await page.getByTestId('chat-textarea').fill('Move selected by (10, 0)');
+  await page.getByTestId('chat-send').click();
+  await expect(page.getByRole('button', {name:'Review Selected'})).toBeVisible();
+  const retry = page.waitForResponse(r => r.url().endsWith('/api/v2/prompt'));
+  await page.getByRole('button', {name:'Retry this message'}).last().click();
+  expect((await retry).request().postDataJSON().selected_regions).toEqual([{handles:['101']}]);
+  await page.getByRole('button', {name:'Review Selected'}).click();
+  await expect(page.getByText('Source selection 101')).toBeVisible();
+  await page.getByRole('button', {name:'Approve & Apply'}).click();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', {name:'Download Edited DXF'}).click();
+  const path = testInfo.outputPath('approved.dxf');
+  await (await download).saveAs(path);
+  const edited = lineGeometry(await readFile(path, 'utf8'));
+  expect([...edited.keys()].sort()).toEqual([...original.keys()].sort());
+  for (const [handle, coords] of original) {
+    const expected = {...coords};
+    if (handle === '101') {
+      expected[10] += 10;
+      expected[11] += 10;
+    }
+    expect(edited.get(handle)).toEqual(expected);
+  }
 });

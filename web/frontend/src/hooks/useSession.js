@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef } from 'react';
+import { useState, useCallback } from 'react';
 import {
   uploadFile, v2Prompt, applyChanges, downloadFile, getRenderBlob, getDxfBlob,
   clearHistory, getEditHistory, restoreEdit, compareFiles, revisionUpload, revisionAlign, revisionDiff,
@@ -53,9 +53,6 @@ export function useSession() {
   const [alignmentResult, setAlignmentResult] = useState(null);
   const [diffSummary, setDiffSummary] = useState(null);
   const [wizardStep, setWizardStep] = useState(1);
-
-  // Track last user prompt for retry
-  const lastPromptRef = useRef(null);
 
   const clearError = useCallback(() => setError(null), []);
 
@@ -130,8 +127,7 @@ export function useSession() {
     setEditApproval(null);
     setOperations([]);
     setSelectedOps([]);
-    lastPromptRef.current = prompt;
-    setMessages((prev) => [...prev, msg('user', prompt)]);
+    setMessages((prev) => [...prev, msg('user', prompt, { selectedRegions })]);
 
     try {
       // Build client metadata from precision controls if set (EPIC-CAD-14)
@@ -227,25 +223,12 @@ export function useSession() {
   }, [sessionId, precisionControls]);
 
   const retryLastAi = useCallback((messageId) => {
-    // Remove the AI message (and any validation messages after it) then re-send
-    if (!lastPromptRef.current) return;
-    const prompt = lastPromptRef.current;
-
-    setMessages((prev) => {
-      // Find the message to retry and remove it + everything after it
-      const idx = prev.findIndex((m) => m.id === messageId);
-      if (idx === -1) return prev;
-      // Also remove the user message right before it
-      const userIdx = idx - 1;
-      if (userIdx >= 0 && prev[userIdx].role === 'user') {
-        return prev.slice(0, userIdx);
-      }
-      return prev.slice(0, idx);
-    });
-
-    // Re-send after state update
-    setTimeout(() => sendPrompt(prompt), 0);
-  }, [sendPrompt]);
+    const index = messages.findIndex(message => message.id === messageId);
+    const request = messages[index - 1];
+    if (loading || request?.role !== 'user') return;
+    setMessages(messages.slice(0, index - 1));
+    sendPrompt(request.text, request.selectedRegions);
+  }, [loading, messages, sendPrompt]);
 
   const toggleOp = useCallback((index) => {
     setEditPreview(null);
@@ -341,7 +324,6 @@ export function useSession() {
     setOperations([]);
     setSelectedOps([]);
     setValidation(null);
-    lastPromptRef.current = null;
   }, [sessionId]);
 
   const compareRevision = useCallback(async (file, profile = null) => {
@@ -729,7 +711,6 @@ export function useSession() {
     setPrecisionControls(null);
     setAmbiguityCandidates([]);
     setPrecisionActions([]);
-    lastPromptRef.current = null;
   }, [previewUrls, dxfUrls]);
 
   return {

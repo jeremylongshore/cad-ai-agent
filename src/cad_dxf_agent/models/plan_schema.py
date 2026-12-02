@@ -140,6 +140,7 @@ class EditPlan(BaseModel):
         default_factory=list, description="Ordered list of planned edit actions"
     )
 
+    selected_entity_handles: list[str] = Field(default_factory=list)
     operation_indices: list[int] = Field(default_factory=list)
 
     # Aggregate assessment

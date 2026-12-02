@@ -377,6 +377,7 @@ class ResponseBuilder:
                 "preview_id": preview_dict.get("preview_id"),
                 "plan_id": preview_dict.get("plan_id"),
                 "status": preview_dict.get("status"),
+                "selected_entity_handles": preview_dict.get("selected_entity_handles", []),
                 "total_actions": preview_dict.get("total_actions", 0),
                 "destructive_count": preview_dict.get("destructive_count", 0),
                 "blocked_count": preview_dict.get("blocked_count", 0),

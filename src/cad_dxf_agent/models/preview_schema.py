@@ -50,6 +50,7 @@ class EditPreview(BaseModel):
     """Complete preview of an edit plan — what will happen if applied."""
 
     preview_id: str = Field(default_factory=lambda: uuid.uuid4().hex[:16])
+    selected_entity_handles: list[str] = Field(default_factory=list)
     plan_id: str = ""
     request_id: str = ""
     status: PreviewStatus = PreviewStatus.READY

@@ -27,6 +27,7 @@ class EditPreviewBuilder:
 
         preview = EditPreview(
             plan_id=plan.plan_id,
+            selected_entity_handles=plan.selected_entity_handles,
             request_id=plan.request_id,
             requires_approval=plan.requires_approval,
             approval_requirements=[r.description for r in plan.approval_requirements],
