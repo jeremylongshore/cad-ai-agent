@@ -55,12 +55,12 @@ jobs:
           & $python scripts/build.py --clean
 
       - name: Build Inno Setup installer
-        uses: Minionguyjpro/Inno-Setup-Action@v1.2.9
+        uses: Minionguyjpro/Inno-Setup-Action@36e43b836ce2c78d21787b1f7183caf85c60ba05 # v1.3.0
         with:
           path: installer/setup.iss
           options: /DAppVersion=${{ steps.version.outputs.version }}
 
-      - name: Open the example in the installed editor
+      - name: Verify installer associations, drawing open and uninstall
         shell: pwsh
         run: |
           $setup = Get-Item "dist/cad-dxf-agent-setup-${{ steps.version.outputs.version }}.exe" -ErrorAction Stop
@@ -72,10 +72,13 @@ jobs:
           if ($installer.ExitCode -ne 0) { throw "Installer exited with code $($installer.ExitCode)" }
           $exe = Join-Path $install "cad-dxf-agent.exe"
           $classes = "Registry::HKEY_CLASSES_ROOT"
-          $openWith = Get-Item "$classes\.dxf\OpenWithProgids"
-          $command = (Get-Item "$classes\CADDXFAgent.dxf\shell\open\command").GetValue("")
-          if ($openWith.GetValueNames() -notcontains "CADDXFAgent.dxf" -or $command -ne ('"{0}" "%1"' -f $exe)) {
-            throw "The installed DXF Open with command does not point to this editor"
+          foreach ($extension in "dxf", "dwg") {
+            $progId = "CADDXFAgent.$extension"
+            $openWith = Get-Item "$classes\.$extension\OpenWithProgids"
+            $command = (Get-Item "$classes\$progId\shell\open\command").GetValue("")
+            if ($openWith.GetValueNames() -notcontains $progId -or $command -ne ('"{0}" "%1"' -f $exe)) {
+              throw "The installed $extension Open with command does not point to this editor"
+            }
           }
           $env:CAD_LLM_PROVIDER = "mock"
           $proc = Start-Process $exe -ArgumentList "`"$source`"" -WorkingDirectory $env:RUNNER_TEMP -PassThru
@@ -93,8 +96,24 @@ jobs:
             if ((Get-FileHash $source).Hash -ne $original) { throw "The source DXF changed on open" }
             Write-Output "Opened the example from a quoted path in the installed editor."
           } finally {
-            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+            if (-not $proc.HasExited) {
+              Stop-Process -Id $proc.Id -Force
+              if (-not $proc.WaitForExit(10000)) { throw "Editor did not stop before uninstall" }
+            }
           }
+
+          $uninstaller = Join-Path $install "unins000.exe"
+          $removed = Start-Process $uninstaller -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART" -Wait -PassThru
+          if ($removed.ExitCode -ne 0 -or (Test-Path $exe)) { throw "Editor uninstall failed" }
+          foreach ($extension in "dxf", "dwg") {
+            $progId = "CADDXFAgent.$extension"
+            $openWith = Get-Item "$classes\.$extension\OpenWithProgids" -ErrorAction SilentlyContinue
+            if ((Test-Path "$classes\$progId") -or ($openWith -and $openWith.GetValueNames() -contains $progId)) {
+              throw "Uninstall left a stale $extension Open with registration"
+            }
+          }
+          if ((Get-FileHash $source).Hash -ne $original) { throw "Uninstall changed the source DXF" }
+          Write-Output "Uninstall removed the editor and both drawing registrations, and preserved the source DXF."
 
       - name: Upload bundle artifact
         uses: actions/upload-artifact@v7
