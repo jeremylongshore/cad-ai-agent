@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import logging
 import time
+from asyncio import CancelledError
 from collections.abc import Callable
-from concurrent.futures import Future, wait
 from contextvars import copy_context
 from pathlib import Path
 from threading import BoundedSemaphore, Thread
@@ -17,7 +17,7 @@ from ..models.ops_schema import ChangeSet
 from ..models.trace_schema import PlannerTrace
 from ..otel import get_tracer
 from ..settings import settings
-from .errors import PlannerRetryExhaustedError, PlannerTimeoutError
+from .errors import PlannerRetryExhaustedError, PlannerTimeoutError, PlannerWorkerStoppedError
 from .mock_provider import MockProvider
 from .providers import PlannerProvider
 
@@ -155,33 +155,41 @@ def _run_with_timeout(run: Callable[[float], ChangeSet], timeout: int) -> Change
     if not slots.acquire(timeout=max(timeout, 0)):
         raise PlannerTimeoutError(timeout)
 
-    future: Future[ChangeSet] = Future()
+    outcome: ChangeSet | Exception | None = None
 
     def call_provider() -> None:
+        nonlocal outcome
         try:
             _remaining_seconds(deadline, timeout)
             changeset = run(deadline)
             _remaining_seconds(deadline, timeout)
-        except BaseException as exc:
-            # This thread owns execution. Propagate its exact failure to the waiting caller.
-            future.set_exception(exc)
+        except (SystemExit, KeyboardInterrupt, GeneratorExit, CancelledError):
+            # A plugin may stop its worker. The caller owns a separate thread or event loop.
+            return
+        except Exception as exc:
+            outcome = exc
         else:
-            future.set_result(changeset)
+            outcome = changeset
         finally:
             slots.release()
 
     try:
-        Thread(
+        worker = Thread(
             target=copy_context().run, args=(call_provider,), name="cad-planner", daemon=True
-        ).start()
+        )
+        worker.start()
     except BaseException:
         slots.release()
         raise
 
-    completed, _ = wait([future], timeout=max(0.0, deadline - time.monotonic()))
-    if not completed:
+    worker.join(timeout=max(0.0, deadline - time.monotonic()))
+    if worker.is_alive():
         raise PlannerTimeoutError(timeout)
-    return future.result()
+    if outcome is None:
+        raise PlannerWorkerStoppedError("The model provider stopped before returning a plan.")
+    if isinstance(outcome, Exception):
+        raise outcome
+    return outcome
 
 
 def _format_validation_feedback(
@@ -235,6 +243,7 @@ def run_planner(
 
     Raises:
         PlannerTimeoutError: If the planner exceeds wall-clock timeout.
+        PlannerWorkerStoppedError: If the provider exits or cancels its worker.
         PlannerRetryExhaustedError: If all retry attempts fail.
     """
     with tracer.start_as_current_span("cad.run_planner") as span:

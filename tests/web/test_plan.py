@@ -201,3 +201,26 @@ def test_explicit_move_survives_unavailable_model_plugin(
     moved = ezdxf.readfile(delivered).entitydb[handle]
     assert moved.dxf.start == line.dxf.start + (10, 5, 0)
     assert moved.dxf.end == line.dxf.end + (10, 5, 0)
+
+
+@pytest.mark.web
+@pytest.mark.parametrize("endpoint", ["/api/plan", "/api/v2/prompt"])
+def test_provider_exit_is_scoped_to_one_browser_request(client, upload_dxf, monkeypatch, endpoint):
+    from cad_dxf_agent.llm import planner
+
+    sid = {"session_id": upload_dxf[0]}
+    request = {**sid, "prompt": "move the first line east"}
+    client.post(endpoint, json=request).raise_for_status()
+
+    def stopped(**kwargs):
+        raise SystemExit("private plugin diagnostics")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(planner, "get_provider", stopped)
+        failed = client.post(endpoint, json=request)
+    assert failed.status_code == 502
+    assert "provider stopped" in failed.json()["detail"]
+    assert "private plugin diagnostics" not in failed.text
+    assert client.post("/api/apply", json=sid).status_code == 400
+    client.get("/api/health").raise_for_status()
+    client.post(endpoint, json=request).raise_for_status()

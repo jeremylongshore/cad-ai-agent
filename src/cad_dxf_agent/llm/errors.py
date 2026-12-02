@@ -11,6 +11,10 @@ class PlannerTimeoutError(Exception):
         super().__init__(message or f"Planner timed out after {timeout_seconds}s")
 
 
+class PlannerWorkerStoppedError(Exception):
+    """A provider stopped its own worker before producing an edit plan."""
+
+
 class PlannerRetryExhaustedError(Exception):
     """Raised when all planner retry attempts have failed."""
 

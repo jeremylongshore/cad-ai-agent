@@ -1289,13 +1289,23 @@ def _initialize_temporary_drawing(session: Session, filename: str, content: byte
 
 
 def _planning_error(exc: Exception) -> HTTPException:
-    from cad_dxf_agent.llm.errors import PlannerRetryExhaustedError, PlannerTimeoutError
+    from cad_dxf_agent.llm.errors import (
+        PlannerRetryExhaustedError,
+        PlannerTimeoutError,
+        PlannerWorkerStoppedError,
+    )
 
     if isinstance(exc, PlannerTimeoutError):
         return HTTPException(
             status_code=504,
             detail=f"Planning exceeded the {exc.timeout_seconds}s budget. Try a smaller edit or "
             "ask the server operator to increase CAD_PLANNER_TIMEOUT.",
+        )
+    if isinstance(exc, PlannerWorkerStoppedError):
+        return HTTPException(
+            status_code=502,
+            detail="The model provider stopped before returning an edit plan. "
+            "Retry the edit or ask the server operator to check the provider.",
         )
     if isinstance(exc, PlannerRetryExhaustedError):
         return HTTPException(

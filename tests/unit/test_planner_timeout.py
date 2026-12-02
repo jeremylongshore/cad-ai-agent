@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import time
+from asyncio import CancelledError
 from threading import BoundedSemaphore
 from unittest.mock import Mock, patch
 
 import pytest
 
 from cad_dxf_agent.llm import planner
-from cad_dxf_agent.llm.errors import PlannerTimeoutError
+from cad_dxf_agent.llm.errors import PlannerTimeoutError, PlannerWorkerStoppedError
 from cad_dxf_agent.llm.providers import PlannerProvider
 from cad_dxf_agent.models.ops_schema import ChangeSet
 
@@ -213,8 +214,9 @@ def test_provider_startup_consumes_the_job_deadline(monkeypatch):
     late_provider.plan.assert_not_called()
 
 
-@pytest.mark.parametrize("failure", [TimeoutError("provider setup"), SystemExit(3)])
-def test_startup_failure_reaches_caller_and_releases_slot(monkeypatch, failure):
+def test_startup_failure_reaches_caller_and_releases_slot(monkeypatch):
+    failure = TimeoutError("provider setup")
+
     def failed_setup(**kwargs):
         raise failure
 
@@ -223,6 +225,27 @@ def test_startup_failure_reaches_caller_and_releases_slot(monkeypatch, failure):
     with pytest.raises(type(failure)) as exc:
         planner.run_planner("annotate this plan", {})
     assert exc.value is failure
+    assert planner.run_planner("next", {}, FastProvider()).prompt == "next"
+
+
+@pytest.mark.parametrize(
+    "failure", [SystemExit(3), KeyboardInterrupt(), GeneratorExit(), CancelledError()]
+)
+@pytest.mark.parametrize("phase", ["setup", "plan"])
+def test_stopped_plugin_releases_slot_and_leaves_caller_running(monkeypatch, failure, phase):
+    provider = Mock(spec=FastProvider)
+    provider.name = "interrupted"
+    provider.plan.side_effect = failure
+    factory = Mock(return_value=provider)
+    if phase == "setup":
+        factory.side_effect = failure
+    monkeypatch.setattr(planner, "get_provider", factory)
+    monkeypatch.setattr(planner, "_provider_slots", BoundedSemaphore(1))
+
+    with pytest.raises(PlannerWorkerStoppedError):
+        planner.run_planner("annotate this plan", {})
+    assert factory.call_count == 1
+    assert provider.plan.call_count == (phase == "plan")
     assert planner.run_planner("next", {}, FastProvider()).prompt == "next"
 
 
