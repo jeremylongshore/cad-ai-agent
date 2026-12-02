@@ -812,11 +812,15 @@ async def clear_document_progress(doc_id: str, user: dict = Depends(get_user)):
     """Clear saved work progress (start fresh next time)."""
     store = _get_document_store()
     session = session_mgr.find_by_document(user["uid"], doc_id)
-    if session is None:
-        cleared = await asyncio.to_thread(store.clear_work_progress, user["uid"], doc_id)
-    else:
-        async with session.progress_lock:
+    try:
+        if session is None:
             cleared = await asyncio.to_thread(store.clear_work_progress, user["uid"], doc_id)
+        else:
+            async with session.progress_lock:
+                cleared = await asyncio.to_thread(store.clear_work_progress, user["uid"], doc_id)
+    except Exception as exc:
+        logger.warning("Library progress clear failed", exc_info=True)
+        raise HTTPException(status_code=503, detail="Could not clear saved work. Please retry.") from exc
     if not cleared:
         raise HTTPException(status_code=404, detail="No work progress to clear")
     return {"status": "cleared", "doc_id": doc_id}

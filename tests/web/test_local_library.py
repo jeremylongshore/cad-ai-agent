@@ -264,6 +264,7 @@ def test_hosted_library_read_error_returns_retryable_status(
     ]:
         blob = Mock()
         blob.exists.return_value = True
+        blob.metadata = {}
         download = blob.download_as_text if isinstance(payload, str) else blob.download_as_bytes
         download.return_value = payload
         if key == name:
@@ -271,6 +272,7 @@ def test_hosted_library_read_error_returns_retryable_status(
         blobs[key] = blob
     bucket = Mock()
     bucket.blob.side_effect = lambda path: blobs[path.rsplit("/", 1)[1]]
+    bucket.get_blob.side_effect = bucket.blob.side_effect
     store = GCSDocumentStore()
     monkeypatch.setattr(store, "_bucket", lambda: bucket)
     monkeypatch.setattr(main, "_document_store", store)

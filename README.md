@@ -451,6 +451,8 @@ The public demo was retired. To offer a shared URL, serve the Vite production bu
 
 For authenticated use, leave both development flags unset. Configure your own Firebase Auth project, enable the sign-in methods your team uses, and authorize the frontend hostname. At frontend build time set `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, and `VITE_FIREBASE_MESSAGING_SENDER_ID`. The backend uses Firebase Admin credentials for that project, Firestore for user records, and the Google Cloud Storage bucket selected by `CAD_DOCUMENT_BUCKET` for documents. If the API has a separate origin, configure `VITE_API_URL` for the frontend and `CAD_WEB_CORS_ORIGIN` for the backend. [Hosting retirement and retained auth code](https://github.com/jeremylongshore/cad-ai-agent/pull/190)
 
+The hosted library saves edit history and the working DXF in one versioned GCS object. Each save replaces the GCS generation it read. If another save commits first, the stale write fails. The browser reports an unconfirmed save and keeps the active DXF available to download. Existing two-object saves reopen with the current backend. Upgrade all API instances before resuming edits, and use this version or newer to read newly saved revisions. The original uploaded DXF remains a separate object.
+
 Build the hosted API with `docker build -t cad-review-api .`. The image includes DXF and PDF support. For DWG
 conversion, place your licensed `oda.deb` in the repository root and build with
 `docker build -f web/backend/Dockerfile -t cad-review-api-oda .`.
