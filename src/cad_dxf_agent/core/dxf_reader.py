@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import ezdxf
-from ezdxf.entities import Polyline
+from ezdxf.entities import Insert, Polyline
 from ezdxf.lldxf.const import POLYLINE_CURVE_FIT_VERTICES_ADDED, POLYLINE_SPLINE_FIT_VERTICES_ADDED
 
 from ..models.cad_schema import (
@@ -26,6 +26,7 @@ from ..models.cad_schema import (
 )
 from ..otel import get_tracer
 from ..settings import settings
+from .block_quantities import grid_data
 from .crs import resolve_drawing_crs, validate_crs_units
 from .pdf_classifier import PDF_IMPORT_SCOPE_KEY
 from .units import drawing_unit_from_document
@@ -228,6 +229,8 @@ def _parse_entity(
         instances = entity.mcount  # type: ignore[attr-defined]
         if instances > 1:
             attributes["insert_count"] = instances
+        if instances > 1 or entity.dxf.extrusion != (0, 0, 1):
+            attributes["insert_grid"] = grid_data(cast(Insert, entity))
         insert_xscale = entity.dxf.get("xscale", 1.0)
         insert_yscale = entity.dxf.get("yscale", 1.0)
         insert_rotation = _normalize_rotation(entity.dxf.get("rotation", 0.0))

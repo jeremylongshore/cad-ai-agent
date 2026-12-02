@@ -286,6 +286,12 @@ as material quantities. Bulged segments in both polyline formats contribute thei
 room boundaries include their circular-segment areas. The boundary displayed for a
 curved room samples the arcs at intervals of up to two degrees. [DXF polyline bulges](https://ezdxf.readthedocs.io/en/stable/dxfentities/lwpolyline.html#bulge-value)
 
+A DXF block array can represent several fixtures with one source handle. A two-row,
+three-column array with nonzero spacing counts as six fixtures. Repeated rows or
+columns with zero spacing count once along that axis. Selecting the handle in the
+browser counts the whole array. A drawing-area takeoff counts only the insertion
+points inside its boundary, even when the array starts outside that area.
+
 For unitless drawings, omit
 `--unit` to export the native all-layout report.
 

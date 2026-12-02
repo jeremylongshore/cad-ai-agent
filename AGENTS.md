@@ -15,6 +15,10 @@ Record a printed sheet number or title with `read-label --confirm-text` after ch
 it against the source page. Use `cad-analyze match-sheets` before comparing revisions
 and review unresolved pages or layouts. For bid quantities, use the [signed model-space comparison](README.md#compare-quantities-across-two-dxf-revisions) and check excluded geometry before using the totals. Save a portable UTF-8 schedule with `--output evidence.json`. For an existing review, preserve its measurement version. Generate a new comparison to include classic 2D polylines. Review overlapping room candidates against the source handles before accepting a floor-area total. Record estimator decisions and export source highlights with [review-takeoff](README.md#review-a-quantity-schedule). [Sheet matching](README.md#match-sheets-across-drawing-revisions) · [Takeoff](README.md#export-a-quantity-takeoff) · [PDF measurement](README.md#measure-a-length-on-a-scaled-pdf-detail)
 
+For symbol takeoff changes, compare the drawing summary, browser estimate and signed schedule
+on a DXF block array. Check one handle for the whole array, then select an area that
+contains only the far column. Verify both quantities against native insertion positions.
+
 ## Running the tool
 
 Run `cad-analyze example` to check an installed CLI against the bundled office plans. When using the Claude Code plugin, check the requested CLI command against its [installation guidance](plugin/README.md#prerequisite). The CLI analyzes DXFs offline. Start the single-user browser with `docker compose up --build` and open `http://localhost:3000`. Choose **Open example office plan** and send **Summarize this drawing** to verify a first session using the packaged DXF. Check that the document library count stays the same. Verify first-run and privacy-page changes in Chromium with external requests blocked and both interface fonts loaded from the local origin. Compose keeps a SQLite library in a named volume. The source-based browser keeps a

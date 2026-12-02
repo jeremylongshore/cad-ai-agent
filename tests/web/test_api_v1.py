@@ -488,3 +488,63 @@ class TestV1RFI:
         dxf = create_empty_dxf(tmp_path)
         resp = _upload(client, "/api/v1/rfi", dxf)
         assert resp.status_code == 200
+
+
+def test_browser_reports_actual_array_quantities_for_whole_drawing_handles_and_areas(
+    client, tmp_path
+):
+    import ezdxf
+
+    doc = ezdxf.new()
+    doc.blocks.new("LIGHT").add_circle((0, 0), 1)
+    ref = doc.modelspace().add_blockref(
+        "LIGHT",
+        (100, 20),
+        dxfattribs={"column_count": 3, "column_spacing": 10, "row_count": 2, "row_spacing": 6},
+    )
+    doc.modelspace().add_blockref("LIGHT", (160, 0))
+    path = tmp_path / "array.dxf"
+    doc.saveas(path)
+    complete = _upload(client, "/api/v1/takeoff", path)
+    complete.raise_for_status()
+    assert complete.json()["items"][0]["quantity"] == 7
+    upload = _upload(client, "/api/upload", path)
+    upload.raise_for_status()
+    sid = upload.json()["session_id"]
+
+    def estimate(selection):
+        response = client.post(
+            "/api/v2/prompt",
+            json={
+                "session_id": sid,
+                "prompt": "estimate the quantity of lights",
+                "selected_regions": selection,
+            },
+        )
+        response.raise_for_status()
+        return response.json()
+
+    handles = estimate([{"handles": [ref.dxf.handle]}])
+    narrow = estimate(
+        [
+            {
+                "source_type": "box_select",
+                "bounds": {"min_x": 119, "max_x": 121, "min_y": 19, "max_y": 27},
+            }
+        ]
+    )
+    for answer, expected in [(handles, 6), (narrow, 2)]:
+        assert answer["task_family"] == "takeoff_estimate"
+        (item,) = answer["data"]["items"]
+        assert item["quantity"] == expected and item["entity_handles"] == [ref.dxf.handle]
+
+    bounds = {"min_x": 99, "max_x": 121, "min_y": 19, "max_y": 27}
+    for invalid in [
+        {"handles": ["DEAD"]},
+        {"bounds": []},
+        {"bounds": dict(bounds, min_x="NaN")},
+        {"source_type": "circle_select", "bounds": bounds},
+        {"source_type": "freehand_loop", "bounds": bounds},
+        {"coordinate_space": "viewport", "bounds": bounds},
+    ]:
+        assert estimate([invalid])["response_type"] == "needs_clarification"

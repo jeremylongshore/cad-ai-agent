@@ -33,6 +33,7 @@ from ..models.design_ops_schema import (
     TakeoffItem,
 )
 from ..models.response_schema import EvidenceRef
+from .block_quantities import PlacementRegion, placement_count
 from .pdf_classifier import pdf_takeoff_review
 from .text_utils import describe_entity, entity_to_evidence
 
@@ -480,21 +481,42 @@ class TakeoffGenerator:
                 ambiguity_flags=["incomplete_pdf_geometry"],
                 caveats=[review],
             )
-        entities = list(region.entities) if region else list(context.entities)
-        if not entities:
+        bounded = region is not None and not region.is_whole_drawing
+        entities = list(region.entities) if region and bounded else list(context.entities)
+        area = (
+            PlacementRegion(region.bounds, region.selection)
+            if region and bounded and region.bounds
+            else None
+        )
+        # An array may enter the selection while its base handle is outside the
+        # region index. Test its native grid against the actual drawing-space area.
+        symbols = context.entities if area else entities
+        page = region.selection.page_ref if area and region and region.selection else None
+        if area:
+            layout = (page or "Model").casefold()
+            symbols = [entity for entity in symbols if entity.space.casefold() == layout]
+            entities = [entity for entity in entities if entity.space.casefold() == layout]
+        block_items, unlocated = self._count_blocks(symbols, area)
+        if not entities and not block_items and not unlocated:
+            if bounded:
+                return TakeoffCandidateResult(
+                    caveats=["No countable entities in the selected region."],
+                    ambiguity_flags=["partial_region"],
+                )
             return TakeoffCandidateResult(
                 caveats=["No entities in drawing."],
                 ambiguity_flags=["empty_drawing"],
             )
 
-        items: list[TakeoffItem] = []
+        items = list(block_items)
         provenance_warnings: list[str] = []
         ambiguity_flags: list[str] = []
         caveats: list[str] = []
-
-        # Block-based counting
-        block_items = self._count_blocks(entities)
-        items.extend(block_items)
+        if unlocated:
+            ambiguity_flags.append("unlocated_block_placements")
+            caveats.append(
+                "Placement coordinates unavailable for selected-area count: " + ", ".join(unlocated)
+            )
 
         # Layer-based counting (only for layers not already covered by blocks)
         block_layers = {item.source_layer for item in block_items}
@@ -509,11 +531,15 @@ class TakeoffGenerator:
         # Region caveats
         if region and not region.is_whole_drawing:
             ambiguity_flags.append("partial_region")
-            caveats.append("Counts are from the selected region only, not the entire drawing.")
+            caveats.append(
+                "Symbol counts use insertion points in the selected region."
+                if area
+                else "Counts are from the selected region only, not the entire drawing."
+            )
 
         # Compute aggregates
         total_items = len(items)
-        total_quantity = sum(item.quantity for item in items)
+        total_quantity = None if unlocated else sum(item.quantity for item in items)
 
         # Aggregate confidence
         if items:
@@ -528,6 +554,8 @@ class TakeoffGenerator:
         else:
             agg = TakeoffConfidence.MEDIUM
 
+        if unlocated:
+            agg = TakeoffConfidence.LOW
         return TakeoffCandidateResult(
             items=items,
             total_items=total_items,
@@ -538,14 +566,21 @@ class TakeoffGenerator:
             caveats=caveats,
         )
 
-    def _count_blocks(self, entities: list[EntityRef]) -> list[TakeoffItem]:
-        inserts = [e for e in entities if e.entity_type == EntityType.INSERT and e.block_name]
-        if not inserts:
-            return []
-
+    def _count_blocks(
+        self, entities: list[EntityRef], area: PlacementRegion | None
+    ) -> tuple[list[TakeoffItem], list[str]]:
         by_block: dict[str, list[EntityRef]] = {}
-        for e in inserts:
-            by_block.setdefault(e.block_name, []).append(e)  # type: ignore[arg-type]
+        counts: Counter[str] = Counter()
+        unlocated: list[str] = []
+        for entity in entities:
+            if entity.entity_type != EntityType.INSERT or not entity.block_name:
+                continue
+            count = area.count(entity) if area else placement_count(entity)
+            if count is None:
+                unlocated.append(entity.handle)
+            elif count:
+                counts[entity.block_name] += count
+                by_block.setdefault(entity.block_name, []).append(entity)
 
         items: list[TakeoffItem] = []
         for block_name, block_entities in sorted(by_block.items()):
@@ -554,7 +589,7 @@ class TakeoffGenerator:
             items.append(
                 TakeoffItem(
                     name=block_name,
-                    quantity=len(block_entities),
+                    quantity=counts[block_name],
                     unit="ea",
                     source_layer=layers[0],
                     source_block_name=block_name,
@@ -562,7 +597,7 @@ class TakeoffGenerator:
                     confidence=TakeoffConfidence.HIGH,
                 )
             )
-        return items
+        return items, unlocated
 
     def _count_by_layer(
         self,

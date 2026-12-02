@@ -60,6 +60,7 @@ class RegionContextBuilder:
             confidence=result.confidence,
             ambiguity_flags=list(result.ambiguity_flags),
             bounds=region.bounds,
+            selection=region,
         )
 
     def _build_whole_drawing(self, context: DrawingContext) -> RegionContext:
@@ -89,6 +90,7 @@ class RegionContextBuilder:
         confidence: float,
         ambiguity_flags: list[str],
         bounds: BoundingBox | None,
+        selection: NormalizedRegion | None = None,
     ) -> RegionContext:
         # Cap entities — reduce confidence when truncating (ARCH-REVIEW-CAD-01 P1)
         truncated = len(entities) > self._max_entities
@@ -121,4 +123,5 @@ class RegionContextBuilder:
             ambiguity_flags=ambiguity_flags,
             is_whole_drawing=is_whole_drawing,
             bounds=bounds,
+            selection=selection,
         )

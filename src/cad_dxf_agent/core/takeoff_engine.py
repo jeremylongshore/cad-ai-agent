@@ -24,6 +24,7 @@ from cad_dxf_agent.models.takeoff_schema import (
 )
 from cad_dxf_agent.models.zone_schema import ZoneDetectionResult
 
+from .block_quantities import placement_count
 from .entity_geometry import entity_is_closed, entity_points
 from .pdf_classifier import pdf_takeoff_review
 from .polyline_geometry import polyline_length
@@ -159,7 +160,7 @@ def _count_symbols(context: DrawingContext) -> list[TakeoffReportItem]:
             TakeoffReportItem(
                 name=block_name,
                 category=TakeoffCategory.SYMBOL,
-                quantity=sum(entity.attributes.get("insert_count", 1) for entity in entities),
+                quantity=sum(placement_count(entity) for entity in entities),
                 unit="ea",
                 source_layer=layers[0] if layers else None,
                 entity_handles=handles,

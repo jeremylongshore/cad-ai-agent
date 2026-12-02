@@ -1750,13 +1750,17 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
         # Handle takeoff_estimate — deterministic counting, no LLM
         if intent.family == TaskFamily.TAKEOFF_ESTIMATE:
             from cad_dxf_agent.core.design_ops import TakeoffGenerator
-            from cad_dxf_agent.core.region_context import RegionContextBuilder
 
             ctx_start = _time.monotonic()
-            region = None
-            parsed_region = _parse_selected_region(body.selected_regions)
-            if parsed_region:
-                region = RegionContextBuilder().build(session.context, parsed_region)
+            try:
+                region = _takeoff_region(body.selected_regions, session.context)
+            except SelectionError as exc:
+                audit.total_request_time_ms = (_time.monotonic() - total_start) * 1000
+                return _enrich(
+                    ResponseBuilder.needs_clarification(
+                        message=str(exc), family=TaskFamily.TAKEOFF_ESTIMATE, audit=audit
+                    ).model_dump()
+                )
 
             result = TakeoffGenerator().generate(
                 session.context,
@@ -1798,7 +1802,7 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
 
                     session.clear_pending_edits()
                     ctx_start = _time.monotonic()
-                    targets = _resolve_edit_selection(body.selected_regions, session.context)
+                    targets = _resolve_selection(body.selected_regions, session.context, edit=True)
                     handles = [entity.handle for entity in targets]
                     planner_context = build_planner_context(
                         session.context, selected_entities=targets or None
@@ -1808,7 +1812,7 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
 
                         named = explicit_target_handle(body.prompt)
                         if named and named not in handles:
-                            raise EditSelectionError(
+                            raise SelectionError(
                                 f"Handle {named} is outside your selection. Select it or clear "
                                 "the selection before requesting the edit."
                             )
@@ -1837,7 +1841,7 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                                 continue
                             target = by_handle.get(op.target_handle.upper())
                             if target is None:
-                                raise EditSelectionError(
+                                raise SelectionError(
                                     "The planner proposed editing an entity outside your "
                                     "selection. Select the intended entities and try again."
                                 )
@@ -1920,7 +1924,7 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                         ).model_dump()
                     )
 
-                except EditSelectionError as exc:
+                except SelectionError as exc:
                     audit.total_request_time_ms = (_time.monotonic() - total_start) * 1000
                     return _enrich(ResponseBuilder.needs_clarification(
                         message=str(exc), family=TaskFamily.EDIT_PLAN, audit=audit,
@@ -3298,29 +3302,31 @@ def _enrich_with_precision(
 MAX_SELECTION_ENTITIES = 50
 
 
-class EditSelectionError(ValueError):
-    """A browser edit cannot be grounded in the active drawing selection."""
+class SelectionError(ValueError):
+    """A browser request cannot be grounded in the active drawing selection."""
 
 
-def _resolve_edit_selection(regions: list[dict] | None, context: DrawingContext) -> list[EntityRef]:
+def _resolve_selection(
+    regions: list[dict] | None, context: DrawingContext, *, edit: bool
+) -> list[EntityRef]:
     handles: dict[str, None] = {}
     for region in regions or []:
         values = region.get("handles", [])
         if not isinstance(values, list):
-            raise EditSelectionError("Select entities in the drawing and try again.")
+            raise SelectionError("Select entities in the drawing and try again.")
         for value in values:
             if not isinstance(value, str) or not value.strip():
-                raise EditSelectionError("A selected entity has no handle. Select it again.")
+                raise SelectionError("A selected entity has no handle. Select it again.")
             handles[value.strip().upper()] = None
-            if len(handles) > MAX_SELECTION_ENTITIES:
-                raise EditSelectionError(f"Select at most {MAX_SELECTION_ENTITIES} entities per edit.")
+            if edit and len(handles) > MAX_SELECTION_ENTITIES:
+                raise SelectionError(f"Select at most {MAX_SELECTION_ENTITIES} entities per edit.")
     if not handles:
         return []
     targets = []
     for handle in handles:
         entity = context.index.get_by_handle(handle)
         if entity is None:
-            raise EditSelectionError(
+            raise SelectionError(
                 "A selected entity is missing from the current drawing. Select it again."
             )
         targets.append(entity)
@@ -3405,6 +3411,54 @@ def _augment_prompt_with_selection(
     return selection_block + prompt
 
 
+def _takeoff_region(regions: list[dict] | None, context: DrawingContext):
+    from cad_dxf_agent.core.region_context import RegionContextBuilder
+    from cad_dxf_agent.models.qna_schema import RegionContext
+
+    if not regions:
+        return None
+    if all("handles" in r and "bounds" not in r for r in regions):
+        entities = _resolve_selection(regions, context, edit=False)
+        if not entities:
+            raise SelectionError("Select at least one entity for the takeoff.")
+        return RegionContext(entities=entities, entity_count=len(entities))
+    bounds = regions[0].get("bounds")
+    coordinates = {"min_x", "min_y", "max_x", "max_y"}
+    if len(regions) != 1 or not isinstance(bounds, dict) or not coordinates.issubset(bounds):
+        raise SelectionError("Select one drawing area or a set of entity handles for the takeoff.")
+    region = _parse_selected_region(regions)
+    if region is None:
+        raise SelectionError("Select a valid area in drawing coordinates for the takeoff.")
+    from math import isfinite
+
+    from shapely.geometry import Polygon
+
+    from cad_dxf_agent.models.region_schema import CoordinateSpace, RegionType
+
+    if (
+        region.coordinate_space != CoordinateSpace.DRAWING
+        or not all(isfinite(v) for v in region.bounds.model_dump().values())
+        or region.bounds.width < 0
+        or region.bounds.height < 0
+    ):
+        raise SelectionError("Select a valid area in drawing coordinates for the takeoff.")
+    if region.source_type == RegionType.CIRCLE_SELECT and (
+        region.radius is None
+        or not all(isfinite(v) for v in (region.center.x, region.center.y, region.radius))
+        or region.radius <= 0
+    ):
+        raise SelectionError("Select a circle with a center and a positive radius.")
+    if region.source_type == RegionType.FREEHAND_LOOP or region.polygon is not None:
+        vertices = [(p.x, p.y) for p in region.polygon or []]
+        if (
+            len(vertices) < 3
+            or not all(isfinite(v) for point in vertices for v in point)
+            or not Polygon(vertices).is_valid
+        ):
+            raise SelectionError("Select a closed area with a simple polygon boundary.")
+    return RegionContextBuilder(max_entities=context.entity_count, margin=0).build(context, region)
+
+
 def _parse_selected_region(selected_regions: list[dict] | None):
     """Parse the first selected region dict into a NormalizedRegion, or None."""
     if not selected_regions:
@@ -3421,8 +3475,12 @@ def _parse_selected_region(selected_regions: list[dict] | None):
         max_y = float(bounds.get("max_y", 0))
         return NormalizedRegion(
             source_type=RegionType(r.get("source_type", "box_select")),
+            coordinate_space=r.get("coordinate_space", "drawing"),
             bounds=BoundingBox(min_x=min_x, min_y=min_y, max_x=max_x, max_y=max_y),
-            center=Point2D(x=(min_x + max_x) / 2, y=(min_y + max_y) / 2),
+            center=r.get("center") or Point2D(x=(min_x + max_x) / 2, y=(min_y + max_y) / 2),
+            radius=r.get("radius"),
+            polygon=r.get("polygon"),
+            page_ref=r.get("page_ref"),
         )
     except (KeyError, ValueError, TypeError):
         logger.debug("Failed to parse selected region", exc_info=True)
