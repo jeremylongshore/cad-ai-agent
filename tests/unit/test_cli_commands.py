@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from argparse import Namespace
 
+import ezdxf
 import pytest
 
 from cad_dxf_agent.cli.commands import (
@@ -17,6 +18,7 @@ from cad_dxf_agent.cli.commands import (
 from tests.helpers.comparison_factory import (
     make_complex_pair,
     make_identical_pair,
+    make_low_confidence_text_pair,
     make_moved_entity_pair,
     make_offset_pair,
 )
@@ -186,6 +188,41 @@ class TestCmdApply:
         )
         assert "Compare the drawings again" in capsys.readouterr().err
         assert output.read_bytes() == master.read_bytes() == previous
+
+    def test_bulk_approval_preserves_output_and_records_unsafe_match_in_partial_bundle(
+        self, tmp_path
+    ):
+        from cad_dxf_agent.cli.main import main
+
+        master, revision = make_low_confidence_text_pair(tmp_path)
+        original = master.read_bytes()
+        output = tmp_path / "delivered.dxf"
+        output.write_bytes(original)
+        assert (
+            main(["apply", str(master), str(revision), "--output", str(output), "--approve-all"])
+            == 2
+        )
+        assert output.read_bytes() == master.read_bytes() == original
+
+        bundle = tmp_path / "bundle"
+        assert (
+            main(
+                ["bundle", str(master), str(revision), "--output-dir", str(bundle), "--approve-all"]
+            )
+            == 2
+        )
+        metadata = json.loads((bundle / "run_metadata.json").read_text())
+        assert (
+            metadata["apply_outcome"],
+            metadata["success_count"],
+            metadata["failure_count"],
+        ) == ("partial", 1, 1)
+        operations = json.loads((bundle / "apply_result.json").read_text())["applied"]
+        (failed,) = [op for op in operations if not op["success"]]
+        assert "requires force_approve" in failed["error"]
+        drawing = ezdxf.readfile(bundle / metadata["partial_drawing"])
+        assert drawing.entitydb[failed["entity_handle"]].dxf.text == "AAA"
+        assert len(drawing.modelspace().query("LINE")) == 1
 
     def test_apply_no_changes(self, tmp_path):
         master, revision = make_identical_pair(tmp_path)

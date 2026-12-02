@@ -109,6 +109,12 @@ class TestValidateApprovals:
         errors = validate_approvals(ops, aset)
         assert any("pending" in e for e in errors)
 
+    def test_match_at_threshold_accepts_ordinary_approval(self):
+        op = _make_op("boundary", confidence=0.6)
+        approvals = build_initial_approvals([op], ApprovalConfig(force_required_threshold=0.6))
+        approve_op(approvals, op.op_id)
+        assert validate_approvals([op], approvals) == []
+
     def test_low_confidence_needs_force(self):
         ops = [_make_op("a", 0.50)]
         config = ApprovalConfig(

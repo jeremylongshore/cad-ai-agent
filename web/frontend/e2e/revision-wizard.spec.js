@@ -20,7 +20,7 @@ async function uploadMasterAndRevision(page, masterFile, revisionFile) {
   await expect(page.getByRole('heading', {name: /Upload a drawing/})).toBeVisible({ timeout: 15_000 });
 
   // Upload master
-  await page.locator('[data-testid="file-upload-input"]').setInputFiles(path.join(DXF_ZOO, masterFile));
+  await page.locator('[data-testid="file-upload-input"]').setInputFiles(path.resolve(DXF_ZOO, masterFile));
   await expect(
     page.locator('.message--system').filter({ hasText: 'Loaded' })
   ).toBeVisible({ timeout: 30_000 });
@@ -32,7 +32,7 @@ async function uploadMasterAndRevision(page, masterFile, revisionFile) {
 
   // Upload revision
   const revisionInput = page.locator('input#revision-upload');
-  await revisionInput.setInputFiles(path.join(DXF_ZOO, revisionFile));
+  await revisionInput.setInputFiles(path.resolve(DXF_ZOO, revisionFile));
 
   // Wait for any indicator that comparison completed:
   // floating bottom bar, ops list, or compact wizard step
@@ -141,6 +141,30 @@ test.describe('Revision Wizard', () => {
     expect(statusText).toMatch(/Run [0-9a-f]{8} · \d+ applied/);
 
     console.log(`Apply succeeded: ${statusText}`);
+  });
+
+  test('low-confidence text stays pending while eligible changes are approved', async ({ page }, testInfo) => {
+    const source = testInfo.outputPath('issued.dxf');
+    const revision = testInfo.outputPath('revised.dxf');
+    for (const [file, text] of [[source, 'AAA'], [revision, 'ZZZ']]) {
+      const groups = [0, 'SECTION', 2, 'ENTITIES', 0, 'TEXT', 5, '100', 8, '0',
+        10, 0, 20, 0, 40, 2, 1, text];
+      for (const [index, [x, y]] of [[100, 100], [-100, -100], [100, -100], [-100, 100]].entries()) {
+        groups.push(0, 'CIRCLE', 5, (257 + index).toString(16), 8, '0', 10, x, 20, y, 40, 3);
+      }
+      if (file === revision) groups.push(0, 'LINE', 5, '110', 8, '0', 10, 90, 20, 90, 11, 98, 21, 95);
+      fs.writeFileSync(file, [...groups, 0, 'ENDSEC', 0, 'EOF', ''].join('\n'));
+    }
+    await uploadMasterAndRevision(page, source, revision);
+    const weak = page.getByTestId('revision-op-item').filter({hasText: 'Low match confidence'});
+    await expect(weak.getByText('50%')).toBeVisible();
+    await expect(weak.getByRole('button', {name: 'Approve', exact: true})).toBeDisabled();
+    await page.getByRole('button', {name: 'Approve eligible changes'}).click();
+    await expect(page.getByText('1 pending', {exact: true})).toBeVisible();
+    await weak.getByRole('button', {name: 'Reject', exact: true}).click();
+    await page.getByRole('button', {name: 'Apply 1 Approved Change', exact: true}).click();
+    await expect(page.getByRole('button', {name: /Download Bundle/})).toBeVisible();
+    await expect(page.locator('.bundle-download__status')).toContainText('1 applied');
   });
 
   test('download follows the displayed apply run and changing approvals clears it', async ({ page }) => {

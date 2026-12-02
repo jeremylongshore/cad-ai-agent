@@ -2956,6 +2956,7 @@ async def revision_diff(body: RevisionDiffRequest, user: dict = Depends(get_user
                         "target_layer": op.target_layer,
                         "description": op.description,
                         "confidence": op.confidence,
+                        "requires_force": op.confidence < approval_set.config.force_required_threshold,
                         "status": approval_set.get_decision(op.op_id).status.value
                         if approval_set.get_decision(op.op_id)
                         else "unknown",
@@ -2999,11 +3000,18 @@ async def revision_approve(body: RevisionApproveRequest, user: dict = Depends(ge
             )
 
         try:
-            from cad_dxf_agent.core.comparison.approval import approve_op, reject_op
+            from cad_dxf_agent.core.comparison.approval import approval_error, approve_op, reject_op
+            from cad_dxf_agent.models.comparison_schema import ApprovalStatus
 
             approval_set = session.approval_set.model_copy(deep=True)
+            ops = {op.op_id: op for op in session.revision_ops or []}
             for item in body.approvals:
                 if item.action == "approve":
+                    op = ops.get(item.op_id)
+                    if op is None:
+                        raise ValueError(f"No revision operation found for op_id={item.op_id!r}")
+                    if error := approval_error(op, ApprovalStatus.APPROVED, approval_set.config):
+                        raise ValueError(error)
                     approve_op(approval_set, item.op_id)
                 else:
                     reject_op(approval_set, item.op_id)

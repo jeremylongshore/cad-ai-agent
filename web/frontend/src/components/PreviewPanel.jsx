@@ -166,8 +166,8 @@ export default function PreviewPanel({
       e.preventDefault();
       const op = revisionOps[focusedOpIndex];
       if (op && onRevisionApproveOp) {
-        const newAction = op.status === 'approved' || op.status === 'auto_approved' ? 'reject' : 'approve';
-        onRevisionApproveOp(op.op_id, newAction);
+        if (isOpApproved(op)) onRevisionApproveOp(op.op_id, 'reject');
+        else if (!op.requires_force) onRevisionApproveOp(op.op_id, 'approve');
       }
     }
   }, [revisionOps, focusedOpIndex, onRevisionApproveOp]);
@@ -564,9 +564,9 @@ export default function PreviewPanel({
                 <button
                   className="btn btn--sm btn--secondary"
                   onClick={() => onRevisionBulkApprove('approve')}
-                  disabled={loading}
+                  disabled={loading || revisionOps.every(op => op.requires_force)}
                 >
-                  Approve All
+                  {revisionOps.some(op => op.requires_force) ? 'Approve eligible changes' : 'Approve All'}
                 </button>
                 <button
                   className="btn btn--sm btn--ghost"
@@ -625,11 +625,12 @@ export default function PreviewPanel({
                         </span>
                       </div>
                       <p className="revision-op-item__desc">{op.description}</p>
+                      {op.requires_force && <p className="text-xs">Low match confidence. Refine the alignment or reject this change.</p>}
                       <div className="revision-op-item__actions">
                         <button
                           className={`btn btn--sm ${isApproved ? 'btn--primary' : 'btn--secondary'}`}
                           onClick={(e) => { e.stopPropagation(); onRevisionApproveOp(op.op_id, 'approve'); }}
-                          disabled={loading}
+                          disabled={loading || op.requires_force}
                           aria-pressed={isApproved}
                         >
                           {isApproved ? 'Approved' : 'Approve'}

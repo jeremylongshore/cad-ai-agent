@@ -298,6 +298,43 @@ class TestRevisionApprove:
         ops = diff_resp.json()["ops"]
         return session_id, ops
 
+    def test_review_excludes_weak_text_match_and_applies_eligible_addition(self, client, tmp_path):
+        from tests.helpers.comparison_factory import make_low_confidence_text_pair
+
+        master, revision = make_low_confidence_text_pair(tmp_path)
+        upload = client.post("/api/upload", files={"file": (master.name, master.read_bytes())})
+        sid = {"session_id": upload.json()["session_id"]}
+        client.post(
+            "/api/revision/upload",
+            params=sid,
+            files={"file": (revision.name, revision.read_bytes())},
+        ).raise_for_status()
+        ops = client.post("/api/revision/diff", json=sid).json()["ops"]
+        (weak,) = [op for op in ops if op["requires_force"]]
+        (eligible,) = [op for op in ops if not op["requires_force"]]
+        assert weak["confidence"] == 0.50
+        assert weak["status"] == "pending"
+        approve = {"op_id": weak["op_id"], "action": "approve"}
+        reject_other = {"op_id": eligible["op_id"], "action": "reject"}
+        invalid = client.post(
+            "/api/revision/approve", json={**sid, "approvals": [reject_other, approve]}
+        )
+        assert invalid.status_code == 400
+        assert "Refine" in invalid.json()["detail"]
+        approved = client.post(
+            "/api/revision/approve", json={**sid, "approvals": [{**approve, "action": "reject"}]}
+        )
+        assert approved.json()["approved_count"] == approved.json()["rejected_count"] == 1
+        run = client.post("/api/revision/apply", json=sid).json()
+        assert (run["success_count"], run["failure_count"]) == (1, 0)
+        download = client.get("/api/revision/download", params={**sid, "run_id": run["run_id"]})
+        with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
+            out = tmp_path / "downloaded.dxf"
+            out.write_bytes(archive.read(f"master.updated.{run['run_id']}.dxf"))
+        drawing = ezdxf.readfile(out).modelspace()
+        assert drawing.query("TEXT").first.dxf.text == "AAA"
+        assert len(drawing.query("LINE")) == 1
+
     def test_revision_approve_ops(self, client, session_with_ops):
         """Approve ops, verify status changes."""
         session_id, ops = session_with_ops

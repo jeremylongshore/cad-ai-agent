@@ -6,7 +6,11 @@ import ezdxf
 import pytest
 
 from cad_dxf_agent.core.comparison.applier import RevisionApplier
-from cad_dxf_agent.core.comparison.approval import build_initial_approvals
+from cad_dxf_agent.core.comparison.approval import (
+    build_initial_approvals,
+    force_approve_op,
+    validate_approvals,
+)
 from cad_dxf_agent.models.comparison_schema import (
     ApprovalConfig,
     ApprovalStatus,
@@ -647,3 +651,30 @@ class TestApplyModifyAttributesEdgePaths:
         assert result.failure_count == 1
         assert result.applied[0].error is not None
         assert "truly_nonexistent_attribute_xyz" in result.applied[0].error
+
+
+@pytest.mark.parametrize(
+    "status", [ApprovalStatus.APPROVED, ApprovalStatus.AUTO_APPROVED, ApprovalStatus.FORCE_APPROVED]
+)
+def test_imported_approval_cannot_bypass_force_policy(status):
+    doc, handle = _make_doc_with_line()
+    op = _make_op(handle=handle, forward={"dx": 5.0, "dy": 3.0}, confidence=0.4)
+    decisions = build_initial_approvals([op], ApprovalConfig(auto_approve_threshold=0.1))
+    assert decisions.get_decision(op.op_id).status == ApprovalStatus.PENDING
+    decisions.get_decision(op.op_id).status = status
+    errors = validate_approvals([op], decisions)
+    result = RevisionApplier(doc).apply([op], decisions)
+    assert result.failure_count == 1
+    assert result.applied[0].error == errors[0]
+    assert result.applied[0].entity_handle == handle
+    assert doc.entitydb[handle].dxf.start == (0, 0, 0)
+
+
+def test_enabled_explicit_force_approval_moves_low_confidence_handle():
+    doc, handle = _make_doc_with_line()
+    op = _make_op(handle=handle, forward={"dx": 5.0, "dy": 3.0}, confidence=0.4)
+    decisions = build_initial_approvals([op], ApprovalConfig(allow_force=True))
+    force_approve_op(decisions, op.op_id, reason="Independently checked the handle")
+    assert not validate_approvals([op], decisions)
+    assert RevisionApplier(doc).apply([op], decisions).all_succeeded
+    assert doc.entitydb[handle].dxf.start == (5, 3, 0)

@@ -12,9 +12,11 @@ from ...models.comparison_schema import (
     AppliedRevisionOp,
     ApplyResult,
     ApprovalSet,
+    ApprovalStatus,
     RevisionOp,
     RevisionOpType,
 )
+from .approval import approval_error
 from .polyline import native_polyline
 
 logger = logging.getLogger(__name__)
@@ -56,7 +58,7 @@ class RevisionApplier:
         skipped = 0
         rejected = 0
 
-        approved_ids = approval_set.approved_op_ids
+        statuses = {decision.op_id: decision.status for decision in approval_set.decisions}
         rejected_ids = approval_set.rejected_op_ids
 
         sorted_ops = sorted(ops, key=lambda o: _OP_ORDER.get(o.op_type, 99))
@@ -65,11 +67,22 @@ class RevisionApplier:
             if op.op_id in rejected_ids:
                 rejected += 1
                 continue
-            if op.op_id not in approved_ids:
+            status = statuses.get(op.op_id, ApprovalStatus.PENDING)
+            if status in (ApprovalStatus.PENDING, ApprovalStatus.DEFERRED):
                 skipped += 1
                 continue
 
-            result = self._apply_one(op)
+            error = approval_error(op, status, approval_set.config)
+            if error:
+                result = AppliedRevisionOp(
+                    op_id=op.op_id,
+                    op_type=op.op_type,
+                    entity_handle=op.target_handle,
+                    success=False,
+                    error=error,
+                )
+            else:
+                result = self._apply_one(op)
             applied.append(result)
 
             if fail_fast and not result.success:

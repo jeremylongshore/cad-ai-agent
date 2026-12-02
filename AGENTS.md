@@ -25,7 +25,7 @@ For model-backed edit proposals, configure the desktop or API server with the [c
 
 For revision overlay changes, reopen the exported DXF and inspect the change layers. Verify both endpoints of a sloped line, a moved entity’s displacement in world coordinates, and block references with same-name definitions in the two drawings.
 
-For browser revision bundles, apply twice and verify the downloaded ZIP against the displayed run ID. Change one source after comparison and verify that Apply reports a conflict while the prior run still downloads byte-for-byte. Reopen the updated or partial DXF, check its native coordinates, and compare the operation counts with the receipt.
+For revision approval changes, exercise a 50% text match alongside a valid addition and reopen the delivery to check the original text and new entity. For browser revision bundles, apply twice and verify the downloaded ZIP against the displayed run ID. Change one source after comparison and verify that Apply reports a conflict while the prior run still downloads byte-for-byte. Reopen the updated or partial DXF, check its native coordinates, and compare the operation counts with the receipt.
 
 For a shared workspace, the operator hosts the frontend and API and supplies Firebase
 Auth, Firestore and a Google Cloud Storage bucket. A provider-issued HTTPS hostname works. When changing hosted saves, exercise both legacy two-object records and the versioned progress object. Compare the downloaded DXF before and after an interrupted write and retry.

@@ -494,7 +494,7 @@ export function useSession() {
     try {
       const approvals = revisionOps
         .filter((op) => {
-          if (action === 'approve') return op.status !== 'approved';
+          if (action === 'approve') return !op.requires_force && op.status !== 'approved' && op.status !== 'force_approved';
           if (action === 'reject') return op.status !== 'rejected';
           return false;
         })

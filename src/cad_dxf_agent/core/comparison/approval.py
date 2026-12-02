@@ -18,18 +18,19 @@ def build_initial_approvals(
 ) -> ApprovalSet:
     """Create an ApprovalSet with initial statuses based on confidence thresholds.
 
-    - confidence >= auto_approve_threshold → AUTO_APPROVED
-    - confidence < auto_approve_threshold → PENDING (needs explicit approve/force)
+    Auto-approval requires meeting both the automatic and force-required thresholds.
+    All other matches start pending for review.
     """
     config = config or ApprovalConfig()
     decisions: list[ApprovalDecision] = []
+    threshold = max(config.auto_approve_threshold, config.force_required_threshold)
     for op in ops:
-        if op.confidence >= config.auto_approve_threshold:
+        if op.confidence >= threshold:
             status = ApprovalStatus.AUTO_APPROVED
-            reason = f"confidence {op.confidence:.2f} >= {config.auto_approve_threshold:.2f}"
+            reason = f"confidence {op.confidence:.2f} >= {threshold:.2f}"
         else:
             status = ApprovalStatus.PENDING
-            reason = f"confidence {op.confidence:.2f} < {config.auto_approve_threshold:.2f}"
+            reason = f"confidence {op.confidence:.2f} < {threshold:.2f}"
         decisions.append(
             ApprovalDecision(
                 op_id=op.op_id,
@@ -85,6 +86,22 @@ def approve_all_pending(approval_set: ApprovalSet, *, reason: str = "") -> int:
     return count
 
 
+def approval_error(op: RevisionOp, status: ApprovalStatus, config: ApprovalConfig) -> str | None:
+    """Explain why an approval cannot authorize this operation."""
+    if status == ApprovalStatus.FORCE_APPROVED and not config.allow_force:
+        return f"Op {op.op_id}: force approval is disabled."
+    if (
+        status in (ApprovalStatus.APPROVED, ApprovalStatus.AUTO_APPROVED)
+        and op.confidence < config.force_required_threshold
+    ):
+        return (
+            f"Op {op.op_id} has confidence {op.confidence:.2f} < "
+            f"{config.force_required_threshold:.2f} — requires force_approve. "
+            "Refine the drawing alignment or reject this change."
+        )
+    return None
+
+
 def validate_approvals(ops: list[RevisionOp], approval_set: ApprovalSet) -> list[str]:
     """Check that all ops are resolved and low-confidence ops are properly forced.
 
@@ -103,15 +120,8 @@ def validate_approvals(ops: list[RevisionOp], approval_set: ApprovalSet) -> list
             errors.append(f"No decision for op {op.op_id}")
             continue
 
-        # Low-confidence ops must be force-approved, not just approved
-        if op.confidence < config.force_required_threshold and decision.status in (
-            ApprovalStatus.APPROVED,
-            ApprovalStatus.AUTO_APPROVED,
-        ):
-            errors.append(
-                f"Op {op.op_id} has confidence {op.confidence:.2f} < "
-                f"{config.force_required_threshold:.2f} — requires force_approve"
-            )
+        if error := approval_error(op, decision.status, config):
+            errors.append(error)
 
     return errors
 
