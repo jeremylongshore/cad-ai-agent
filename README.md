@@ -206,6 +206,12 @@ cad-analyze measure-area-pdf drawing.pdf --calibration plan.json --unit ft \
 
 To deduct stairwells, shafts or other openings, add one `--opening` per outline.
 On a desktop, leave that option empty to click the opening's corners and press Enter.
+This command prompts for the slab perimeter, then the first opening and the second.
+
+```bash
+cad-analyze measure-area-pdf drawing.pdf --calibration plan.json --unit ft --opening --opening
+```
+
 The picker shows the exterior and any earlier openings. For a headless takeoff, list
 each opening's X Y pairs together. At the same scale as above, this 4 by 3 foot slab
 with two 1 square foot openings yields **10 ft² net**.
