@@ -268,7 +268,9 @@ def _build_description(
 
     if rooms:
         if total_area is None:
-            sentences.append(f"{len(rooms)} enclosed contours detected. Review areas individually.")
+            sentences.append(
+                f"{len(rooms)} enclosed contours detected. Review the floor-area total."
+            )
         else:
             space_label = "space" if len(rooms) == 1 else "spaces"
             sentences.append(
