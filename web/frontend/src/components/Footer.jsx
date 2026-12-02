@@ -30,7 +30,7 @@ export default function Footer() {
               Jeremy Longshore
             </a>
             <a
-              href="https://github.com/Intent-Solutions/cad-dxf-agent"
+              href="https://github.com/jeremylongshore/cad-ai-agent"
               className="site-footer__link"
               target="_blank"
               rel="noopener noreferrer"

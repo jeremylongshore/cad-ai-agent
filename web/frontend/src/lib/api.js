@@ -1,4 +1,4 @@
-import { DEV_AUTH, auth } from './firebase';
+import { DEV_AUTH } from './authMode';
 
 const API_BASE = import.meta.env.VITE_API_URL || '';
 const DEFAULT_TIMEOUT_MS = 60_000;   // 60s for most requests
@@ -7,6 +7,7 @@ const UPLOAD_TIMEOUT_MS = 300_000;   // 5min for large PDF uploads
 async function getToken() {
   // Dev-mode auth bypass — matches backend CAD_WEB_DEV_MODE
   if (DEV_AUTH) return 'dev-token';
+  const { auth } = await import('./firebase');
   const user = auth.currentUser;
   if (!user) throw new Error('Not authenticated');
   return user.getIdToken();

@@ -16,12 +16,12 @@ export default function Terms() {
       <main style={{ flex: 1, padding: 'var(--space-7) 0' }}>
         <div className="container container--narrow">
           <h1 style={{ marginBottom: 'var(--space-5)' }}>Terms of Service</h1>
-          <p className="text-sm text-tertiary" style={{ marginBottom: 'var(--space-5)' }}>Last updated: February 24, 2026</p>
+          <p className="text-sm text-tertiary" style={{ marginBottom: 'var(--space-5)' }}>Last updated: December 1, 2026</p>
 
           <div className="flex flex-col gap-5" style={{ lineHeight: 1.8, color: 'var(--text-secondary)' }}>
             <section>
               <h3 style={{ marginBottom: 'var(--space-2)' }}>Service Description</h3>
-              <p>CAD DXF Agent is an AI-powered CAD drawing editor operated by <a href="https://intentsolutions.io" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-primary)' }}>Intent Solutions</a>. The service allows users to upload DXF and PDF files, describe edits in natural language, and download modified drawings.</p>
+              <p>CAD DXF Agent can run on your workstation or on a shared server. For a service operated by <a href="https://intentsolutions.io" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-primary)' }}>intentsolutions.io LLC</a>, these terms describe the CAD editing service. You can upload drawings, describe edits in natural language, and download modified copies. For a workspace hosted by another operator, check that operator’s service terms.</p>
             </section>
 
             <section>
@@ -52,7 +52,7 @@ export default function Terms() {
 
             <section>
               <h3 style={{ marginBottom: 'var(--space-2)' }}>Limitation of Liability</h3>
-              <p><a href="https://intentsolutions.io" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-primary)' }}>Intent Solutions</a> shall not be liable for any indirect, incidental, or consequential damages arising from use of the service. Our total liability shall not exceed the amount paid by you for the service in the preceding 12 months.</p>
+              <p><a href="https://intentsolutions.io" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-primary)' }}>intentsolutions.io LLC</a> shall not be liable for any indirect, incidental, or consequential damages arising from use of the service. Our total liability shall not exceed the amount paid by you for the service in the preceding 12 months.</p>
             </section>
 
             <section>
@@ -62,7 +62,7 @@ export default function Terms() {
 
             <section>
               <h3 style={{ marginBottom: 'var(--space-2)' }}>Governing Law</h3>
-              <p>These terms are governed by United States federal and state law where <a href="https://intentsolutions.io" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-primary)' }}>Intent Solutions</a> operates.</p>
+              <p>These terms are governed by United States federal and state law where <a href="https://intentsolutions.io" target="_blank" rel="noopener noreferrer" style={{ color: 'var(--accent-primary)' }}>intentsolutions.io LLC</a> operates.</p>
             </section>
 
             <section>

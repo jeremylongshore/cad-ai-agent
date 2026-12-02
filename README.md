@@ -385,7 +385,7 @@ From the repository root, start the single-user workstation with Docker and the 
 docker compose up --build
 ```
 
-Open **http://localhost:3000**. The first launch downloads the images and dependencies. Docker runs both the browser server and API. You need no host Python or Node installation, Firebase account, or domain. The default planner can demonstrate edits without an API key. Only the browser port is published, on your computer’s loopback interface. For model-backed edits, set the [planner settings](#plan-edits-with-a-local-model) under `services.api.environment` in a local `compose.override.yaml`. Use a model endpoint reachable from the API container.
+Open **http://localhost:3000**. The first launch downloads the images and dependencies. Docker runs both the browser server and API. You need no host Python or Node installation, Firebase account, or domain. The default planner can demonstrate edits without an API key. The browser loads its UI and drawing fonts from the workstation. With the default mock planner, opening the office example and generating its summary work with external network access blocked after setup. Open `http://localhost:3000/privacy` for details on temporary session files, the saved library and optional external services. Only the browser port is published, on your computer’s loopback interface. For model-backed edits, set the [planner settings](#plan-edits-with-a-local-model) under `services.api.environment` in a local `compose.override.yaml`. Use a model endpoint reachable from the API container.
 
 To stop the workstation, press Ctrl+C or run `docker compose down`. The next `docker compose up` reopens the same local library. The named volume defaults to `cad-workstation_library`.
 

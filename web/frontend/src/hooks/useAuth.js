@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
-  DEV_AUTH,
   auth,
   googleProvider,
   signInWithPopup,
@@ -10,20 +9,12 @@ import {
   onAuthStateChanged,
 } from '../lib/firebase';
 
-const DEV_USER = DEV_AUTH ? {
-  uid: 'dev-user',
-  email: 'dev@localhost',
-  displayName: 'Dev User',
-  getIdToken: async () => 'dev-token',
-} : null;
-
 export function useAuth() {
-  const [user, setUser] = useState(DEV_USER);
-  const [loading, setLoading] = useState(!DEV_AUTH);
+  const [user, setUser] = useState(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
 
   useEffect(() => {
-    if (DEV_AUTH) return; // Skip Firebase listener in dev auth mode
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       setLoading(false);
@@ -72,7 +63,7 @@ export function useAuth() {
     signInWithGoogle,
     signInWithEmail,
     signUpWithEmail,
-    signOut: DEV_AUTH ? undefined : signOut,
+    signOut,
   };
 }
 
