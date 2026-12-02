@@ -80,7 +80,7 @@ class TestTakeoffExport:
         walls.add_lwpolyline(
             [(0, 0), (side, 0), (side, side), (0, side)],
             close=True,
-            dxfattribs={"layer": "Walls, East"},
+            dxfattribs={"layer": "Walls, East", "elevation": side / 2},
         )
         doc.blocks.new("+Fixture")
         walls.add_blockref("+Fixture", (0, 0))
@@ -96,12 +96,13 @@ class TestTakeoffExport:
         items = {item["category"]: item for item in report["items"]}
         assert (items["linear"]["quantity"], items["linear"]["unit"]) == (40, "ft")
         assert (items["area"]["quantity"], items["area"]["unit"]) == (100, "sq_ft")
-        assert items["area"]["notes"] == "Perimeter: 40.0 ft"
+        assert items["area"]["notes"] == "Perimeter: 40.0 ft, floor elevation 5 ft"
         assert (items["symbol"]["quantity"], items["symbol"]["unit"]) == (1, "ea")
 
         code, output = _run([*args, "--csv"])
         assert code == 0
         table = {row["Category"]: row for row in csv.DictReader(io.StringIO(output))}
+        assert table["area"]["Notes"] == items["area"]["notes"]
         assert table["linear"]["Layer"] == "Walls, East"
         assert table["symbol"]["Name"] == "'+Fixture"
         for category, row in table.items():
