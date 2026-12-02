@@ -10,7 +10,7 @@ import ezdxf
 
 from ...models.comparison_schema import ComparisonConfig, ComparisonResult, MatchSummary
 from ...otel import get_tracer
-from ..plan_converter import drawing_digest
+from ..comparison_sources import ComparisonSourceChangedError, source_hashes
 from ..save_as import staged_artifacts
 from ..units import conversion_factor, inches_to_drawing_units, read_drawing_unit
 from .alignment import align_drawings, apply_alignment
@@ -71,7 +71,7 @@ class ComparisonEngine:
 
             profile_warnings: list[str] = []
 
-            source_sha256 = (drawing_digest(master_path), drawing_digest(revision_path))
+            source_sha256 = source_hashes(master_path, revision_path)
             master_unit = read_drawing_unit(master_path)
             revision_unit = read_drawing_unit(revision_path)
             unit_scale = conversion_factor(revision_unit, master_unit)
@@ -208,6 +208,7 @@ class ComparisonEngine:
 
             span.set_attribute("cad.compare.total_changes", result.total_changes)
 
+            source_hashes(master_path, revision_path, source_sha256)
             return result
 
     def generate_outputs(
@@ -244,9 +245,14 @@ class ComparisonEngine:
                         revision_path=revision_path,
                     )
                     diff_overlay_path = output_dir / "diff_overlay.dxf"
+                except ComparisonSourceChangedError:
+                    raise
                 except Exception as e:
                     span.record_exception(e)
                     logger.error("Failed to generate diff overlay", exc_info=True)
+
+                if result.source_sha256 is not None:
+                    source_hashes(master_path, revision_path, result.source_sha256)
 
             span.set_attribute("cad.compare.overlay_generated", diff_overlay_path is not None)
             span.set_attribute("cad.compare.changelog_entries", len(changelog.entries))

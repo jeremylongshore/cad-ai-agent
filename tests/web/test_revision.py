@@ -431,6 +431,64 @@ class TestRevisionApply:
                 path.write_bytes(archive.read(drawings[0]))
                 assert ezdxf.readfile(path).modelspace().query('LINE[layer=="STRUCTURAL"]')
 
+    @pytest.mark.parametrize("changed_source", ["original_path", "revision_path"])
+    def test_changed_source_preserves_sealed_download(
+        self, client, session_ready_to_apply, changed_source
+    ):
+        from web.backend.main import session_mgr
+
+        sid = session_ready_to_apply
+        body = {"session_id": sid}
+        session = session_mgr._sessions[sid]
+        applied = client.post("/api/revision/apply", json=body)
+        applied.raise_for_status()
+        params = {**body, "run_id": applied.json()["run_id"]}
+        prior = client.get("/api/revision/download", params=params).content
+        changed_path = getattr(session, changed_source)
+        doc = ezdxf.readfile(changed_path)
+        doc.modelspace().add_circle((15, 18), 3)
+        doc.saveas(changed_path)
+        changed_bytes = changed_path.read_bytes()
+
+        conflict = client.post("/api/revision/apply", json=body)
+        assert conflict.status_code == 409
+        assert "Compare the drawings again" in conflict.json()["detail"]
+        retained = client.get("/api/revision/download", params=params)
+        assert retained.status_code == 200
+        assert retained.content == prior
+        assert changed_path.read_bytes() == changed_bytes
+        assert list(changed_path.parent.glob("revision-bundle-*")) == [session.bundle_dir]
+
+        client.post("/api/revision/diff", json=body).raise_for_status()
+        new = client.post("/api/revision/apply", json=body)
+        new.raise_for_status()
+        assert new.json()["run_id"] != params["run_id"]
+
+    def test_missing_source_during_archive_seal_keeps_prior_run(
+        self, client, session_ready_to_apply, monkeypatch
+    ):
+        import web.backend.main as backend
+
+        sid = session_ready_to_apply
+        body = {"session_id": sid}
+        session = backend.session_mgr._sessions[sid]
+        first = client.post("/api/revision/apply", json=body)
+        first.raise_for_status()
+        params = {**body, "run_id": first.json()["run_id"]}
+        prior = client.get("/api/revision/download", params=params).content
+        seal = backend.seal_archive
+
+        def remove_source_after_seal(directory):
+            seal(directory)
+            session.revision_path.unlink()
+
+        monkeypatch.setattr(backend, "seal_archive", remove_source_after_seal)
+        response = client.post("/api/revision/apply", json=body)
+        assert response.status_code == 409
+        assert "Restore access" in response.json()["detail"]
+        assert client.get("/api/revision/download", params=params).content == prior
+        assert list(session.original_path.parent.glob("revision-bundle-*")) == [session.bundle_dir]
+
     def test_failed_retry_and_changed_decisions(self, client, session_ready_to_apply, monkeypatch):
         import web.backend.main as backend
 

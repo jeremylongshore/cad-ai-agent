@@ -164,6 +164,29 @@ class TestCmdApply:
         # Original master unchanged
         assert master.exists()
 
+    def test_apply_rejects_source_changed_during_save(self, tmp_path, monkeypatch, capsys):
+        from ezdxf.document import Drawing
+
+        from cad_dxf_agent.cli.main import main
+
+        master, revision = make_moved_entity_pair(tmp_path)
+        output = tmp_path / "delivered.dxf"
+        previous = master.read_bytes()
+        output.write_bytes(previous)
+        save = Drawing.saveas
+
+        def change_during_save(drawing, *args, **kwargs):
+            save(drawing, *args, **kwargs)
+            revision.write_bytes(previous)
+
+        monkeypatch.setattr(Drawing, "saveas", change_during_save)
+        assert (
+            main(["apply", str(master), str(revision), "--output", str(output), "--approve-all"])
+            == 2
+        )
+        assert "Compare the drawings again" in capsys.readouterr().err
+        assert output.read_bytes() == master.read_bytes() == previous
+
     def test_apply_no_changes(self, tmp_path):
         master, revision = make_identical_pair(tmp_path)
         output = tmp_path / "out.dxf"

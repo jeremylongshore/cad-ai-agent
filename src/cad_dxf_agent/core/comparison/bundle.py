@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import importlib.metadata
 import json
 import logging
@@ -20,6 +19,7 @@ from ...models.comparison_schema import (
     RevisionOp,
     RunBundle,
 )
+from ..comparison_sources import source_hashes
 from ..save_as import staged_artifacts
 from .engine import ComparisonEngine, ComparisonOutputs
 
@@ -27,15 +27,6 @@ logger = logging.getLogger(__name__)
 
 # Shared engine instance — stateless, safe to reuse.
 _engine = ComparisonEngine()
-
-
-def _file_hash(path: str | Path) -> str:
-    """Compute SHA-256 hex digest of a file."""
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(65536), b""):
-            h.update(chunk)
-    return h.hexdigest()
 
 
 def dry_run(
@@ -109,8 +100,6 @@ def export_bundle(
         "partial_drawing": partial_path.name if partial_path else None,
         "success_count": apply_result.success_count,
         "failure_count": apply_result.failure_count,
-        "master_hash": _file_hash(master_path),
-        "revision_hash": _file_hash(revision_path),
         "ezdxf_version": ezdxf.version,
         "pipeline_version": pipeline_version,
     }
@@ -128,9 +117,13 @@ def export_bundle(
         (staging / apply_result_path.name).write_text(
             apply_result.model_dump_json(indent=2), encoding="utf-8"
         )
-        (staging / "run_metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
         if ar is not None:
             (staging / ar_path.name).write_text(ar.model_dump_json(indent=2), encoding="utf-8")
+
+        metadata["master_hash"], metadata["revision_hash"] = source_hashes(
+            master_path, revision_path, comparison_result.source_sha256
+        )
+        (staging / "run_metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 
     if drawing_path:
         updated_doc.filename = str(drawing_path)
@@ -181,14 +174,17 @@ def export_compare_package(
         except importlib.metadata.PackageNotFoundError:
             pipeline_version = "unknown"
 
+        master_hash, revision_hash = source_hashes(
+            master_path, revision_path, comparison_result.source_sha256
+        )
         metadata = {
             "created_at": now,
             "master_path": str(master_path),
             "revision_path": str(revision_path),
             "total_changes": comparison_result.total_changes,
             "summary": comparison_result.summary,
-            "master_hash": _file_hash(master_path),
-            "revision_hash": _file_hash(revision_path),
+            "master_hash": master_hash,
+            "revision_hash": revision_hash,
             "ezdxf_version": ezdxf.version,
             "pipeline_version": pipeline_version,
         }

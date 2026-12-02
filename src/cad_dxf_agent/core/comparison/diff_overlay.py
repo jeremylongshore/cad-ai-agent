@@ -21,7 +21,7 @@ from ...models.comparison_schema import (
     GeometrySnapshot,
 )
 from ...otel import get_tracer
-from ..plan_converter import drawing_digest
+from ..comparison_sources import source_hash, source_hashes
 from ..save_as import staged_save
 from ..units import conversion_factor, drawing_unit_from_document
 from .polyline import native_polyline
@@ -56,6 +56,10 @@ def write_diff_overlay(
 
         span.set_attribute("cad.compare.output_file", output_path.name)
 
+        revision = Path(revision_path) if revision_path is not None else None
+        if revision is not None and comparison_result.source_sha256 is not None:
+            source_hashes(master_path, revision, comparison_result.source_sha256)
+
         doc = ezdxf.readfile(str(master_path))
         msp = doc.modelspace()
 
@@ -64,16 +68,8 @@ def write_diff_overlay(
             if layer_name not in doc.layers:
                 doc.layers.add(layer_name, color=color_code)
 
-        revision = Path(revision_path) if revision_path is not None else None
         if revision is not None:
             revised_doc = ezdxf.readfile(revision)
-            if comparison_result.source_sha256 is not None and comparison_result.source_sha256 != (
-                drawing_digest(master_path),
-                drawing_digest(revision),
-            ):
-                raise ValueError(
-                    "A source drawing changed since comparison. Compare the drawings again."
-                )
             _draw_native_changes(doc, revised_doc, comparison_result)
         else:
             for change in comparison_result.changes:
@@ -82,6 +78,11 @@ def write_diff_overlay(
         span.set_attribute("cad.compare.changes_drawn", comparison_result.total_changes)
         with staged_save(output_path, ".dxf", master_path, revision, overwrite=True) as staged:
             doc.saveas(str(staged))
+            if comparison_result.source_sha256 is not None:
+                master_hash, revision_hash = comparison_result.source_sha256
+                source_hash(master_path, master_hash)
+                if revision is not None:
+                    source_hash(revision, revision_hash)
         return output_path
 
 

@@ -58,6 +58,10 @@ from pydantic import BaseModel, Field, FiniteFloat
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
+from cad_dxf_agent.core.comparison_sources import (  # noqa: E402
+    ComparisonSourceChangedError,
+    source_hashes,
+)
 from cad_dxf_agent.core.edit_history import EditHistory  # noqa: E402
 from cad_dxf_agent.otel import span as otel_span  # noqa: E402
 from cad_dxf_agent.settings import settings as cad_settings  # noqa: E402
@@ -1140,6 +1144,8 @@ def compare_library_documents(
         return response
     except HTTPException:
         raise
+    except ComparisonSourceChangedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as e:
         logger.error("Library comparison failed: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Comparison failed") from None
@@ -2612,6 +2618,8 @@ async def compare(
 
         except FileNotFoundError as e:
             raise HTTPException(status_code=400, detail=str(e)) from None
+        except ComparisonSourceChangedError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except Exception as e:
             logger.error("Comparison failed: %s", e, exc_info=True)
             raise HTTPException(status_code=500, detail="Comparison failed") from None
@@ -2968,6 +2976,8 @@ async def revision_diff(body: RevisionDiffRequest, user: dict = Depends(get_user
             }
             return diff_response
 
+        except ComparisonSourceChangedError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except Exception as e:
             logger.error("Diff failed: %s", e, exc_info=True)
             raise HTTPException(status_code=500, detail="Diff failed") from None
@@ -3037,6 +3047,8 @@ async def revision_apply(body: RevisionApplyRequest, user: dict = Depends(get_us
             from cad_dxf_agent.core.comparison.applier import RevisionApplier
             from cad_dxf_agent.core.comparison.bundle import export_bundle
 
+            expected_sources = session.comparison_result.source_sha256
+            source_hashes(session.original_path, session.revision_path, expected_sources)
             master_doc = ezdxf.readfile(str(session.original_path))
             applier = RevisionApplier(master_doc)
             apply_result = applier.apply(session.revision_ops, session.approval_set)
@@ -3053,6 +3065,7 @@ async def revision_apply(body: RevisionApplyRequest, user: dict = Depends(get_us
                     output_dir=bundle_dir,
                 )
                 seal_archive(bundle_dir)
+                source_hashes(session.original_path, session.revision_path, expected_sources)
             except BaseException:
                 shutil.rmtree(bundle_dir, ignore_errors=True)
                 raise
@@ -3068,6 +3081,8 @@ async def revision_apply(body: RevisionApplyRequest, user: dict = Depends(get_us
                 "apply_outcome": bundle.metadata["apply_outcome"],
             }
 
+        except ComparisonSourceChangedError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except Exception as e:
             logger.error("Apply failed: %s", e, exc_info=True)
             raise HTTPException(

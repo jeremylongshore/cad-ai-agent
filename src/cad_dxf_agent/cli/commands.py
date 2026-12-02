@@ -17,6 +17,7 @@ from ..core.comparison.changelog import generate_changelog
 from ..core.comparison.engine import ComparisonEngine
 from ..core.comparison.geometry import extract_snapshots
 from ..core.comparison.revision_ops import comparison_result_to_ops
+from ..core.comparison_sources import source_hashes
 from ..core.profiles import load_profile
 from ..core.save_as import check_save_path, staged_save
 from ..models.comparison_schema import (
@@ -182,6 +183,7 @@ def cmd_apply(args: Namespace) -> int:
     if args.approve_all:
         approve_all_pending(approval_set)
 
+    source_hashes(master_path, revision_path, result.source_sha256)
     doc = ezdxf.readfile(str(master_path))
     applier = RevisionApplier(doc)
     apply_result = applier.apply(ops, approval_set)
@@ -193,6 +195,7 @@ def cmd_apply(args: Namespace) -> int:
 
     with staged_save(output_path, ".dxf", master_path, revision_path, overwrite=True) as staged:
         doc.saveas(str(staged))
+        source_hashes(master_path, revision_path, result.source_sha256)
 
     print(f"Applied {apply_result.success_count} ops, {apply_result.failure_count} failures.")
     print(f"Output: {output_path}")
@@ -218,6 +221,7 @@ def cmd_bundle(args: Namespace) -> int:
     if args.approve_all:
         approve_all_pending(approval_set)
 
+    source_hashes(master_path, revision_path, result.source_sha256)
     doc = ezdxf.readfile(str(master_path))
     applier = RevisionApplier(doc)
     apply_result = applier.apply(ops, approval_set)

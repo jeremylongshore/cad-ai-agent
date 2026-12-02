@@ -14,6 +14,7 @@ from cad_dxf_agent.core.comparison.bundle import dry_run, export_bundle, export_
 from cad_dxf_agent.core.comparison.diff_overlay import write_diff_overlay
 from cad_dxf_agent.core.comparison.engine import ComparisonEngine
 from cad_dxf_agent.core.comparison.revision_ops import comparison_result_to_ops
+from cad_dxf_agent.core.comparison_sources import ComparisonSourceChangedError
 from cad_dxf_agent.models.comparison_schema import (
     ApplyResult,
     ApprovalConfig,
@@ -127,6 +128,23 @@ class TestExportBundle:
         assert "ezdxf_version" in meta
         assert "pipeline_version" in meta
 
+    @pytest.mark.parametrize("changed_input", ["master", "revision"])
+    def test_changed_source_keeps_published_bundle(self, comparison_pair, tmp_path, changed_input):
+        master, revision, result = comparison_pair
+        out = tmp_path / "bundle"
+        self._run_full_pipeline(master, revision, result, out)
+        prior = {file.name: file.read_bytes() for file in out.iterdir()}
+        path = master if changed_input == "master" else revision
+        changed = ezdxf.readfile(path)
+        changed.modelspace().add_circle((12, 32), 4)
+        changed.saveas(path)
+        sources = [master.read_bytes(), revision.read_bytes()]
+
+        with pytest.raises(ComparisonSourceChangedError, match="Compare the drawings again"):
+            self._run_full_pipeline(master, revision, result, out)
+        assert {file.name: file.read_bytes() for file in out.iterdir()} == prior
+        assert [master.read_bytes(), revision.read_bytes()] == sources
+
     def test_alignment_result_in_bundle(self, comparison_pair, tmp_path):
         """Bundle includes alignment_result.json when alignment is present."""
         from cad_dxf_agent.models.comparison_schema import (
@@ -203,3 +221,51 @@ def test_standalone_overlay_protects_its_master(comparison_pair, tmp_path):
         write_diff_overlay(master, result, output)
     assert master.read_bytes() == before
     assert master.samefile(output)
+
+
+def test_compare_package_rejects_source_replaced_while_staging(
+    comparison_pair, tmp_path, monkeypatch
+):
+    from cad_dxf_agent.core.comparison import engine
+
+    master, revision, result = comparison_pair
+    out = tmp_path / "compare"
+    export_compare_package(master, revision, result, out)
+    prior = {file.name: file.read_bytes() for file in out.iterdir()}
+    render = engine.write_diff_overlay
+
+    def replace_after_render(*args, **kwargs):
+        render(*args, **kwargs)
+        revision.write_bytes(master.read_bytes())
+
+    with monkeypatch.context() as changed:
+        changed.setattr(engine, "write_diff_overlay", replace_after_render)
+        with pytest.raises(ComparisonSourceChangedError):
+            export_compare_package(master, revision, result, out)
+    assert {file.name: file.read_bytes() for file in out.iterdir()} == prior
+
+    fresh = ComparisonEngine().compare(master, revision)
+    package = export_compare_package(master, revision, fresh, out)
+    metadata = json.loads(Path(package.metadata_path).read_text())
+    assert fresh.total_changes == 0
+    assert (metadata["master_hash"], metadata["revision_hash"]) == fresh.source_sha256
+
+
+def test_legacy_comparison_can_still_publish_without_an_overlay(
+    comparison_pair, tmp_path, monkeypatch
+):
+    from cad_dxf_agent.core.comparison import engine
+
+    master, revision, result = comparison_pair
+    result.source_sha256 = None
+
+    def unsupported_overlay(*args, **kwargs):
+        raise ValueError("Cannot render this entity")
+
+    monkeypatch.setattr(engine, "write_diff_overlay", unsupported_overlay)
+    package = export_compare_package(master, revision, result, tmp_path / "legacy")
+    assert package.overlay_path is None
+    assert Path(package.changelog_json_path).is_file()
+    assert (
+        json.loads(Path(package.metadata_path).read_text())["total_changes"] == result.total_changes
+    )
