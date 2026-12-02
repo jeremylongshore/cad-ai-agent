@@ -6,6 +6,8 @@ LLM returns structured JSON operations (never raw DXF). Original files never mod
 
 For a local first-run review, start the browser with `docker compose up --build`, open `http://localhost:3000`, choose **Open example office plan** and send **Summarize this drawing**. The temporary session should display six entities and leave the SQLite library unchanged. [Local and shared hosting](README.md#run-the-browser-app-locally)
 
+For a private workstation on another machine, use the documented SSH tunnel. `CAD_BROWSER_PORT` sets the Compose host port. Verify the published address stays on loopback and that a restored library can open beside the primary one. [Personal remote access](README.md#use-your-workstation-over-ssh)
+
 ## Review Priorities
 1. **Safety**: Protected layers (TITLE, TITLEBLOCK, SEAL, REVISION) must never be editable
 2. **LLM boundary**: LLM must never produce raw DXF — only structured EditOperation objects

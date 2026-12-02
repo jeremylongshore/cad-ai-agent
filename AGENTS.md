@@ -29,6 +29,8 @@ For revision approval changes, exercise a 50% text match alongside a valid addit
 
 For added drawing labels, reopen the CLI output and the downloaded revision DXF to check elevation, justification, font and raw MTEXT formatting. For registered drawings, verify placement in world coordinates after unit conversion.
 
+For a private workstation on another machine, use the documented SSH tunnel. `CAD_BROWSER_PORT` sets the Compose host port. Verify the published address stays on loopback and that a restored library can open beside the primary one. [Personal remote access](README.md#use-your-workstation-over-ssh)
+
 For a shared workspace, the operator hosts the frontend and API and supplies Firebase
 Auth, Firestore and a Google Cloud Storage bucket. A provider-issued HTTPS hostname works. When changing hosted saves, exercise both legacy two-object records and the versioned progress object. Compare the downloaded DXF before and after an interrupted write and retry.
 [Shared hosting](README.md#host-the-browser-app-for-a-team)

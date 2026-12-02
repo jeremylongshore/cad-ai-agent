@@ -55,6 +55,8 @@ and the paired local auth flags. Set `CAD_LOCAL_LIBRARY_DIR` to keep local libra
 
 To verify the browser first run, choose **Open example office plan** and send **Summarize this drawing**. The packaged issued plan contains six entities and encloses 600 square feet.
 
+For a private workstation on another machine, use the documented SSH tunnel. `CAD_BROWSER_PORT` sets the Compose host port. Verify the published address stays on loopback and that a restored library can open beside the primary one. [Personal remote access](README.md#use-your-workstation-over-ssh)
+
 Shared hosting requires operator-managed Firebase Auth, Firestore and a Google Cloud Storage bucket. A provider-issued HTTPS hostname works. [Shared hosting](README.md#host-the-browser-app-for-a-team)
 
 ```bash

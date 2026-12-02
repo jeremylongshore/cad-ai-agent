@@ -38,7 +38,10 @@ jobs:
           curl -fsS "$base/" | grep -F '<title>IntentCAD</title>'
           record=$(curl -fsS -F "file=@$source" "$base/api/documents" | jq -er .document.doc_id)
           docker compose down
+          export CAD_BROWSER_PORT=8300
           docker compose up -d --wait
+          test "$(docker compose port browser 3000)" = "127.0.0.1:$CAD_BROWSER_PORT"
+          base=http://127.0.0.1:$CAD_BROWSER_PORT
           session=$(curl -fsS -X POST "$base/api/documents/$record/load" | jq -er .session_id)
           curl -fsS "$base/api/dxf?type=original&session_id=$session" -o "$RUNNER_TEMP/reopened.dxf"
           cmp "$source" "$RUNNER_TEMP/reopened.dxf"

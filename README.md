@@ -16,7 +16,7 @@ Upload a DXF or vector PDF—or a DWG when the optional ODA File Converter is in
 
 From the repository root, run `docker compose up --build` and open **http://localhost:3000**. Choose **Open example office plan**, then type **Summarize this drawing** in the chat. The example opens a temporary copy of a 30 × 20 ft office with two outlets. The summary reports six entities and 600 square feet. To work on your own drawing, choose **New File** and upload it.
 
-This single-user setup runs on your computer with a local SQLite document library. First launch needs internet access to build the containers. The walkthrough needs no domain, Firebase account or model API key. For shared access, see the separate [team hosting instructions](#host-the-browser-app-for-a-team).
+This single-user setup runs on your computer with a local SQLite document library. First launch needs internet access to build the containers. The walkthrough needs no domain, Firebase account or model API key. For personal access to a workstation on another computer, use an [SSH tunnel](#use-your-workstation-over-ssh). For multiple users, see the [team hosting instructions](#host-the-browser-app-for-a-team).
 
 ## What Is This?
 
@@ -387,6 +387,8 @@ docker compose up --build
 
 Open **http://localhost:3000**. The first launch downloads the images and dependencies. Docker runs both the browser server and API. You need no host Python or Node installation, Firebase account, or domain. The default planner can demonstrate edits without an API key. The browser loads its UI and drawing fonts from the workstation. With the default mock planner, opening the office example and generating its summary work with external network access blocked after setup. Open `http://localhost:3000/privacy` for details on temporary session files, the saved library and optional external services. Only the browser port is published, on your computer’s loopback interface. For model-backed edits, set the [planner settings](#plan-edits-with-a-local-model) under `services.api.environment` in a local `compose.override.yaml`. Use a model endpoint reachable from the API container.
 
+If port 3000 is occupied, add `CAD_BROWSER_PORT=8300` to the project’s `.env` file and run `docker compose up -d`. Open `http://127.0.0.1:8300`. Run `docker compose port browser 3000` to see the published address.
+
 To stop the workstation, press Ctrl+C or run `docker compose down`. The next `docker compose up` reopens the same local library. The named volume defaults to `cad-workstation_library`.
 
 If you already have drawings in the standalone Docker API volume, stop that API and add this to `compose.override.yaml` before starting the workstation:
@@ -397,6 +399,18 @@ volumes:
     external: true
     name: cad-local-home
 ```
+
+#### Use your workstation over SSH
+
+For personal access from a laptop, start the workstation on a server where you have Docker and SSH access. Run `docker compose up -d --build --wait` in the checkout on that server. Its browser port stays on the server’s loopback interface. The server’s IP address is sufficient.
+
+On your laptop, run the following command with your SSH username and the server’s IP address. Keep the terminal open while using the app.
+
+```bash
+ssh -NT -o ExitOnForwardFailure=yes -L 127.0.0.1:8300:127.0.0.1:3000 user@SERVER_IP
+```
+
+Open **http://127.0.0.1:8300** on the laptop. The first port in the command is the laptop port. The second is the server’s published browser port. The drawing library stays on the server, and browser downloads go to the laptop. Close the tunnel with Ctrl+C. Anyone with access to this workstation uses the same local library identity. [Shared hosting for separate accounts](#host-the-browser-app-for-a-team)
 
 #### Review and save a drawing
 
@@ -415,22 +429,23 @@ If a library drawing fails to open, the error identifies an unreadable DXF or un
 In a POSIX shell, create a private backup directory and archive the stopped library. Keep the printed path for recovery.
 
 ```bash
-backup_dir=$(mktemp -d "$HOME/cad-library-backup.XXXXXX")
-docker compose stop
-docker compose run --rm --no-deps -T api tar czf - -C /home/app library > "$backup_dir/library.tgz"
+backup_dir=$(mktemp -d "$HOME/cad-library-backup.XXXXXX") &&
+  docker compose stop &&
+  docker compose run --rm --no-deps -T api tar czf - -C /home/app library > "$backup_dir/library.tgz.part" &&
+  tar -tzf "$backup_dir/library.tgz.part" > /dev/null &&
+  mv "$backup_dir/library.tgz.part" "$backup_dir/library.tgz" &&
+  echo "$backup_dir/library.tgz"
 docker compose up -d
-echo "$backup_dir/library.tgz"
 ```
 
-To open that backup in its own volume, use the same shell or set `backup_dir` to the saved directory. Stop the original workstation. The restore command below uses the base Compose file so a local volume override cannot redirect it into your existing library.
+To open that backup alongside the running workstation, use the same shell or set `backup_dir` to the saved directory. Choose an unused host port and a fresh Compose project name. The restore command below uses the base Compose file so a local volume override cannot redirect it into your existing library.
 
 ```bash
-docker compose stop
-docker compose -f compose.yaml -p cad-restore run --rm --no-deps -T api sh -ec 'test ! -e /home/app/library && tar xzf - -C /home/app' < "$backup_dir/library.tgz"
-docker compose -f compose.yaml -p cad-restore up --build
+docker compose -f compose.yaml -p cad-restore run --rm --no-deps -T api sh -ec 'test ! -e /home/app/library && tar xzf - -C /home/app' < "$backup_dir/library.tgz" &&
+  CAD_BROWSER_PORT=3001 docker compose -f compose.yaml -p cad-restore up -d --build --wait
 ```
 
-The restore command requires an empty destination library. Choose another project name if you already used `cad-restore`.
+Open `http://127.0.0.1:3001` to inspect the recovered drawings. The primary workstation continues serving its own library on its original port. The restore command requires an empty destination library. To stop the recovery workstation and retain its volume, run `docker compose -f compose.yaml -p cad-restore down`.
 
 #### Run the frontend and API from source
 

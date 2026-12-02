@@ -32,7 +32,9 @@ services:
       timeout: 5s
       retries: 12
     ports:
-      - "127.0.0.1:3000:3000"
+      - target: 3000
+        published: "${CAD_BROWSER_PORT:-3000}"
+        host_ip: 127.0.0.1
 
 volumes:
   library: {}
