@@ -208,3 +208,166 @@ def test_legacy_annotation_payload_replays_available_elevation(kind):
     (label,) = doc.modelspace()
     assert label.dxf.insert == (2, 4, 7)
     assert (label.text if kind == "MTEXT" else label.dxf.text) == "Note"
+
+
+def test_cli_preserves_block_instance_transform_array_and_duplicate_tags(tmp_path):
+    master, revision, output = (tmp_path / f"{name}.dxf" for name in ("master", "revision", "out"))
+    doc = ezdxf.new()
+    doc.blocks.new("DEVICE").add_line((0, 0), (2, 0))
+    doc.modelspace().add_line((0, 0), (8, 0))
+    doc.saveas(master)
+    block = doc.modelspace().add_blockref(
+        "DEVICE",
+        (20, 15, 8),
+        dxfattribs={
+            "rotation": 35,
+            "xscale": -2,
+            "yscale": 3,
+            "zscale": 4,
+            "row_count": 2,
+            "column_count": 3,
+            "row_spacing": 7,
+            "column_spacing": 8,
+        },
+    )
+    for text, at in [("S-1", (22, 17, 8)), ("S-2", (25, 20, 9))]:
+        block.add_attrib("TAG", text, at, dxfattribs={"height": 1.5, "rotation": 20, "flags": 1})
+    doc.saveas(revision)
+    assert (
+        main(["apply", str(master), str(revision), "--approve-all", "--output", str(output)]) == 1
+    )
+    (saved,) = ezdxf.readfile(output).modelspace().query("INSERT")
+    assert saved.dxf.insert == (20, 15, 8)
+    assert (saved.dxf.xscale, saved.dxf.yscale, saved.dxf.zscale, saved.dxf.rotation) == (
+        -2,
+        3,
+        4,
+        35,
+    )
+    assert (
+        saved.dxf.row_count,
+        saved.dxf.column_count,
+        saved.dxf.row_spacing,
+        saved.dxf.column_spacing,
+    ) == (2, 3, 7, 8)
+    assert [
+        (a.dxf.tag, a.dxf.text, a.dxf.insert, a.dxf.height, a.dxf.rotation, a.dxf.flags)
+        for a in saved.attribs
+    ] == [("TAG", "S-1", (22, 17, 8), 1.5, 20, 1), ("TAG", "S-2", (25, 20, 9), 1.5, 20, 1)]
+
+
+def test_portable_block_instance_on_tilted_plane_with_master_units(tmp_path):
+    source = ezdxf.new()
+    source.blocks.new("DEVICE").add_line((1, 1, 1), (2, 0, 3))
+    block = source.modelspace().add_blockref(
+        "DEVICE",
+        (1, 2, 3),
+        dxfattribs={
+            "extrusion": (0, 1, 0),
+            "rotation": 35,
+            "xscale": -2,
+            "yscale": 3,
+            "zscale": 4,
+            "column_count": 2,
+            "column_spacing": 8,
+        },
+    )
+    tag = block.add_attrib("TAG", "S-1", (2, 3, 4), dxfattribs={"height": 1.5, "rotation": 20})
+    path = tmp_path / "source.dxf"
+    source.saveas(path)
+    scaled = scale_snapshots(extract_snapshots(path), 2)
+    snaps = _transform_snapshots(scaled, np.array([[0, -1], [1, 0]]), np.array([10, 20]))
+    path.unlink()
+    target = ezdxf.new()
+    # Same physical definition, expressed in the master's units.
+    target.blocks.new("DEVICE").add_line((2, 2, 2), (4, 0, 6))
+    (result,) = replay(target, snaps)
+    assert result.success, result.error
+    target.saveas(path)
+    (saved,) = ezdxf.readfile(path).modelspace().query("INSERT")
+    matrix = Matrix44.scale(2) @ Matrix44.z_rotate(math.pi / 2) @ Matrix44.translate(10, 20, 0)
+    assert saved.dxf.extrusion.isclose((-1, 0, 0))
+    assert (saved.dxf.xscale, saved.dxf.yscale, saved.dxf.zscale) == (-2, 3, 4)
+    assert saved.dxf.column_spacing == 16
+    for before, after in zip(block.multi_insert(), saved.multi_insert(), strict=True):
+        (line,) = before.virtual_entities()
+        (delivered,) = after.virtual_entities()
+        assert delivered.dxf.start.isclose(matrix.transform(line.dxf.start))
+        assert delivered.dxf.end.isclose(matrix.transform(line.dxf.end))
+    (label,) = saved.attribs
+    assert label.dxf.insert.isclose(matrix.transform(tag.dxf.insert))
+    assert label.dxf.height == pytest.approx(3)
+    assert label.dxf.rotation == pytest.approx(110)
+
+
+@pytest.mark.parametrize("version", ["R2013", "R2018"])
+def test_multiline_instance_tag_preserves_content_or_fails_atomically(tmp_path, version):
+    from ezdxf.entities import MText
+
+    source = ezdxf.new("R2018")
+    source.blocks.new("DEVICE")
+    source.styles.new("Custom", dxfattribs={"font": "revision.ttf"})
+    block = source.modelspace().add_blockref("DEVICE", (1, 2), dxfattribs={"layer": "INSTANCES"})
+    block.add_attrib("FIRST", "plain", (2, 3), dxfattribs={"style": "Custom"})
+    tag = block.add_attrib("RICH", "")
+    rich = MText.new(dxfattribs={"insert": (3, 4, 5), "char_height": 2, "style": "Custom"})
+    rich.text = r"{\C1;Verify}\PFinish"
+    tag.set_mtext(rich)
+    path = tmp_path / "tags.dxf"
+    source.saveas(path)
+    target = ezdxf.new(version)
+    target.blocks.new("DEVICE")
+    target.styles.new("Custom", dxfattribs={"font": "master.ttf"})
+    (result,) = replay(target, extract_snapshots(path))
+    if version == "R2013":
+        assert not result.success and "R2018" in result.error
+        assert len(target.modelspace()) == 0
+        assert "INSTANCES" not in target.layers
+        assert "Custom_revision_1" not in target.styles
+        return
+    assert result.success, result.error
+    target.saveas(path)
+    restored = ezdxf.readfile(path)
+    first, rich_tag = restored.modelspace().query("INSERT").first.attribs
+    label = rich_tag.virtual_mtext_entity()
+    assert (label.text, label.dxf.insert, label.dxf.char_height) == (rich.text, (3, 4, 5), 2)
+    assert first.dxf.style == label.dxf.style
+    assert restored.styles.get(label.dxf.style).dxf.font == "revision.ttf"
+    assert restored.styles.get("Custom").dxf.font == "master.ttf"
+
+
+@pytest.mark.parametrize("prefix", ["", "insert_"])
+def test_legacy_block_operation_uses_available_transform_and_tag_values(prefix):
+    doc = ezdxf.new()
+    definition = doc.blocks.new("DEVICE")
+    definition.add_attdef("ID", insert=(1, 0))
+    definition.add_attdef("OTHER", insert=(2, 0))
+    snapshot = {
+        "entity_type": "INSERT",
+        "block_name": "DEVICE",
+        "points": [{"x": 3, "y": 4, "z": 5}],
+        "attributes": {
+            prefix + "xscale": 2,
+            prefix + "rotation": 90,
+            "attribs": {"ID": "S1", "EXTRA": "S2"},
+        },
+    }
+    op = RevisionOp(
+        op_id="legacy",
+        op_type="add",
+        target_handle="",
+        target_layer="0",
+        change_index=0,
+        forward={"snapshot": snapshot},
+    )
+    result = RevisionApplier(doc).apply(
+        [op],
+        ApprovalSet(decisions=[ApprovalDecision(op_id=op.op_id, status=ApprovalStatus.APPROVED)]),
+    )
+    assert result.all_succeeded
+    (block,) = doc.modelspace().query("INSERT")
+    assert (block.dxf.insert, block.dxf.xscale, block.dxf.rotation) == ((3, 4, 5), 2, 90)
+    tag, extra = block.attribs
+    assert (tag.dxf.tag, tag.dxf.text) == ("ID", "S1")
+    assert tag.dxf.insert.isclose((3, 6, 5))
+    assert (extra.dxf.tag, extra.dxf.text, extra.dxf.insert) == ("EXTRA", "S2", (3, 4, 5))

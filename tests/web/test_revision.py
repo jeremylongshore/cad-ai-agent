@@ -727,9 +727,12 @@ class TestRevisionDownload:
             assert any("updated" in n for n in names)
             assert any("metadata" in n for n in names)
 
-    def test_downloaded_annotation_retains_native_formatting(self, client, tmp_path):
+    def test_downloaded_revision_preserves_native_labels_and_block_instances(
+        self, client, tmp_path
+    ):
         doc = ezdxf.new()
         doc.modelspace().add_line((0, 0), (5, 0))
+        doc.blocks.new("DEVICE").add_line((0, 0), (1, 0))
         path = tmp_path / "drawing.dxf"
         doc.saveas(path)
         upload = client.post("/api/upload", files={"file": ("master.dxf", path.read_bytes())})
@@ -745,26 +748,35 @@ class TestRevisionDownload:
                 "rotation": 22,
             },
         )
+        reference = doc.modelspace().add_blockref(
+            "DEVICE", (2, 5, 9), dxfattribs={"rotation": 18, "xscale": -2}
+        )
+        reference.add_attrib("ID", "S1", (2, 7, 9))
         doc.saveas(path)
         client.post(
             "/api/revision/upload", params=sid, files={"file": ("revision.dxf", path.read_bytes())}
         ).raise_for_status()
-        (op,) = client.post("/api/revision/diff", json=sid).json()["ops"]
+        ops = client.post("/api/revision/diff", json=sid).json()["ops"]
         client.post(
             "/api/revision/approve",
             json={
                 **sid,
-                "approvals": [{"op_id": op["op_id"], "action": "approve"}],
+                "approvals": [{"op_id": op["op_id"], "action": "approve"} for op in ops],
             },
         ).raise_for_status()
         run = client.post("/api/revision/apply", json=sid).json()
-        assert (run["success_count"], run["failure_count"]) == (1, 0)
+        assert (run["success_count"], run["failure_count"]) == (2, 0)
         response = client.get("/api/revision/download", params={**sid, "run_id": run["run_id"]})
         response.raise_for_status()
         with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
             metadata = json.loads(archive.read("run_metadata.json"))
             path.write_bytes(archive.read(metadata["output_drawing"]["filename"]))
-        (note,) = ezdxf.readfile(path).modelspace().query("MTEXT")
+        model = ezdxf.readfile(path).modelspace()
+        (ref,) = model.query("INSERT")
+        assert (ref.dxf.insert, ref.dxf.rotation, ref.dxf.xscale) == ((2, 5, 9), 18, -2)
+        (tag,) = ref.attribs
+        assert (tag.dxf.tag, tag.dxf.text, tag.dxf.insert) == ("ID", "S1", (2, 7, 9))
+        (note,) = model.query("MTEXT")
         assert note.text == raw
         assert (note.dxf.insert, note.dxf.char_height, note.dxf.width, note.dxf.rotation) == (
             (12, 18, 9),

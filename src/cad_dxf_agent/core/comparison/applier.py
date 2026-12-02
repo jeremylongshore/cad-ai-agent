@@ -10,10 +10,10 @@ from copy import deepcopy
 
 import ezdxf
 from ezdxf.document import Drawing
-from ezdxf.entities import LWPolyline, MText, Polyline, Text
+from ezdxf.entities import Insert, LWPolyline, MText, Polyline, Text
 from ezdxf.entities.mtext import ColumnType, MTextColumns
 from ezdxf.lldxf.const import DXF2000, DXF2018
-from ezdxf.math import Matrix44
+from ezdxf.math import OCS, Matrix44
 
 from ...models.comparison_schema import (
     AppliedRevisionOp,
@@ -25,6 +25,7 @@ from ...models.comparison_schema import (
 )
 from .annotations import COLUMN_FIELDS, MTEXT_FIELDS, STYLE_FIELDS, TEXT_FIELDS, style_data
 from .approval import approval_error
+from .block_references import INSTANCE_FIELDS
 from .polyline import native_polyline
 
 logger = logging.getLogger(__name__)
@@ -215,6 +216,16 @@ class RevisionApplier:
         if entity_type in ("TEXT", "MTEXT") and record is not None:
             annotation = _restore_annotation(self.doc, entity_type, record, layer)
 
+        if entity_type == "INSERT":
+            block = _add_block_reference(self.doc, snapshot, layer)
+            return AppliedRevisionOp(
+                op_id=op.op_id,
+                op_type=op.op_type,
+                success=True,
+                entity_handle=block.dxf.handle,
+                description=f"Added INSERT on {layer}",
+            )
+
         # Ensure layer exists
         if layer not in self.doc.layers:
             self.doc.layers.add(layer)
@@ -241,27 +252,6 @@ class RevisionApplier:
             text = snapshot.get("text_content", "")
             insert = (points[0]["x"], points[0]["y"], points[0].get("z") or 0) if points else (0, 0)
             new_entity = self.msp.add_mtext(text, dxfattribs={"layer": layer, "insert": insert})
-        elif entity_type == "INSERT":
-            block_name = snapshot.get("block_name", "")
-            if not block_name or block_name not in self.doc.blocks:
-                return AppliedRevisionOp(
-                    op_id=op.op_id,
-                    op_type=op.op_type,
-                    success=False,
-                    error=f"Block definition not found: {block_name}",
-                )
-            insert = (points[0]["x"], points[0]["y"]) if points else (0, 0)
-            attribs = snapshot.get("attributes", {})
-            new_entity = self.msp.add_blockref(
-                block_name,
-                insert=insert,
-                dxfattribs={
-                    "layer": layer,
-                    "xscale": attribs.get("xscale", 1.0),
-                    "yscale": attribs.get("yscale", 1.0),
-                    "rotation": attribs.get("rotation", 0.0),
-                },
-            )
         else:
             return AppliedRevisionOp(
                 op_id=op.op_id,
@@ -390,7 +380,7 @@ class RevisionApplier:
         )
 
 
-def _install_style(doc: Drawing, name: str, data: dict) -> str:
+def _install_style(doc: Drawing, name: str, data: dict, rollback: ExitStack | None) -> str:
     candidate = name
     index = 1
     while candidate in doc.styles:
@@ -400,6 +390,8 @@ def _install_style(doc: Drawing, name: str, data: dict) -> str:
         index += 1
     family, italic, bold = data["extended_font"]
     style = doc.styles.new(candidate, dxfattribs={k: data["properties"][k] for k in STYLE_FIELDS})
+    if rollback is not None:
+        rollback.callback(doc.styles.remove, candidate)
     if family or italic or bold:
         style.set_extended_font_data(family, italic=italic, bold=bold)
     return candidate
@@ -423,7 +415,9 @@ def _restore_columns(entity: MText, data: dict, version: str) -> None:
     entity.setup_columns(columns)
 
 
-def _restore_annotation(doc: Drawing, kind: str, record: dict, layer: str) -> Text | MText:
+def _restore_annotation(
+    doc: Drawing, kind: str, record: dict, layer: str, rollback: ExitStack | None = None
+) -> Text | MText:
     """Build and transform an unbound label before installing its target text style."""
     if kind == "MTEXT" and doc.dxfversion < DXF2000:
         raise ValueError("MTEXT requires a DXF R2000 or newer master drawing")
@@ -453,5 +447,67 @@ def _restore_annotation(doc: Drawing, kind: str, record: dict, layer: str) -> Te
             height = style["properties"]["height"] * scale
             style = {**style, "properties": {**style["properties"], "height": height}}
     if style:
-        entity.dxf.style = _install_style(doc, entity.dxf.style, style)
+        entity.dxf.style = _install_style(doc, entity.dxf.style, style, rollback)
     return entity
+
+
+def _add_block_reference(doc: Drawing, snapshot: dict, layer: str) -> Insert:
+    name = snapshot.get("block_name")
+    if not name or name not in doc.blocks:
+        raise ValueError(f"Block definition not found: {name}")
+    attrs = snapshot.get("attributes", {})
+    points = snapshot.get("points", [])
+    point = points[0] if points else {}
+    position = (point.get("x", 0), point.get("y", 0), point.get("z") or 0)
+    normal = attrs.get("extrusion", (0, 0, 1))
+    props = {key: attrs[key] for key in INSTANCE_FIELDS if key in attrs}
+    # Older operation producers used the unprefixed names for instance transforms.
+    for key in ("xscale", "yscale", "zscale", "rotation"):
+        props[key] = attrs.get(f"insert_{key}", attrs.get(key, 0 if key == "rotation" else 1))
+    block = Insert.new(
+        dxfattribs={
+            **props,
+            "name": name,
+            "layer": layer,
+            "extrusion": normal,
+            "insert": OCS(normal).from_wcs(position),
+        }
+    )
+    with ExitStack() as rollback:
+        layers = {layer}
+        for label in attrs.get("block_labels", []):
+            kind, tag_layer = label["kind"], label["layer"]
+            if kind == "MTEXT" and doc.dxfversion < DXF2018:
+                raise ValueError("Multiline block attributes require a DXF R2018 or newer master")
+            text = _restore_annotation(doc, kind, label["annotation"], tag_layer, rollback)
+            attr_props = {
+                k: v
+                for k, v in label["properties"].items()
+                if k in {"flags", "field_length", "lock_position"}
+            }
+            if isinstance(text, MText):
+                attrib = block.add_attrib(
+                    label["tag"], "", dxfattribs={**attr_props, "layer": tag_layer}
+                )
+                attrib.set_mtext(text)
+            else:
+                attr_props.update(text.dxfattribs(drop={"handle", "owner", "text", "insert"}))
+                block.add_attrib(label["tag"], text.dxf.text, text.dxf.insert, attr_props)
+            layers.add(tag_layer)
+        for layer_name in layers:
+            if layer_name not in doc.layers:
+                doc.layers.add(layer_name)
+                rollback.callback(doc.layers.remove, layer_name)
+        doc.modelspace().add_entity(block)
+        rollback.callback(doc.modelspace().delete_entity, block)
+        if "block_labels" not in attrs and attrs.get("attribs"):
+            # Legacy snapshots carry only values. Recover placement from the master's ATTDEFs.
+            block.add_auto_attribs(attrs["attribs"])
+            for default in list(block.attribs):
+                if default.dxf.tag not in attrs["attribs"]:
+                    block.delete_attrib(default.dxf.tag)
+            for tag, value in attrs["attribs"].items():
+                if not block.has_attrib(tag):
+                    block.add_attrib(tag, value, block.dxf.insert, {"extrusion": normal})
+        rollback.pop_all()
+    return block

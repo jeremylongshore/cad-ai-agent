@@ -29,6 +29,8 @@ For revision approval changes, exercise a 50% text match alongside a valid addit
 
 When changing planner startup, configure an unavailable model plugin and use an explicit move on a known DXF handle. Reopen the downloaded DXF to verify the displacement. For model-backed prompts, include provider initialization in the job timeout. [Planner settings](README.md#plan-edits-with-a-local-model)
 
+For added block references, reopen an elevated, mirrored instance and inspect the grid positions and attached attributes. For a tilted block, compare the world-space endpoints of its geometry after registration.
+
 For added drawing labels, reopen the CLI output and the downloaded revision DXF to check elevation, justification, font and raw MTEXT formatting. For registered drawings, verify placement in world coordinates after unit conversion.
 
 For a private workstation on another machine, use the documented SSH tunnel. `CAD_BROWSER_PORT` sets the Compose host port. Verify the published address stays on loopback and that a restored library can open beside the primary one. [Personal remote access](README.md#use-your-workstation-over-ssh)

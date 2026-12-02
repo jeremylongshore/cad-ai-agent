@@ -16,7 +16,8 @@ from collections import defaultdict
 from collections.abc import Callable
 
 import numpy as np
-from ezdxf.math import Matrix44, arc_angle_span_deg
+from ezdxf.math import Matrix44, Vec3, arc_angle_span_deg
+from ezdxf.math.transformtools import OCSTransform
 from shapely import STRtree, points
 
 from ...models.cad_schema import EntityType, Point2D
@@ -29,7 +30,7 @@ from ...models.comparison_schema import (
     GeometrySnapshot,
 )
 from ...otel import get_tracer
-from .annotations import transform_annotation
+from .annotations import transform_annotations
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
@@ -111,7 +112,7 @@ def _transform_snapshots(
         new_points = [_transform_point(p, R, t) for p in snap.points]
         attrs = snap.attributes.copy()
         if angle or t[0] or t[1]:
-            transform_annotation(attrs, matrix)
+            transform_annotations(attrs, matrix)
         text = snap.text_geometry
         if angle:
             if snap.entity_type == EntityType.ARC:
@@ -128,7 +129,11 @@ def _transform_snapshots(
                         vector = R @ np.array([x, y])
                         attrs[key] = (float(vector[0]), float(vector[1]), *z)
             elif snap.entity_type == EntityType.INSERT:
-                attrs["insert_rotation"] = (attrs.get("insert_rotation", 0.0) + angle) % 360
+                frame = OCSTransform(Vec3(attrs.get("extrusion", (0, 0, 1))), matrix)
+                attrs["insert_rotation"] = (
+                    frame.transform_deg_angle(attrs.get("insert_rotation", 0.0)) % 360
+                )
+                attrs["extrusion"] = tuple(frame.new_extrusion)
             if text is not None:
                 text = text.model_copy(update={"rotation": (text.rotation + angle) % 360})
         result.append(

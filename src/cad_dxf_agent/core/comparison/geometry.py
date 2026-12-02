@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import ezdxf
-from ezdxf.entities import MText, Text
+from ezdxf.entities import Insert, MText, Text
 from ezdxf.math import Matrix44
 
 from ...models.cad_schema import EntityType, Point2D, TextGeometry
@@ -20,7 +20,8 @@ from ...models.comparison_schema import (
 )
 from ...otel import get_tracer
 from ..dxf_reader import _elevation, _extract_mtext_geometry, _extract_text_geometry, _point
-from .annotations import capture_annotation, transform_annotation
+from .annotations import capture_annotation, transform_annotations
+from .block_references import block_instance_properties
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
@@ -113,7 +114,10 @@ def scale_snapshots(snapshots: list[GeometrySnapshot], factor: float) -> list[Ge
     scaled: list[GeometrySnapshot] = []
     for snap in snapshots:
         attributes = dict(snap.attributes)
-        transform_annotation(attributes, matrix)
+        transform_annotations(attributes, matrix)
+        for spacing in ("row_spacing", "column_spacing"):
+            if spacing in attributes:
+                attributes[spacing] *= factor
         if "radius" in attributes:
             attributes["radius"] = float(attributes["radius"]) * factor
         if "const_width" in attributes:
@@ -399,20 +403,9 @@ def _extract_one(
             attributes["insert_xscale"] = entity.dxf.get("xscale", 1.0)
             attributes["insert_yscale"] = entity.dxf.get("yscale", 1.0)
             attributes["insert_rotation"] = entity.dxf.get("rotation", 0.0) % 360.0
-            # Capture ATTRIB sub-entity text (door tags, room numbers, etc.)
-            try:
-                attribs = list(entity.attribs)  # type: ignore[attr-defined]
-                if attribs:
-                    attrib_dict = {}
-                    for attrib in attribs:
-                        tag = attrib.dxf.get("tag", "")
-                        val = attrib.dxf.get("text", "")
-                        if tag:
-                            attrib_dict[tag] = val
-                    if attrib_dict:
-                        attributes["attribs"] = attrib_dict
-            except Exception:
-                logger.debug("INSERT %s: attrib read failed", handle)
+            if isinstance(entity, Insert):
+                points = [_point(entity.ocs().to_wcs(insert))]
+                attributes.update(block_instance_properties(entity))
 
         elif dxf_type == "CIRCLE":
             center = entity.dxf.center

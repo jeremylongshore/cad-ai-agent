@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ezdxf.entities import MText, Text, Textstyle
+from ezdxf.entities import Attrib, MText, Text, Textstyle
 from ezdxf.math import Matrix44, Vec3
 
 # Copy rendering values only. Handles and ownership belong to the target drawing.
@@ -91,9 +91,36 @@ def capture_annotation(entity: Text | MText) -> dict:
     return record
 
 
-def transform_annotation(attributes: dict, matrix: Matrix44) -> None:
-    """Compose transforms on a snapshot copy, leaving native OCS coordinates intact."""
-    record = attributes.get("annotation")
-    if record is not None:
-        prior = Matrix44(record["matrix"]) if "matrix" in record else Matrix44()
-        attributes["annotation"] = {**record, "matrix": list(prior @ matrix)}
+def capture_block_label(attrib: Attrib) -> dict:
+    """Store instance text independently of its block's ATTDEF defaults."""
+    multiline = attrib.has_embedded_mtext_entity
+    record = capture_annotation(attrib.virtual_mtext_entity() if multiline else attrib)
+    if multiline and attrib.doc and attrib.dxf.style in attrib.doc.styles:
+        record["style"] = style_data(attrib.doc.styles.get(attrib.dxf.style))
+    return {
+        "tag": attrib.dxf.tag,
+        "layer": attrib.dxf.layer,
+        "kind": "MTEXT" if multiline else "TEXT",
+        "properties": {
+            k: v
+            for k, v in attrib.dxfattribs().items()
+            if k in {"flags", "field_length", "lock_position"}
+        },
+        "annotation": record,
+    }
+
+
+def _transformed_annotation(record: dict, matrix: Matrix44) -> dict:
+    prior = Matrix44(record["matrix"]) if "matrix" in record else Matrix44()
+    return {**record, "matrix": list(prior @ matrix)}
+
+
+def transform_annotations(attributes: dict, matrix: Matrix44) -> None:
+    """Compose transforms on snapshot copies, leaving native OCS coordinates intact."""
+    if "annotation" in attributes:
+        attributes["annotation"] = _transformed_annotation(attributes["annotation"], matrix)
+    if "block_labels" in attributes:
+        attributes["block_labels"] = [
+            {**label, "annotation": _transformed_annotation(label["annotation"], matrix)}
+            for label in attributes["block_labels"]
+        ]
