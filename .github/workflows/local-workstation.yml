@@ -1,0 +1,40 @@
+name: Local CAD workstation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - compose.yaml
+      - Dockerfile
+      - pyproject.toml
+      - src/**
+      - web/**
+      - .github/workflows/local-workstation.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  workstation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build and start the loopback workspace
+        run: docker compose up -d --build --wait
+      - name: Reopen a library DXF after replacing both containers
+        run: |
+          base=http://127.0.0.1:3000
+          source=tests/fixtures/revision/clean/master.dxf
+          docker compose exec -T api python -c "from importlib.util import find_spec; assert find_spec('firebase_admin') is None"
+          curl -fsS "$base/" | grep -F '<title>IntentCAD</title>'
+          record=$(curl -fsS -F "file=@$source" "$base/api/documents" | jq -er .document.doc_id)
+          docker compose down
+          docker compose up -d --wait
+          session=$(curl -fsS -X POST "$base/api/documents/$record/load" | jq -er .session_id)
+          curl -fsS "$base/api/dxf?type=original&session_id=$session" -o "$RUNNER_TEMP/reopened.dxf"
+          cmp "$source" "$RUNNER_TEMP/reopened.dxf"
+      - name: Show startup logs on failure
+        if: failure()
+        run: docker compose logs --tail=80

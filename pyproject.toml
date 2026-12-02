@@ -40,6 +40,11 @@ Repository = "https://github.com/jeremylongshore/cad-ai-agent"
 Documentation = "https://github.com/jeremylongshore/cad-ai-agent/tree/main/000-docs"
 
 [project.optional-dependencies]
+web = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "python-multipart>=0.0.12",
+]
 gui = [
     "PySide6>=6.6",
 ]

@@ -363,12 +363,63 @@ Choose **Open File…**, enter an edit request, and click **Plan & Preview**. Se
 
 ### Run the browser app locally
 
-The browser UI runs on your computer at `http://localhost:3000`. Use Python from the quickstart and Node.js 22 with npm. The following commands use a POSIX shell and two terminals.
+From the repository root, start the single-user workstation with Docker and the Compose plugin:
+
+```bash
+docker compose up --build
+```
+
+Open **http://localhost:3000**. The first launch downloads the images and dependencies. Docker runs both the browser server and API. You need no host Python or Node installation, Firebase account, or domain. The default planner can demonstrate edits without an API key. Only the browser port is published, on your computer’s loopback interface. For model-backed edits, set the [planner settings](#plan-edits-with-a-local-model) under `services.api.environment` in a local `compose.override.yaml`. Use a model endpoint reachable from the API container.
+
+To stop the workstation, press Ctrl+C or run `docker compose down`. The next `docker compose up` reopens the same local library. The named volume defaults to `cad-workstation_library`.
+
+If you already have drawings in the standalone Docker API volume, stop that API and add this to `compose.override.yaml` before starting the workstation:
+
+```yaml
+volumes:
+  library:
+    external: true
+    name: cad-local-home
+```
+
+#### Review and save a drawing
+
+To keep a DXF, click **Upload** in the **Documents** sidebar and select `tests/fixtures/revision/clean/master.dxf` or your own drawing. Open its library entry to edit it. After restarting the workstation with the same library, open the entry again to resume from the saved working DXF. The original stays in the library. Undo history starts fresh in the new session. Select **Info** to see the drawing units and layers, including empty layers defined in the DXF. The main **Upload a drawing for this session** control opens a temporary session for DXF, PDF or DWG.
+
+Select the proposed operations you want, then choose **Review Selected** to inspect their target handles, layouts and parameters. **Approve & Apply** saves that reviewed selection. **Reject** takes you back to the list. The browser validates that selection against the working DXF and your protected layers. Download the edited copy after Apply succeeds. The DXF revision note records the movement distance and signed X/Y offsets. Model-space distances use the units declared by the drawing. Files without known units report drawing units, and paper-space moves report layout units. R12 files store the note as single-line TEXT entities. The next edit starts from that revision. Undo and Redo restore the drawing used for subsequent plans and downloads. If any selected edit or the save fails, the previous download remains available.
+
+Click along a line, polyline, circle or arc in the DXF viewer to select its outline. Other entity types use their insertion point where available. Zoom in to narrow the selection radius. At a crossing, choose the intended handle from the list of layers and layouts. With a selection active, enter `Move selected by (10, 0)` to move those entities ten drawing units along X, or `Delete selected` to propose their removal. Check the source handles in the preview. Choose **Clear** beside the selection tags before requesting an edit elsewhere. To refine an alignment, open **Compare**, upload the revision, and choose **Refine**. Click corresponding points on **Original** and **Revision**, then choose **Re-align**. Each marker uses its source drawing’s native coordinates.
+
+#### Back up or restore the Docker library
+
+In a POSIX shell, create a private backup directory and archive the stopped library. Keep the printed path for recovery.
+
+```bash
+backup_dir=$(mktemp -d "$HOME/cad-library-backup.XXXXXX")
+docker compose stop
+docker compose run --rm --no-deps -T api tar czf - -C /home/app library > "$backup_dir/library.tgz"
+docker compose up -d
+echo "$backup_dir/library.tgz"
+```
+
+To open that backup in its own volume, use the same shell or set `backup_dir` to the saved directory. Stop the original workstation. The restore command below uses the base Compose file so a local volume override cannot redirect it into your existing library.
+
+```bash
+docker compose stop
+docker compose -f compose.yaml -p cad-restore run --rm --no-deps -T api sh -ec 'test ! -e /home/app/library && tar xzf - -C /home/app' < "$backup_dir/library.tgz"
+docker compose -f compose.yaml -p cad-restore up --build
+```
+
+The restore command requires an empty destination library. Choose another project name if you already used `cad-restore`.
+
+#### Run the frontend and API from source
+
+For development, use Python from the quickstart and Node.js 22 with npm. The following commands use a POSIX shell and two terminals.
 
 In the first terminal, from the repository root with the virtual environment active:
 
 ```bash
-python -m pip install ".[draw,convert]" fastapi uvicorn python-multipart
+python -m pip install ".[draw,convert,web]"
 CAD_LOCAL_LIBRARY_DIR="$HOME/.local/share/cad-dxf-agent" CAD_WEB_DEV_MODE=1 python -m uvicorn web.backend.main:app --host 127.0.0.1 --port 8322
 ```
 
@@ -380,13 +431,7 @@ npm ci
 VITE_DEV_AUTH=1 npm run dev
 ```
 
-Open `http://localhost:3000`. To keep a DXF, click **Upload** in the **Documents** sidebar and select `tests/fixtures/revision/clean/master.dxf` or your own drawing. Open its library entry to edit it. After restarting the API with the same directory, open the entry again to resume from the saved working DXF. The original stays in the library. Undo history starts fresh in the new session. Select **Info** to see the drawing units and layers, including empty layers defined in the DXF. The main **Upload a drawing for this session** control opens a temporary session for DXF, PDF or DWG.
-
 The local library uses SQLite and one local identity. Keep this mode on localhost. To back it up, stop the API and copy the library directory. To restore that backup, start the API with `CAD_LOCAL_LIBRARY_DIR` pointing to the copied directory. Omitting that variable gives you a temporary in-memory library.
-
-Select the proposed operations you want, then choose **Review Selected** to inspect their target handles, layouts and parameters. **Approve & Apply** saves that reviewed selection. **Reject** takes you back to the list. The browser validates that selection against the working DXF and your protected layers. Download the edited copy after Apply succeeds. The DXF revision note records the movement distance and signed X/Y offsets. Model-space distances use the units declared by the drawing. Files without known units report drawing units, and paper-space moves report layout units. R12 files store the note as single-line TEXT entities. The next edit starts from that revision. Undo and Redo restore the drawing used for subsequent plans and downloads. If any selected edit or the save fails, the previous download remains available.
-
-Click along a line, polyline, circle or arc in the DXF viewer to select its outline. Other entity types use their insertion point where available. Zoom in to narrow the selection radius. At a crossing, choose the intended handle from the list of layers and layouts. With a selection active, enter `Move selected by (10, 0)` to move those entities ten drawing units along X, or `Delete selected` to propose their removal. Check the source handles in the preview. Choose **Clear** beside the selection tags before requesting an edit elsewhere. To refine an alignment, open **Compare**, upload the revision, and choose **Refine**. Click corresponding points on **Original** and **Revision**, then choose **Re-align**. Each marker uses its source drawing’s native coordinates.
 
 ### Host the browser app for a team
 
@@ -394,16 +439,7 @@ The public demo was retired. To offer a shared URL, serve the Vite production bu
 
 For authenticated use, leave both development flags unset. Configure your own Firebase Auth project, enable the sign-in methods your team uses, and authorize the frontend hostname. At frontend build time set `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, and `VITE_FIREBASE_MESSAGING_SENDER_ID`. The backend uses Firebase Admin credentials for that project, Firestore for user records, and the Google Cloud Storage bucket selected by `CAD_DOCUMENT_BUCKET` for documents. If the API has a separate origin, configure `VITE_API_URL` for the frontend and `CAD_WEB_CORS_ORIGIN` for the backend. [Hosting retirement and retained auth code](https://github.com/jeremylongshore/cad-ai-agent/pull/190)
 
-To use the local library with Docker, run these commands from the repository root and start the frontend as above. The named volume keeps your drawings when the container stops.
-
-```bash
-docker build -t cad-review-api .
-docker run --rm -p 127.0.0.1:8322:8080 \
-  --mount source=cad-local-home,target=/home/app \
-  -e CAD_WEB_DEV_MODE=1 -e CAD_LOCAL_LIBRARY_DIR=/home/app/library cad-review-api
-```
-
-The image includes DXF and PDF support. For DWG
+Build the hosted API with `docker build -t cad-review-api .`. The image includes DXF and PDF support. For DWG
 conversion, place your licensed `oda.deb` in the repository root and build with
 `docker build -f web/backend/Dockerfile -t cad-review-api-oda .`.
 

@@ -50,7 +50,7 @@ Follow the repository workflow for Beads planning, feature branches and module s
 [Agent instructions](AGENTS.md#working-on-a-module)
 
 The browser app runs locally or on infrastructure supplied by the operator.
-Use the two-terminal quickstart for frontend dependencies, the loopback backend,
+Run `docker compose up --build` from the checkout for the single-user browser and persistent drawing library at `http://localhost:3000`. Use the two-terminal source quickstart for frontend dependencies, the loopback backend,
 and the paired local auth flags. Set `CAD_LOCAL_LIBRARY_DIR` to keep local library uploads and working DXFs across restarts. Without it, the library lasts for the backend process. [Local browser](README.md#run-the-browser-app-locally)
 
 Shared hosting requires operator-managed Firebase Auth, Firestore and a Google Cloud Storage bucket. A provider-issued HTTPS hostname works. [Shared hosting](README.md#host-the-browser-app-for-a-team)

@@ -1,0 +1,38 @@
+# Single-user browser on the operator's workstation.
+name: cad-workstation
+
+services:
+  api:
+    build:
+      context: .
+      args:
+        API_REQUIREMENTS: requirements-local.txt
+    environment:
+      CAD_WEB_DEV_MODE: "1"
+      CAD_LOCAL_LIBRARY_DIR: /home/app/library
+    volumes:
+      - library:/home/app
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/api/health', timeout=3).close()"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+  browser:
+    build: ./web/frontend
+    environment:
+      VITE_DEV_AUTH: "1"
+      CAD_DEV_API_ORIGIN: http://api:8080
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    ports:
+      - "127.0.0.1:3000:3000"
+
+volumes:
+  library: {}

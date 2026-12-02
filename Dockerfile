@@ -8,9 +8,10 @@ ENV PYTHONPATH=/app/src
 
 # Install Python deps (everything in one layer)
 COPY pyproject.toml README.md LICENSE ./
-COPY web/backend/requirements.txt ./
+COPY web/backend/requirements*.txt ./
 COPY src/ ./src/
-RUN pip install --no-cache-dir -r requirements.txt
+ARG API_REQUIREMENTS=requirements.txt
+RUN pip install --no-cache-dir -r "${API_REQUIREMENTS}"
 
 COPY web/backend/ ./web/backend/
 

@@ -1,8 +1,5 @@
 # Run pip install -r web/backend/requirements.txt from the repository root.
-.[convert,draw,otel,gcp-trace]
-fastapi>=0.115.0
-uvicorn[standard]>=0.32.0
-python-multipart>=0.0.12
+.[convert,draw,web,otel,gcp-trace]
 firebase-admin>=6.6.0
 google-cloud-firestore>=2.16
 google-cloud-storage>=2.14

@@ -27,6 +27,7 @@ env/
 .env
 .env.local
 .env.production
+/compose.override.yaml
 *.pem
 *.key
 

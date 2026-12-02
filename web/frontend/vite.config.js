@@ -1,3 +1,4 @@
+import process from 'node:process';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
@@ -7,7 +8,7 @@ export default defineConfig({
     port: 3000,
     proxy: {
       '/api': {
-        target: 'http://localhost:8322',
+        target: process.env.CAD_DEV_API_ORIGIN || 'http://localhost:8322',
         changeOrigin: true,
       },
     },
