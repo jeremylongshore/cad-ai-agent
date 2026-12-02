@@ -669,7 +669,9 @@ async def _save_work_progress(session: Session, user_id: str) -> bool:
             store = _get_document_store()
             # Keep the write in order even if the client disconnects during publication.
             write = asyncio.create_task(
-                asyncio.to_thread(store.save_work_progress, user_id, session.document_id, progress, working_path)
+                asyncio.to_thread(
+                    store.save_work_progress, user_id, session.document_id, progress, working_path
+                )
             )
             try:
                 await asyncio.shield(write)
@@ -696,15 +698,14 @@ def _restore_work_progress(session: Session, user_id: str, store) -> bool:
     session.audit_events = progress.audit_events
 
     # Restore working DXF if available
-    if progress.has_working_dxf:
-        if working_data:
-            working_path = session.session_dir / "working.dxf"
-            working_path.write_bytes(working_data)
-            session.working_path = working_path
-            delivery = session.next_edit_path()
-            delivery.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(working_path, delivery)
-            session.edited_path = delivery
+    if progress.has_working_dxf and working_data:
+        working_path = session.session_dir / "working.dxf"
+        working_path.write_bytes(working_data)
+        session.working_path = working_path
+        delivery = session.next_edit_path()
+        delivery.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(working_path, delivery)
+        session.edited_path = delivery
 
     return True
 
@@ -794,7 +795,9 @@ async def save_document_progress(doc_id: str, user: dict = Depends(get_user)):
         raise HTTPException(status_code=404, detail="No active session for this document")
 
     if not await _save_work_progress(existing, user["uid"]):
-        raise HTTPException(status_code=503, detail="Library save failed. Your session is still open.")
+        raise HTTPException(
+            status_code=503, detail="Library save failed. Your session is still open."
+        )
     return {"status": "saved", "doc_id": doc_id}
 
 
@@ -828,7 +831,10 @@ async def upload_document(
 ):
     """Upload a DXF to the user's permanent document library."""
     from cad_dxf_agent.core.document_store import (
-        MAX_DOCUMENTS_PER_USER, MAX_FILE_SIZE_BYTES, MAX_TOTAL_STORAGE_BYTES, StorageLimitError,
+        MAX_DOCUMENTS_PER_USER,
+        MAX_FILE_SIZE_BYTES,
+        MAX_TOTAL_STORAGE_BYTES,
+        StorageLimitError,
     )
 
     if not file.filename:
@@ -909,6 +915,24 @@ async def delete_document(doc_id: str, user: dict = Depends(get_user)):
     return {"status": "deleted", "doc_id": doc_id}
 
 
+def _drawing_file_info(filename: str | None, context: DrawingContext) -> dict[str, Any]:
+    # DXF layer names are case-insensitive. Prefer the spelling in the layer table.
+    names = {layer.name.casefold(): layer.name for layer in context.layers}
+    for entity in context.entities:
+        names.setdefault(entity.layer.casefold(), entity.layer)
+    layers = sorted(names.values(), key=str.casefold)
+    info = {
+        "filename": filename,
+        "entity_count": context.entity_count,
+        "layers": layers,
+        "layer_count": len(layers),
+        "drawing_units": context.drawing_unit.name.lower(),
+    }
+    if context.metadata.get("pdf_import_scope"):
+        info["pdf_import_scope"] = context.metadata["pdf_import_scope"]
+    return info
+
+
 @app.post("/api/documents/{doc_id}/load")
 async def load_document(doc_id: str, user: dict = Depends(get_user)):
     """Load a library document into a working session.
@@ -965,14 +989,7 @@ async def load_document(doc_id: str, user: dict = Depends(get_user)):
         session.edit_history = EditHistory(
             dxf_to_load, max_snapshots=cad_settings.max_undo_snapshots
         )
-        file_info = {
-            "filename": doc.filename,
-            "entity_count": len(ctx.entities),
-            "layers": list({e.layer for e in ctx.entities}),
-            "drawing_units": ctx.metadata.get("units", "unknown"),
-        }
-        if ctx.metadata.get("pdf_import_scope"):
-            file_info["pdf_import_scope"] = ctx.metadata["pdf_import_scope"]
+        file_info = _drawing_file_info(doc.filename, ctx)
         session.file_info = file_info
     except Exception:
         logger.warning("Failed to load DXF from library document", exc_info=True)
@@ -1054,14 +1071,7 @@ async def reconnect_session(body: ReconnectRequest, user: dict = Depends(get_use
         session.edit_history = EditHistory(
             dxf_to_load, max_snapshots=cad_settings.max_undo_snapshots
         )
-        file_info = {
-            "filename": doc.filename,
-            "entity_count": len(ctx.entities),
-            "layers": list({e.layer for e in ctx.entities}),
-            "drawing_units": ctx.metadata.get("units", "unknown"),
-        }
-        if ctx.metadata.get("pdf_import_scope"):
-            file_info["pdf_import_scope"] = ctx.metadata["pdf_import_scope"]
+        file_info = _drawing_file_info(doc.filename, ctx)
         session.file_info = file_info
     except Exception:
         logger.warning("Failed to load DXF for reconnect", exc_info=True)
@@ -1213,15 +1223,7 @@ async def upload(
         context = load_dxf(dxf_path)
         session.context = context
 
-        layers = sorted({e.layer for e in context.entities})
-        session.file_info = {
-            "filename": file.filename,
-            "entity_count": context.entity_count,
-            "layer_count": len(layers),
-            "layers": layers,
-        }
-        if context.metadata.get("pdf_import_scope"):
-            session.file_info["pdf_import_scope"] = context.metadata["pdf_import_scope"]
+        session.file_info = _drawing_file_info(file.filename, context)
     except Exception as e:
         logger.error("Failed to load DXF: %s", e)
         raise HTTPException(
@@ -2115,7 +2117,9 @@ async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
     audit = AuditMetadata()
 
     if session.document_id and not await _save_work_progress(session, user["uid"]):
-        result.warnings.append("Library save failed. Download the edited DXF before closing this session.")
+        result.warnings.append(
+            "Library save failed. Download the edited DXF before closing this session."
+        )
 
     return ResponseBuilder.structured_apply_result(
         result=result,
@@ -2200,7 +2204,9 @@ async def apply_changes(body: ApplyRequest, user: dict = Depends(get_user)):
             render_available = session.edited_render is not None and session.edited_render.exists()
             success_count = sum(1 for r in results if r.success)
 
-            library_saved = await _save_work_progress(session, user["uid"]) if session.document_id else None
+            library_saved = (
+                await _save_work_progress(session, user["uid"]) if session.document_id else None
+            )
 
             return {
                 "message": f"Applied {success_count}/{len(results)} operations.",

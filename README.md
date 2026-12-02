@@ -376,7 +376,7 @@ npm ci
 VITE_DEV_AUTH=1 npm run dev
 ```
 
-Open `http://localhost:3000`. To keep a DXF, click **Upload** in the **Documents** sidebar and select `tests/fixtures/revision/clean/master.dxf` or your own drawing. Open its library entry to edit it. After restarting the API with the same directory, open the entry again to resume from the saved working DXF. The original stays in the library. Undo history starts fresh in the new session. The main **Upload a drawing** control opens a temporary session for DXF, PDF or DWG.
+Open `http://localhost:3000`. To keep a DXF, click **Upload** in the **Documents** sidebar and select `tests/fixtures/revision/clean/master.dxf` or your own drawing. Open its library entry to edit it. After restarting the API with the same directory, open the entry again to resume from the saved working DXF. The original stays in the library. Undo history starts fresh in the new session. Select **Info** to see the drawing units and layers, including empty layers defined in the DXF. The main **Upload a drawing for this session** control opens a temporary session for DXF, PDF or DWG.
 
 The local library uses SQLite and one local identity. Keep this mode on localhost. To back it up, stop the API and copy the library directory. To restore that backup, start the API with `CAD_LOCAL_LIBRARY_DIR` pointing to the copied directory. Omitting that variable gives you a temporary in-memory library.
 

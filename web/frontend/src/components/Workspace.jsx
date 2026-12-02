@@ -217,9 +217,12 @@ export default function Workspace({ user, onSignOut }) {
           <main className="flex items-center justify-center" style={{ flex: 1 }}>
             <div className="container container--narrow">
               <h2 style={{ textAlign: 'center', marginBottom: 'var(--space-5)' }}>
-                Upload a drawing to get started
+                Upload a drawing for this session
               </h2>
               <FileUpload onUpload={session.upload} loading={loading} />
+              <p className="text-sm text-secondary" style={{ textAlign: 'center' }}>
+                To keep a DXF in your library, use Upload under Documents.
+              </p>
             </div>
           </main>
         </div>
@@ -310,6 +313,12 @@ export default function Workspace({ user, onSignOut }) {
                   <span>Layers</span>
                   <span className="file-info__stat-value">{fileInfo.layer_count}</span>
                 </div>
+                {fileInfo.drawing_units && (
+                  <div className="file-info__stat">
+                    <span>Drawing units</span>
+                    <span className="file-info__stat-value">{fileInfo.drawing_units.replaceAll('_', ' ')}</span>
+                  </div>
+                )}
                 {fileInfo.pdf_import_scope && (
                   <p>Whole-drawing takeoff requires a review of the source PDF.</p>
                 )}

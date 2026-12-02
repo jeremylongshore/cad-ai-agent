@@ -28,11 +28,22 @@ def test_restart_restores_last_approved_dxf(client, sample_dxf, tmp_path, monkey
     monkeypatch.setattr(main, "_document_store", None)
     monkeypatch.setenv("CAD_WEB_DEV_MODE", "1")
     monkeypatch.setenv("CAD_LOCAL_LIBRARY_DIR", str(tmp_path / "library"))
+    document = ezdxf.readfile(sample_dxf)
+    document.units = 4
+    document.layers.add("REFERENCE-ONLY")
+    document.save()
     source = sample_dxf.read_bytes()
     handle = ezdxf.readfile(sample_dxf).modelspace().query("LINE").first.dxf.handle
     record = client.post("/api/documents", files={"file": ("plan.dxf", source)}).json()["document"]
     route = f"/api/documents/{record['doc_id']}"
-    sid = {"session_id": client.post(route + "/load").json()["session_id"]}
+    scratch = client.post("/api/upload", files={"file": ("plan.dxf", source)}).json()["file_info"]
+    loaded = client.post(route + "/load").json()
+    info = loaded["file_info"]
+    assert scratch == info
+    assert info["drawing_units"] == "millimeters"
+    assert "REFERENCE-ONLY" in info["layers"]
+    assert info["layer_count"] == len(info["layers"])
+    sid = {"session_id": loaded["session_id"]}
     prompt = "Move selected by (12, 0)"
     client.post(
         "/api/v2/prompt",
@@ -51,7 +62,17 @@ def test_restart_restores_last_approved_dxf(client, sample_dxf, tmp_path, monkey
     assert reopened["restored"] and reopened["has_edited"]
     store = main._get_document_store()
     assert store.get_work_progress(record["user_id"], record["doc_id"]).last_prompt == prompt
-    current = {"session_id": reopened["session_id"]}
+    edited_info = reopened["file_info"]
+    assert edited_info["drawing_units"] == "millimeters"
+    assert set(edited_info["layers"]) == {*info["layers"], "AI_REV_NOTES"}
+    assert edited_info["layer_count"] == len(edited_info["layers"])
+    assert edited_info["entity_count"] == info["entity_count"] + 1
+    main.session_mgr.delete(reopened["session_id"])
+    reconnected = client.post(
+        "/api/session/reconnect", json={"document_id": record["doc_id"]}
+    ).json()
+    assert reconnected["file_info"] == edited_info
+    current = {"session_id": reconnected["session_id"]}
     assert client.get("/api/dxf", params={**current, "type": "original"}).content == source
     assert client.get("/api/download", params=current).content == before
     out = tmp_path / "reopened.dxf"
