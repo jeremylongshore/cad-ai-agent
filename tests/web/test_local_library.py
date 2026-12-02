@@ -281,3 +281,110 @@ def test_hosted_library_read_error_returns_retryable_status(
     assert client.get("/api/sessions/active").json()["sessions"] == []
     for blob in blobs.values():
         blob.upload_from_string.assert_not_called()
+
+
+def test_clear_progress_reopens_original_and_keeps_old_download(
+    client, sample_dxf, auth_user, tmp_path, monkeypatch
+):
+    import ezdxf
+    from web.backend import main
+
+    directory = tmp_path / "library"
+    store = LocalDocumentStore(directory)
+    monkeypatch.setattr(main, "_document_store", store)
+    uid = auth_user["uid"]
+    source = sample_dxf.read_bytes()
+    doc = store.save_document(uid, "plan.dxf", source)
+    other = store.save_document(uid, "other.dxf", source)
+    route = f"/api/documents/{doc.doc_id}"
+    other_sid = client.post(f"/api/documents/{other.doc_id}/load").json()["session_id"]
+    sid = {"session_id": client.post(route + "/load").json()["session_id"]}
+    handle = ezdxf.readfile(sample_dxf).modelspace().query("LINE").first.dxf.handle
+    client.post("/api/plan", json={**sid, "prompt": f"move {handle} by (7, 2)"}).raise_for_status()
+    client.post("/api/apply", json={**sid, "selected_ops": [0]}).raise_for_status()
+    edited = client.get("/api/download", params=sid).content
+    assert store.get_working_dxf(uid, doc.doc_id) == edited
+    with monkeypatch.context() as patch:
+
+        def unavailable(*args):
+            raise OSError("disk unavailable")
+
+        patch.setattr(store, "clear_work_progress", unavailable)
+        assert client.delete(route + "/work-progress").status_code == 503
+    assert client.post(route + "/load").json()["session_id"] == sid["session_id"]
+    client.delete(route + "/work-progress").raise_for_status()
+    assert client.post(route + "/save-progress").status_code == 404
+    assert store.get_work_snapshot(uid, doc.doc_id) == (None, None)
+    original_session = main.session_mgr.get(sid["session_id"], uid)
+    assert original_session.document_id == ""
+    assert main.session_mgr.get(other_sid, uid).document_id == other.doc_id
+    assert client.get("/api/download", params=sid).content == edited
+    delivery = tmp_path / "old-session.dxf"
+    delivery.write_bytes(edited)
+    moved = ezdxf.readfile(delivery).entitydb[handle].dxf.start
+    assert moved == ezdxf.readfile(sample_dxf).entitydb[handle].dxf.start + (7, 2, 0)
+    undo = client.post("/api/undo", json=sid)
+    undo.raise_for_status()
+    assert undo.json()["undone"] and "temporary edit" in undo.json()["library_warning"]
+    assert store.get_work_snapshot(uid, doc.doc_id) == (None, None)
+    # Reconnect and normal open use the fresh session. Simulate an API restart and reopen SQLite.
+    fresh = client.post("/api/session/reconnect", json={"document_id": doc.doc_id}).json()
+    assert fresh["session_id"] != sid["session_id"] and not fresh["has_edited"]
+    assert client.post(route + "/load").json()["session_id"] == fresh["session_id"]
+    main.session_mgr.delete(fresh["session_id"])
+    monkeypatch.setattr(main, "_document_store", LocalDocumentStore(directory))
+    reopened = client.post(route + "/load").json()
+    assert not reopened["restored"] and not reopened["has_edited"]
+    downloaded = client.get(
+        "/api/dxf", params={"session_id": reopened["session_id"], "type": "original"}
+    )
+    assert downloaded.content == source
+
+
+def test_cancelled_library_reset_finishes_before_queued_save_and_reopen(
+    sample_dxf_bytes, auth_user, tmp_path, monkeypatch
+):
+    import asyncio
+    from threading import Event
+
+    from web.backend import main
+
+    from cad_dxf_agent.models.work_progress_schema import WorkProgress
+
+    store = LocalDocumentStore(tmp_path / "library")
+    uid = auth_user["uid"]
+    doc = store.save_document(uid, "plan.dxf", sample_dxf_bytes)
+    store.save_work_progress(
+        uid, doc.doc_id, WorkProgress(user_id=uid, doc_id=doc.doc_id, last_prompt="before")
+    )
+    monkeypatch.setattr(main, "_document_store", store)
+    old, _, _ = main._open_library_session(doc.doc_id, auth_user)
+    entered, release = Event(), Event()
+    clear = store.clear_work_progress
+
+    def slow_clear(*args):
+        entered.set()
+        assert release.wait(5)
+        return clear(*args)
+
+    monkeypatch.setattr(store, "clear_work_progress", slow_clear)
+
+    async def run():
+        reset = asyncio.create_task(main.clear_document_progress(doc.doc_id, auth_user))
+        try:
+            assert await asyncio.to_thread(entered.wait, 3)
+            reset.cancel()
+            save = asyncio.create_task(main._save_work_progress(old, uid))
+            reopen = asyncio.create_task(main.load_document(doc.doc_id, auth_user))
+            await asyncio.sleep(0)
+            assert not save.done() and not reopen.done()
+        finally:
+            release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await reset
+        assert not await save
+        opened = await reopen
+        assert opened["session_id"] != old.session_id and not opened["restored"]
+
+    asyncio.run(run())
+    assert store.get_work_snapshot(uid, doc.doc_id) == (None, None)

@@ -38,6 +38,7 @@ import os
 import re
 import shutil
 import sys
+from collections.abc import Awaitable, Callable
 from contextlib import ExitStack, asynccontextmanager, closing
 from importlib.resources import files
 from pathlib import Path
@@ -650,17 +651,39 @@ def _get_document_store():
 # ---------------------------------------------------------------------------
 
 
+async def _run_library_write(
+    user_id: str, doc_id: str, write: Callable[[], Awaitable[bool]]
+) -> bool:
+    """Keep the document lock until the storage write and its session updates finish."""
+
+    async def locked_write() -> bool:
+        async with session_mgr.document_lock(user_id, doc_id):
+            return await write()
+
+    task = asyncio.create_task(locked_write())
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # A disconnected client cannot stop a write already running in a worker thread.
+        await asyncio.shield(task)
+        raise
+
+
 async def _save_work_progress(session: Session, user_id: str) -> bool:
     """Return whether the current library revision and progress were saved."""
-    if not session.document_id:
+    doc_id = session.document_id
+    if not doc_id:
         return False
-    async with session.progress_lock:
+
+    async def save() -> bool:
+        if session.document_id != doc_id:
+            return False
         try:
             from cad_dxf_agent.models.work_progress_schema import WorkProgress
 
             progress = WorkProgress(
                 user_id=user_id,
-                doc_id=session.document_id,
+                doc_id=doc_id,
                 tenant_id=getattr(session, "tenant_id", ""),
                 conversation_history=session.conversation_history[-MAX_CONVERSATION_HISTORY:],
                 edit_count=len(session.audit_events),
@@ -677,23 +700,17 @@ async def _save_work_progress(session: Session, user_id: str) -> bool:
             )
             working_path = session.edited_path if progress.has_working_dxf else None
             store = _get_document_store()
-            # Keep the write in order even if the client disconnects during publication.
-            write = asyncio.create_task(
-                asyncio.to_thread(
-                    store.save_work_progress, user_id, session.document_id, progress, working_path
-                )
+            await asyncio.to_thread(
+                store.save_work_progress, user_id, doc_id, progress, working_path
             )
-            try:
-                await asyncio.shield(write)
-            except asyncio.CancelledError:
-                await write
-                raise
             logger.debug("Auto-saved work progress for doc %s", session.document_id)
         except Exception as exc:
             # A storage failure must leave the current session and its download usable.
             logger.warning("Library save failed: %s", exc)
             return False
         return True
+
+    return await _run_library_write(user_id, doc_id, save)
 
 
 def _restore_work_progress(session: Session, user_id: str, store) -> bool:
@@ -811,6 +828,8 @@ async def save_document_progress(doc_id: str, user: dict = Depends(get_user)):
         raise HTTPException(status_code=404, detail="No active session for this document")
 
     if not await _save_work_progress(existing, user["uid"]):
+        if existing.document_id != doc_id:
+            raise HTTPException(status_code=404, detail="No active session for this document")
         raise HTTPException(
             status_code=503, detail="Library save failed. Your session is still open."
         )
@@ -820,14 +839,17 @@ async def save_document_progress(doc_id: str, user: dict = Depends(get_user)):
 @app.delete("/api/documents/{doc_id}/work-progress")
 async def clear_document_progress(doc_id: str, user: dict = Depends(get_user)):
     """Clear saved work progress (start fresh next time)."""
-    store = _get_document_store()
-    session = session_mgr.find_by_document(user["uid"], doc_id)
+    uid = user["uid"]
+
+    async def clear_and_detach() -> bool:
+        store = _get_document_store()
+        cleared = await asyncio.to_thread(store.clear_work_progress, uid, doc_id)
+        if cleared:
+            session_mgr.detach_document(uid, doc_id)
+        return cleared
+
     try:
-        if session is None:
-            cleared = await asyncio.to_thread(store.clear_work_progress, user["uid"], doc_id)
-        else:
-            async with session.progress_lock:
-                cleared = await asyncio.to_thread(store.clear_work_progress, user["uid"], doc_id)
+        cleared = await _run_library_write(uid, doc_id, clear_and_detach)
     except Exception as exc:
         logger.warning("Library progress clear failed", exc_info=True)
         raise HTTPException(status_code=503, detail="Could not clear saved work. Please retry.") from exc
@@ -1025,7 +1047,8 @@ def _open_library_session(doc_id: str, user: dict) -> tuple[Session, bool, bool]
 @app.post("/api/documents/{doc_id}/load")
 async def load_document(doc_id: str, user: dict = Depends(get_user)):
     """Open the active library revision or reuse its existing session."""
-    session, _, restored = _open_library_session(doc_id, user)
+    async with session_mgr.document_lock(user["uid"], doc_id):
+        session, _, restored = _open_library_session(doc_id, user)
     return {
         "session_id": session.session_id,
         "file_info": session.file_info,
@@ -1055,7 +1078,8 @@ async def list_active_sessions(user: dict = Depends(get_user)):
 @app.post("/api/session/reconnect")
 async def reconnect_session(body: ReconnectRequest, user: dict = Depends(get_user)):
     """Reuse the active library session or restore and verify the saved drawing."""
-    session, reused, restored = _open_library_session(body.document_id, user)
+    async with session_mgr.document_lock(user["uid"], body.document_id):
+        session, reused, restored = _open_library_session(body.document_id, user)
     return {
         "session_id": session.session_id,
         "file_info": session.file_info,
@@ -2233,9 +2257,11 @@ async def _apply_reviewed_edit(session: Session, plan_id: str | None, actor: str
         if await _save_work_progress(session, actor):
             warnings.pop()
         else:
-            warnings[-1] = (
+            warnings[-1] = session.library_warning or (
                 "Library save failed. Download the edited DXF before closing this session."
             )
+    elif result.output_path and session.library_warning:
+        receipt["data"]["warnings"].append(session.library_warning)
     return receipt
 
 
@@ -2323,6 +2349,7 @@ async def apply_changes(body: ApplyRequest, user: dict = Depends(get_user)):
             return {
                 "message": f"Applied {success_count}/{len(results)} operations.",
                 "library_saved": library_saved,
+                "library_warning": session.library_warning,
                 "render_available": render_available,
                 "file_info": session.file_info,
                 "results": [
@@ -2435,6 +2462,7 @@ async def undo(body: UndoRedoRequest, user: dict = Depends(get_user)):
 
         return {
             "library_saved": library_saved,
+            "library_warning": session.library_warning,
             "undone": True,
             "file_info": session.file_info,
             "message": f"Undone. Now at: {history.current_label}",
@@ -2473,6 +2501,7 @@ async def redo(body: UndoRedoRequest, user: dict = Depends(get_user)):
 
         return {
             "library_saved": library_saved,
+            "library_warning": session.library_warning,
             "redone": True,
             "file_info": session.file_info,
             "message": f"Redone. Now at: {history.current_label}",

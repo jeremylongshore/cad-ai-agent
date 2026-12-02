@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
 from typing import TYPE_CHECKING
+from weakref import WeakValueDictionary
 
 from cad_dxf_agent.core.session_store import (
     DEFAULT_SESSION_DIR,
@@ -74,7 +75,7 @@ class Session:
     edit_history: object | None = None  # EditHistory instance (transient)
     # EPIC-CAD-15: Document library binding
     document_id: str = ""
-    progress_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
+    library_warning: str = ""
     # EPIC-CAD-30: Tenant scope
     tenant_id: str = ""
 
@@ -172,6 +173,9 @@ class SessionManager:
         self._sessions: dict[str, Session] = {}
         self._lock = Lock()
         self._session_locks: dict[str, asyncio.Lock] = {}
+        self._document_locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = (
+            WeakValueDictionary()
+        )
 
     @property
     def store(self) -> SessionStore:
@@ -188,6 +192,33 @@ class SessionManager:
             if session_id not in self._session_locks:
                 self._session_locks[session_id] = asyncio.Lock()
             return self._session_locks[session_id]
+
+    def document_lock(self, user_id: str, document_id: str) -> asyncio.Lock:
+        """Serialize saves, resets and opens for one library document in this API process."""
+        key = (user_id, document_id)
+        with self._lock:
+            lock = self._document_locks.get(key)
+            if lock is None:
+                lock = asyncio.Lock()
+                self._document_locks[key] = lock
+            return lock
+
+    def detach_document(self, user_id: str, document_id: str) -> None:
+        """Preserve working downloads while detaching cleared library revisions."""
+        with self._lock:
+            detached = [
+                s
+                for s in self._sessions.values()
+                if s.user_id == user_id and s.document_id == document_id
+            ]
+            for session in detached:
+                session.document_id = ""
+                session.library_warning = (
+                    "Saved progress was cleared. Download this temporary edit or reopen "
+                    "the document from the library."
+                )
+        for session in detached:
+            self.save_metadata(session)
 
     def create(self, user_id: str) -> Session:
         """Create a new session with a temp directory."""
