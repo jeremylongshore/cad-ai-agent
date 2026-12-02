@@ -33,45 +33,64 @@ jobs:
             echo "version=$version" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Install dependencies
-        run: |
-          pip install -e ".[gui,build]"
-
       - name: Run unit tests
         run: |
-          pip install -e ".[dev]"
+          python -m pip install -e ".[dev,gui]"
+          $env:PYTHONUTF8 = "1"
+          $env:QT_QPA_PLATFORM = "offscreen"
           pytest tests/unit/ -q
 
       - name: Build with PyInstaller
         run: |
-          python scripts/build.py --clean --skip-test
-
-      - name: Verify build output
-        run: |
-          dir dist\cad-dxf-agent\
-          $size = (Get-ChildItem -Recurse dist\cad-dxf-agent | Measure-Object -Property Length -Sum).Sum / 1MB
-          Write-Output "Bundle size: $([math]::Round($size, 1)) MB"
-          if ($size -lt 10) { throw "Bundle too small — likely missing dependencies" }
-
-      - name: Smoke test (headless)
-        run: |
-          $env:QT_QPA_PLATFORM = "offscreen"
-          $env:CAD_LLM_PROVIDER = "mock"
-          $proc = Start-Process -FilePath "dist\cad-dxf-agent\cad-dxf-agent.exe" -PassThru -NoNewWindow
-          Start-Sleep -Seconds 10
-          if (-not $proc.HasExited) {
-            Stop-Process $proc
-            Write-Output "PASS: bundle started successfully"
-          } else {
-            Write-Output "App exited with code: $($proc.ExitCode)"
-          }
+          $envDir = Join-Path $env:RUNNER_TEMP "desktop-build"
+          python -m venv $envDir
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $python = Join-Path $envDir "Scripts/python.exe"
+          & $python -m pip install ".[gui,draw,convert,build]"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $python scripts/build.py --clean
 
       - name: Build Inno Setup installer
-        if: hashFiles('installer/setup.iss') != ''
         uses: Minionguyjpro/Inno-Setup-Action@v1.2.9
         with:
           path: installer/setup.iss
           options: /DAppVersion=${{ steps.version.outputs.version }}
+
+      - name: Open the example in the installed editor
+        shell: pwsh
+        run: |
+          $setup = Get-Item "dist/cad-dxf-agent-setup-${{ steps.version.outputs.version }}.exe" -ErrorAction Stop
+          $install = Join-Path $env:RUNNER_TEMP "Installed CAD"
+          $source = Join-Path $env:RUNNER_TEMP "office plan.dxf"
+          Copy-Item src/cad_dxf_agent/examples/office/issued.dxf $source
+          $original = (Get-FileHash $source).Hash
+          $installer = Start-Process $setup.FullName -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$install`"" -Wait -PassThru
+          if ($installer.ExitCode -ne 0) { throw "Installer exited with code $($installer.ExitCode)" }
+          $exe = Join-Path $install "cad-dxf-agent.exe"
+          $classes = "Registry::HKEY_CLASSES_ROOT"
+          $openWith = Get-Item "$classes\.dxf\OpenWithProgids"
+          $command = (Get-Item "$classes\CADDXFAgent.dxf\shell\open\command").GetValue("")
+          if ($openWith.GetValueNames() -notcontains "CADDXFAgent.dxf" -or $command -ne ('"{0}" "%1"' -f $exe)) {
+            throw "The installed DXF Open with command does not point to this editor"
+          }
+          $env:CAD_LLM_PROVIDER = "mock"
+          $proc = Start-Process $exe -ArgumentList "`"$source`"" -WorkingDirectory $env:RUNNER_TEMP -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(60)
+            do {
+              $proc.Refresh()
+              if ($proc.HasExited) { throw "Editor exited during startup with code $($proc.ExitCode)" }
+              if ($proc.MainWindowTitle -eq "office plan.dxf — CAD DXF Agent") { break }
+              Start-Sleep -Milliseconds 500
+            } while ((Get-Date) -lt $deadline)
+            if ($proc.MainWindowTitle -ne "office plan.dxf — CAD DXF Agent") {
+              throw "The installed editor did not open the drawing. Window title: $($proc.MainWindowTitle)"
+            }
+            if ((Get-FileHash $source).Hash -ne $original) { throw "The source DXF changed on open" }
+            Write-Output "Opened the example from a quoted path in the installed editor."
+          } finally {
+            if (-not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          }
 
       - name: Upload bundle artifact
         uses: actions/upload-artifact@v7
@@ -80,9 +99,9 @@ jobs:
           path: dist/cad-dxf-agent/
 
       - name: Upload installer artifact
-        if: hashFiles('dist/cad-dxf-agent-setup-*.exe') != ''
         uses: actions/upload-artifact@v7
         with:
+          if-no-files-found: error
           name: windows-installer
           path: dist/cad-dxf-agent-setup-*.exe
 

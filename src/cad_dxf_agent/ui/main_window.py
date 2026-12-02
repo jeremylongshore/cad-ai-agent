@@ -365,12 +365,14 @@ class MainWindow(QMainWindow):
             )
             return
         path, _ = QFileDialog.getOpenFileName(self, "Open CAD File", "", FILE_FILTER)
-        if not path:
-            return
+        if path:
+            self.open_drawing(Path(path))
 
+    def open_drawing(self, path: Path) -> None:
+        """Load a selected or command-line drawing through the same history and validation."""
         try:
             with ExitStack() as stack:
-                file_path = Path(path)
+                file_path = path
 
                 # DWG/PDF conversion if needed
                 if file_path.suffix.lower() in (".dwg", ".pdf"):
@@ -415,7 +417,7 @@ class MainWindow(QMainWindow):
                 context = history.record(file_path)
             if self._history is not None:
                 self._history.close()
-            self._source_path = Path(path)
+            self._source_path = path
             self._history = history
             self._show_drawing(context, self._source_path.name)
         except Exception as e:
@@ -427,6 +429,7 @@ class MainWindow(QMainWindow):
         self._dxf_path = self._history.path
         self._context = context
         display_name = display_name or self._dxf_path.name
+        self.setWindowTitle(f"{display_name} — CAD DXF Agent")
         self.lbl_file.setText(f"{display_name} ({self._context.entity_count} entities)")
         self.btn_plan.setEnabled(True)
         self.btn_apply.setEnabled(False)

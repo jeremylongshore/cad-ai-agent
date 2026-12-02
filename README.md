@@ -400,7 +400,9 @@ python -m pip install ".[gui]"
 cad-dxf-agent
 ```
 
-On minimal Ubuntu systems, Qt needs the system graphics libraries `libegl1`, `libgl1`, `libxkbcommon0` and `libfontconfig1`.
+To open a drawing directly, run `cad-dxf-agent "office plan.dxf"`. The editor shows the drawing name in its title after it loads. If you install the Windows desktop package with DXF file associations enabled, choose **Open with → CAD DXF Agent** in File Explorer. DWG opening requires an installed ODA File Converter.
+
+On minimal Ubuntu systems, Qt needs the system graphics libraries `libegl1`, `libgl1`, `libxkbcommon0` and `libfontconfig1`. The X11 platform plugin also needs `libxcb-cursor0`.
 
 Choose **Open File…**, enter an edit request, and click **Plan & Preview**. Select the operations you want and use **Apply Selected** to save an edited copy. To export a PNG or PDF install `.[gui,draw]`. To open PDF input install `.[gui,convert]`. The desktop switches to the saved drawing after Apply. Undo and Redo switch the geometry used for statistics, subsequent plans and exports. Each published copy remains on disk. Choose a separate delivery filename. A failed save or conversion preserves the source and any previous export. The default planner uses mock responses. For model-backed editing, configure a provider as described below. [Bring your own LLM provider](#bring-your-own-llm-provider)
 

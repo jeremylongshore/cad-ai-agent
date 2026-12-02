@@ -41,6 +41,7 @@ class InstalledDesktopTest(unittest.TestCase):
             source.write_bytes(original)
             choose_open.return_value = (str(source), "")
             window.btn_open.click()
+            self.assertEqual(window.windowTitle(), "office plan.dxf — CAD DXF Agent")
             self.assertIn("6 entities", window.lbl_file.text())
             initial = window._dxf_path
             self.assertNotEqual(initial, source)
@@ -51,6 +52,7 @@ class InstalledDesktopTest(unittest.TestCase):
                 invalid.write_bytes(b"invalid drawing")
                 choose_open.return_value = (str(invalid), "")
                 window.btn_open.click()
+                self.assertEqual(window.windowTitle(), "office plan.dxf — CAD DXF Agent")
                 self.assertEqual(window._source_path, source)
                 self.assertEqual(window._dxf_path, initial)
                 self.assertIn("6 entities", window.lbl_file.text())

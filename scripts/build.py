@@ -21,6 +21,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SPEC_FILE = PROJECT_ROOT / "cad_dxf_agent.spec"
@@ -108,44 +109,41 @@ def validate_bundle() -> list[str]:
 
 
 def smoke_test_bundle() -> int:
-    """Run a headless import test on the bundled executable."""
+    """Open the sample through the frozen executable and check its working drawing."""
     exe_name = "cad-dxf-agent.exe" if platform.system() == "Windows" else "cad-dxf-agent"
-    exe_path = BUNDLE_DIR / exe_name
-
-    if not exe_path.exists():
-        print("  SKIP: executable not found")
-        return 1
-
-    # Test that the bundle can at least import core modules
-    # We use --help or a quick import test rather than launching the full GUI
-    env = os.environ.copy()
-    env["QT_QPA_PLATFORM"] = "offscreen"  # No display needed
-    env["CAD_LLM_PROVIDER"] = "mock"
-
-    print(f"  Testing: {exe_path}")
-    try:
-        result = subprocess.run(
-            [str(exe_path)],
-            env=env,
-            timeout=15,
-            capture_output=True,
-            text=True,
-        )
-        # GUI app will fail without display even with offscreen, but exit code 0
-        # or a clean Qt error (not ImportError/ModuleNotFoundError) means success
-        if result.returncode == 0:
-            print("  PASS: bundle starts successfully")
-            return 0
-        if "ModuleNotFoundError" in result.stderr or "ImportError" in result.stderr:
-            print(f"  FAIL: missing module\n{result.stderr[:500]}")
+    executable = BUNDLE_DIR / exe_name
+    drawing = (PROJECT_ROOT / "src/cad_dxf_agent/examples/office/issued.dxf").read_bytes()
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        source = root / "office plan.dxf"
+        source.write_bytes(drawing)
+        env = {
+            **os.environ,
+            "QT_QPA_PLATFORM": "offscreen",
+            "CAD_LLM_PROVIDER": "mock",
+            "TMPDIR": directory,
+            "TMP": directory,
+            "TEMP": directory,
+        }
+        env.pop("PYTHONPATH", None)
+        with subprocess.Popen([str(executable), str(source)], cwd=root, env=env) as process:
+            try:
+                code = process.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                try:
+                    copies = list(root.glob("cad-desktop-*/office plan.dxf"))
+                    if (
+                        len(copies) == 1
+                        and copies[0].read_bytes() == source.read_bytes() == drawing
+                    ):
+                        print("  PASS: frozen editor opened the office drawing")
+                        return 0
+                    print("  FAIL: editor did not open the expected working drawing")
+                    return 1
+                finally:
+                    process.kill()
+            print(f"  FAIL: editor exited during startup (code {code})")
             return 1
-        # Qt platform errors are expected in headless — that's OK
-        print("  PASS: bundle loads (Qt display error expected in headless)")
-        return 0
-    except subprocess.TimeoutExpired:
-        # App started and ran for 15s — that's actually success for a GUI app
-        print("  PASS: bundle started (killed after 15s timeout)")
-        return 0
 
 
 def main():
@@ -195,7 +193,7 @@ def main():
         print("\n[4/4] Smoke testing bundle...")
         rc = smoke_test_bundle()
         if rc != 0:
-            print("  WARNING: smoke test failed (bundle may still work with a display)")
+            sys.exit(rc)
 
     print("\n" + "=" * 60)
     print(f"  BUILD COMPLETE: {BUNDLE_DIR}")

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import argparse
 import logging
 import sys
+from pathlib import Path
 
 
 def main():
@@ -14,19 +16,27 @@ def main():
         datefmt="%H:%M:%S",
     )
 
-    from .otel import init_otel
+    from cad_dxf_agent.otel import init_otel
 
     init_otel()
 
     from PySide6.QtWidgets import QApplication
 
-    from .ui.main_window import MainWindow
+    from cad_dxf_agent.ui.main_window import MainWindow
 
     app = QApplication(sys.argv)
     app.setApplicationName("cad-dxf-agent")
 
+    parser = argparse.ArgumentParser(
+        prog="cad-dxf-agent", description="Open the desktop CAD editor."
+    )
+    parser.add_argument("drawing", nargs="?", type=Path, help="DXF, DWG, or PDF to open")
+    args = parser.parse_args(app.arguments()[1:])
+
     window = MainWindow()
     window.show()
+    if args.drawing is not None:
+        window.open_drawing(args.drawing)
 
     sys.exit(app.exec())
 
