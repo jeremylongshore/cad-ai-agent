@@ -54,7 +54,7 @@ class ApplyPipeline:
         6. Insert revision notes (if enabled)
         7. Build and return ApplyResult
         """
-        total_start = time.monotonic()
+        total_start = time.perf_counter()
         result = ApplyResult(
             plan_id=plan.plan_id,
             request_id=plan.request_id,
@@ -64,13 +64,13 @@ class ApplyPipeline:
         if plan.is_blocked:
             result.status = ApplyStatus.REJECTED
             result.summary = "Plan is blocked: " + "; ".join(plan.blocked_reasons)
-            result.total_ms = (time.monotonic() - total_start) * 1000
+            result.total_ms = (time.perf_counter() - total_start) * 1000
             return result
 
         if plan.needs_clarification:
             result.status = ApplyStatus.REJECTED
             result.summary = "Plan needs clarification before applying."
-            result.total_ms = (time.monotonic() - total_start) * 1000
+            result.total_ms = (time.perf_counter() - total_start) * 1000
             return result
 
         # 2. Check approval
@@ -79,7 +79,7 @@ class ApplyPipeline:
         ):
             result.status = ApplyStatus.REJECTED
             result.summary = "Plan requires approval before applying."
-            result.total_ms = (time.monotonic() - total_start) * 1000
+            result.total_ms = (time.perf_counter() - total_start) * 1000
             return result
 
         # 3. Convert plan → changeset
@@ -88,22 +88,22 @@ class ApplyPipeline:
         if not changeset.operations:
             result.status = ApplyStatus.FAILED
             result.summary = "No operations to apply."
-            result.total_ms = (time.monotonic() - total_start) * 1000
+            result.total_ms = (time.perf_counter() - total_start) * 1000
             return result
 
         # 4. Apply via EditEngine
-        apply_start = time.monotonic()
+        apply_start = time.perf_counter()
         try:
             if plan.source_sha256 and drawing_digest(dxf_path) != plan.source_sha256:
                 result.status = ApplyStatus.REJECTED
                 result.summary = "The source drawing has changed. Request a new plan."
-                result.total_ms = (time.monotonic() - total_start) * 1000
+                result.total_ms = (time.perf_counter() - total_start) * 1000
                 return result
             validation = validate_changeset(changeset, self._context, self._rules)
             if validation.blockers:
                 result.status = ApplyStatus.REJECTED
                 result.summary = "; ".join(b.message for b in validation.blockers)
-                result.total_ms = (time.monotonic() - total_start) * 1000
+                result.total_ms = (time.perf_counter() - total_start) * 1000
                 return result
             engine = EditEngine(dxf_path)
             applied_changes = engine.apply_changeset(changeset)
@@ -111,9 +111,9 @@ class ApplyPipeline:
             logger.error("EditEngine failed: %s", e, exc_info=True)
             result.status = ApplyStatus.FAILED
             result.summary = f"Apply failed: {e}"
-            result.total_ms = (time.monotonic() - total_start) * 1000
+            result.total_ms = (time.perf_counter() - total_start) * 1000
             return result
-        result.apply_ms = (time.monotonic() - apply_start) * 1000
+        result.apply_ms = (time.perf_counter() - apply_start) * 1000
 
         # Record in-memory outcomes before deciding whether to publish.
         action_results: list[ActionResult] = []
@@ -153,7 +153,7 @@ class ApplyPipeline:
         if failure_count:
             result.summary += " The edited copy could not be published."
         else:
-            save_start = time.monotonic()
+            save_start = time.perf_counter()
             try:
                 with staged_save(Path(output_path), ".dxf", Path(dxf_path)) as staged:
                     engine.save(staged)
@@ -177,6 +177,6 @@ class ApplyPipeline:
                 logger.error("Save failed: %s", exc, exc_info=True)
                 result.status = ApplyStatus.FAILED
                 result.summary = f"Save failed: {exc}"
-            result.save_ms = (time.monotonic() - save_start) * 1000
-        result.total_ms = (time.monotonic() - total_start) * 1000
+            result.save_ms = (time.perf_counter() - save_start) * 1000
+        result.total_ms = (time.perf_counter() - total_start) * 1000
         return result
