@@ -194,6 +194,8 @@ export default function Workspace({ user, onSignOut }) {
           >
             <DocumentLibrary
               documents={library.documents}
+              listLoaded={library.listLoaded}
+              onRetryList={library.retryList}
               activeDocumentId={session.documentId}
               storageUsage={library.storageUsage}
               loading={library.libraryLoading}
@@ -284,6 +286,8 @@ export default function Workspace({ user, onSignOut }) {
             }}>
               <DocumentLibrary
                 documents={library.documents}
+                listLoaded={library.listLoaded}
+                onRetryList={library.retryList}
                 activeDocumentId={session.documentId}
                 storageUsage={library.storageUsage}
                 loading={library.libraryLoading}

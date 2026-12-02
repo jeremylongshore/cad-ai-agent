@@ -44,7 +44,7 @@ For added drawing labels, reopen the CLI output and the downloaded revision DXF 
 For a private workstation on another machine, use the documented SSH tunnel. `CAD_BROWSER_PORT` sets the Compose host port. Verify the published address stays on loopback and that a restored library can open beside the primary one. [Personal remote access](README.md#use-your-workstation-over-ssh)
 
 For a shared workspace, the operator hosts the frontend and API and supplies Firebase
-Auth, Firestore and a Google Cloud Storage bucket. A provider-issued HTTPS hostname works. When changing hosted saves, exercise both legacy two-object records and the versioned progress object. Compare the downloaded DXF before and after an interrupted write and retry. Interleave a hosted access-time update and a deletion from different API workers and verify the deleted drawing stays hidden.
+Auth, Firestore and a Google Cloud Storage bucket. A provider-issued HTTPS hostname works. When changing hosted saves, exercise both legacy two-object records and the versioned progress object. Compare the downloaded DXF before and after an interrupted write and retry. Interleave a hosted access-time update and a deletion from different API workers and verify the deleted drawing stays hidden. Interrupt a paginated listing and verify list, usage and upload return HTTP 503. Retry in the sidebar and confirm the previous cards stay visible until the list recovers.
 [Shared hosting](README.md#host-the-browser-app-for-a-team)
 
 ## Quick Reference

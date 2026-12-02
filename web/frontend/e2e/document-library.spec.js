@@ -343,3 +343,41 @@ test('library comparison keeps the active drawing and exports both forms of chan
     }
   }
 });
+
+test('retry a failed listing and preserve the last visible drawing on refresh', async ({ page }) => {
+  test.skip(isProduction, 'Exercises a simulated storage outage on the local workstation.');
+  const existing = { doc_id: 'shop', filename: 'shop.dxf', file_size_bytes: 17 };
+  const added = { doc_id: 'office', filename: 'office.dxf', file_size_bytes: 25 };
+  let unavailable = true;
+  const saved = [existing];
+  await page.route('**/api/documents', async route => {
+    if (route.request().method() === 'POST') {
+      saved.push(added);
+      return route.fulfill({ json: { document: added } });
+    }
+    if (unavailable) {
+      return route.fulfill({ status: 503, json: { detail: 'Could not read the document list. Please retry.' } });
+    }
+    return route.fulfill({ json: { documents: saved } });
+  });
+  await page.goto('/');
+  const library = page.getByRole('complementary', { name: 'Document library', exact: true });
+  const retry = library.getByRole('button', { name: 'Retry', exact: true });
+  const existingCard = library.getByRole('button', { name: 'shop.dxf', exact: true });
+  await expect(retry).toBeVisible();
+  await expect(library.getByText('No saved documents.')).toHaveCount(0);
+  unavailable = false;
+  await retry.click();
+  await expect(existingCard).toBeVisible();
+
+  unavailable = true;
+  await library.locator('input[type=file]').setInputFiles({
+    name: 'office.dxf', mimeType: 'application/dxf', buffer: Buffer.from('fixture'),
+  });
+  await expect(retry).toBeVisible();
+  await expect(existingCard).toBeVisible();
+  unavailable = false;
+  await retry.click();
+  await expect(library.getByRole('button', { name: 'office.dxf', exact: true })).toBeVisible();
+  await expect(retry).toHaveCount(0);
+});

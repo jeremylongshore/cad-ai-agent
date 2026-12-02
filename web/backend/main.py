@@ -52,7 +52,7 @@ if TYPE_CHECKING:
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, FiniteFloat
 
 # Add src/ to path so we can import the existing pipeline
@@ -63,6 +63,7 @@ from cad_dxf_agent.core.comparison_sources import (  # noqa: E402
     ComparisonSourceChangedError,
     source_hashes,
 )
+from cad_dxf_agent.core.document_store import DocumentListUnavailableError  # noqa: E402
 from cad_dxf_agent.core.edit_history import EditHistory  # noqa: E402
 from cad_dxf_agent.otel import span as otel_span  # noqa: E402
 from cad_dxf_agent.settings import settings as cad_settings  # noqa: E402
@@ -166,6 +167,15 @@ app = FastAPI(
     version="0.1.0",
     lifespan=lifespan,
 )
+
+
+@app.exception_handler(DocumentListUnavailableError)
+async def unavailable_document_list(request: Request, exc: DocumentListUnavailableError):
+    logger.warning("Library listing failed on %s", request.url.path, exc_info=exc)
+    return JSONResponse(
+        status_code=503, content={"detail": "Could not read the document list. Please retry."}
+    )
+
 
 # Local clients and the explicitly configured frontend may access the API.
 ALLOWED_ORIGINS = [
@@ -862,7 +872,7 @@ async def clear_document_progress(doc_id: str, user: dict = Depends(get_user)):
 async def list_documents(user: dict = Depends(get_user)):
     """List all documents in the user's library."""
     store = _get_document_store()
-    docs = store.list_documents(user["uid"])
+    docs = await asyncio.to_thread(store.list_documents, user["uid"])
     return {"documents": [d.model_dump() for d in docs]}
 
 
@@ -894,7 +904,7 @@ async def upload_document(
     try:
         doc = await asyncio.to_thread(store.save_document, user["uid"], file.filename, data)
     except StorageLimitError as e:
-        docs = store.list_documents(user["uid"])
+        docs = await asyncio.to_thread(store.list_documents, user["uid"])
         used_bytes = sum(d.file_size_bytes for d in docs)
         raise HTTPException(
             status_code=413,
@@ -924,7 +934,7 @@ async def get_storage_usage(user: dict = Depends(get_user)):
     )
 
     store = _get_document_store()
-    docs = store.list_documents(user["uid"])
+    docs = await asyncio.to_thread(store.list_documents, user["uid"])
     used_bytes = sum(d.file_size_bytes for d in docs)
     usage_percent = (used_bytes / MAX_TOTAL_STORAGE_BYTES * 100) if MAX_TOTAL_STORAGE_BYTES else 0.0
 

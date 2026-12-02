@@ -16,6 +16,8 @@ from threading import Lock
 from typing import Any
 from uuid import uuid4
 
+from pydantic import ValidationError
+
 from cad_dxf_agent.models.document_schema import UserDocument
 from cad_dxf_agent.models.work_progress_schema import WorkProgress
 
@@ -29,6 +31,10 @@ MAX_TOTAL_STORAGE_BYTES = 100 * 1024 * 1024  # 100 MB per user
 
 class StorageLimitError(Exception):
     """Raised when a storage limit is exceeded."""
+
+
+class DocumentListUnavailableError(Exception):
+    """The store could not read a complete document listing."""
 
 
 class DocumentStore(abc.ABC):
@@ -354,14 +360,15 @@ class GCSDocumentStore(DocumentStore):
                     continue
                 if not blob.name.endswith("/metadata.json"):
                     continue
+                raw = blob.download_as_bytes()
                 try:
-                    doc = UserDocument.model_validate_json(blob.download_as_text())
+                    doc = UserDocument.model_validate_json(raw)
                     if doc.status == "active":
                         results.append(doc)
-                except Exception as exc:
+                except ValidationError as exc:
                     logger.debug("Skipping malformed doc blob %s: %s", blob.name, exc)
         except Exception as exc:
-            logger.exception("Failed to list documents from GCS: %s", exc)
+            raise DocumentListUnavailableError("Document listing incomplete.") from exc
         for doc in results:
             doc.has_work_progress = progress_states.get(doc.doc_id, doc.has_work_progress)
         return results

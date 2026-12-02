@@ -389,3 +389,54 @@ def test_cancelled_library_reset_finishes_before_queued_save_and_reopen(
 
     asyncio.run(run())
     assert store.get_work_snapshot(uid, doc.doc_id) == (None, None)
+
+
+@pytest.mark.parametrize("failure", ["first_page", "next_page", "metadata"])
+def test_unavailable_hosted_listing_fails_reads_and_upload_admission(
+    client, auth_user, monkeypatch, failure
+):
+    from unittest.mock import Mock
+
+    from web.backend import main
+
+    from cad_dxf_agent.models.document_schema import UserDocument
+
+    uid = auth_user["uid"]
+    doc = UserDocument(user_id=uid, filename="shop.dxf", file_size_bytes=17)
+    blob = Mock()
+    blob.name = f"documents/{uid}/{doc.doc_id}/metadata.json"
+    blob.generation = 1
+    blob.download_as_bytes.return_value = doc.model_dump_json().encode()
+    corrupt = Mock()
+    corrupt.name = f"documents/{uid}/corrupt/metadata.json"
+    corrupt.download_as_bytes.return_value = b"invalid UTF-8: \xff"
+    bucket = Mock()
+    store = GCSDocumentStore()
+    monkeypatch.setattr(store, "_bucket", lambda: bucket)
+    monkeypatch.setattr(main, "_document_store", store)
+    bucket.list_blobs.return_value = []
+    assert client.get("/api/documents").json() == {"documents": []}
+
+    def unavailable(**kwargs):
+        if failure == "first_page":
+            raise OSError("first page unavailable")
+        yield blob
+        if failure == "next_page":
+            raise OSError("next page unavailable")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bucket.list_blobs, "side_effect", unavailable)
+        if failure == "metadata":
+            patch.setattr(blob.download_as_bytes, "side_effect", OSError("metadata unavailable"))
+        for response in (
+            client.get("/api/documents"),
+            client.get("/api/documents/usage"),
+            client.post("/api/documents", files={"file": ("new.dxf", b"new", "application/dxf")}),
+        ):
+            assert response.status_code == 503 and "retry" in response.json()["detail"]
+        bucket.blob.assert_not_called()
+
+    bucket.list_blobs.return_value = [corrupt, blob]
+    assert client.get("/api/documents").json()["documents"] == [doc.model_dump(mode="json")]
+    usage = client.get("/api/documents/usage").json()
+    assert usage["used_bytes"] == 17 and usage["document_count"] == 1
