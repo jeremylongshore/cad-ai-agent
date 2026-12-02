@@ -101,3 +101,15 @@ class TestNoteGeneration:
         note = generate_note_text(changes, config)
         assert note.startswith("REV 5")
         assert ";" in note  # Multiple summaries joined
+
+
+def test_r12_note_wrap_preserves_encoded_non_latin_labels():
+    from ezdxf.lldxf.encoding import encode
+
+    from cad_dxf_agent.core.revision_notes import _r12_note_lines
+
+    note = "REV 2 - " + "変更" * 45
+    lines = list(_r12_note_lines(note, "cp1252"))
+    assert len(lines) > 1
+    assert "".join(lines) == note
+    assert all(len(encode(line, "cp1252")) <= 255 for line in lines)

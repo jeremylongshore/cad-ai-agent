@@ -86,4 +86,5 @@ class AppliedChange(BaseModel):
     operation: EditOperation
     success: bool = True
     entity_handle: str | None = None
+    entity_space: str | None = None
     description: str = ""

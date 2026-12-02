@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 from cad_dxf_agent.core.family_detector import detect_document_family
 from cad_dxf_agent.core.primitive_extractors import classify_layers, extract_symbols
 from cad_dxf_agent.core.zone_detector import detect_zones
-from cad_dxf_agent.models.cad_schema import DrawingContext, EntityType
+from cad_dxf_agent.models.cad_schema import DrawingContext, DrawingUnit, EntityType
 from cad_dxf_agent.models.zone_schema import ZoneDetectionResult
 
 
@@ -25,6 +25,8 @@ class RoomSummary(BaseModel):
     name: str
     area: float
     zone_id: str
+    space: str = "Model"
+    area_unit: str = "square drawing units"
 
 
 class DrawingSummary(BaseModel):
@@ -34,7 +36,9 @@ class DrawingSummary(BaseModel):
     drawing_type: str
     entity_count: int = 0
     layer_count: int = 0
-    total_area: float = 0.0
+    total_area: float | None = 0.0
+    area_unit: str | None = None
+    zone_warnings: list[str] = Field(default_factory=list)
     room_count: int = 0
     rooms: list[RoomSummary] = Field(default_factory=list)
     key_features: list[str] = Field(default_factory=list)
@@ -75,8 +79,20 @@ def summarize_drawing(
                 name=room_name,
                 area=round(zone.area, 1),
                 zone_id=zone.zone_id,
+                space=zone.space,
+                area_unit=_area_unit(context, zone.space),
             )
         )
+
+    total_area = zones.total_area
+    warnings = list(zones.warnings)
+    if rooms and context.metadata.get("pdf_import_scope"):
+        warnings.append(
+            "PDF room areas use page coordinates. Calibrate the viewport for physical measurements."
+        )
+    if len({room.space.casefold() for room in rooms}) > 1:
+        total_area = None
+        warnings.append("Rooms span multiple layouts. Review areas within each layout separately.")
 
     # Key features
     key_features = _extract_key_features(context, zones, symbols)
@@ -91,7 +107,7 @@ def summarize_drawing(
     plain_description = _build_description(
         drawing_type,
         context,
-        zones,
+        total_area,
         rooms,
         key_features,
     )
@@ -101,13 +117,25 @@ def summarize_drawing(
         drawing_type=drawing_type,
         entity_count=context.entity_count,
         layer_count=len(context.layers),
-        total_area=round(zones.total_area, 1),
+        total_area=round(total_area, 1) if total_area is not None else None,
+        area_unit=rooms[0].area_unit if rooms and total_area is not None else None,
+        zone_warnings=warnings,
         room_count=len(rooms),
         rooms=rooms,
         key_features=key_features,
         layer_breakdown=layer_breakdown,
         plain_description=plain_description,
     )
+
+
+def _area_unit(context: DrawingContext, space: str) -> str:
+    if space.casefold() != "model":
+        return "square layout units"
+    if context.metadata.get("pdf_import_scope"):
+        return "square page units"
+    if context.drawing_unit == DrawingUnit.UNITLESS:
+        return "square drawing units"
+    return "square " + context.drawing_unit.name.lower().replace("_", " ")
 
 
 def _extract_key_features(
@@ -126,7 +154,9 @@ def _extract_key_features(
 
     if EntityType.INSERT.value in type_counts:
         count = type_counts[EntityType.INSERT.value]
-        features.append(f"{count} symbol(s) placed ({symbols.unique_blocks} unique block types)")
+        placements = "placement" if count == 1 else "placements"
+        types = "type" if symbols.unique_blocks == 1 else "types"
+        features.append(f"{count} symbol {placements} ({symbols.unique_blocks} block {types})")
 
     if EntityType.DIMENSION.value in type_counts:
         features.append(f"{type_counts[EntityType.DIMENSION.value]} dimension(s)")
@@ -224,7 +254,7 @@ def _build_headline(
 def _build_description(
     drawing_type: str,
     context: DrawingContext,
-    zones: ZoneDetectionResult,
+    total_area: float | None,
     rooms: list[RoomSummary],
     key_features: list[str],
 ) -> str:
@@ -232,20 +262,24 @@ def _build_description(
     sentences: list[str] = []
 
     sentences.append(
-        f"This is a {drawing_type.lower()} drawing containing "
-        f"{context.entity_count} entities across "
-        f"{len(context.layers)} layers."
+        f"The drawing contains {context.entity_count} entities across {len(context.layers)} layers."
+        f" Its inferred type is {drawing_type.lower()}."
     )
 
-    if zones.zone_count > 0:
-        sentences.append(
-            f"{zones.zone_count} enclosed space(s) detected "
-            f"with a total area of {zones.total_area:.0f} square units."
-        )
+    if rooms:
+        if total_area is None:
+            sentences.append(
+                f"{len(rooms)} enclosed contours detected. Review the floor-area total."
+            )
+        else:
+            space_label = "space" if len(rooms) == 1 else "spaces"
+            sentences.append(
+                f"Detected {len(rooms)} enclosed {space_label} with a total area of "
+                f"{total_area:g} {rooms[0].area_unit}."
+            )
 
-        if rooms:
-            room_list = ", ".join(f"{r.name} ({r.area:.0f} sq units)" for r in rooms[:5])
-            sentences.append(f"Spaces: {room_list}.")
+        room_list = ", ".join(f"{r.name} ({r.area:g} {r.area_unit})" for r in rooms[:5])
+        sentences.append(f"Spaces: {room_list}.")
     else:
         sentences.append("No enclosed spaces detected.")
 

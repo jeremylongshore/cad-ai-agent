@@ -21,6 +21,7 @@ the script runs correctly end-to-end.
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -29,6 +30,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 SCRIPT = REPO_ROOT / "scripts" / "ci" / "check_nodrift.sh"
+DRIFT_COMMAND = [os.environ.get("CAD_TEST_BASH", "bash"), SCRIPT.relative_to(REPO_ROOT).as_posix()]
 
 # ---------------------------------------------------------------------------
 # Compiled patterns — mirror what check_nodrift.sh uses
@@ -73,7 +75,7 @@ class TestCleanRepoPasses:
     def test_clean_repo_passes(self) -> None:
         """Running the script on the actual repo exits 0 (no violations)."""
         result = subprocess.run(
-            ["bash", str(SCRIPT)],
+            DRIFT_COMMAND,
             capture_output=True,
             text=True,
             cwd=str(REPO_ROOT),
@@ -87,7 +89,7 @@ class TestCleanRepoPasses:
     def test_clean_repo_output_contains_all_check_headers(self) -> None:
         """Every check emits its header and a PASS line when the repo is clean."""
         result = subprocess.run(
-            ["bash", str(SCRIPT)],
+            DRIFT_COMMAND,
             capture_output=True,
             text=True,
             cwd=str(REPO_ROOT),
@@ -103,7 +105,7 @@ class TestCleanRepoPasses:
     def test_clean_repo_has_no_pass_failures(self) -> None:
         """The word FAIL does not appear in the output on a clean run."""
         result = subprocess.run(
-            ["bash", str(SCRIPT)],
+            DRIFT_COMMAND,
             capture_output=True,
             text=True,
             cwd=str(REPO_ROOT),
@@ -467,7 +469,7 @@ def _find_pattern_outside_approved(pattern: re.Pattern[str]) -> list[str]:
     src_root = REPO_ROOT / "src"
     violations: list[str] = []
     for py_file in src_root.rglob("*.py"):
-        relative = str(py_file.relative_to(REPO_ROOT))
+        relative = py_file.relative_to(REPO_ROOT).as_posix()
         if relative in APPROVED_MUTATION_FILES:
             continue
         if pattern.search(py_file.read_text(errors="replace")):

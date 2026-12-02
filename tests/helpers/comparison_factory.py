@@ -123,6 +123,21 @@ def make_identical_pair(tmp_path: Path) -> tuple[Path, Path]:
     return master, revision
 
 
+def make_low_confidence_text_pair(tmp_path: Path) -> tuple[Path, Path]:
+    """A 50% text match and an unambiguous new line among fixed alignment anchors."""
+    master, revision = tmp_path / "master.dxf", tmp_path / "revision.dxf"
+    doc = ezdxf.new()
+    model = doc.modelspace()
+    label = model.add_text("AAA", dxfattribs={"insert": (0, 0), "height": 2})
+    for center in [(100, 100), (-100, -100), (100, -100), (-100, 100)]:
+        model.add_circle(center, 3)
+    doc.saveas(master)
+    label.dxf.text = "ZZZ"
+    model.add_line((90, 90), (98, 95))
+    doc.saveas(revision)
+    return master, revision
+
+
 def make_moved_entity_pair(tmp_path: Path, dx: float = 10.0, dy: float = 5.0) -> tuple[Path, Path]:
     """Revision has one line moved by (dx, dy)."""
     master = tmp_path / "master.dxf"

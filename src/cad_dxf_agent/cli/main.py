@@ -64,14 +64,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_apply = sub.add_parser("apply", help="Apply revision changes to master")
     _add_input_args(p_apply)
     p_apply.add_argument("--output", required=True, help="Output DXF path (required)")
-    p_apply.add_argument("--approve-all", action="store_true", help="Auto-approve all pending ops")
+    p_apply.add_argument(
+        "--approve-all",
+        action="store_true",
+        help="Request all pending changes. Low-confidence matches still require force approval.",
+    )
     _add_profile_arg(p_apply)
 
     # --- bundle ---
     p_bundle = sub.add_parser("bundle", help="Full pipeline: compare, apply, export bundle")
     _add_input_args(p_bundle)
     p_bundle.add_argument("--output-dir", required=True, help="Bundle output directory (required)")
-    p_bundle.add_argument("--approve-all", action="store_true", help="Auto-approve all pending ops")
+    p_bundle.add_argument(
+        "--approve-all",
+        action="store_true",
+        help="Request all pending changes. Low-confidence matches still require force approval.",
+    )
+    p_bundle.add_argument(
+        "--reviewer", help="Label the operator requesting pending changes with --approve-all."
+    )
     _add_profile_arg(p_bundle)
 
     # --- explain ---

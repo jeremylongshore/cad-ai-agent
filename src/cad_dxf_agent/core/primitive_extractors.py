@@ -17,6 +17,8 @@ from dataclasses import dataclass, field
 
 from cad_dxf_agent.models.cad_schema import DrawingContext, EntityType
 
+from .block_quantities import placement_count
+
 
 @dataclass
 class SymbolSummary:
@@ -79,8 +81,9 @@ def extract_symbols(context: DrawingContext) -> SymbolSummary:
 
     for entity in context.entities:
         if entity.entity_type == EntityType.INSERT and entity.block_name:
-            block_counts[entity.block_name] += 1
-            layer_counts[entity.layer] += 1
+            count = placement_count(entity)
+            block_counts[entity.block_name] += count
+            layer_counts[entity.layer] += count
 
     return SymbolSummary(
         total_inserts=sum(block_counts.values()),

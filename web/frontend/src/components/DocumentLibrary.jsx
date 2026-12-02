@@ -22,6 +22,8 @@ import StorageIndicator from './StorageIndicator';
 
 export default function DocumentLibrary({
   documents,
+  listLoaded,
+  onRetryList,
   activeDocumentId,
   storageUsage,
   loading,
@@ -80,7 +82,7 @@ export default function DocumentLibrary({
 
       {/* Error banner */}
       {error && (
-        <div style={{
+        <div role="alert" style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -93,18 +95,24 @@ export default function DocumentLibrary({
           <span style={{ fontSize: 'var(--text-xs)', color: 'var(--accent-danger)', flex: 1 }}>
             {error}
           </span>
-          <button
-            className="btn btn--ghost btn--sm"
-            onClick={onClearError}
-            aria-label="Dismiss error"
-            style={{ padding: '1px 4px', color: 'var(--accent-danger)', cursor: 'pointer' }}
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-              strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
+          {onRetryList ? (
+            <button className="btn btn--ghost btn--sm" disabled={loading} onClick={onRetryList}>
+              Retry
+            </button>
+          ) : (
+            <button
+              className="btn btn--ghost btn--sm"
+              onClick={onClearError}
+              aria-label="Dismiss error"
+              style={{ padding: '1px 4px', color: 'var(--accent-danger)', cursor: 'pointer' }}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          )}
         </div>
       )}
 
@@ -117,7 +125,7 @@ export default function DocumentLibrary({
         flexDirection: 'column',
         gap: 'var(--space-1)',
       }}>
-        {documents.length === 0 && !loading && (
+        {listLoaded && documents.length === 0 && !loading && (
           <div style={{
             display: 'flex',
             flexDirection: 'column',

@@ -15,7 +15,7 @@ from pydantic import BaseModel, Field
 class WorkProgress(BaseModel):
     """Snapshot of work-in-progress state for a document.
 
-    Stored at ``documents/{tenant_id}/{user_id}/{doc_id}/work_progress.json``.
+    The hosted library stores this with the working DXF in its versioned progress object.
     Captures conversation history, audit trail, and edit state so that
     a new session can restore context after the previous one expired.
     """

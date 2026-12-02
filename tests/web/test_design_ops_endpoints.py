@@ -179,6 +179,29 @@ class TestSummaryEndpoint:
         data = resp.json()
         assert "headline" in data["data"]
 
+    def test_drawing_and_revision_summaries_use_the_requested_source(self, client, mock_session):
+        from cad_dxf_agent.core.comparison.engine import ComparisonEngine
+
+        fixtures = Path(__file__).parents[1] / "fixtures" / "revision" / "clean"
+        mock_session.comparison_result = ComparisonEngine().compare(
+            fixtures / "master.dxf", fixtures / "revision.dxf"
+        )
+
+        def summarize(prompt):
+            response = client.post(
+                "/api/v2/prompt", json={"session_id": "test-session", "prompt": prompt}
+            )
+            assert response.status_code == 200
+            return response.json()["data"]
+
+        assert (
+            summarize("Summarize this drawing")["entity_count"] == mock_session.context.entity_count
+        )
+        assert (
+            summarize("Explain changes")["change_count"]
+            == mock_session.comparison_result.total_changes
+        )
+
     def test_summary_has_no_edit_operations(self, client, mock_session):
         resp = client.post(
             "/api/v2/prompt",

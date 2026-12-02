@@ -36,8 +36,8 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install dependencies
-        run: python -m pip install -e ".[dev]" -r web/backend/requirements.txt schemathesis
+      - name: Install the packaged backend and API contract runner
+        run: python -m pip install -r web/backend/requirements.txt "schemathesis>=3.36"
 
       - name: Boot FastAPI in dev mode
         env:

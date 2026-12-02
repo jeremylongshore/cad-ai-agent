@@ -19,6 +19,7 @@ from cad_dxf_agent.core.comparison.alignment import (
     _extract_feature_points,
     _kabsch,
     _match_features_nn,
+    _overlap_ratio,
     _ransac_rigid,
     align_drawings,
     apply_alignment,
@@ -778,3 +779,43 @@ class TestManualAlignment:
         result = try_manual_alignment(m, r, cfg)
         assert result.method == AlignmentMethod.manual
         assert result.confidence > 0.5
+
+
+@pytest.mark.parametrize("tolerance", [0.0, 0.1, 1.0, 50.0])
+def test_indexed_overlap_matches_direct_distance_definition(tolerance):
+    rng = np.random.default_rng(376)
+    master = rng.uniform(-10, 10, (90, 2))
+    revision = rng.uniform(-10, 10, (60, 2))
+    rotation = np.array([[0.0, -1.0], [1.0, 0.0]])
+    translation = np.array([7.0, -2.0])
+    transformed = revision @ rotation.T + translation
+    master[:10] = transformed[:10]
+    expected = sum(
+        np.any(np.linalg.norm(transformed - point, axis=1) <= tolerance) for point in master
+    ) / len(master)
+    assert (
+        _overlap_ratio(
+            [_make_snap(*point) for point in master],
+            [_make_snap(*point) for point in revision],
+            rotation,
+            translation,
+            tolerance,
+        )
+        == expected
+    )
+
+
+def test_overlap_includes_boundary_and_repeated_master_points():
+    master = [_make_snap(0, 0), _make_snap(0, 0), _make_snap(20, 0)]
+    revision = [_make_snap(3, 4), _make_snap(-3, 4), _make_snap(3, 4)]
+    assert _overlap_ratio(master, revision, np.eye(2), np.zeros(2), 5) == 2 / 3
+    assert _overlap_ratio(master, revision, np.eye(2), np.zeros(2), 4.9999) == 0
+    assert _overlap_ratio(master, [], np.eye(2), np.zeros(2), 5) == 0
+    assert _overlap_ratio([], revision, np.eye(2), np.zeros(2), 5) == 0
+
+
+def test_nonfinite_centroids_do_not_enter_the_spatial_index():
+    master = [_make_snap(1, 2), _make_snap(float("nan"), 2)]
+    revision = [_make_snap(1, 2)]
+    assert _overlap_ratio(master, revision, np.eye(2), np.zeros(2), 1) == 0.5
+    assert _overlap_ratio(revision, master, np.eye(2), np.zeros(2), 1) == 0

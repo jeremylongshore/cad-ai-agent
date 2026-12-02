@@ -6,7 +6,11 @@ import ezdxf
 import pytest
 
 from cad_dxf_agent.core.comparison.applier import RevisionApplier
-from cad_dxf_agent.core.comparison.approval import build_initial_approvals
+from cad_dxf_agent.core.comparison.approval import (
+    build_initial_approvals,
+    force_approve_op,
+    validate_approvals,
+)
 from cad_dxf_agent.models.comparison_schema import (
     ApprovalConfig,
     ApprovalStatus,
@@ -647,3 +651,137 @@ class TestApplyModifyAttributesEdgePaths:
         assert result.failure_count == 1
         assert result.applied[0].error is not None
         assert "truly_nonexistent_attribute_xyz" in result.applied[0].error
+
+
+@pytest.mark.parametrize(
+    "status", [ApprovalStatus.APPROVED, ApprovalStatus.AUTO_APPROVED, ApprovalStatus.FORCE_APPROVED]
+)
+def test_imported_approval_cannot_bypass_force_policy(status):
+    doc, handle = _make_doc_with_line()
+    op = _make_op(handle=handle, forward={"dx": 5.0, "dy": 3.0}, confidence=0.4)
+    decisions = build_initial_approvals([op], ApprovalConfig(auto_approve_threshold=0.1))
+    assert decisions.get_decision(op.op_id).status == ApprovalStatus.PENDING
+    decisions.get_decision(op.op_id).status = status
+    errors = validate_approvals([op], decisions)
+    result = RevisionApplier(doc).apply([op], decisions)
+    assert result.failure_count == 1
+    assert result.applied[0].error == errors[0]
+    assert result.applied[0].entity_handle == handle
+    assert doc.entitydb[handle].dxf.start == (0, 0, 0)
+
+
+def test_enabled_explicit_force_approval_moves_low_confidence_handle():
+    doc, handle = _make_doc_with_line()
+    op = _make_op(handle=handle, forward={"dx": 5.0, "dy": 3.0}, confidence=0.4)
+    decisions = build_initial_approvals([op], ApprovalConfig(allow_force=True))
+    force_approve_op(decisions, op.op_id, reason="Independently checked the handle")
+    assert not validate_approvals([op], decisions)
+    assert RevisionApplier(doc).apply([op], decisions).all_succeeded
+    assert doc.entitydb[handle].dxf.start == (5, 3, 0)
+
+
+def test_failed_updates_leave_only_successful_geometry_in_partial_bundle(tmp_path):
+    from cad_dxf_agent.core.comparison import ComparisonEngine, export_bundle
+
+    doc, line = _make_doc_with_line(start=(0, 1, 2), end=(10, 2, 3))
+    arc = doc.modelspace().add_arc((4, 2), 5, 0, 90).dxf.handle
+    master, revision = tmp_path / "master.dxf", tmp_path / "revision.dxf"
+    doc.saveas(master)
+    source = master.read_bytes()
+    doc.entitydb[arc].dxf.start_angle = 12
+    doc.saveas(revision)
+    compared = ComparisonEngine().compare(master, revision)
+    working = ezdxf.readfile(master)
+    ops = [
+        _make_op("accepted", RevisionOpType.MODIFY_ATTRIBUTES, arc, forward={"start_angle": 12}),
+        _make_op(
+            "bad-arc",
+            RevisionOpType.MODIFY_ATTRIBUTES,
+            arc,
+            forward={"radius": 9, "end_angle": "invalid"},
+        ),
+        _make_op(
+            "bad-line",
+            RevisionOpType.MODIFY_GEOMETRY,
+            line,
+            forward={"new_points": [{"x": 100, "y": 20}, {"x": 8}]},
+        ),
+    ]
+    decisions = build_initial_approvals(ops)
+    applied = RevisionApplier(working).apply(ops, decisions)
+    assert {entry.op_id: entry.success for entry in applied.applied} == {
+        "accepted": True,
+        "bad-arc": False,
+        "bad-line": False,
+    }
+    out = tmp_path / "bundle"
+    bundle = export_bundle(master, revision, compared, applied, ops, decisions, working, out)
+    assert bundle.metadata["apply_outcome"] == "partial"
+    reopened = ezdxf.readfile(out / bundle.metadata["output_drawing"]["filename"])
+    geometry = reopened.entitydb[arc].dxf
+    assert (geometry.start_angle, geometry.radius, geometry.end_angle) == (12, 5, 90)
+    assert reopened.entitydb[line].dxf.start == (0, 1, 2)
+    assert reopened.entitydb[line].dxf.end == (10, 2, 3)
+    assert master.read_bytes() == source
+
+
+def test_failed_attribute_update_restores_mtext_and_linked_polyline_fields():
+    doc = ezdxf.new()
+    msp = doc.modelspace()
+    text = msp.add_mtext("ISSUED", dxfattribs={"text_direction": (0, 1, 0)})
+    polyline = msp.add_polyline2d([(0, 0), (10, 0), (10, 6)])
+    polyline.vertices[1].dxf.layer = "DETAIL"
+    layers = [v.dxf.layer for v in polyline.vertices]
+    ops = [
+        _make_op(
+            "label",
+            RevisionOpType.MODIFY_ATTRIBUTES,
+            text.dxf.handle,
+            forward={"text": "PARTIAL", "rotation": 15, "char_height": "invalid"},
+        ),
+        _make_op(
+            "outline",
+            RevisionOpType.MODIFY_ATTRIBUTES,
+            polyline.dxf.handle,
+            forward={"layer": "REVISED", "elevation": "invalid"},
+        ),
+    ]
+    result = RevisionApplier(doc).apply(ops, build_initial_approvals(ops))
+    assert result.failure_count == 2
+    assert text.text == "ISSUED"
+    assert text.dxf.text_direction == (0, 1, 0)
+    assert not text.dxf.hasattr("rotation")
+    assert polyline.dxf.layer == "0"
+    assert [v.dxf.layer for v in polyline.vertices] == layers
+
+
+def test_interrupted_vertex_write_restores_lwpolyline_shape_and_plane(monkeypatch):
+    from ezdxf.entities import LWPolyline
+
+    doc = ezdxf.new()
+    shape = doc.modelspace().add_lwpolyline(
+        [(0, 0, 1, 2, 0.5), (3, 6, 2, 1, 0)],
+        format="xyseb",
+        close=True,
+        dxfattribs={"elevation": 12, "extrusion": (0, 0, 1)},
+    )
+    before = list(shape.get_points("xyseb"))
+
+    def interrupt(entity, points, **kwargs):
+        entity.clear()
+        entity.closed = False
+        entity.dxf.elevation = 0
+        raise ValueError("Interrupted replacement")
+
+    monkeypatch.setattr(LWPolyline, "set_points", interrupt)
+    op = _make_op(
+        op_type=RevisionOpType.MODIFY_GEOMETRY,
+        handle=shape.dxf.handle,
+        forward={"new_points": [{"x": 3, "y": 4}, {"x": 5, "y": 2}]},
+    )
+    result = RevisionApplier(doc).apply([op], build_initial_approvals([op]))
+    assert result.failure_count == 1
+    assert "Interrupted replacement" in result.applied[0].error
+    assert list(shape.get_points("xyseb")) == before
+    assert shape.closed and shape.dxf.elevation == 12
+    assert shape.dxf.extrusion == (0, 0, 1)

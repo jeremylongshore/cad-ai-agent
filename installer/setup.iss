@@ -23,6 +23,7 @@ AppUpdatesURL={#AppURL}
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 AllowNoIcons=yes
+ChangesAssociations=yes
 LicenseFile=..\LICENSE
 OutputDir=..\dist
 OutputBaseFilename=cad-dxf-agent-setup-{#AppVersion}

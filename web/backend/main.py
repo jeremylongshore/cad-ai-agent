@@ -1,8 +1,9 @@
-"""CAD DXF Agent — Web Backend (FastAPI on Cloud Run).
+"""CAD DXF Agent — Web Backend (FastAPI).
 
 Routes:
     GET  /api/health                  — Health check
     POST /api/upload                  — Upload DXF/PDF, get session + file info
+    POST /api/examples/office          — Open the packaged office plan in a temporary session
     POST /api/plan                    — Send prompt, get planned operations + preview
     POST /api/apply                   — Apply selected operations
     POST /api/compare                 — Upload revision DXF, compare against master
@@ -31,28 +32,38 @@ Routes:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
+import re
 import shutil
 import sys
-from contextlib import asynccontextmanager
+from collections.abc import Awaitable, Callable
+from contextlib import ExitStack, asynccontextmanager, closing
+from importlib.resources import files
 from pathlib import Path
+from tempfile import TemporaryDirectory, mkdtemp
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    from cad_dxf_agent.models.cad_schema import DrawingContext
+    from cad_dxf_agent.models.cad_schema import DrawingContext, EntityRef
     from cad_dxf_agent.models.objective_schema import ObjectiveClassification
     from cad_dxf_agent.models.ops_schema import ChangeSet
 
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from fastapi.responses import FileResponse, JSONResponse, Response
+from pydantic import BaseModel, Field, FiniteFloat
 
 # Add src/ to path so we can import the existing pipeline
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
+from cad_dxf_agent.core.comparison_sources import (  # noqa: E402
+    ComparisonSourceChangedError,
+    source_hashes,
+)
+from cad_dxf_agent.core.document_store import DocumentListUnavailableError  # noqa: E402
 from cad_dxf_agent.core.edit_history import EditHistory  # noqa: E402
 from cad_dxf_agent.otel import span as otel_span  # noqa: E402
 from cad_dxf_agent.settings import settings as cad_settings  # noqa: E402
@@ -65,6 +76,7 @@ from .auth import (  # noqa: E402
     get_licensed_user,
     is_dev_mode,
 )
+from .revision_bundle import discard_bundle, open_archive, reset_review, seal_archive  # noqa: E402
 from .session import Session, SessionManager  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -156,12 +168,19 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# CORS — allow Firebase Hosting origins + local dev
+
+@app.exception_handler(DocumentListUnavailableError)
+async def unavailable_document_list(request: Request, exc: DocumentListUnavailableError):
+    logger.warning("Library listing failed on %s", request.url.path, exc_info=exc)
+    return JSONResponse(
+        status_code=503, content={"detail": "Could not read the document list. Please retry."}
+    )
+
+
+# Local clients and the explicitly configured frontend may access the API.
 ALLOWED_ORIGINS = [
     "http://localhost:3000",
     "http://localhost:5173",
-    "https://cad-dxf-agent.web.app",
-    "https://cad-dxf-agent.firebaseapp.com",
 ]
 custom_origin = os.getenv("CAD_WEB_CORS_ORIGIN")
 if custom_origin:
@@ -259,6 +278,7 @@ class RevisionApplyRequest(BaseModel):
 
 class V2PreviewRequest(BaseModel):
     session_id: str
+    selected_ops: list[int] | None = None
 
 
 class V2ApproveRequest(BaseModel):
@@ -270,6 +290,7 @@ class V2ApproveRequest(BaseModel):
 
 class V2ApplyRequest(BaseModel):
     session_id: str
+    plan_id: str | None = None
 
 
 class ReconnectRequest(BaseModel):
@@ -335,14 +356,24 @@ async def health():
 
 class EntitiesNearRequest(BaseModel):
     session_id: str
-    x: float
-    y: float
-    radius: float = 50.0
-    limit: int = 5
+    x: FiniteFloat
+    y: FiniteFloat
+    radius: FiniteFloat = Field(default=50.0, ge=0)
+    limit: int = Field(default=5, ge=0)
+    space: str | None = None
 
 
-def _entity_bounds(entity) -> dict:
+def _entity_bounds(entity, stroke_bounds=None) -> dict:
     """Compute bounding box from entity geometry for frontend highlight overlay."""
+    if stroke_bounds is not None and entity.geometry and entity.geometry.kind.value in (
+        "line", "polyline", "circle", "arc",
+    ):
+        return {
+            "minX": stroke_bounds.extmin.x,
+            "minY": stroke_bounds.extmin.y,
+            "maxX": stroke_bounds.extmax.x,
+            "maxY": stroke_bounds.extmax.y,
+        }
     ip = entity.insert_point
     x, y = (ip.x, ip.y) if ip else (0.0, 0.0)
     attrs = entity.attributes
@@ -427,11 +458,21 @@ async def entities_near(
     if not session.context:
         raise HTTPException(400, "No drawing loaded")
 
-    idx = session.context.index
-    nearby = idx.find_in_radius(req.x, req.y, req.radius)
+    async with session_mgr.session_lock(req.session_id):
+        context = session.context
+        results = await asyncio.to_thread(_pick_entities, session, context, req)
+        if session.context is not context:
+            raise HTTPException(409, "Drawing changed during selection. Pick the entity again.")
+        return results
 
-    # Apply limit
-    entities = nearby[: req.limit]
+
+def _pick_entities(session: Session, context: DrawingContext, req: EntitiesNearRequest):
+    from cad_dxf_agent.core.drawing_picker import DrawingPicker
+
+    picker = session.drawing_picker
+    if picker is None or picker.entities is not context.entities:
+        picker = session.drawing_picker = DrawingPicker(context.entities)
+    hits = picker.near(req.x, req.y, req.radius, req.limit, req.space)
 
     return {
         "entities": [
@@ -439,13 +480,15 @@ async def entities_near(
                 "handle": e.handle,
                 "entity_type": e.entity_type.value,
                 "layer": e.layer,
+                "space": e.space,
+                "distance": distance,
                 "insert_point": (
                     {"x": e.insert_point.x, "y": e.insert_point.y} if e.insert_point else None
                 ),
                 "label": _entity_label(e),
-                "bounds": _entity_bounds(e),
+                "bounds": _entity_bounds(e, picker.bounds(e)),
             }
-            for e in entities
+            for e, distance in hits
         ]
     }
 
@@ -585,7 +628,7 @@ async def get_profiles():
 # Document Library endpoints (EPIC-CAD-15)
 # ---------------------------------------------------------------------------
 
-# Document store singleton — InMemory for dev, GCS for production
+# Local mode supports temporary memory or a persistent SQLite library.
 _document_store = None
 
 
@@ -597,7 +640,13 @@ def _get_document_store():
             InMemoryDocumentStore,
         )
 
-        if is_dev_mode():
+        directory = os.getenv("CAD_LOCAL_LIBRARY_DIR")
+        if is_dev_mode() and directory:
+            from cad_dxf_agent.core.local_document_store import LocalDocumentStore
+
+            _document_store = LocalDocumentStore(Path(directory))
+            logger.info("Using persistent local document library")
+        elif is_dev_mode():
             _document_store = InMemoryDocumentStore()
             logger.info("Using InMemory document store (dev mode)")
         else:
@@ -612,51 +661,94 @@ def _get_document_store():
 # ---------------------------------------------------------------------------
 
 
-async def _save_work_progress(session: Session, user_id: str) -> None:
-    """Fire-and-forget: persist work progress for a document-bound session."""
-    if not session.document_id:
-        return
-    try:
-        from cad_dxf_agent.models.work_progress_schema import WorkProgress
+async def _run_library_write(
+    user_id: str, doc_id: str, write: Callable[[], Awaitable[bool]]
+) -> bool:
+    """Keep the document lock until the storage write and its session updates finish."""
 
-        progress = WorkProgress(
-            user_id=user_id,
-            doc_id=session.document_id,
-            tenant_id=getattr(session, "tenant_id", ""),
-            conversation_history=session.conversation_history[-MAX_CONVERSATION_HISTORY:],
-            edit_count=len(session.audit_events),
-            last_prompt=session.conversation_history[-1].get("content", "")
-            if session.conversation_history
-            else "",
-            has_working_dxf=session.edited_path is not None and session.edited_path.exists(),
-            audit_events=session.audit_events[-50:],  # Cap at 50 events
-        )
-        working_path = session.edited_path if progress.has_working_dxf else None
-        store = _get_document_store()
-        store.save_work_progress(user_id, session.document_id, progress, working_path)
-        logger.debug("Auto-saved work progress for doc %s", session.document_id)
-    except (OSError, ValueError, TypeError) as exc:
-        logger.warning("Work progress auto-save failed (non-fatal): %s", exc)
+    async def locked_write() -> bool:
+        async with session_mgr.document_lock(user_id, doc_id):
+            return await write()
+
+    task = asyncio.create_task(locked_write())
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # A disconnected client cannot stop a write already running in a worker thread.
+        await asyncio.shield(task)
+        raise
+
+
+async def _save_work_progress(session: Session, user_id: str) -> bool:
+    """Return whether the current library revision and progress were saved."""
+    doc_id = session.document_id
+    if not doc_id:
+        return False
+
+    async def save() -> bool:
+        if session.document_id != doc_id:
+            return False
+        try:
+            from cad_dxf_agent.models.work_progress_schema import WorkProgress
+
+            progress = WorkProgress(
+                user_id=user_id,
+                doc_id=doc_id,
+                tenant_id=getattr(session, "tenant_id", ""),
+                conversation_history=session.conversation_history[-MAX_CONVERSATION_HISTORY:],
+                edit_count=len(session.audit_events),
+                last_prompt=next(
+                    (
+                        entry.get("text", entry.get("content", ""))
+                        for entry in reversed(session.conversation_history)
+                        if entry.get("role") == "user"
+                    ),
+                    "",
+                ),
+                has_working_dxf=session.edited_path is not None,
+                audit_events=session.audit_events[-50:],  # Cap at 50 events
+            )
+            working_path = session.edited_path if progress.has_working_dxf else None
+            store = _get_document_store()
+            await asyncio.to_thread(
+                store.save_work_progress, user_id, doc_id, progress, working_path
+            )
+            logger.debug("Auto-saved work progress for doc %s", session.document_id)
+        except Exception as exc:
+            # A storage failure must leave the current session and its download usable.
+            logger.warning("Library save failed: %s", exc)
+            return False
+        return True
+
+    return await _run_library_write(user_id, doc_id, save)
 
 
 def _restore_work_progress(session: Session, user_id: str, store) -> bool:
     """Restore saved work progress into a session. Returns True if restored."""
     if not session.document_id:
         return False
-    progress = store.get_work_progress(user_id, session.document_id)
+    progress, working_data = store.get_work_snapshot(user_id, session.document_id)
     if progress is None:
         return False
+
+    if progress.has_working_dxf and not working_data:
+        raise HTTPException(
+            status_code=503,
+            detail="The saved working DXF is unavailable. Retry opening this document.",
+        )
 
     session.conversation_history = progress.conversation_history
     session.audit_events = progress.audit_events
 
     # Restore working DXF if available
-    if progress.has_working_dxf:
-        working_data = store.get_working_dxf(user_id, session.document_id)
-        if working_data:
-            working_path = session.session_dir / "working.dxf"
-            working_path.write_bytes(working_data)
-            session.working_path = working_path
+    if progress.has_working_dxf and working_data:
+        working_path = session.session_dir / "working.dxf"
+        working_path.write_bytes(working_data)
+        session.working_path = working_path
+        delivery = session.next_edit_path()
+        delivery.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(working_path, delivery)
+        session.edited_path = delivery
 
     return True
 
@@ -745,15 +837,32 @@ async def save_document_progress(doc_id: str, user: dict = Depends(get_user)):
     if existing is None:
         raise HTTPException(status_code=404, detail="No active session for this document")
 
-    await _save_work_progress(existing, user["uid"])
+    if not await _save_work_progress(existing, user["uid"]):
+        if existing.document_id != doc_id:
+            raise HTTPException(status_code=404, detail="No active session for this document")
+        raise HTTPException(
+            status_code=503, detail="Library save failed. Your session is still open."
+        )
     return {"status": "saved", "doc_id": doc_id}
 
 
 @app.delete("/api/documents/{doc_id}/work-progress")
 async def clear_document_progress(doc_id: str, user: dict = Depends(get_user)):
     """Clear saved work progress (start fresh next time)."""
-    store = _get_document_store()
-    cleared = store.clear_work_progress(user["uid"], doc_id)
+    uid = user["uid"]
+
+    async def clear_and_detach() -> bool:
+        store = _get_document_store()
+        cleared = await asyncio.to_thread(store.clear_work_progress, uid, doc_id)
+        if cleared:
+            session_mgr.detach_document(uid, doc_id)
+        return cleared
+
+    try:
+        cleared = await _run_library_write(uid, doc_id, clear_and_detach)
+    except Exception as exc:
+        logger.warning("Library progress clear failed", exc_info=True)
+        raise HTTPException(status_code=503, detail="Could not clear saved work. Please retry.") from exc
     if not cleared:
         raise HTTPException(status_code=404, detail="No work progress to clear")
     return {"status": "cleared", "doc_id": doc_id}
@@ -763,7 +872,7 @@ async def clear_document_progress(doc_id: str, user: dict = Depends(get_user)):
 async def list_documents(user: dict = Depends(get_user)):
     """List all documents in the user's library."""
     store = _get_document_store()
-    docs = store.list_documents(user["uid"])
+    docs = await asyncio.to_thread(store.list_documents, user["uid"])
     return {"documents": [d.model_dump() for d in docs]}
 
 
@@ -773,7 +882,12 @@ async def upload_document(
     user: dict = Depends(get_user),
 ):
     """Upload a DXF to the user's permanent document library."""
-    from cad_dxf_agent.core.document_store import StorageLimitError
+    from cad_dxf_agent.core.document_store import (
+        MAX_DOCUMENTS_PER_USER,
+        MAX_FILE_SIZE_BYTES,
+        MAX_TOTAL_STORAGE_BYTES,
+        StorageLimitError,
+    )
 
     if not file.filename:
         raise HTTPException(status_code=400, detail="No file provided")
@@ -782,21 +896,15 @@ async def upload_document(
     if suffix not in (".dxf",):
         raise HTTPException(status_code=400, detail="Only DXF files are supported")
 
-    data = await file.read()
+    data = await file.read(MAX_FILE_SIZE_BYTES + 1)
     if not data:
         raise HTTPException(status_code=400, detail="Empty file")
 
     store = _get_document_store()
     try:
-        doc = store.save_document(user["uid"], file.filename, data)
+        doc = await asyncio.to_thread(store.save_document, user["uid"], file.filename, data)
     except StorageLimitError as e:
-        from cad_dxf_agent.core.document_store import (
-            MAX_DOCUMENTS_PER_USER,
-            MAX_FILE_SIZE_BYTES,
-            MAX_TOTAL_STORAGE_BYTES,
-        )
-
-        docs = store.list_documents(user["uid"])
+        docs = await asyncio.to_thread(store.list_documents, user["uid"])
         used_bytes = sum(d.file_size_bytes for d in docs)
         raise HTTPException(
             status_code=413,
@@ -826,7 +934,7 @@ async def get_storage_usage(user: dict = Depends(get_user)):
     )
 
     store = _get_document_store()
-    docs = store.list_documents(user["uid"])
+    docs = await asyncio.to_thread(store.list_documents, user["uid"])
     used_bytes = sum(d.file_size_bytes for d in docs)
     usage_percent = (used_bytes / MAX_TOTAL_STORAGE_BYTES * 100) if MAX_TOTAL_STORAGE_BYTES else 0.0
 
@@ -853,80 +961,117 @@ async def get_document_info(doc_id: str, user: dict = Depends(get_user)):
 @app.delete("/api/documents/{doc_id}")
 async def delete_document(doc_id: str, user: dict = Depends(get_user)):
     """Delete a document from the user's library."""
-    store = _get_document_store()
-    if not store.delete_document(user["uid"], doc_id):
+    try:
+        store = _get_document_store()
+        deleted = await asyncio.to_thread(store.delete_document, user["uid"], doc_id)
+    except Exception as exc:
+        logger.warning("Library document deletion could not be confirmed", exc_info=True)
+        raise HTTPException(
+            status_code=503, detail="Could not confirm the deletion. Refresh the library and retry."
+        ) from exc
+    if not deleted:
         raise HTTPException(status_code=404, detail="Document not found")
     return {"status": "deleted", "doc_id": doc_id}
 
 
+def _drawing_file_info(filename: str | None, context: DrawingContext) -> dict[str, Any]:
+    # DXF layer names are case-insensitive. Prefer the spelling in the layer table.
+    names = {layer.name.casefold(): layer.name for layer in context.layers}
+    for entity in context.entities:
+        names.setdefault(entity.layer.casefold(), entity.layer)
+    layers = sorted(names.values(), key=str.casefold)
+    info = {
+        "filename": filename,
+        "entity_count": context.entity_count,
+        "layers": layers,
+        "layer_count": len(layers),
+        "drawing_units": context.drawing_unit.name.lower(),
+    }
+    if context.metadata.get("pdf_import_scope"):
+        info["pdf_import_scope"] = context.metadata["pdf_import_scope"]
+    return info
+
+
+def _open_library_session(doc_id: str, user: dict) -> tuple[Session, bool, bool]:
+    """Return the usable session, whether reused, and whether saved work was restored."""
+    from ezdxf import DXFError
+
+    from cad_dxf_agent.core.dxf_reader import load_dxf
+
+    uid = user["uid"]
+    try:
+        store = _get_document_store()
+        doc = store.get_document(uid, doc_id)
+        if doc is None:
+            raise HTTPException(status_code=404, detail="Library document not found.")
+
+        existing = session_mgr.find_by_document(uid, doc_id)
+        if existing is not None:
+            store.touch_document(uid, doc_id)
+            return existing, True, False
+
+        original = store.get_file_data(uid, doc_id)
+        if original is None:
+            raise HTTPException(
+                status_code=503,
+                detail="The original DXF is unavailable. Retry opening the document.",
+            )
+
+        with ExitStack() as rollback:
+            session = session_mgr.create(uid)
+            rollback.callback(session_mgr.delete, session.session_id)
+            session.document_id = doc_id
+            session.tenant_id = user.get("tenant_id", "")
+            session.original_path.write_bytes(original)
+            restored = _restore_work_progress(session, uid, store)
+            if doc.has_work_progress and not restored:
+                raise HTTPException(
+                    status_code=503,
+                    detail="Saved work progress is unavailable. Retry opening this document.",
+                )
+
+            path = session.working_path or session.original_path
+            try:
+                ctx = load_dxf(path)
+            except (DXFError, ValueError, OSError) as exc:
+                if isinstance(exc, OSError) and exc.errno is not None:
+                    raise
+                source = "saved working" if session.working_path else "original"
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"The {source} DXF could not be read. "
+                        "Check the drawing or restore a library backup."
+                    ),
+                ) from exc
+
+            session.context = ctx
+            session.file_info = _drawing_file_info(doc.filename, ctx)
+            session.edit_history = EditHistory(path, max_snapshots=cad_settings.max_undo_snapshots)
+            session_mgr.save_metadata(session)
+            store.touch_document(uid, doc_id)
+            rollback.pop_all()
+        return session, False, restored
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.warning("Unable to open library document", exc_info=True)
+        raise HTTPException(
+            status_code=503, detail="The library could not open this drawing. Please retry."
+        ) from exc
+
+
 @app.post("/api/documents/{doc_id}/load")
 async def load_document(doc_id: str, user: dict = Depends(get_user)):
-    """Load a library document into a working session.
-
-    If the user already has an active session for this document, returns
-    that existing session instead of creating a duplicate. Otherwise, copies
-    the stored DXF to a new session directory. Returns session_id + file_info
-    just like /api/upload.
-    """
-    store = _get_document_store()
-    doc = store.get_document(user["uid"], doc_id)
-    if doc is None:
-        raise HTTPException(status_code=404, detail="Document not found")
-
-    # Return existing session if one is already bound to this document
-    existing = session_mgr.find_by_document(user["uid"], doc_id)
-    if existing is not None:
-        store.touch_document(user["uid"], doc_id)
-        return {
-            "session_id": existing.session_id,
-            "file_info": existing.file_info,
-            "document_id": doc_id,
-            "restored": False,
-        }
-
-    file_data = store.get_file_data(user["uid"], doc_id)
-    if file_data is None:
-        raise HTTPException(status_code=404, detail="Document file not found")
-
-    # Create a session linked to this document
-    session = session_mgr.create(user["uid"])
-    session.document_id = doc_id
-    session.tenant_id = user.get("tenant_id", "")
-    Path(session.original_path).write_bytes(file_data)
-
-    # Persist document binding in durable metadata
-    session_mgr.save_metadata(session)
-
-    # Touch the document's last_accessed (persists to GCS in production)
-    store.touch_document(user["uid"], doc_id)
-
-    # Restore work progress if available
-    restored = _restore_work_progress(session, user["uid"], store)
-
-    # Load drawing info
-    try:
-        from cad_dxf_agent.core.dxf_reader import load_dxf
-
-        # Use working DXF if restored, otherwise original
-        dxf_to_load = session.working_path or session.original_path
-        ctx = load_dxf(str(dxf_to_load))
-        session.context = ctx
-        file_info = {
-            "filename": doc.filename,
-            "entity_count": len(ctx.entities),
-            "layers": list({e.layer for e in ctx.entities}),
-            "drawing_units": ctx.metadata.get("units", "unknown"),
-        }
-        session.file_info = file_info
-    except Exception:
-        logger.warning("Failed to load DXF from library document", exc_info=True)
-        file_info = {"filename": doc.filename, "error": "Unable to load drawing"}
-
+    """Open the active library revision or reuse its existing session."""
+    async with session_mgr.document_lock(user["uid"], doc_id):
+        session, _, restored = _open_library_session(doc_id, user)
     return {
         "session_id": session.session_id,
-        "file_info": file_info,
+        "file_info": session.file_info,
         "document_id": doc_id,
         "restored": restored,
+        "has_edited": session.edited_path is not None,
     }
 
 
@@ -949,80 +1094,32 @@ async def list_active_sessions(user: dict = Depends(get_user)):
 
 @app.post("/api/session/reconnect")
 async def reconnect_session(body: ReconnectRequest, user: dict = Depends(get_user)):
-    """Reconnect to an existing session for a library document, or create a new one.
-
-    First tries to find an active session already bound to this document.
-    If found, returns it (reconnected=True). If not found but the document
-    exists, creates a fresh session from the library (reconnected=False).
-    Returns 404 if the document does not exist or belongs to another user.
-    """
-    store = _get_document_store()
-    doc = store.get_document(user["uid"], body.document_id)
-    if doc is None:
-        raise HTTPException(status_code=404, detail="Document not found")
-
-    # Try to find existing active session bound to this document
-    existing = session_mgr.find_by_document(user["uid"], body.document_id)
-    if existing is not None:
-        store.touch_document(user["uid"], body.document_id)
-        return {
-            "session_id": existing.session_id,
-            "file_info": existing.file_info,
-            "document_id": body.document_id,
-            "reconnected": True,
-        }
-
-    # No existing session — create one from the library document
-    file_data = store.get_file_data(user["uid"], body.document_id)
-    if file_data is None:
-        raise HTTPException(status_code=404, detail="Document file not found")
-
-    session = session_mgr.create(user["uid"])
-    session.document_id = body.document_id
-    session.tenant_id = user.get("tenant_id", "")
-    Path(session.original_path).write_bytes(file_data)
-    session_mgr.save_metadata(session)
-    store.touch_document(user["uid"], body.document_id)
-
-    # Restore work progress if available
-    restored = _restore_work_progress(session, user["uid"], store)
-
-    try:
-        from cad_dxf_agent.core.dxf_reader import load_dxf
-
-        dxf_to_load = session.working_path or session.original_path
-        ctx = load_dxf(str(dxf_to_load))
-        session.context = ctx
-        file_info = {
-            "filename": doc.filename,
-            "entity_count": len(ctx.entities),
-            "layers": list({e.layer for e in ctx.entities}),
-            "drawing_units": ctx.metadata.get("units", "unknown"),
-        }
-        session.file_info = file_info
-    except Exception:
-        logger.warning("Failed to load DXF for reconnect", exc_info=True)
-        file_info = {"filename": doc.filename, "error": "Unable to load drawing"}
-
+    """Reuse the active library session or restore and verify the saved drawing."""
+    async with session_mgr.document_lock(user["uid"], body.document_id):
+        session, reused, restored = _open_library_session(body.document_id, user)
     return {
         "session_id": session.session_id,
-        "file_info": file_info,
+        "file_info": session.file_info,
         "document_id": body.document_id,
-        "reconnected": False,
-        "restored": restored,
+        "reconnected": reused,
+        **({} if reused else {"restored": restored}),
+        "has_edited": session.edited_path is not None,
     }
 
 
-@app.post("/api/documents/compare")
-async def compare_library_documents(
+@app.post(
+    "/api/documents/compare",
+    responses={200: {"content": {"application/dxf": {"schema": {"type": "string", "format": "binary"}}}}},
+)
+def compare_library_documents(
     body: CompareLibraryRequest,
+    output: Literal["report", "overlay"] = "report",
     user: dict = Depends(get_user),
 ):
-    """Compare two library documents without uploading files.
+    """Compare the owned original DXFs and return their report or native overlay.
 
-    Fetches both documents from the store, validates ownership, then runs
-    the same comparison pipeline as /api/compare. The master document is
-    used as the baseline; the revision document is compared against it.
+    The JSON report identifies both sources by document ID, filename and SHA-256.
+    Request output=overlay with the same pair and profile for an annotated DXF.
     """
     store = _get_document_store()
 
@@ -1042,39 +1139,54 @@ async def compare_library_documents(
     if revision_data is None:
         raise HTTPException(status_code=404, detail="Revision document file not found")
 
-    # Create a temporary session to hold the files during comparison
-    session = session_mgr.create(user["uid"])
-    session_dir = Path("/tmp/cad-sessions") / session.session_id
-
-    master_path = session.original_path
-    revision_path = session_dir / "revision.dxf"
-    Path(master_path).write_bytes(master_data)
-    revision_path.write_bytes(revision_data)
-    session.revision_path = revision_path
+    from cad_dxf_agent.core.comparison.engine import ComparisonEngine
+    from cad_dxf_agent.core.profiles import load_profile
+    from cad_dxf_agent.models.comparison_schema import ComparisonConfig
 
     try:
-        from cad_dxf_agent.core.comparison.engine import ComparisonEngine
-        from cad_dxf_agent.models.comparison_schema import ComparisonConfig
+        config = ComparisonConfig(profile=load_profile(body.profile) if body.profile else None)
+    except (KeyError, ValueError):
+        raise HTTPException(status_code=400, detail="Unknown comparison profile") from None
 
-        config = ComparisonConfig()
-        if body.profile:
-            from cad_dxf_agent.core.profiles import load_profile
+    try:
+        with TemporaryDirectory(prefix="cad-library-compare-") as directory:
+            work = Path(directory)
+            master_path, revision_path = work / "master.dxf", work / "revision.dxf"
+            master_path.write_bytes(master_data)
+            revision_path.write_bytes(revision_data)
+            engine = ComparisonEngine()
+            result = engine.compare(master_path, revision_path, config)
+            outputs = engine.generate_outputs(master_path, revision_path, result, work / "comparison")
 
-            config = ComparisonConfig(profile=load_profile(body.profile))
+            if output == "overlay":
+                if outputs.diff_overlay_path is None:
+                    raise HTTPException(status_code=503, detail="Comparison overlay unavailable")
+                return Response(
+                    outputs.diff_overlay_path.read_bytes(),
+                    media_type="application/dxf",
+                    headers={"Content-Disposition": 'attachment; filename="comparison-overlay.dxf"'},
+                )
 
-        engine = ComparisonEngine()
-        result = engine.compare(master_path, revision_path, config)
-
-        output_dir = session_dir / "comparison"
-        outputs = engine.generate_outputs(master_path, revision_path, result, output_dir)
-
+            response = _build_typed_compare_response(result, outputs)
+            response["data"]["profile"] = body.profile
+            response["data"]["sources"] = {
+                role: {
+                    "doc_id": document.doc_id,
+                    "filename": document.filename,
+                    "sha256": hashlib.sha256(original).hexdigest(),
+                }
+                for role, document, original in (
+                    ("master", master_doc, master_data),
+                    ("revision", revision_doc, revision_data),
+                )
+            }
         store.touch_document(user["uid"], body.master_doc_id)
         store.touch_document(user["uid"], body.revision_doc_id)
-
-        return _build_typed_compare_response(result, outputs)
-
-    except FileNotFoundError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from None
+        return response
+    except HTTPException:
+        raise
+    except ComparisonSourceChangedError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except Exception as e:
         logger.error("Library comparison failed: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Comparison failed") from None
@@ -1093,17 +1205,38 @@ async def upload(
     if ext not in (".dxf", ".pdf", ".dwg"):
         raise HTTPException(status_code=400, detail=f"Unsupported file type: {ext}")
 
-    session = session_mgr.create(user_id=user["uid"])
-    session_dir = Path("/tmp/cad-sessions") / session.session_id
-
-    # Save uploaded file — enforce size limit
-    upload_path = session_dir / f"upload{ext}"
-    content = await file.read()
+    content = await file.read(MAX_UPLOAD_SIZE + 1)
     if len(content) > MAX_UPLOAD_SIZE:
+        raise HTTPException(status_code=413, detail="File too large. Maximum is 25 MB.")
+    return _open_temporary_drawing(user["uid"], file.filename, content)
+
+
+@app.post("/api/examples/office")
+def open_office_example(user: dict = Depends(get_user)):
+    """Start a regular drawing session using the office plan shipped with the CLI."""
+    try:
+        content = files("cad_dxf_agent").joinpath("examples", "office", "issued.dxf").read_bytes()
+    except OSError as exc:
+        logger.exception("Could not read packaged office plan")
         raise HTTPException(
-            status_code=413,
-            detail=f"File too large ({len(content) / 1024 / 1024:.1f} MB). Maximum is 25 MB.",
-        )
+            status_code=503, detail="The office example is unavailable. You can upload a drawing."
+        ) from exc
+    return _open_temporary_drawing(user["uid"], "office-issued.dxf", content)
+
+
+def _open_temporary_drawing(user_id: str, filename: str, content: bytes):
+    session = session_mgr.create(user_id=user_id)
+    try:
+        return _initialize_temporary_drawing(session, filename, content)
+    except Exception:
+        session_mgr.delete(session.session_id)
+        raise
+
+
+def _initialize_temporary_drawing(session: Session, filename: str, content: bytes):
+    ext = Path(filename).suffix.lower()
+    session_dir = session.original_path.parent
+    upload_path = session_dir / f"upload{ext}"
     upload_path.write_bytes(content)
 
     # Convert if needed
@@ -1149,13 +1282,7 @@ async def upload(
         context = load_dxf(dxf_path)
         session.context = context
 
-        layers = sorted({e.layer for e in context.entities})
-        session.file_info = {
-            "filename": file.filename,
-            "entity_count": context.entity_count,
-            "layer_count": len(layers),
-            "layers": layers,
-        }
+        session.file_info = _drawing_file_info(filename, context)
     except Exception as e:
         logger.error("Failed to load DXF: %s", e)
         raise HTTPException(
@@ -1196,16 +1323,41 @@ async def upload(
         "file_info": session.file_info,
     }
     if pdf_classifications:
-        response["page_classifications"] = [
-            {
-                "page": c.page_num + 1,
-                "type": c.content_type.value,
-                "vectors": c.vector_count,
-                "text": c.text_count,
-            }
-            for c in pdf_classifications
-        ]
+        pages = [c.report() for c in pdf_classifications]
+        session.file_info["page_classifications"] = pages
+        response["page_classifications"] = pages
     return response
+
+
+def _planning_error(exc: Exception) -> HTTPException:
+    from cad_dxf_agent.llm.errors import (
+        PlannerOutputBudgetError,
+        PlannerRetryExhaustedError,
+        PlannerTimeoutError,
+        PlannerWorkerStoppedError,
+    )
+
+    if isinstance(exc, PlannerTimeoutError):
+        return HTTPException(
+            status_code=504,
+            detail=f"Planning exceeded the {exc.timeout_seconds}s budget. Try a smaller edit or "
+            "ask the server operator to increase CAD_PLANNER_TIMEOUT.",
+        )
+    if isinstance(exc, PlannerOutputBudgetError):
+        return HTTPException(status_code=422, detail=str(exc))
+    if isinstance(exc, PlannerWorkerStoppedError):
+        return HTTPException(
+            status_code=502,
+            detail="The model provider stopped before returning an edit plan. "
+            "Retry the edit or ask the server operator to check the provider.",
+        )
+    if isinstance(exc, PlannerRetryExhaustedError):
+        return HTTPException(
+            status_code=502,
+            detail="The model could not produce an edit plan. Try rephrasing the request "
+            "or ask the server operator to check the model endpoint.",
+        )
+    return HTTPException(status_code=500, detail="Planning failed")
 
 
 @app.post("/api/plan")
@@ -1216,9 +1368,15 @@ async def plan(body: PlanRequest, user: dict = Depends(get_user)):
     except (KeyError, PermissionError) as e:
         raise HTTPException(status_code=404, detail=str(e)) from None
 
+    async with session_mgr.session_lock(body.session_id):
+        return await _plan_legacy_edit(session, body.prompt)
+
+
+async def _plan_legacy_edit(session: Session, prompt: str):
     if session.context is None:
         raise HTTPException(status_code=400, detail="No file loaded in session")
 
+    session.clear_pending_edits()
     try:
         from cad_dxf_agent.core.semantic_model import build_planner_context
         from cad_dxf_agent.core.validators import validate_changeset
@@ -1226,18 +1384,18 @@ async def plan(body: PlanRequest, user: dict = Depends(get_user)):
         from cad_dxf_agent.models.config_schema import RuleConfig
 
         planner_context = build_planner_context(session.context)
-        rule_config = RuleConfig()
-        image_path = session.original_render if cad_settings.vision_enabled else None
+        rule_config = RuleConfig(protected_layers=cad_settings.protected_layers)
+        image_path = session.current_render if cad_settings.vision_enabled else None
 
-        changeset = run_planner(
-            prompt=body.prompt,
+        changeset = await asyncio.to_thread(
+            run_planner,
+            prompt=prompt,
             drawing_context=planner_context,
             image_path=image_path,
             context=session.context,
             rule_config=rule_config,
             conversation_history=session.conversation_history or None,
         )
-        session.changeset = changeset
 
         # Validate
         validation = validate_changeset(changeset, session.context, rule_config)
@@ -1269,11 +1427,12 @@ async def plan(body: PlanRequest, user: dict = Depends(get_user)):
 
         # Track conversation history for multi-turn context (cap at 10 entries)
         history_text = llm_message if llm_message else summary
-        session.conversation_history.append({"role": "user", "text": body.prompt})
+        session.conversation_history.append({"role": "user", "text": prompt})
         session.conversation_history.append({"role": "model", "text": history_text})
         if len(session.conversation_history) > MAX_CONVERSATION_HISTORY:
             session.conversation_history = session.conversation_history[-MAX_CONVERSATION_HISTORY:]
 
+        session.changeset = changeset
         return {
             "operations": operations,
             "summary": summary,
@@ -1287,7 +1446,7 @@ async def plan(body: PlanRequest, user: dict = Depends(get_user)):
 
     except Exception as e:
         logger.error("Plan failed: %s", e, exc_info=True)
-        raise HTTPException(status_code=500, detail="Planning failed") from None
+        raise _planning_error(e) from None
 
 
 @app.post("/api/v2/prompt")
@@ -1602,28 +1761,42 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                 ).model_dump()
             )
 
-        # Handle summary — deterministic revision summary, no LLM
         if intent.family == TaskFamily.SUMMARY:
-            from cad_dxf_agent.core.design_ops import RevisionSummarizer
-
             ctx_start = _time.monotonic()
-            result = RevisionSummarizer().summarize(
-                comparison_result=session.comparison_result,
-                changeset=session.changeset,
-                context=session.context,
+            prompt = body.prompt.strip().lower().rstrip(".?!")
+            asks_for_changes = re.search(
+                r"\b(changes?|changed|revisions?|differences?|edits?|updates?|updated|"
+                r"modifications?|addend(?:um|a)|comparison)\b",
+                prompt,
             )
+            has_revision = session.comparison_result is not None or session.changeset is not None
+            bare_summary = prompt in {"summary", "summarize", "summarise"}
+            if asks_for_changes or (has_revision and bare_summary):
+                from cad_dxf_agent.core.design_ops import RevisionSummarizer
+
+                revision = RevisionSummarizer().summarize(
+                    comparison_result=session.comparison_result,
+                    changeset=session.changeset,
+                    context=session.context,
+                )
+                data = revision.model_dump()
+                confidence = min((e.confidence for e in revision.key_changes), default=0.5)
+                flags = revision.ambiguity_flags
+            else:
+                from cad_dxf_agent.core.drawing_summarizer import summarize_drawing
+
+                data = summarize_drawing(session.context).model_dump()
+                confidence = None
+                flags = []
+
             audit.context_build_time_ms = (_time.monotonic() - ctx_start) * 1000
             audit.total_request_time_ms = (_time.monotonic() - total_start) * 1000
-
             return _enrich(
                 ResponseBuilder.summary_result(
-                    message=result.headline,
-                    data=result.model_dump(),
-                    confidence=min(
-                        (e.confidence for e in result.key_changes),
-                        default=0.5,
-                    ),
-                    ambiguity_flags=result.ambiguity_flags,
+                    message=data["headline"],
+                    data=data,
+                    confidence=confidence,
+                    ambiguity_flags=flags,
                     audit=audit,
                 ).model_dump()
             )
@@ -1631,13 +1804,17 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
         # Handle takeoff_estimate — deterministic counting, no LLM
         if intent.family == TaskFamily.TAKEOFF_ESTIMATE:
             from cad_dxf_agent.core.design_ops import TakeoffGenerator
-            from cad_dxf_agent.core.region_context import RegionContextBuilder
 
             ctx_start = _time.monotonic()
-            region = None
-            parsed_region = _parse_selected_region(body.selected_regions)
-            if parsed_region:
-                region = RegionContextBuilder().build(session.context, parsed_region)
+            try:
+                region = _takeoff_region(body.selected_regions, session.context)
+            except SelectionError as exc:
+                audit.total_request_time_ms = (_time.monotonic() - total_start) * 1000
+                return _enrich(
+                    ResponseBuilder.needs_clarification(
+                        message=str(exc), family=TaskFamily.TAKEOFF_ESTIMATE, audit=audit
+                    ).model_dump()
+                )
 
             result = TakeoffGenerator().generate(
                 session.context,
@@ -1658,6 +1835,8 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                     message=(
                         f"{result.total_items} takeoff item(s), "
                         f"{result.total_quantity_items} total quantity."
+                        if result.total_quantity_items is not None
+                        else " ".join(result.caveats)
                     ),
                     data=result.model_dump(),
                     confidence=_conf_labels.get(result.aggregate_confidence.value, 0.5),
@@ -1675,51 +1854,71 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                     from cad_dxf_agent.llm.planner import run_planner
                     from cad_dxf_agent.models.config_schema import RuleConfig
 
+                    session.clear_pending_edits()
                     ctx_start = _time.monotonic()
-                    planner_context = build_planner_context(session.context)
-                    rule_config = RuleConfig()
-                    audit.context_build_time_ms = (_time.monotonic() - ctx_start) * 1000
-                    image_path = session.original_render if cad_settings.vision_enabled else None
-
-                    effective_prompt = _augment_prompt_with_selection(
-                        body.prompt, body.selected_regions, session.context
+                    targets = _resolve_selection(body.selected_regions, session.context, edit=True)
+                    handles = [entity.handle for entity in targets]
+                    planner_context = build_planner_context(
+                        session.context, selected_entities=targets or None
                     )
+                    if targets:
+                        from cad_dxf_agent.llm.deterministic_planner import explicit_target_handle
+
+                        named = explicit_target_handle(body.prompt)
+                        if named and named not in handles:
+                            raise SelectionError(
+                                f"Handle {named} is outside your selection. Select it or clear "
+                                "the selection before requesting the edit."
+                            )
+                        planner_context["selection_description"] = _augment_prompt_with_selection(
+                            "", [{"handles": handles}], session.context
+                        ).strip()
+                    rule_config = RuleConfig(protected_layers=cad_settings.protected_layers)
+                    audit.context_build_time_ms = (_time.monotonic() - ctx_start) * 1000
+                    image_path = session.current_render if cad_settings.vision_enabled else None
 
                     llm_start = _time.monotonic()
-                    changeset = run_planner(
-                        prompt=effective_prompt,
+                    changeset = await asyncio.to_thread(
+                        run_planner,
+                        prompt=body.prompt,
                         drawing_context=planner_context,
                         image_path=image_path,
                         context=session.context,
                         rule_config=rule_config,
                         conversation_history=session.conversation_history or None,
                     )
-                    session.changeset = changeset
                     audit.llm_time_ms = (_time.monotonic() - llm_start) * 1000
-
-                    # Build structured EditPlan for preview/apply workflow (EPIC-CAD-08)
-                    try:
-                        from cad_dxf_agent.llm.plan_builder import EditPlanBuilder
-                        from cad_dxf_agent.llm.plan_builder import PlanRequest as PlanReq
-
-                        plan_req = PlanReq(
-                            prompt=body.prompt,
-                            drawing_context=session.context,
-                            request_id=getattr(body, "request_id", ""),
-                            target_handles=[
-                                op.target_handle
-                                for op in changeset.operations
-                                if op.target_handle
-                            ]
-                            or None,
-                        )
-                        edit_plan = EditPlanBuilder().build(plan_req)
-                        session.edit_plan = edit_plan
-                    except Exception as plan_err:
-                        logger.warning("EditPlan build failed (non-fatal): %s", plan_err)
-
+                    if targets:
+                        by_handle = {entity.handle: entity for entity in targets}
+                        for op in changeset.operations:
+                            if not op.target_handle:
+                                continue
+                            target = by_handle.get(op.target_handle.upper())
+                            if target is None:
+                                raise SelectionError(
+                                    "The planner proposed editing an entity outside your "
+                                    "selection. Select the intended entities and try again."
+                                )
+                            op.target_handle = target.handle
+                            op.target_space = target.space
                     val_start = _time.monotonic()
+                    precision_candidates = None
+                    precision_action_details = None
+                    try:
+                        precision_candidates, precision_action_details = _enrich_with_precision(
+                            changeset, session.context, rule_config, body.client_metadata,
+                        )
+                    except (ValueError, KeyError, TypeError) as prec_err:
+                        logger.warning("Precision enrichment failed: %s", prec_err)
+
+                    from cad_dxf_agent.core.plan_converter import changeset_to_plan, drawing_digest
+
                     validation = validate_changeset(changeset, session.context, rule_config)
+                    edit_plan = changeset_to_plan(
+                        changeset, validation, request_id=getattr(body, "request_id", ""),
+                        source_sha256=drawing_digest(session.working_path or session.original_path),
+                    )
+                    edit_plan.selected_entity_handles = handles
                     audit.validation_time_ms = (_time.monotonic() - val_start) * 1000
 
                     operations = []
@@ -1731,6 +1930,7 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                                 else str(op.op_type),
                                 "target_handle": op.target_handle,
                                 "target_layer": op.target_layer,
+                                "target_space": op.target_space,
                                 "description": _describe_op(op),
                                 "params": op.params,
                                 "bounds": _op_bounds(op, session.context),
@@ -1752,34 +1952,10 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                             -MAX_CONVERSATION_HISTORY:
                         ]
 
-                    # Apply precision controls (EPIC-CAD-14)
-                    precision_candidates = None
-                    precision_action_details = None
-                    try:
-                        precision_candidates, precision_action_details = _enrich_with_precision(
-                            changeset,
-                            session.context,
-                            validation,
-                            body.client_metadata,
-                        )
-                        if precision_action_details is not None:
-                            # Re-serialize operations from potentially modified changeset
-                            operations = []
-                            for op in changeset.operations:
-                                operations.append(
-                                    {
-                                        "op_type": op.op_type.value
-                                        if hasattr(op.op_type, "value")
-                                        else str(op.op_type),
-                                        "target_handle": op.target_handle,
-                                        "target_layer": op.target_layer,
-                                        "description": _describe_op(op),
-                                        "params": op.params,
-                                        "bounds": _op_bounds(op, session.context),
-                                    }
-                                )
-                    except (ValueError, KeyError, TypeError) as prec_err:
-                        logger.warning("Precision enrichment failed (non-fatal): %s", prec_err)
+                    for action, item in zip(edit_plan.actions, operations, strict=True):
+                        action.rationale = item["description"]
+                    session.edit_plan = edit_plan
+                    session.changeset = changeset
 
                     audit.total_request_time_ms = (_time.monotonic() - total_start) * 1000
 
@@ -1802,9 +1978,15 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                         ).model_dump()
                     )
 
+                except SelectionError as exc:
+                    audit.total_request_time_ms = (_time.monotonic() - total_start) * 1000
+                    return _enrich(ResponseBuilder.needs_clarification(
+                        message=str(exc), family=TaskFamily.EDIT_PLAN, audit=audit,
+                    ).model_dump())
+
                 except Exception as e:
                     logger.error("v2 plan failed: %s", e, exc_info=True)
-                    raise HTTPException(status_code=500, detail="Planning failed") from None
+                    raise _planning_error(e) from None
 
         # Catch-all for families that are "implemented" but not yet wired
         audit.total_request_time_ms = (_time.monotonic() - total_start) * 1000
@@ -1837,6 +2019,29 @@ async def v2_preview(body: V2PreviewRequest, user: dict = Depends(get_user)):
     from cad_dxf_agent.models.apply_schema import AuditEvent
     from cad_dxf_agent.models.response_schema import AuditMetadata
 
+    if body.selected_ops is not None and session.changeset is not None:
+        from cad_dxf_agent.core.plan_converter import changeset_to_plan
+        from cad_dxf_agent.core.validators import validate_changeset
+        from cad_dxf_agent.models.config_schema import RuleConfig
+
+        indices = sorted(set(body.selected_ops))
+        proposed = session.changeset.operations
+        if any(index < 0 or index >= len(proposed) for index in indices):
+            raise HTTPException(status_code=422, detail="Selection includes an unknown operation.")
+        if indices != session.edit_plan.operation_indices:
+            selected = session.changeset.model_copy(update={"operations": [proposed[i] for i in indices]})
+            rules = RuleConfig(protected_layers=cad_settings.protected_layers)
+            selected_plan = changeset_to_plan(
+                selected, validate_changeset(selected, session.context, rules),
+                request_id=session.edit_plan.request_id, source_sha256=session.edit_plan.source_sha256,
+            )
+            selected_plan.selected_entity_handles = session.edit_plan.selected_entity_handles
+            selected_plan.operation_indices = indices
+            for action, op in zip(selected_plan.actions, selected.operations, strict=True):
+                action.rationale = _describe_op(op)
+            session.edit_plan = selected_plan
+            session.edit_approval = None
+
     builder = EditPreviewBuilder(session.context)
     preview = builder.build(session.edit_plan)
     session.edit_preview = preview
@@ -1867,6 +2072,18 @@ async def v2_approve(body: V2ApproveRequest, user: dict = Depends(get_user)):
     except (KeyError, PermissionError) as e:
         raise HTTPException(status_code=404, detail=str(e)) from None
 
+    async with session_mgr.session_lock(body.session_id):
+        return _record_edit_approval(session, body, user["uid"])
+
+
+def _record_edit_approval(session: Session, body: V2ApproveRequest, actor: str):
+    completed = session.completed_edit_response
+    if completed and completed["data"]["plan_id"] == body.plan_id:
+        decision = completed["data"]["approval"]
+        if not (body.approved and decision and decision["notes"] == body.notes):
+            raise HTTPException(409, "This reviewed plan has already been applied.")
+        return {"plan_id": body.plan_id, "approved": True, "event_type": "approval_granted"}
+
     if session.edit_plan is None:
         raise HTTPException(status_code=400, detail="No edit plan in session.")
 
@@ -1875,20 +2092,30 @@ async def v2_approve(body: V2ApproveRequest, user: dict = Depends(get_user)):
 
     from cad_dxf_agent.models.apply_schema import ApprovalDecision, AuditEvent
 
+    previous = session.edit_approval
+    event_type = "approval_granted" if body.approved else "approval_rejected"
+    if (
+        previous
+        and previous.plan_id == body.plan_id
+        and previous.approved_by == actor
+        and previous.approved == body.approved
+        and previous.notes == body.notes
+    ):
+        return {"plan_id": body.plan_id, "approved": body.approved, "event_type": event_type}
+
     decision = ApprovalDecision(
         plan_id=body.plan_id,
         approved=body.approved,
-        approved_by=user["uid"],
+        approved_by=actor,
         notes=body.notes,
     )
     session.edit_approval = decision
 
-    event_type = "approval_granted" if body.approved else "approval_rejected"
     session.audit_events.append(
         AuditEvent(
             event_type=event_type,
             plan_id=body.plan_id,
-            actor=user["uid"],
+            actor=actor,
             details={"approved": body.approved, "notes": body.notes},
         ).model_dump()
     )
@@ -1900,6 +2127,33 @@ async def v2_approve(body: V2ApproveRequest, user: dict = Depends(get_user)):
     }
 
 
+def _activate_edited_drawing(session: Session, path: Path) -> None:
+    """Read the finished revision before switching the planner and download together."""
+    from cad_dxf_agent.core.dxf_reader import load_dxf
+    from cad_dxf_agent.core.renderer import render_dxf_to_png
+    from cad_dxf_agent.core.save_as import staged_save
+
+    working = session.session_dir / "working.dxf"
+    context = load_dxf(path)
+    updated_info = _drawing_file_info(session.file_info.get("filename"), context)
+    with staged_save(working, ".dxf", session.original_path, path) as staged:
+        shutil.copyfile(path, staged)
+    context.file_path = str(working)
+    session.working_path = working
+    session.edited_path = path
+    session.context = context
+    session.file_info = {**session.file_info, **updated_info}
+    session.drawing_picker = None
+    session.clear_pending_edits()
+    session.edited_render = None
+    try:
+        rendered = render_dxf_to_png(path, session.session_dir / "edited.png")
+        if rendered.success:
+            session.edited_render = rendered.output_path
+    except Exception as exc:
+        logger.warning("Edited render failed (non-fatal): %s", exc)
+
+
 @app.post("/api/v2/apply")
 async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
     """Apply the approved edit plan to the DXF file."""
@@ -1908,8 +2162,32 @@ async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
     except (KeyError, PermissionError) as e:
         raise HTTPException(status_code=404, detail=str(e)) from None
 
+    async with session_mgr.session_lock(body.session_id):
+        return await _apply_reviewed_edit(session, body.plan_id, user["uid"])
+
+
+async def _apply_reviewed_edit(session: Session, plan_id: str | None, actor: str):
+    from cad_dxf_agent.core.plan_converter import drawing_digest
+
+    completed = session.completed_edit_response
+    if completed and plan_id == completed["data"]["plan_id"]:
+        expected = completed["data"]["output_sha256"]
+        try:
+            matches = all(
+                path is not None and drawing_digest(path) == expected
+                for path in (session.working_path, session.edited_path)
+            )
+        except OSError:
+            matches = False
+        if not matches:
+            raise HTTPException(409, "The applied drawing has changed. Review the current DXF.")
+        return completed
+
     if session.edit_plan is None:
         raise HTTPException(status_code=400, detail="No edit plan in session.")
+
+    if plan_id is not None and plan_id != session.edit_plan.plan_id:
+        raise HTTPException(status_code=409, detail="The reviewed plan has been replaced.")
 
     if session.context is None:
         raise HTTPException(status_code=400, detail="No drawing context in session.")
@@ -1917,24 +2195,37 @@ async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
     from cad_dxf_agent.core.apply_pipeline import ApplyPipeline
     from cad_dxf_agent.llm.response_builder import ResponseBuilder
     from cad_dxf_agent.models.apply_schema import AuditEvent
-    from cad_dxf_agent.models.config_schema import RevisionNoteConfig
+    from cad_dxf_agent.models.config_schema import RevisionNoteConfig, RuleConfig
     from cad_dxf_agent.models.response_schema import AuditMetadata
 
-    session_dir = Path("/tmp/cad-sessions") / session.session_id
-    output_path = session_dir / "edited.dxf"
+    plan = session.edit_plan
+    approval = session.edit_approval
+    output_path = session.next_edit_path()
 
-    pipeline = ApplyPipeline(session.context)
+    pipeline = ApplyPipeline(session.context, RuleConfig(protected_layers=cad_settings.protected_layers))
     result = pipeline.apply(
-        plan=session.edit_plan,
+        plan=plan,
         dxf_path=session.working_path or session.original_path,
         output_path=output_path,
-        approval=session.edit_approval,
+        approval=approval,
         revision_config=RevisionNoteConfig(enabled=True),
     )
 
-    session.edit_apply_result = result
+    if session.edit_preview is not None:
+        result.preview_id = session.edit_preview.preview_id
+    label = plan.prompt or "edit"
+    output_sha256 = None
     if result.output_path:
-        session.edited_path = Path(result.output_path)
+        try:
+            output_sha256 = drawing_digest(output_path)
+            _activate_edited_drawing(session, output_path)
+        except Exception as exc:
+            from cad_dxf_agent.models.apply_schema import ApplyStatus
+
+            logger.error("Failed to reopen edited DXF: %s", exc)
+            result.output_path = None
+            result.status = ApplyStatus.FAILED
+            result.summary = "The edited drawing could not be reopened."
 
     # Push edit snapshot for undo/redo (EPIC-CAD-27)
     if result.output_path and session.edit_history is not None:
@@ -1942,28 +2233,17 @@ async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
             import ezdxf
 
             doc = ezdxf.readfile(str(result.output_path))
-            label = session.edit_plan.summary if hasattr(session.edit_plan, "summary") else "edit"
             session.edit_history.push(doc, label=label)
         except Exception as hist_err:
             logger.warning("Edit history push failed (non-fatal): %s", hist_err)
-
-    # Render edited preview
-    try:
-        from cad_dxf_agent.core.renderer import render_dxf_to_png
-
-        render_result = render_dxf_to_png(output_path, session_dir / "edited.png")
-        if render_result.success:
-            session.edited_render = render_result.output_path
-    except Exception as render_err:
-        logger.warning("Edited render failed (non-fatal): %s", render_err)
 
     # Record audit event
     session.audit_events.append(
         AuditEvent(
             event_type="apply_executed",
-            plan_id=session.edit_plan.plan_id,
+            plan_id=result.plan_id,
             apply_id=result.apply_id,
-            actor=user["uid"],
+            actor=actor,
             details={
                 "status": result.status.value,
                 "success_count": result.success_count,
@@ -1974,14 +2254,32 @@ async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
 
     audit = AuditMetadata()
 
-    # Auto-save work progress (fire-and-forget)
+    response = ResponseBuilder.structured_apply_result(result=result, audit=audit)
+    if result.output_path:
+        response.data["file_info"] = session.file_info
+        response.data.update(
+            source_sha256=plan.source_sha256,
+            output_sha256=output_sha256,
+            request_id=result.request_id,
+            approval=approval.model_dump() if approval else None,
+        )
+    receipt = response.model_dump()
+    if result.output_path:
+        # Publish before the first await after activating the DXF. A lost client
+        # can retry with its plan ID even if the library write gets interrupted.
+        session.completed_edit_response = receipt
     if session.document_id:
-        asyncio.create_task(_save_work_progress(session, user["uid"]))
-
-    return ResponseBuilder.structured_apply_result(
-        result=result,
-        audit=audit,
-    ).model_dump()
+        warnings = receipt["data"]["warnings"]
+        warnings.append("Library save could not be confirmed. Download the edited DXF.")
+        if await _save_work_progress(session, actor):
+            warnings.pop()
+        else:
+            warnings[-1] = session.library_warning or (
+                "Library save failed. Download the edited DXF before closing this session."
+            )
+    elif result.output_path and session.library_warning:
+        receipt["data"]["warnings"].append(session.library_warning)
+    return receipt
 
 
 @app.post("/api/apply")
@@ -1997,7 +2295,11 @@ async def apply_changes(body: ApplyRequest, user: dict = Depends(get_user)):
             raise HTTPException(status_code=400, detail="No plan to apply. Run /api/plan first.")
 
         try:
+            from cad_dxf_agent.core.dxf_reader import load_dxf
             from cad_dxf_agent.core.edit_engine import EditEngine
+            from cad_dxf_agent.core.save_as import staged_save
+            from cad_dxf_agent.core.validators import validate_changeset
+            from cad_dxf_agent.models.config_schema import RuleConfig
             from cad_dxf_agent.models.ops_schema import ChangeSet
 
             changeset = session.changeset
@@ -2014,14 +2316,37 @@ async def apply_changes(body: ApplyRequest, user: dict = Depends(get_user)):
                     prompt=changeset.prompt,
                 )
 
-            # Apply
-            engine = EditEngine(session.working_path)
-            results = engine.apply_changeset(changeset)
+            if not changeset.operations:
+                return {
+                    "message": "Applied 0/0 operations.",
+                    "render_available": bool(
+                        session.edited_render and session.edited_render.exists()
+                    ),
+                    "results": [],
+                }
 
-            # Save edited file
-            session_dir = Path("/tmp/cad-sessions") / session.session_id
-            session.edited_path = session_dir / "edited.dxf"
-            engine.save(session.edited_path)
+            source = session.working_path or session.original_path
+            context = load_dxf(source)
+            rules = RuleConfig(protected_layers=cad_settings.protected_layers)
+            validation = validate_changeset(changeset, context, rules)
+            if validation.blockers:
+                raise HTTPException(
+                    status_code=422, detail="; ".join(b.message for b in validation.blockers)
+                )
+
+            engine = EditEngine(source)
+            results = engine.apply_changeset(changeset)
+            if any(not result.success for result in results):
+                raise HTTPException(
+                    status_code=422, detail="Selected edits could not all be applied."
+                )
+
+            delivery = session.next_edit_path()
+            with staged_save(
+                delivery, ".dxf", session.original_path, session.working_path
+            ) as staged:
+                engine.save(staged)
+            _activate_edited_drawing(session, delivery)
 
             # Push edit snapshot for undo/redo (EPIC-CAD-27)
             if session.edit_history is not None:
@@ -2031,39 +2356,30 @@ async def apply_changes(body: ApplyRequest, user: dict = Depends(get_user)):
                 except Exception as hist_err:
                     logger.warning("Edit history push failed (non-fatal): %s", hist_err)
 
-            # Render edited preview
-            try:
-                from cad_dxf_agent.core.renderer import render_dxf_to_png
-
-                render_result = render_dxf_to_png(session.edited_path, session_dir / "edited.png")
-                if render_result.success:
-                    session.edited_render = render_result.output_path
-                else:
-                    logger.warning("Edited render returned failure: %s", render_result.error)
-                    session.edited_render = None
-            except Exception as e:
-                logger.warning("Edited render failed (non-fatal): %s", e, exc_info=True)
-                session.edited_render = None
-
             render_available = session.edited_render is not None and session.edited_render.exists()
             success_count = sum(1 for r in results if r.success)
 
-            # Auto-save work progress (fire-and-forget)
-            if session.document_id:
-                asyncio.create_task(_save_work_progress(session, user["uid"]))
+            library_saved = (
+                await _save_work_progress(session, user["uid"]) if session.document_id else None
+            )
 
             return {
                 "message": f"Applied {success_count}/{len(results)} operations.",
+                "library_saved": library_saved,
+                "library_warning": session.library_warning,
                 "render_available": render_available,
+                "file_info": session.file_info,
                 "results": [
                     {
                         "success": r.success,
-                        "message": r.message if hasattr(r, "message") else "",
+                        "message": r.description,
                     }
                     for r in results
                 ],
             }
 
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error("Apply failed: %s", e, exc_info=True)
             raise HTTPException(
@@ -2080,8 +2396,9 @@ async def clear_history(body: ClearHistoryRequest, user: dict = Depends(get_user
     except (KeyError, PermissionError) as e:
         raise HTTPException(status_code=404, detail=str(e)) from None
 
-    session.conversation_history = []
-    session.changeset = None
+    async with session_mgr.session_lock(body.session_id):
+        session.conversation_history = []
+        session.clear_pending_edits()
     return {"message": "Conversation cleared."}
 
 
@@ -2126,9 +2443,12 @@ def _save_restored_dxf(session: Session, doc: object) -> None:
 
     Called after undo/redo to persist the restored state to disk.
     """
-    restored_path = session.session_dir / "edited.dxf"
-    doc.saveas(str(restored_path))  # type: ignore[union-attr]
-    session.edited_path = restored_path
+    from cad_dxf_agent.core.save_as import staged_save
+
+    restored_path = session.next_edit_path()
+    with staged_save(restored_path, ".dxf", session.original_path, session.working_path) as staged:
+        doc.saveas(str(staged))  # type: ignore[union-attr]
+    _activate_edited_drawing(session, restored_path)
 
 
 @app.post("/api/undo")
@@ -2146,12 +2466,22 @@ async def undo(body: UndoRedoRequest, user: dict = Depends(get_user)):
                 "depth": history.depth,
             }
 
+        library_saved = None
         doc = history.undo()
         if doc is not None:
-            _save_restored_dxf(session, doc)
+            try:
+                _save_restored_dxf(session, doc)
+            except Exception:
+                history.redo()
+                raise
+            if session.document_id:
+                library_saved = await _save_work_progress(session, user["uid"])
 
         return {
+            "library_saved": library_saved,
+            "library_warning": session.library_warning,
             "undone": True,
+            "file_info": session.file_info,
             "message": f"Undone. Now at: {history.current_label}",
             "can_undo": history.can_undo,
             "can_redo": history.can_redo,
@@ -2175,12 +2505,22 @@ async def redo(body: UndoRedoRequest, user: dict = Depends(get_user)):
                 "depth": history.depth,
             }
 
+        library_saved = None
         doc = history.redo()
         if doc is not None:
-            _save_restored_dxf(session, doc)
+            try:
+                _save_restored_dxf(session, doc)
+            except Exception:
+                history.undo()
+                raise
+            if session.document_id:
+                library_saved = await _save_work_progress(session, user["uid"])
 
         return {
+            "library_saved": library_saved,
+            "library_warning": session.library_warning,
             "redone": True,
+            "file_info": session.file_info,
             "message": f"Redone. Now at: {history.current_label}",
             "can_undo": history.can_undo,
             "can_redo": history.can_redo,
@@ -2241,6 +2581,26 @@ async def get_history(session_id: str = Query(...), user: dict = Depends(get_use
     }
 
 
+def _replace_revision(session: Session, content: bytes, ext: str) -> Path:
+    directory = session.original_path.parent
+    revision = directory / "revision.dxf"
+    with TemporaryDirectory(dir=directory) as tmp:
+        work = Path(tmp)
+        staged = work / "revision.dxf"
+        if ext == ".dwg":
+            dwg = work / "revision_upload.dwg"
+            dwg.write_bytes(content)
+            _convert_dwg_to_dxf(dwg, output_dir=work, dest_path=staged)
+        else:
+            staged.write_bytes(content)
+        os.replace(staged, revision)
+    reset_review(session)
+    session.alignment_result = None
+    session.alignment_control_points = None
+    session.revision_path = revision
+    return revision
+
+
 @app.post("/api/compare")
 async def compare(
     file: UploadFile = File(...),
@@ -2276,14 +2636,7 @@ async def compare(
             )
 
         session_dir = Path("/tmp/cad-sessions") / session.session_id
-        revision_path = session_dir / "revision.dxf"
-
-        if ext == ".dwg":
-            dwg_path = session_dir / "revision_upload.dwg"
-            dwg_path.write_bytes(content)
-            _convert_dwg_to_dxf(dwg_path, output_dir=session_dir, dest_path=revision_path)
-        else:
-            revision_path.write_bytes(content)
+        revision_path = _replace_revision(session, content, ext)
 
         try:
             from cad_dxf_agent.core.comparison.engine import ComparisonEngine
@@ -2328,6 +2681,8 @@ async def compare(
 
         except FileNotFoundError as e:
             raise HTTPException(status_code=400, detail=str(e)) from None
+        except ComparisonSourceChangedError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except Exception as e:
             logger.error("Comparison failed: %s", e, exc_info=True)
             raise HTTPException(status_code=500, detail="Comparison failed") from None
@@ -2349,6 +2704,7 @@ async def get_dxf_file(
         "original": session.original_path,
         "edited": session.edited_path,
         "comparison": session.diff_overlay_path,
+        "revision": session.revision_path,
     }
     path = dxf_map.get(render_type)
 
@@ -2502,16 +2858,7 @@ async def revision_upload(
                 detail=f"File too large ({len(content) / 1024 / 1024:.1f} MB). Maximum is 25 MB.",
             )
 
-        session_dir = Path("/tmp/cad-sessions") / session.session_id
-        revision_path = session_dir / "revision.dxf"
-
-        if ext == ".dwg":
-            dwg_path = session_dir / "revision_upload.dwg"
-            dwg_path.write_bytes(content)
-            _convert_dwg_to_dxf(dwg_path, output_dir=session_dir, dest_path=revision_path)
-        else:
-            revision_path.write_bytes(content)
-        session.revision_path = revision_path
+        _replace_revision(session, content, ext)
 
         return {"session_id": session.session_id, "filename": file.filename}
 
@@ -2547,6 +2894,7 @@ async def revision_align(body: RevisionAlignRequest, user: dict = Depends(get_us
             revision_snaps = extract_snapshots(session.revision_path)
 
             result = align_drawings(master_snaps, revision_snaps, config)
+            reset_review(session)
             session.alignment_result = result
             session.alignment_control_points = control_points
 
@@ -2646,17 +2994,16 @@ async def revision_diff(body: RevisionDiffRequest, user: dict = Depends(get_user
             ops = comparison_result_to_ops(result)
             approval_set = build_initial_approvals(ops)
 
-            # Store in session
-            session.comparison_result = result
-            session.revision_ops = ops
-            session.approval_set = approval_set
-
             # Generate outputs for changelog
             session_dir = Path("/tmp/cad-sessions") / session.session_id
             output_dir = session_dir / "comparison"
             outputs = engine.generate_outputs(
                 session.original_path, session.revision_path, result, output_dir
             )
+            reset_review(session)
+            session.comparison_result = result
+            session.revision_ops = ops
+            session.approval_set = approval_set
             session.comparison_changelog = outputs.changelog
             session.diff_overlay_path = outputs.diff_overlay_path
 
@@ -2672,6 +3019,7 @@ async def revision_diff(body: RevisionDiffRequest, user: dict = Depends(get_user
                         "target_layer": op.target_layer,
                         "description": op.description,
                         "confidence": op.confidence,
+                        "requires_force": op.confidence < approval_set.config.force_required_threshold,
                         "status": approval_set.get_decision(op.op_id).status.value
                         if approval_set.get_decision(op.op_id)
                         else "unknown",
@@ -2692,6 +3040,8 @@ async def revision_diff(body: RevisionDiffRequest, user: dict = Depends(get_user
             }
             return diff_response
 
+        except ComparisonSourceChangedError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except Exception as e:
             logger.error("Diff failed: %s", e, exc_info=True)
             raise HTTPException(status_code=500, detail="Diff failed") from None
@@ -2713,15 +3063,25 @@ async def revision_approve(body: RevisionApproveRequest, user: dict = Depends(ge
             )
 
         try:
-            from cad_dxf_agent.core.comparison.approval import approve_op, reject_op
+            from cad_dxf_agent.core.comparison.approval import approval_error, approve_op, reject_op
+            from cad_dxf_agent.models.comparison_schema import ApprovalStatus, RevisionReviewer
 
+            reviewer = RevisionReviewer(source="browser_session", identifier=user["uid"])
+            approval_set = session.approval_set.model_copy(deep=True)
+            ops = {op.op_id: op for op in session.revision_ops or []}
             for item in body.approvals:
                 if item.action == "approve":
-                    approve_op(session.approval_set, item.op_id)
+                    op = ops.get(item.op_id)
+                    if op is None:
+                        raise ValueError(f"No revision operation found for op_id={item.op_id!r}")
+                    if error := approval_error(op, ApprovalStatus.APPROVED, approval_set.config):
+                        raise ValueError(error)
+                    approve_op(approval_set, item.op_id, reviewer=reviewer)
                 else:
-                    reject_op(session.approval_set, item.op_id)
-
-            approval_set = session.approval_set
+                    reject_op(approval_set, item.op_id, reviewer=reviewer)
+            if body.approvals:
+                discard_bundle(session)
+                session.approval_set = approval_set
             return {
                 "ops": [
                     {"op_id": d.op_id, "status": d.status.value} for d in approval_set.decisions
@@ -2759,24 +3119,30 @@ async def revision_apply(body: RevisionApplyRequest, user: dict = Depends(get_us
             from cad_dxf_agent.core.comparison.applier import RevisionApplier
             from cad_dxf_agent.core.comparison.bundle import export_bundle
 
+            expected_sources = session.comparison_result.source_sha256
+            source_hashes(session.original_path, session.revision_path, expected_sources)
             master_doc = ezdxf.readfile(str(session.original_path))
             applier = RevisionApplier(master_doc)
             apply_result = applier.apply(session.revision_ops, session.approval_set)
+            bundle_dir = Path(mkdtemp(prefix="revision-bundle-", dir=session.original_path.parent))
+            try:
+                bundle = export_bundle(
+                    master_path=session.original_path,
+                    revision_path=session.revision_path,
+                    comparison_result=session.comparison_result,
+                    apply_result=apply_result,
+                    ops=session.revision_ops,
+                    approval_set=session.approval_set,
+                    updated_doc=master_doc,
+                    output_dir=bundle_dir,
+                )
+                seal_archive(bundle_dir)
+                source_hashes(session.original_path, session.revision_path, expected_sources)
+            except BaseException:
+                shutil.rmtree(bundle_dir, ignore_errors=True)
+                raise
+            discard_bundle(session)
             session.apply_result = apply_result
-
-            # Export bundle
-            session_dir = Path("/tmp/cad-sessions") / session.session_id
-            bundle_dir = session_dir / "bundle"
-            bundle = export_bundle(
-                master_path=session.original_path,
-                revision_path=session.revision_path,
-                comparison_result=session.comparison_result,
-                apply_result=apply_result,
-                ops=session.revision_ops,
-                approval_set=session.approval_set,
-                updated_doc=master_doc,
-                output_dir=bundle_dir,
-            )
             session.bundle_dir = bundle_dir
 
             return {
@@ -2784,8 +3150,11 @@ async def revision_apply(body: RevisionApplyRequest, user: dict = Depends(get_us
                 "success_count": apply_result.success_count,
                 "failure_count": apply_result.failure_count,
                 "bundle_dir": str(bundle.bundle_dir),
+                "apply_outcome": bundle.metadata["apply_outcome"],
             }
 
+        except ComparisonSourceChangedError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
         except Exception as e:
             logger.error("Apply failed: %s", e, exc_info=True)
             raise HTTPException(
@@ -2797,11 +3166,14 @@ async def revision_apply(body: RevisionApplyRequest, user: dict = Depends(get_us
 @app.get("/api/revision/download")
 async def revision_download(
     session_id: str = Query(...),
+    run_id: str | None = Query(None),
     user: dict = Depends(get_user),
 ):
-    """Download the revision bundle as a zip file."""
-    import io
-    import zipfile
+    """Download the published revision bundle, optionally verifying the apply run."""
+    from zipfile import BadZipFile
+
+    from fastapi.responses import StreamingResponse
+    from starlette.background import BackgroundTask
 
     try:
         session = session_mgr.get(session_id, user["uid"])
@@ -2814,19 +3186,24 @@ async def revision_download(
             detail="No bundle available. Run /api/revision/apply first.",
         )
 
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for file_path in session.bundle_dir.iterdir():
-            if file_path.is_file():
-                zf.write(file_path, arcname=file_path.name)
-    buf.seek(0)
+    try:
+        published_id, archive = open_archive(session.bundle_dir, session.original_path, session.revision_path)
+    except (OSError, ValueError, KeyError, TypeError, BadZipFile):
+        raise HTTPException(status_code=409, detail="Revision bundle unavailable. Apply again.") from None
+    if run_id is not None and run_id != published_id:
+        archive.close()
+        raise HTTPException(status_code=409, detail="This revision bundle was superseded. Review the current run.")
 
-    from fastapi.responses import StreamingResponse
+    def chunks():
+        with archive:
+            while chunk := archive.read(65536):
+                yield chunk
 
     return StreamingResponse(
-        buf,
+        chunks(),
         media_type="application/zip",
         headers={"Content-Disposition": 'attachment; filename="revision_bundle.zip"'},
+        background=BackgroundTask(archive.close),
     )
 
 
@@ -2836,16 +3213,18 @@ async def revision_download(
 
 
 def _render_pdf_page(pdf_path: Path, output_path: Path, *, dpi: int = 150) -> None:
-    """Render first page of a PDF to PNG using PyMuPDF. Fast, no entity limit."""
-    import fitz
+    """Render the source page, including embedded images, inside a 4096-pixel box."""
+    import pypdfium2 as pdfium
 
-    doc = fitz.open(str(pdf_path))
-    page = doc[0]
-    mat = fitz.Matrix(dpi / 72, dpi / 72)
-    pix = page.get_pixmap(matrix=mat)
-    pix.save(str(output_path))
-    doc.close()
-    logger.info("Rendered PDF page 1 → %s (%d dpi)", output_path.name, dpi)
+    with closing(pdfium.PdfDocument(pdf_path)) as doc:
+        doc.init_forms()
+        with closing(doc[0]) as page:
+            width, height = page.get_size()
+            if min(width, height, dpi) <= 0:
+                raise ValueError("PDF preview requires positive page dimensions and resolution")
+            scale = min(dpi / 72, 4096 / max(width, height))
+            with closing(page.render(scale=scale)) as bitmap:
+                bitmap.to_pil().save(output_path, format="PNG")
 
 
 def _convert_dwg_to_dxf(dwg_path: Path, output_dir: Path, dest_path: Path) -> list[str]:
@@ -2941,7 +3320,7 @@ def _enrich_with_objective(
 def _enrich_with_precision(
     changeset: ChangeSet,
     context: DrawingContext,
-    validation: Any,
+    rule_config: Any,
     client_metadata: dict | None,
 ) -> tuple[list[dict] | None, list[dict] | None]:
     """Build precision enrichment data from client_metadata.
@@ -2971,13 +3350,46 @@ def _enrich_with_precision(
     candidates_dicts = [c.model_dump() for c in candidates] if candidates else None
 
     # Build action details
-    details = build_action_details(changeset, context, validation)
+    from cad_dxf_agent.core.validators import validate_changeset
+
+    details = build_action_details(changeset, context, validate_changeset(changeset, context, rule_config))
     details_dicts = [d.model_dump() for d in details] if details else None
 
     return candidates_dicts, details_dicts
 
 
 MAX_SELECTION_ENTITIES = 50
+
+
+class SelectionError(ValueError):
+    """A browser request cannot be grounded in the active drawing selection."""
+
+
+def _resolve_selection(
+    regions: list[dict] | None, context: DrawingContext, *, edit: bool
+) -> list[EntityRef]:
+    handles: dict[str, None] = {}
+    for region in regions or []:
+        values = region.get("handles", [])
+        if not isinstance(values, list):
+            raise SelectionError("Select entities in the drawing and try again.")
+        for value in values:
+            if not isinstance(value, str) or not value.strip():
+                raise SelectionError("A selected entity has no handle. Select it again.")
+            handles[value.strip().upper()] = None
+            if edit and len(handles) > MAX_SELECTION_ENTITIES:
+                raise SelectionError(f"Select at most {MAX_SELECTION_ENTITIES} entities per edit.")
+    if not handles:
+        return []
+    targets = []
+    for handle in handles:
+        entity = context.index.get_by_handle(handle)
+        if entity is None:
+            raise SelectionError(
+                "A selected entity is missing from the current drawing. Select it again."
+            )
+        targets.append(entity)
+    return targets
 
 
 def _augment_prompt_with_selection(
@@ -3003,11 +3415,8 @@ def _augment_prompt_with_selection(
     if truncated:
         handles = handles[:MAX_SELECTION_ENTITIES]
 
-    entity_map = {e.handle: e for e in context.entities}
-    from cad_dxf_agent.settings import Settings as CadSettings
-
-    _settings = CadSettings()
-    protected = {layer.upper() for layer in _settings.protected_layers}
+    entity_map = {h: context.index.get_by_handle(h) for h in handles}
+    protected = {layer.upper() for layer in cad_settings.protected_layers}
 
     has_protected = any(
         entity_map.get(h) and entity_map[h].layer.upper() in protected for h in handles
@@ -3061,6 +3470,54 @@ def _augment_prompt_with_selection(
     return selection_block + prompt
 
 
+def _takeoff_region(regions: list[dict] | None, context: DrawingContext):
+    from cad_dxf_agent.core.region_context import RegionContextBuilder
+    from cad_dxf_agent.models.qna_schema import RegionContext
+
+    if not regions:
+        return None
+    if all("handles" in r and "bounds" not in r for r in regions):
+        entities = _resolve_selection(regions, context, edit=False)
+        if not entities:
+            raise SelectionError("Select at least one entity for the takeoff.")
+        return RegionContext(entities=entities, entity_count=len(entities))
+    bounds = regions[0].get("bounds")
+    coordinates = {"min_x", "min_y", "max_x", "max_y"}
+    if len(regions) != 1 or not isinstance(bounds, dict) or not coordinates.issubset(bounds):
+        raise SelectionError("Select one drawing area or a set of entity handles for the takeoff.")
+    region = _parse_selected_region(regions)
+    if region is None:
+        raise SelectionError("Select a valid area in drawing coordinates for the takeoff.")
+    from math import isfinite
+
+    from shapely.geometry import Polygon
+
+    from cad_dxf_agent.models.region_schema import CoordinateSpace, RegionType
+
+    if (
+        region.coordinate_space != CoordinateSpace.DRAWING
+        or not all(isfinite(v) for v in region.bounds.model_dump().values())
+        or region.bounds.width < 0
+        or region.bounds.height < 0
+    ):
+        raise SelectionError("Select a valid area in drawing coordinates for the takeoff.")
+    if region.source_type == RegionType.CIRCLE_SELECT and (
+        region.radius is None
+        or not all(isfinite(v) for v in (region.center.x, region.center.y, region.radius))
+        or region.radius <= 0
+    ):
+        raise SelectionError("Select a circle with a center and a positive radius.")
+    if region.source_type == RegionType.FREEHAND_LOOP or region.polygon is not None:
+        vertices = [(p.x, p.y) for p in region.polygon or []]
+        if (
+            len(vertices) < 3
+            or not all(isfinite(v) for point in vertices for v in point)
+            or not Polygon(vertices).is_valid
+        ):
+            raise SelectionError("Select a closed area with a simple polygon boundary.")
+    return RegionContextBuilder(max_entities=context.entity_count, margin=0).build(context, region)
+
+
 def _parse_selected_region(selected_regions: list[dict] | None):
     """Parse the first selected region dict into a NormalizedRegion, or None."""
     if not selected_regions:
@@ -3077,8 +3534,12 @@ def _parse_selected_region(selected_regions: list[dict] | None):
         max_y = float(bounds.get("max_y", 0))
         return NormalizedRegion(
             source_type=RegionType(r.get("source_type", "box_select")),
+            coordinate_space=r.get("coordinate_space", "drawing"),
             bounds=BoundingBox(min_x=min_x, min_y=min_y, max_x=max_x, max_y=max_y),
-            center=Point2D(x=(min_x + max_x) / 2, y=(min_y + max_y) / 2),
+            center=r.get("center") or Point2D(x=(min_x + max_x) / 2, y=(min_y + max_y) / 2),
+            radius=r.get("radius"),
+            polygon=r.get("polygon"),
+            page_ref=r.get("page_ref"),
         )
     except (KeyError, ValueError, TypeError):
         logger.debug("Failed to parse selected region", exc_info=True)

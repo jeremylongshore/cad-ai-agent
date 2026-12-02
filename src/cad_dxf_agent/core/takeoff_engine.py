@@ -11,9 +11,19 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from itertools import pairwise
 
+from ezdxf.math import arc_angle_span_deg
+
+from cad_dxf_agent.core.units import DrawingUnitMismatchError, conversion_factor
 from cad_dxf_agent.core.zone_detector import detect_zones
-from cad_dxf_agent.models.cad_schema import DrawingContext, EntityRef, EntityType
+from cad_dxf_agent.models.cad_schema import (
+    DrawingContext,
+    DrawingUnit,
+    EntityRef,
+    EntityType,
+    Point2D,
+)
 from cad_dxf_agent.models.takeoff_schema import (
     TakeoffCategory,
     TakeoffReport,
@@ -21,25 +31,82 @@ from cad_dxf_agent.models.takeoff_schema import (
 )
 from cad_dxf_agent.models.zone_schema import ZoneDetectionResult
 
+from .block_quantities import placement_count
 from .entity_geometry import entity_is_closed, entity_points
+from .pdf_classifier import pdf_takeoff_review
+from .polyline_geometry import polyline_length
+
+PATH_TYPES = frozenset(
+    {EntityType.LINE, EntityType.LWPOLYLINE, EntityType.POLYLINE, EntityType.ARC, EntityType.CIRCLE}
+)
+
+TAKEOFF_UNITS = {
+    "mm": DrawingUnit.MILLIMETERS,
+    "cm": DrawingUnit.CENTIMETERS,
+    "m": DrawingUnit.METERS,
+    "in": DrawingUnit.INCHES,
+    "ft": DrawingUnit.FEET,
+    "yd": DrawingUnit.YARDS,
+}
+
+
+class PdfTakeoffUnavailableError(ValueError):
+    """PDF import evidence does not support an automatic whole-drawing quantity."""
 
 
 def generate_takeoff(
     context: DrawingContext,
     *,
     zones: ZoneDetectionResult | None = None,
+    unit: str | None = None,
+    join_mm: float | None = None,
+    full_evidence: bool = False,
+    linear_types: frozenset[EntityType] = PATH_TYPES,
+    spatial_lengths: bool = True,
 ) -> TakeoffReport:
     """Generate a comprehensive takeoff report from a drawing.
 
     Args:
         context: Drawing context with entities.
-        zones: Pre-computed zone detection result (computed if None).
+        zones: Pre-computed zone detection for this context, if available.
+        unit: Physical output unit for model space. Omit for the native all-layout report.
+        join_mm: Room boundary tolerance in millimeters. Defaults to 0.5 native units.
+        full_evidence: Include every contributing linear handle in the report.
+        spatial_lengths: Include elevation and ordinary 3D polylines (schedule version 4).
+        linear_types: Path types to measure when reproducing an earlier schedule.
 
     Returns:
         TakeoffReport with categorized items.
     """
+    review = pdf_takeoff_review(context.metadata)
+    if review:
+        raise PdfTakeoffUnavailableError(review)
+    factor = 1.0
+    if unit is not None:
+        if unit not in TAKEOFF_UNITS:
+            raise ValueError(f"Unknown takeoff unit {unit!r}")
+        if context.drawing_unit == DrawingUnit.UNITLESS:
+            raise DrawingUnitMismatchError(
+                "Physical takeoff requires a DXF with known $INSUNITS. "
+                "Set the drawing units or omit --unit for native quantities."
+            )
+        factor = conversion_factor(context.drawing_unit, TAKEOFF_UNITS[unit])
+        # Paper-space geometry describes printed sheets and may have a different scale.
+        if any(entity.space != "Model" for entity in context.entities):
+            context = DrawingContext(
+                file_path=context.file_path,
+                drawing_unit=context.drawing_unit,
+                layers=context.layers,
+                entities=[entity for entity in context.entities if entity.space == "Model"],
+            )
+            zones = None
+
     if zones is None:
-        zones = detect_zones(context)
+        zones = detect_zones(
+            context,
+            tolerance=takeoff_zone_tolerance(context, join_mm),
+            replay_legacy_schedule=EntityType.POLYLINE not in linear_types,
+        )
 
     items: list[TakeoffReportItem] = []
 
@@ -47,20 +114,41 @@ def generate_takeoff(
     items.extend(_count_symbols(context))
 
     # 2. Linear measurements (wall lengths, pipe runs, etc.)
-    items.extend(_measure_linear(context))
+    items.extend(
+        _measure_linear(
+            context,
+            factor=factor,
+            unit=unit,
+            full_evidence=full_evidence,
+            linear_types=linear_types,
+            spatial_lengths=spatial_lengths,
+        )
+    )
 
     # 3. Zone areas (room square footage)
-    items.extend(_measure_zone_areas(zones))
+    items.extend(_measure_zone_areas(zones, factor=factor, unit=unit))
 
     # 4. Entity counts per layer
     items.extend(_count_by_layer(context))
 
     return TakeoffReport(
         items=items,
+        warnings=zones.warnings,
         total_items=len(items),
         zone_count=zones.zone_count,
         entity_count=context.entity_count,
     )
+
+
+def takeoff_zone_tolerance(context: DrawingContext, join_mm: float | None) -> float:
+    if join_mm is None:
+        return 0.5
+    if not math.isfinite(join_mm) or join_mm <= 0:
+        raise ValueError("Room join tolerance in millimeters must be positive and finite")
+    tolerance = join_mm * conversion_factor(DrawingUnit.MILLIMETERS, context.drawing_unit)
+    if not math.isfinite(tolerance) or tolerance <= 0 or not math.isfinite(1.0 / tolerance):
+        raise ValueError("Room join tolerance exceeds the numeric range of the drawing units")
+    return tolerance
 
 
 def _count_symbols(context: DrawingContext) -> list[TakeoffReportItem]:
@@ -82,7 +170,7 @@ def _count_symbols(context: DrawingContext) -> list[TakeoffReportItem]:
             TakeoffReportItem(
                 name=block_name,
                 category=TakeoffCategory.SYMBOL,
-                quantity=len(entities),
+                quantity=sum(placement_count(entity) for entity in entities),
                 unit="ea",
                 source_layer=layers[0] if layers else None,
                 entity_handles=handles,
@@ -93,14 +181,38 @@ def _count_symbols(context: DrawingContext) -> list[TakeoffReportItem]:
     return items
 
 
-def _measure_linear(context: DrawingContext) -> list[TakeoffReportItem]:
-    """Measure total linear length of LINE and LWPOLYLINE entities per layer."""
+def is_measured_path(
+    entity: EntityRef, linear_types: frozenset[EntityType], *, spatial_lengths: bool
+) -> bool:
+    if entity.entity_type not in linear_types:
+        return False
+    if entity.entity_type == EntityType.POLYLINE:
+        return entity.attributes.get("polyline_plane") in ("horizontal", "tilted") or (
+            spatial_lengths and entity.attributes.get("spatial_polyline") is True
+        )
+    return True
+
+
+def _measure_linear(
+    context: DrawingContext,
+    *,
+    factor: float = 1.0,
+    unit: str | None = None,
+    full_evidence: bool = False,
+    linear_types: frozenset[EntityType] = PATH_TYPES,
+    spatial_lengths: bool = True,
+) -> list[TakeoffReportItem]:
+    """Measure drawn path length per layer."""
     items: list[TakeoffReportItem] = []
     layer_lengths: dict[str, float] = {}
     layer_handles: dict[str, list[str]] = {}
 
     for entity in context.entities:
-        length = _entity_length(entity)
+        if not is_measured_path(entity, linear_types, spatial_lengths=spatial_lengths):
+            continue
+        length = _entity_length(entity, spatial_lengths=spatial_lengths)
+        if not math.isfinite(length):
+            raise ValueError(f"{entity.handle}: non-finite path length")
         if length <= 0:
             continue
 
@@ -113,10 +225,10 @@ def _measure_linear(context: DrawingContext) -> list[TakeoffReportItem]:
             TakeoffReportItem(
                 name=f"Linear on '{layer}'",
                 category=TakeoffCategory.LINEAR,
-                quantity=round(total_length, 2),
-                unit="drawing_units",
+                quantity=round(total_length * factor, 2),
+                unit=unit or "drawing_units",
                 source_layer=layer,
-                entity_handles=handles[:20],
+                entity_handles=handles if full_evidence else handles[:20],
                 notes=f"{len(handles)} segment(s)",
             )
         )
@@ -124,21 +236,27 @@ def _measure_linear(context: DrawingContext) -> list[TakeoffReportItem]:
     return items
 
 
-def _measure_zone_areas(zones: ZoneDetectionResult) -> list[TakeoffReportItem]:
+def _measure_zone_areas(
+    zones: ZoneDetectionResult, *, factor: float = 1.0, unit: str | None = None
+) -> list[TakeoffReportItem]:
     """Extract area measurements from detected zones."""
     items: list[TakeoffReportItem] = []
 
     for zone in zones.zones:
         zone_type = zone.inferred_type or "unknown"
+        suffix = f" {unit}" if unit else ""
+        notes = f"Perimeter: {zone.perimeter * factor:.1f}{suffix}"
+        if zone.centroid.z is not None:
+            notes += f", floor elevation {zone.centroid.z * factor:.12g}{suffix}"
         items.append(
             TakeoffReportItem(
                 name=f"{zone_type.replace('_', ' ').title()} ({zone.zone_id[:8]})",
                 category=TakeoffCategory.AREA,
-                quantity=round(zone.area, 2),
-                unit="sq_drawing_units",
+                quantity=round(zone.area * factor**2, 2),
+                unit=f"sq_{unit or 'drawing_units'}",
                 zone_id=zone.zone_id,
                 entity_handles=zone.source_handles,
-                notes=f"Perimeter: {zone.perimeter:.1f}",
+                notes=notes,
             )
         )
 
@@ -175,40 +293,43 @@ def _count_by_layer(context: DrawingContext) -> list[TakeoffReportItem]:
     return items
 
 
-def _entity_length(entity: EntityRef) -> float:
-    """Compute length of a LINE or LWPOLYLINE entity."""
+def _entity_length(entity: EntityRef, *, spatial_lengths: bool = True) -> float:
+    """Compute the length of supported DXF path geometry."""
     if entity.entity_type == EntityType.LINE:
-        return _line_length(entity)
-    if entity.entity_type == EntityType.LWPOLYLINE:
+        points = entity_points(entity)
+        if len(points) < 2:
+            return 0.0
+        first, last = points[:2]
+        if spatial_lengths:
+            return _spatial_distance(first, last)
+        return math.hypot(last.x - first.x, last.y - first.y)
+    if entity.entity_type == EntityType.POLYLINE and entity.attributes.get("spatial_polyline"):
+        points = entity_points(entity)
+        if entity_is_closed(entity) and points:
+            points.append(points[0])
+        return math.fsum(_spatial_distance(a, b) for a, b in pairwise(points))
+    if entity.entity_type in (EntityType.LWPOLYLINE, EntityType.POLYLINE):
         return _polyline_length(entity)
+    if entity.entity_type in (EntityType.ARC, EntityType.CIRCLE):
+        geometry = entity.geometry
+        radius = geometry.radius if geometry else entity.attributes.get("radius")
+        if radius is None or not math.isfinite(radius) or radius < 0:
+            raise ValueError(f"{entity.handle}: missing or invalid circular path radius")
+        if entity.entity_type == EntityType.CIRCLE:
+            return math.tau * radius
+        start = geometry.start_angle if geometry else entity.attributes.get("start_angle")
+        end = geometry.end_angle if geometry else entity.attributes.get("end_angle")
+        if start is None or end is None or not math.isfinite(start) or not math.isfinite(end):
+            raise ValueError(f"{entity.handle}: missing or invalid ARC sweep angles")
+        return radius * math.radians(arc_angle_span_deg(start, end))
     return 0.0
 
 
-def _line_length(entity: EntityRef) -> float:
-    """Compute length of a LINE entity from start/end points."""
-    points = entity_points(entity)
-    if len(points) < 2:
-        return 0.0
-    dx = points[1].x - points[0].x
-    dy = points[1].y - points[0].y
-    return math.hypot(dx, dy)
+def _spatial_distance(start: Point2D, end: Point2D) -> float:
+    return math.hypot(end.x - start.x, end.y - start.y, (end.z or 0.0) - (start.z or 0.0))
 
 
 def _polyline_length(entity: EntityRef) -> float:
     """Compute total length of a LWPOLYLINE from its vertices."""
     vertices = entity_points(entity)
-    if len(vertices) < 2:
-        return 0.0
-    total = 0.0
-    for i in range(len(vertices) - 1):
-        dx = vertices[i + 1].x - vertices[i].x
-        dy = vertices[i + 1].y - vertices[i].y
-        total += math.hypot(dx, dy)
-
-    # Add closing segment if closed
-    if entity_is_closed(entity) and len(vertices) >= 3:
-        dx = vertices[0].x - vertices[-1].x
-        dy = vertices[0].y - vertices[-1].y
-        total += math.hypot(dx, dy)
-
-    return total
+    return polyline_length(vertices, entity.attributes.get("bulges", ()), entity_is_closed(entity))

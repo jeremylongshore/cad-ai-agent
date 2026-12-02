@@ -1,6 +1,8 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Use this guide for architecture, planner behavior, and test commands. Follow the shared [module workflow](AGENTS.md#working-on-a-module) and [session handoff](AGENTS.md#session-handoff) for Beads, branches, PRs, and repo sweeps.
+
+<!-- bd-doctor-divergence: ok -->
 
 ## What This Project Is
 
@@ -26,7 +28,7 @@ make security      # bandit -r src/ -ll && pip-audit
 
 # Run single test
 pytest tests/unit/test_validators.py -v
-pytest tests/unit/test_validators.py::test_name -v
+pytest tests/unit/test_validators.py::TestProtectedLayerBlocking::test_blocks_edit_on_protected_layer -v
 
 # Eval scorecard (intent classification accuracy)
 make scorecard          # mock mode
@@ -34,32 +36,30 @@ make scorecard          # mock mode
 # Launch desktop app (requires PySide6: pip install -e ".[gui]")
 make run           # python -m cad_dxf_agent.app
 
-# Web app (local dev)
-cd web/frontend && npm run dev                         # Frontend on :3000
-CAD_WEB_DEV_MODE=1 uvicorn web.backend.main:app --port 8322  # Backend on :8322
-
-# Web app (deploy) — AUTOMATIC via GitHub Actions
-# Push to main touching web/** or src/** triggers .github/workflows/deploy-web.yml
-# which builds Docker image, pushes to Artifact Registry, deploys Cloud Run + Firebase Hosting.
-# Just merge to main and it deploys. Check: gh run list --workflow=deploy-web.yml
-
-# Manual deploy (only if GH Actions is broken):
-cd web/frontend && npm run build && firebase deploy --only hosting --project cad-dxf-agent
-gcloud run deploy cad-dxf-web \
-  --source . --dockerfile web/backend/Dockerfile \
-  --region us-central1 --project cad-dxf-agent \
-  --allow-unauthenticated --memory 8Gi --cpu 4 --timeout 600 \
-  --service-account cad-dxf-web-run@cad-dxf-agent.iam.gserviceaccount.com \
-  --set-env-vars OTEL_ENABLED=1,OTEL_EXPORTER=gcp-trace
-  # The deployed backend runs `mock` unless you set CAD_LLM_PROVIDER to a
-  # bring-your-own provider (e.g. CAD_LLM_PROVIDER=my_providers:MyProvider).
+# Run deterministic analysis against a sample DXF
+cad-analyze health tests/fixtures/revision/clean/master.dxf --json
 ```
 
-**Deploy notes:**
-- **Normal path**: merge to main → GH Actions auto-deploys both frontend + backend via WIF
-- **Manual gotcha**: always use `--project cad-dxf-agent` (local gcloud may point to `hustleapp-production`)
-- **Do NOT** use `gcloud builds submit --config cloudbuild.yaml` — `$SHORT_SHA` is only set by triggers, not manual submits
-- Check deploy status: `gh run list --workflow=deploy-web.yml`
+For a drawing review, use `cad-analyze manifest` to identify the source sheet.
+Pair the original and revised pages or layouts with `cad-analyze match-sheets` before comparing them. [Sheet matching](README.md#match-sheets-across-drawing-revisions)
+
+The browser's **PDF page 1** view uses PDFium to show the source. **Imported geometry**
+shows the working DXF. Check `cad-analyze inspect-import` for omitted paths. Check model
+units before exporting a DXF takeoff. Use `cad-analyze compare-takeoff` to review signed quantity changes in a common physical unit. Use `cad-analyze review-takeoff` to record a decision or export a row as before/after PDF highlights with the original DXFs. For PDF lengths, use a reviewer-confirmed viewport
+and known dimension. [PDF measurement](README.md#measure-a-length-on-a-scaled-pdf-detail)
+
+Follow the repository workflow for Beads planning, feature branches and module sweeps.
+[Agent instructions](AGENTS.md#working-on-a-module)
+
+The browser app runs locally or on infrastructure supplied by the operator.
+Run `docker compose up --build` from the checkout for the compiled single-user browser and persistent drawing library at `http://localhost:3000`. Use the two-terminal source quickstart for frontend dependencies, the loopback backend,
+and the paired local auth flags. Set `CAD_LOCAL_LIBRARY_DIR` to keep local library uploads and working DXFs across restarts. Without it, the library lasts for the backend process. [Local browser](README.md#run-the-browser-app-locally)
+
+To verify the browser first run, choose **Open example office plan** and send **Summarize this drawing**. The packaged issued plan contains six entities and encloses 600 square feet.
+
+For a private workstation on another machine, use the documented SSH tunnel. `CAD_BROWSER_PORT` sets the Compose host port. Verify the published address stays on loopback and that a restored library can open beside the primary one. [Personal remote access](README.md#use-your-workstation-over-ssh)
+
+Shared hosting requires operator-managed Firebase Auth, Firestore and a Google Cloud Storage bucket. A provider-issued HTTPS hostname works. [Shared hosting](README.md#host-the-browser-app-for-a-team)
 
 ```bash
 # Revision CLI
@@ -70,27 +70,17 @@ cad-revision bundle master.dxf revision.dxf --output-dir ./bundle --approve-all
 make build
 ```
 
-### Dev Environment + LLM provider
+### Choosing an edit planner
 
-Local dev and CI default to `CAD_LLM_PROVIDER=mock` (keyword matching, no key).
-The LLM is **pluggable** — `get_provider()` (`llm/planner.py`) loads any
-`PlannerProvider` (`llm/providers.py`) from a dotted import path. For real-AI
-dev, implement one and point the env var at it:
+The default `mock` planner runs offline. For a model-backed edit, set
+`CAD_LLM_PROVIDER=chat-completions`, `CAD_LLM_BASE_URL`, and `CAD_LLM_MODEL` on
+the desktop or API process. The base URL must be reachable from that process.
+An endpoint on the host needs a host-reachable address when the API runs in Docker.
+Review the proposed operations before applying them. [Local model setup](README.md#plan-edits-with-a-local-model)
 
-```bash
-# .env (gitignored):
-CAD_LLM_PROVIDER=my_providers:MyProvider   # package.module:ClassName
-```
-
-A bad path or non-`PlannerProvider` class raises at startup (no silent mock
-fallback). Bare unknown names (no `:`/`.`) still fall back to mock.
-
-> The bundled Gemini/Vertex providers (`gemini_provider`, `gemini_key_provider`,
-> the Vertex `AgentProvider`, `proxy_client`), the `tests/live/` suite, and the
-> `live-test` CI job were **removed**. Real AI is now exclusively bring-your-own.
-> `mock` and `mock-agent` (offline) remain; the provider-agnostic `ToolExecutor`
-> + `tool_definitions` scaffolding stays so a BYO provider can do agent-style
-> tool use.
+Use a Python `PlannerProvider` plugin for a different protocol. The planner loads
+the configured plugin when a request needs it. Explicit commands on known handles
+can run locally even if the plugin is unavailable. [Custom provider contract](README.md#write-a-custom-provider)
 
 ## Architecture
 
@@ -126,7 +116,7 @@ The `StrategyRegistry` maps each (RequestClass, ObjectiveTag) pair to a `StagePi
 
 Agent mode is a provider-agnostic tool-use loop. The bundled real backend
 (Vertex `AgentProvider`) was removed; `MockAgentProvider` (`llm/agent_provider.py`)
-exercises the loop offline, and a bring-your-own provider can drive it via the
+exercises the loop offline. A custom provider can drive it via the
 same `ToolExecutor` + tool definitions:
 
 1. Sends prompt + drawing context + tool definitions to the LLM provider
@@ -160,7 +150,7 @@ Tool definitions in `llm/tool_definitions.py` — 20+ tools split into query (re
 
 ```
 src/cad_dxf_agent/
-  models/              # 30 Pydantic schemas
+  models/              # Pydantic schemas
     cad_schema         #   DrawingContext, EntityRef, LayerInfo, BlockInfo
     ops_schema         #   EditOperation, OpType enum, ChangeSet
     objective_schema   #   RequestClass, ObjectiveTag, ObjectiveClassification
@@ -173,7 +163,7 @@ src/cad_dxf_agent/
     config_schema      #   RuleConfig, ValidationResult
     ...                #   + comparison, region, qna, precision, rfi, stats, etc.
 
-  core/                # 43 modules — DXF I/O, validation, editing, platform services
+  core/                # DXF I/O, validation, editing, platform services
     dxf_reader         #   Load DXF → DrawingContext
     dxf_writer         #   Save working copy to new path
     edit_engine        #   Apply validated ops to DXF
@@ -198,6 +188,7 @@ src/cad_dxf_agent/
   llm/                 # intent classification, planning, agent loop
     planner            #   Orchestrator: prompt → ChangeSet; loads built-in + BYO providers
     providers          #   PlannerProvider ABC (the bring-your-own seam)
+    chat_provider      #   Compatible chat endpoint for model-backed edits
     mock_provider      #   Keyword-matching (offline / CI / default)
     agent_provider     #   MockAgentProvider — offline tool-use loop
     tool_executor      #   Dispatches 20+ tools with safety enforcement
@@ -218,12 +209,12 @@ src/cad_dxf_agent/
   otel.py              # OpenTelemetry bootstrap
 
 web/
-  backend/             # FastAPI on Cloud Run
+  backend/             # FastAPI web backend
     main.py            #   App + 20+ endpoints (upload, plan, apply, compare, documents)
     api_v1.py          #   /api/v1 router
     session.py         #   SessionManager for ephemeral work
     auth.py            #   Firebase auth validation
-  frontend/            # React + Vite SPA on Firebase Hosting
+  frontend/            # React + Vite SPA (local or self-hosted)
 ```
 
 ### Tool Function Architecture (EPIC-CAD-31)
@@ -241,8 +232,9 @@ Both are kept in sync via CI tests (`test_all_tools_typed`, schema-matching asse
 `PlannerProvider` ABC in `llm/providers.py` → implement `plan(prompt, drawing_context) → ChangeSet` and a `name`. Built-in providers:
 - `MockProvider` — keyword-matching (offline / CI / default)
 - `MockAgentProvider` — offline mock of the tool-use loop
+- `ChatCompletionsProvider` — text proposals from the configured model and API base. [Local model setup](README.md#plan-edits-with-a-local-model)
 
-Real AI is **bring-your-own**: set `CAD_LLM_PROVIDER` to a dotted import path
+For a custom Python provider, set `CAD_LLM_PROVIDER` to a dotted import path
 (`package.module:YourProvider`); `get_provider()` (`llm/planner.py`) imports and
 validates it as a `PlannerProvider`. Bad specs raise; bare unknown names fall
 back to mock.
@@ -253,7 +245,7 @@ All settings via environment variables (`.env` file, `.gitignore`d):
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `CAD_LLM_PROVIDER` | `mock` | Planner backend: `mock`, `mock-agent`, or a bring-your-own dotted path `package.module:YourProvider` |
+| `CAD_LLM_PROVIDER` | `mock` | Planner backend: `mock`, `mock-agent`, `chat-completions`, or a bring-your-own dotted path `package.module:YourProvider` |
 | `CAD_GCP_PROJECT` | _(unset)_ | GCP project for generic cloud integrations (e.g. OTel `gcp-trace` exporter) |
 | `CAD_PROTECTED_LAYERS` | `TITLE,TITLEBLOCK,SEAL,REVISION` | Comma-separated protected layers |
 | `CAD_REVISION_NOTES_ENABLED` | `true` | Insert revision notes after edits |
@@ -274,19 +266,19 @@ Optional tracing + metrics via `otel.py` bootstrap module. Off by default, CI-sa
 
 ### Test Tiers
 
-| Tier | Location | Count | What |
-|------|----------|-------|------|
-| Unit | `tests/unit/` | ~3600 | Schemas, validators, reader, writer, engine, preview, semantic model, snapshots, comparison, compliance, takeoff, zones, families |
-| Integration | `tests/integration/` | ~100 | Full pipeline, undo/redo, agent loop with ScriptedAgentProvider |
-| Web | `tests/web/` | ~420 | FastAPI backend endpoints (TestClient), document library, session management |
-| Eval | `tests/eval/` | ~40 | Intent classification accuracy scorecard |
-| E2E | `tests/e2e/` | ~33 | End-to-end tests with real DXF files |
-| Benchmark | `tests/benchmark/` | ~19 | Performance micro-benchmarks (pytest-benchmark) |
-| GUI | `tests/gui/` | ~10 | PySide6 UI tests (require `QT_QPA_PLATFORM=offscreen`) |
-| Property | `tests/property/` | ~7 | Fuzz/property tests (randomized, bounded runtime) |
-| Smoke | `tests/smoke/` + `scripts/smoke_test.py` | ~7 | End-to-end pipeline via mock planner |
+| Tier | Location | What |
+|------|----------|------|
+| Unit | `tests/unit/` | Schemas, validators, reader, writer, engine, preview, semantic model, snapshots, comparison, compliance, takeoff, zones, families |
+| Integration | `tests/integration/` | Full pipeline, undo/redo, agent loop with ScriptedAgentProvider |
+| Web | `tests/web/` | FastAPI backend endpoints (TestClient), document library, session management |
+| Eval | `tests/eval/` | Intent classification accuracy scorecard |
+| E2E | `tests/e2e/` | End-to-end tests with real DXF files |
+| Benchmark | `tests/benchmark/` | Performance micro-benchmarks (pytest-benchmark) |
+| GUI | `tests/gui/` | PySide6 UI tests (require `QT_QPA_PLATFORM=offscreen`) |
+| Property | `tests/property/` | Fuzz/property tests (randomized, bounded runtime) |
+| Smoke | `tests/smoke/` + `scripts/smoke_test.py` | End-to-end pipeline via mock planner |
 
-Total: ~4600 tests collected (the Gemini live tier was removed with the providers).
+Use `pytest --collect-only -q` for the installed environment’s current inventory.
 
 ### LLM Testing Patterns
 
@@ -321,60 +313,11 @@ GitHub Actions on push/PR to main: lint, format check, mypy, tests (matrix: ubun
 
 ## Commit & PR Conventions
 
-### Commit Messages
+Use a conventional commit subject and explain the effect on users, the reason for the change, and how it was verified. Include a `Bead:` trailer with the actual issue ID and an `Epic:` trailer for work in an epic.
 
-Use conventional commits with epic/bead references:
+Use the repository PR template. Include the Beads reference, the commands a reviewer can run, the observed results, and any checks still outstanding. [PR template](.github/PULL_REQUEST_TEMPLATE.md) · [Module workflow](AGENTS.md#working-on-a-module)
 
-```
-<type>(scope): <description>
-
-[body]
-
-Epic: epic-cad-NN
-Bead: cad-XXX
-Co-Authored-By: Claude Opus 4.6 <noreply@anthropic.com>
-```
-
-**Types:** `feat`, `fix`, `docs`, `style`, `refactor`, `test`, `chore`
-**Scope:** module or area (e.g., `router`, `contracts`, `eval`, `compare`)
-**Epic trailer:** Always include when work is part of an epic (e.g., `Epic: epic-cad-02`)
-**Bead trailer:** Include the bead ID being worked on (e.g., `Bead: cad-d9a`)
-
-Examples:
-```
-feat(router): add hybrid heuristic+LLM intent classification
-
-Epic: epic-cad-02
-Bead: cad-d9a
-
-docs(epic-01): enhance capability audit with user workflow matrix
-
-Epic: epic-cad-01
-Bead: cad-uns
-```
-
-### Pull Requests
-
-- **Title:** `<type>: <short description>` (under 70 chars)
-- **Body must include:**
-  - `## Epic` — which epic this PR belongs to (e.g., EPIC-CAD-02)
-  - `## Bead(s)` — bead IDs addressed (e.g., cad-d9a, cad-d9a.1)
-  - `## Summary` — 1-3 bullet points
-  - `## Test plan` — how changes were verified
-  - `## Docs` — which 000-docs were created/updated (if any)
-- **Branch naming:** `feature/epic-cad-NN-short-description`
-
-### Workflow
-
-1. `bd update <id> --status in_progress` before starting work
-2. Work on feature branch (`feature/epic-cad-NN-*`)
-3. Include Epic/Bead trailers in every commit
-4. Push, create PR with epic/bead references in body
-5. After merge: `bd close <id> --reason "merged PR #NN"` → `bd sync`
-
-## Task Tracking
-
-This project uses `bd` (beads) for issue tracking. Run `bd ready` to find available work. See `000-docs/001-DR-GUID-agent-instructions.md` for the full session workflow. All project docs are in `000-docs/` — see `000-docs/000-INDEX.md` for the full inventory.
+For earlier engineering decisions, see the [project documentation index](000-docs/000-INDEX.md).
 
 ### Epic Registry
 
@@ -417,14 +360,14 @@ This project uses `bd` (beads) for issue tracking. Run `bd ready` to find availa
 
 Pivoted the planner off any bundled LLM vendor onto a bring-your-own model.
 
-- **`get_provider()` (`llm/planner.py`)** loads any `PlannerProvider` from a dotted import path — `CAD_LLM_PROVIDER=package.module:YourProvider` — imported and validated at startup; bad specs raise (no silent mock). Bare unknown names still fall back to mock. (#178, bead `cad-dxf-agent-jvc`)
+- **`get_provider()` (`llm/planner.py`)** loads any `PlannerProvider` from a dotted import path — `CAD_LLM_PROVIDER=package.module:YourProvider` — imported and validated when the planner resolves the provider. Invalid import specs raise an error. Unrecognized bare names fall back to mock. (#178, bead `cad-dxf-agent-jvc`)
 - **Bundled Gemini/Vertex providers removed** — `gemini_provider`, `gemini_key_provider`, `proxy_client`, `vision_describer`, the Vertex `AgentProvider`, their settings/extras/tests, the `tests/live/` suite, and the `live-test` CI job (−4,225 lines). (#179, bead `cad-dxf-agent-udo`)
 - **Kept (provider-agnostic):** `MockProvider`, `MockAgentProvider`, and the `ToolExecutor` + `tool_definitions` + `capability_registry` tool-use scaffolding — load-bearing for entity creation + the web backend, and reusable by a BYO provider for agent-style tool use.
-- Docs (`README.md`, `.env.example`, `CLAUDE.md`) rewritten vendor-neutral: `mock` to try, bring-your-own for real use, no vendor named.
+- This epic introduced Python plugins. The current planner also includes the chat endpoint adapter described above.
 
 ### EPIC-CAD-31 Review Outcome
 
-> **Superseded (2026-06-14) by EPIC-CAD-32:** Phase 2+ targeted Vertex AI Agent Engine. The bundled Gemini/Vertex providers were removed (#179), so the Agent Engine path, the `CAD_AGENT_BACKEND=agent_engine` flag, and the "tools as Cloud Run endpoints" plan below no longer apply — real AI is now bring-your-own. Findings retained for historical reference.
+> **Superseded (2026-06-14) by EPIC-CAD-32:** Phase 2+ targeted Vertex AI Agent Engine. The bundled Gemini/Vertex providers were removed (#179), so the Agent Engine path, the `CAD_AGENT_BACKEND=agent_engine` flag, and the "tools as Cloud Run endpoints" plan below are historical. Findings retained for historical reference.
 
 A 12-specialist engineer review (ADK, security, database, performance, backend architecture, Python, cloud, DevOps, testing, architecture review, DX, observability) evaluated the EPIC-CAD-31 rollout plan. Key findings:
 

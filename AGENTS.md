@@ -1,6 +1,55 @@
 # Agent Instructions
 
-This project uses **bd** (beads) for issue tracking. Run `bd onboard` to get started.
+This project uses **bd** (beads) for issue tracking. Run `bd prime` to load the current workflow and `bd ready` to see available work.
+
+## Working on a module
+
+Record the design, dependencies and acceptance checks in Beads before changing a module.
+Implement on a feature branch. Explain the user-visible change, rationale and verification
+in the commit and PR. Run repo-sweep after each module, record its findings in Beads, and
+verify the pushed branch. Use [the Claude guide](CLAUDE.md) for architecture and test commands and [the Gemini guide](GEMINI.md) for review priorities.
+
+For physical quantities, verify the drawing units or the reviewed PDF viewport calibration.
+For a PDF, run `cad-analyze inspect-import` to check which geometry survived conversion.
+Record a printed sheet number or title with `read-label --confirm-text` after checking
+it against the source page. Use `cad-analyze match-sheets` before comparing revisions
+and review unresolved pages or layouts. For bid quantities, use the [signed model-space comparison](README.md#compare-quantities-across-two-dxf-revisions) and check excluded geometry before using the totals. Save a portable UTF-8 schedule with `--output evidence.json`. For an existing review, preserve its measurement version. Exercise `review-takeoff --verify` against both original DXFs before issuing a measured schedule. Generate a new comparison to include XYZ line and 3D polyline lengths. Check a sloped run and a vertical riser against their endpoints. Verify saved version 1–4 schedules with their original drawing pair. For floor area, check that alternating wall elevations cannot close a room and that stacked rooms retain separate elevations, labels and handles. Review overlapping room candidates against the source handles before accepting a floor-area total. Record estimator decisions and export source highlights with [review-takeoff](README.md#review-a-quantity-schedule). [Sheet matching](README.md#match-sheets-across-drawing-revisions) · [Takeoff](README.md#export-a-quantity-takeoff) · [PDF measurement](README.md#measure-a-length-on-a-scaled-pdf-detail)
+
+For traced PDF areas, test a concave outline and a differently scaled inset entirely inside the filled area. Verify square units and source-page evidence through `cad-analyze measure-area-pdf`.
+
+For quantity PDF exports, check the page references in the change index against both source pages. Include an unchanged row with a decision, a pending change and a schedule with no changes. Verify both source hashes in the exported document.
+
+For symbol takeoff changes, compare the drawing summary, browser estimate and signed schedule
+on a DXF block array. Check one handle for the whole array, then select an area that
+contains only the far column. Verify both quantities against native insertion positions.
+
+## Running the tool
+
+Install the checkout into the active virtual environment with `python -m pip install .`. Run `cad-analyze example` from outside the repository to check that the installed CLI includes the office plans. An older installation can report “invalid choice” for a command present in the checkout. When using the Claude Code plugin, check the requested CLI command against its [installation guidance](plugin/README.md#prerequisite). The CLI analyzes DXFs offline. Start the single-user browser with `docker compose up --build` and open `http://localhost:3000`. Choose **Open example office plan** and send **Summarize this drawing** to verify a first session using the packaged DXF. Check that the document library count stays the same. Run the office-example and local-data-boundary Playwright tests with `TARGET=workstation` against the running Compose stack. Verify that the compiled viewer opens the DXF with external requests blocked and both interface fonts loaded locally. Check that the default hosted build still requires sign-in when `VITE_DEV_AUTH=1` is set. Compose keeps a SQLite library in a named volume. The source-based browser keeps a
+SQLite library when `CAD_LOCAL_LIBRARY_DIR` is set. Both local browser setups work without a domain or Firebase credentials. Verify a library change by restarting the backend and reopening a saved entry. For progress resets, keep the edited tab open, clear the saved progress, and check that a fresh library session opens the original while the old edit is still downloadable.
+[CLI quickstart](README.md#quickstart) · [Local browser](README.md#run-the-browser-app-locally)
+
+For model-backed edit proposals, configure the desktop or API server with the [chat endpoint settings](README.md#plan-edits-with-a-local-model). Review the proposed operations against the drawing before applying. For viewer selections, check the proposed handles and reopen the downloaded DXF to verify that only the approved geometry changed. After a browser edit, verify the next preview and download against the active revision. For a dropped Apply response, retry with the same plan ID and verify the returned apply ID, downloaded SHA-256 and single undo step. Use Undo and Redo to check the restored geometry.
+
+For chat budget changes, inspect the requested output limit on a retry and validation correction. Check both browser planning routes report exhaustion, clear the pending edit, and accept another edit. [Model settings](README.md#plan-edits-with-a-local-model)
+
+For revision overlay changes, reopen the exported DXF and inspect the change layers. Verify both endpoints of a sloped line, a moved entity’s displacement in world coordinates, and block references with same-name definitions in the two drawings.
+
+For revision approval changes, exercise a 50% text match alongside a valid addition and reopen the delivery to check the original text and new entity. For browser revision bundles, apply twice and verify the downloaded ZIP against the displayed run ID. Change one source after comparison and verify that Apply reports a conflict while the prior run still downloads byte-for-byte. Reopen the updated or partial DXF, check its native coordinates, and compare the operation counts with the receipt. For partial results, reopen an entity with a failed multi-field update and verify every field against its state after the last successful operation. Check its SHA-256 against `output_drawing` and use `op_id` to trace a reviewed change to its decision and delivered entity handle. [Bundle verification](README.md#verify-a-revision-bundle)
+
+When changing planner startup, configure an unavailable model plugin and use an explicit move on a known DXF handle. Reopen the downloaded DXF to verify the displacement. For model-backed prompts, include provider initialization in the job timeout. Exercise a plugin that exits during startup on both browser planning routes. Check for HTTP 502, an empty pending edit, and a successful follow-up in the same session. [Planner settings](README.md#plan-edits-with-a-local-model)
+
+For edited block arrays, compare the signed symbol quantity and its source handle with the number of distinct placements in the reopened delivery. Check spacing against the native overlay across units and approve a move independently of a grid edit. For added block references, reopen an elevated, mirrored instance and inspect the grid positions and attached attributes. For same-name nested definitions, check the original master instance and the added revision instance against their respective world-space endpoints in both the overlay and delivered DXF. For changed definitions on existing instances, approve only some handles, check the before and after shapes on the modified overlay layer, and verify the rejected handles and tags in the reopened output. Replay the saved approvals with the revision file offline. For a tilted block, compare the world-space endpoints of its geometry after registration.
+
+For added drawing labels, reopen the CLI output and the downloaded revision DXF to check elevation, justification, font and raw MTEXT formatting. For registered drawings, verify placement in world coordinates after unit conversion.
+
+For a private workstation on another machine, use the documented SSH tunnel. `CAD_BROWSER_PORT` sets the Compose host port. Verify the published address stays on loopback and that a restored library can open beside the primary one. [Personal remote access](README.md#use-your-workstation-over-ssh)
+
+For a shared workspace, the operator hosts the frontend and API and supplies Firebase
+Auth, Firestore and a Google Cloud Storage bucket. A provider-issued HTTPS hostname works. When changing hosted saves, exercise both legacy two-object records and the versioned progress object. Compare the downloaded DXF before and after an interrupted write and retry. Interleave a hosted access-time update and a deletion from different API workers and verify the deleted drawing stays hidden. Interrupt a paginated listing and verify list, usage and upload return HTTP 503. Retry in the sidebar and confirm the previous cards stay visible until the list recovers.
+[Shared hosting](README.md#host-the-browser-app-for-a-team)
+
+For desktop startup changes, test the frozen executable from outside the checkout with a drawing path containing spaces. Verify the editor title after opening and the original DXF hash. On Windows, verify the DXF and DWG Open with registrations, open the sample DXF in the installed editor, then uninstall and check that both registrations are removed and the source DXF is intact.
 
 ## Quick Reference
 
@@ -9,7 +58,8 @@ bd ready              # Find available work
 bd show <id>          # View issue details
 bd update <id> --claim  # Claim work atomically
 bd close <id>         # Complete work
-bd sync               # Sync with git
+bd dolt pull          # Get shared issue updates
+bd dolt push          # Publish local issue commits
 ```
 
 ## Non-Interactive Shell Commands
@@ -101,13 +151,11 @@ bd close bd-42 --reason "Completed" --json
    - `bd create "Found bug" --description="Details about what was found" -p 1 --deps discovered-from:<parent-id>`
 5. **Complete**: `bd close <id> --reason "Done"`
 
-### Auto-Sync
+### Issue synchronization
 
-bd automatically syncs with git:
-
-- Exports to `.beads/issues.jsonl` after changes (5s debounce)
-- Imports from JSONL when newer (e.g., after `git pull`)
-- No manual export/import needed!
+Beads stores issues in Dolt. Run `bd dolt pull` to receive shared updates and
+`bd dolt push` to publish local issue commits. Git pushes publish the source
+branch separately. The `.beads/issues.jsonl` file is a passive export.
 
 ### Important Rules
 
@@ -119,32 +167,16 @@ bd automatically syncs with git:
 - ❌ Do NOT use external issue trackers
 - ❌ Do NOT duplicate tracking systems
 
-For more details, see README.md and docs/QUICKSTART.md.
+See the [project quickstart](README.md#quickstart) for installation and usage.
 
-## Landing the Plane (Session Completion)
+## Session handoff
 
-**When ending a work session**, you MUST complete ALL steps below. Work is NOT complete until `git push` succeeds.
+1. Record outstanding work in Beads. Add the verification results and sweep findings to each completed module.
+2. Run the relevant tests, lint and build. Commit the module on its feature branch and push it with `git push -u origin HEAD`.
+3. Open or update the pull request. Explain the user-visible change, rationale, reproducible checks and any remaining limitations.
+4. Close completed issues. Run `bd dolt commit -m "Describe the completed work"` for pending changes, then `bd dolt pull` and `bd dolt push` from the configured tracker.
+5. Fetch and verify the remote branch contains the intended commit, check the PR status, and report any remaining work. Preserve other contributors' worktrees, branches and stashes.
 
-**MANDATORY WORKFLOW:**
-
-1. **File issues for remaining work** - Create issues for anything that needs follow-up
-2. **Run quality gates** (if code changed) - Tests, linters, builds
-3. **Update issue status** - Close finished work, update in-progress items
-4. **PUSH TO REMOTE** - This is MANDATORY:
-   ```bash
-   git pull --rebase
-   bd sync
-   git push
-   git status  # MUST show "up to date with origin"
-   ```
-5. **Clean up** - Clear stashes, prune remote branches
-6. **Verify** - All changes committed AND pushed
-7. **Hand off** - Provide context for next session
-
-**CRITICAL RULES:**
-- Work is NOT complete until `git push` succeeds
-- NEVER stop before pushing - that leaves work stranded locally
-- NEVER say "ready to push when you are" - YOU must push
-- If push fails, resolve and retry until it succeeds
+For linked worktrees, use the configured tracker in the primary checkout. [Beads setup](.beads/README.md)
 
 <!-- END BEADS INTEGRATION -->

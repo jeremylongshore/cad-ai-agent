@@ -1,0 +1,181 @@
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import { test, expect } from '@playwright/test';
+
+// Symmetric extents keep the first LINE's native anchor at the fitted canvas center.
+function drawing(name, x, y) {
+  const strokes = [[0, 0, 1, 1], [-100, 0, 100, 0], [0, -100, 0, 100], [-85, -20, -70, -60],
+    [80, -40, 65, -45], [60, 35, 82, 60], [-15, 40, -20, 75]];
+  const groups = [0, 'SECTION', 2, 'ENTITIES'];
+  strokes.forEach(([ax, ay, bx, by], index) => {
+    groups.push(0, 'LINE', 5, (256 + index).toString(16), 8, '0',
+      10, x + ax, 20, y + ay, 11, x + bx, 21, y + by);
+  });
+  groups.push(0, 'ENDSEC', 0, 'EOF', '');
+  return { name, mimeType: 'application/dxf', buffer: Buffer.from(groups.join('\n')) };
+}
+
+test('viewer clicks preserve survey coordinates and zoom scales the pick radius', async ({ page }) => {
+  const x = 701234.5678, y = 4498765.4321;
+  await page.goto('/');
+  await page.getByTestId('file-upload-input').setInputFiles(drawing('survey.dxf', x, y));
+  const viewer = page.getByTestId('dxf-viewer');
+  const canvas = viewer.locator('canvas');
+  await expect(viewer.locator('.dxf-viewer__overlay')).toHaveCount(0);
+  await expect(canvas).toHaveCount(1);
+  async function pick() {
+    const response = page.waitForResponse(res => res.url().includes('/api/entities/near'));
+    await canvas.click();
+    const result = await response;
+    const search = result.request().postDataJSON();
+    expect((await result.json()).entities.map(entity => entity.handle)).toContain('100');
+    // Playwright rounds the clicked pixel on odd canvas sizes.
+    expect(Math.abs(search.x - x)).toBeLessThan(search.radius / 4);
+    expect(Math.abs(search.y - y)).toBeLessThan(search.radius / 4);
+    return search.radius;
+  }
+  const originalRadius = await pick();
+  await viewer.getByRole('button', { name: 'Zoom in' }).click();
+  await expect.poll(pick).toBeCloseTo(originalRadius / 1.3, 3);
+});
+
+test('alignment uses the two native source drawings for manual control points', async ({ page }) => {
+  const x = 701234.5678, y = 4498765.4321, rx = x + 24.75, ry = y - 64.25;
+  await page.goto('/');
+  await page.getByTestId('file-upload-input').setInputFiles(drawing('survey.dxf', x, y));
+  await page.getByRole('tab', { name: 'Compare' }).click();
+  await page.locator('input[type=file][accept=".dxf,.dwg"]').setInputFiles(drawing('revision.dxf', rx, ry));
+  const source = page.waitForResponse(res => res.url().includes('type=revision'));
+  await page.getByRole('button', { name: 'Refine' }).click();
+  expect((await source).ok()).toBeTruthy();
+
+  const panes = page.locator('.compare-split__pane');
+  const master = panes.nth(0), revision = panes.nth(1);
+  await expect(revision.locator('.compare-split__label')).toHaveText('Revision');
+  await expect(panes.locator('.dxf-viewer__overlay')).toHaveCount(0);
+  await master.locator('canvas').click();
+  await expect(revision.locator('.compare-split__label')).toContainText('click corresponding point');
+  const canvasRect = await master.locator('canvas').boundingBox();
+  const marker = await master.getByTitle('Point 1').boundingBox();
+  expect(Math.abs(marker.x + marker.width / 2 - canvasRect.x - canvasRect.width / 2)).toBeLessThan(2);
+  expect(Math.abs(marker.y + marker.height / 2 - canvasRect.y - canvasRect.height / 2)).toBeLessThan(2);
+  await revision.locator('canvas').click();
+  const aligned = page.waitForResponse(res => res.url().includes('/api/revision/align'));
+  await page.getByRole('button', { name: 'Re-align' }).click();
+  const result = await aligned;
+  expect(result.ok()).toBeTruthy();
+  const [pair] = result.request().postDataJSON().control_points;
+  const values = pair.split(/[:,]/).map(Number);
+  for (const [i, native] of [x, y, rx, ry].entries()) {
+    expect(Math.abs(values[i] - native)).toBeLessThan(1);
+  }
+  expect(values.some(v => Number(v.toFixed(2)) !== v)).toBeTruthy();
+});
+
+test('a wall can be picked along its length and overlapping handles can be chosen', async ({ page }) => {
+  const x = 701234.5678, y = 4498765.4321;
+  await page.goto('/');
+  await page.getByTestId('file-upload-input').setInputFiles(drawing('walls.dxf', x, y));
+  const viewer = page.getByTestId('dxf-viewer');
+  const canvas = viewer.locator('canvas');
+  await expect(canvas).toBeVisible();
+  await expect(viewer.locator('.dxf-viewer__overlay')).toHaveCount(0);
+  await canvas.click();
+  const choices = page.getByRole('group', { name: 'Choose an overlapping entity' });
+  await choices.getByRole('button', { name: /Model.*101$/ }).click();
+  await expect(choices).toHaveCount(0);
+  const rect = await canvas.boundingBox();
+  const result = page.waitForResponse(res => res.url().includes('/api/entities/near'));
+  await canvas.click({position:{x:rect.width / 2 + 80, y:rect.height / 2}});
+  const hits = (await (await result).json()).entities;
+  expect(hits.map(hit => hit.handle)).toEqual(['101']);
+});
+
+
+// Read the native LINE handle and XY group codes from the downloaded ASCII fixture.
+function lineGeometry(text) {
+  const rows = text.trimEnd().split(/\r?\n/);
+  const lines = new Map();
+  let line;
+  for (let i = 0; i < rows.length; i += 2) {
+    const code = Number(rows[i]), value = rows[i + 1].trim();
+    if (code === 0) line = value === 'LINE' ? {} : null;
+    if (!line) continue;
+    if (code === 5) lines.set(value.toUpperCase(), line);
+    if ([10, 20, 11, 21].includes(code)) line[code] = Number(value);
+  }
+  return lines;
+}
+
+test('retry and approval move only the picked wall in the downloaded native drawing', async ({ page }, testInfo) => {
+  const source = drawing('walls.dxf', 701234.5678, 4498765.4321);
+  const original = lineGeometry(source.buffer.toString());
+  await page.goto('/');
+  const uploaded = page.waitForResponse(res => res.url().endsWith('/api/upload'));
+  await page.getByTestId('file-upload-input').setInputFiles(source);
+  expect((await uploaded).ok()).toBeTruthy();
+  const viewer = page.getByTestId('dxf-viewer');
+  const canvas = viewer.locator('canvas');
+  await expect(canvas).toBeVisible();
+  await expect(viewer.locator('.dxf-viewer__overlay')).toHaveCount(0);
+  const rect = await canvas.boundingBox();
+  await canvas.click({position:{x:rect.width / 2 + 80, y:rect.height / 2}});
+  await expect(page.getByTestId('entity-tag-count')).toHaveText('1 selected');
+  await page.getByTestId('chat-textarea').fill('Move selected by (10, 0)');
+  await page.getByTestId('chat-send').click();
+  await expect(page.getByRole('button', {name:'Review Selected'})).toBeVisible();
+  const retry = page.waitForResponse(r => r.url().endsWith('/api/v2/prompt'));
+  await page.getByRole('button', {name:'Retry this message'}).last().click();
+  expect((await retry).request().postDataJSON().selected_regions).toEqual([{handles:['101']}]);
+  await page.getByRole('button', {name:'Review Selected'}).click();
+  await expect(page.getByText('Source selection 101')).toBeVisible();
+  await page.getByRole('button', {name:'Info', exact:true}).click();
+  const info = page.locator('.file-info');
+  const count = info.locator('.file-info__stat').filter({hasText:'Entities'}).locator('.file-info__stat-value');
+  const noteLayer = info.getByText('AI_REV_NOTES', {exact:true});
+  await expect(count).toHaveText('7');
+  let savedReceipt;
+  let approvals = 0;
+  page.on('request', request => {
+    if (request.url().endsWith('/api/v2/approve')) approvals++;
+  });
+  await page.route('**/api/v2/apply', async route => {
+    const response = await route.fetch();
+    expect(response.ok()).toBeTruthy();
+    savedReceipt = await response.json();
+    await route.abort('connectionreset');
+  }, {times: 1});
+  await page.getByRole('button', {name:'Approve & Apply'}).click();
+  const recovered = page.waitForResponse(res => res.url().endsWith('/api/v2/apply'));
+  await page.getByRole('button', {name:'Retry apply'}).click();
+  expect(await (await recovered).json()).toEqual(savedReceipt);
+  expect(approvals).toBe(1);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', {name:'Download Edited DXF'}).click();
+  const path = testInfo.outputPath('approved.dxf');
+  await (await download).saveAs(path);
+  const bytes = await readFile(path);
+  expect(createHash('sha256').update(bytes).digest('hex')).toBe(savedReceipt.data.output_sha256);
+  const edited = lineGeometry(bytes.toString());
+  expect([...edited.keys()].sort()).toEqual([...original.keys()].sort());
+  for (const [handle, coords] of original) {
+    const expected = {...coords};
+    if (handle === '101') {
+      expected[10] += 10;
+      expected[11] += 10;
+    }
+    expect(edited.get(handle)).toEqual(expected);
+  }
+  await expect(count).toHaveText('8');
+  await expect(noteLayer).toBeVisible();
+  const undone = page.waitForResponse(res => res.url().endsWith('/api/undo'));
+  await page.getByRole('button', {name:'Undo', exact:true}).click();
+  expect((await undone).ok()).toBeTruthy();
+  await expect(count).toHaveText('7');
+  await expect(noteLayer).toHaveCount(0);
+  const redone = page.waitForResponse(res => res.url().endsWith('/api/redo'));
+  await page.getByRole('button', {name:'Redo', exact:true}).click();
+  expect((await redone).ok()).toBeTruthy();
+  await expect(count).toHaveText('8');
+  await expect(noteLayer).toBeVisible();
+});

@@ -32,12 +32,15 @@ function RotateBar({ rotation, onRotate }) {
 
 export default function PreviewPanel({
   previewUrls,
+  isPdf,
   dxfUrls,
   operations,
   selectedOps,
   onToggleOp,
   onApply,
   onDownload,
+  history,
+  onMoveInHistory,
   onCompare,
   comparisonResult,
   loading,
@@ -54,7 +57,9 @@ export default function PreviewPanel({
   onRevisionApply,
   onBundleDownload,
   onRealign,
+  onLoadRevisionForPicking,
   editPreview,
+  editApproval,
   editApplyResult: structuredApplyResult,
   onPreviewPlan,
   onApprovePlan,
@@ -64,11 +69,22 @@ export default function PreviewPanel({
   selectedEntities,
 }) {
   const [activeTab, setActiveTab] = useState('original');
-  const hasEdited = !!previewUrls.edited;
+  const tabs = isPdf ? [
+    { key: 'original', label: 'PDF page 1' },
+    { key: 'geometry', label: 'Imported geometry' },
+    ...TABS.slice(1),
+  ] : TABS;
+  const geometryTab = activeTab === 'geometry' ? 'original' : activeTab;
+  const viewerUrl = isPdf && activeTab === 'original' ? null : dxfUrls?.[geometryTab];
+  const hasEdited = !!(previewUrls.edited || dxfUrls?.edited);
   const hasOperations = operations.length > 0;
+  const reviewed = editApproval?.approved && editApproval.plan_id === editPreview?.data?.plan_id;
+  const canRetryApply = reviewed && (!structuredApplyResult || structuredApplyResult.data?.status === 'failed');
   const revisionInputRef = useRef(null);
   const [profileNames, setProfileNames] = useState([]);
   const [selectedProfile, setSelectedProfile] = useState('');
+  const [reviewRunId, setReviewRunId] = useState(null);
+  const showRevisionReview = !bundleReady || reviewRunId === revisionApplyResult?.run_id;
   const [focusedOpIndex, setFocusedOpIndex] = useState(-1);
   const opsListRef = useRef(null);
 
@@ -95,8 +111,8 @@ export default function PreviewPanel({
   const [currentPairSide, setCurrentPairSide] = useState('master'); // 'master' or 'revision'
 
   useEffect(() => {
-    if (previewUrls.edited) setActiveTab('edited');
-  }, [previewUrls.edited]);
+    if (previewUrls.edited || dxfUrls?.edited) setActiveTab('edited');
+  }, [previewUrls.edited, dxfUrls?.edited]);
 
   useEffect(() => {
     if (revisionOps && revisionOps.length > 0) setActiveTab('comparison');
@@ -150,8 +166,8 @@ export default function PreviewPanel({
       e.preventDefault();
       const op = revisionOps[focusedOpIndex];
       if (op && onRevisionApproveOp) {
-        const newAction = op.status === 'approved' || op.status === 'auto_approved' ? 'reject' : 'approve';
-        onRevisionApproveOp(op.op_id, newAction);
+        if (isOpApproved(op)) onRevisionApproveOp(op.op_id, 'reject');
+        else if (!op.requires_force) onRevisionApproveOp(op.op_id, 'approve');
       }
     }
   }, [revisionOps, focusedOpIndex, onRevisionApproveOp]);
@@ -203,7 +219,7 @@ export default function PreviewPanel({
     if (!onRealign) return;
     const pairs = controlPoints
       .filter((p) => p.master && p.revision)
-      .map((p) => `${p.master.x.toFixed(2)},${p.master.y.toFixed(2)}:${p.revision.x.toFixed(2)},${p.revision.y.toFixed(2)}`);
+      .map((p) => `${p.master.x},${p.master.y}:${p.revision.x},${p.revision.y}`);
     if (pairs.length > 0) {
       onRealign(pairs);
       setPickingMode(false);
@@ -287,7 +303,7 @@ export default function PreviewPanel({
   return (
     <div className="preview">
       <div className="preview__tabs" role="tablist" aria-label="Preview views">
-        {TABS.map((tab) => (
+        {tabs.map((tab) => (
           <button
             key={tab.key}
             role="tab"
@@ -334,7 +350,9 @@ export default function PreviewPanel({
                 {onRealign && (
                   <button
                     className="btn btn--sm btn--secondary"
-                    onClick={() => {
+                    disabled={loading}
+                    onClick={async () => {
+                      if (!await onLoadRevisionForPicking()) return;
                       setPickingMode(true);
                       setControlPoints([]);
                       setCurrentPairSide('master');
@@ -350,7 +368,7 @@ export default function PreviewPanel({
             {/* Picking mode instruction banner */}
             {pickingMode && (
               <div className="compare-float-bar compare-float-bar--instruction">
-                Click matching points: {currentPairSide === 'master' ? 'Original' : 'Changes'} ({completePairs}/4 pairs)
+                Click matching points: {currentPairSide === 'master' ? 'Original' : 'Revision'} ({completePairs}/4 pairs)
                 <button className="btn btn--sm btn--primary" onClick={handleRealign} disabled={completePairs === 0 || loading}>
                   Re-align
                 </button>
@@ -371,29 +389,23 @@ export default function PreviewPanel({
                     ref={compareOriginalRef}
                     dxfUrl={dxfUrls.original}
                     pickingMode={pickingMode && currentPairSide === 'master'}
+                    controlSide="master"
+                    controlPoints={pickingMode ? controlPoints : null}
                     onPointClick={handleMasterPointClick}
                   />
-                  {pickingMode && controlPoints.map((p, i) => p.master && (
-                    <div key={`m-${i}`} className="control-point-marker control-point-marker--master" title={`Point ${i + 1}`}>
-                      {i + 1}
-                    </div>
-                  ))}
                 </div>
                 <div className="compare-split__pane">
                   <span className="compare-split__label">
-                    Changes{pickingMode && currentPairSide === 'revision' ? ' — click corresponding point' : ''}
+                    {pickingMode ? 'Revision' : 'Changes'}{pickingMode && currentPairSide === 'revision' ? ' — click corresponding point' : ''}
                   </span>
                   <DxfViewerComponent
                     ref={compareChangesRef}
-                    dxfUrl={dxfUrls.comparison}
+                    dxfUrl={pickingMode ? dxfUrls.revision : dxfUrls.comparison}
                     pickingMode={pickingMode && currentPairSide === 'revision'}
+                    controlSide="revision"
+                    controlPoints={pickingMode ? controlPoints : null}
                     onPointClick={handleRevisionPointClick}
                   />
-                  {pickingMode && controlPoints.map((p, i) => p.revision && (
-                    <div key={`r-${i}`} className="control-point-marker control-point-marker--revision" title={`Point ${i + 1}`}>
-                      {i + 1}
-                    </div>
-                  ))}
                 </div>
               </div>
             )}
@@ -426,24 +438,24 @@ export default function PreviewPanel({
               </div>
             )}
           </div>
-        ) : dxfUrls?.[activeTab] ? (
+        ) : viewerUrl ? (
           <div style={{ transform: `rotate(${rotation}deg)`, transition: 'transform 0.3s', width: '100%', height: '100%' }}>
-            <DxfViewerComponent ref={activeViewerRef} dxfUrl={dxfUrls[activeTab]} onEntityClick={onEntityClick} selectedEntities={selectedEntities} />
+            <DxfViewerComponent ref={activeViewerRef} dxfUrl={viewerUrl} onEntityClick={onEntityClick} selectedEntities={selectedEntities} />
           </div>
         ) : previewUrls[activeTab] ? (
           <img
             src={previewUrls[activeTab]}
-            alt={`${activeTab} drawing preview`}
+            alt={isPdf && activeTab === 'original' ? 'Original PDF page 1 drawing preview' : `${activeTab} drawing preview`}
             loading="lazy"
             style={{ transform: `rotate(${rotation}deg)`, transition: 'transform 0.3s', maxWidth: '100%' }}
           />
         ) : (
           <div className="preview__placeholder">
             {activeTab === 'original'
-              ? 'Upload a file to see the preview'
+              ? (isPdf ? 'Source page preview unavailable' : 'Upload a file to see the preview')
               : activeTab === 'comparison'
                 ? 'Upload a revision file to compare against the original'
-                : 'Run an edit to see the result'}
+                : activeTab === 'geometry' ? 'Imported geometry unavailable' : 'Run an edit to see the result'}
           </div>
         )}
       </div>
@@ -515,7 +527,7 @@ export default function PreviewPanel({
           )}
 
           {/* Compact file summary after revision loaded */}
-          {(revisionOps?.length > 0 || alignmentResult) && !bundleReady && (
+          {(revisionOps?.length > 0 || alignmentResult) && showRevisionReview && (
             <div className="wizard-step-compact">
               <input
                 ref={revisionInputRef}
@@ -543,7 +555,7 @@ export default function PreviewPanel({
           )}
 
           {/* Step 3: Review & approve ops (cad-du8.5 / cad-du8.7) */}
-          {revisionOps && revisionOps.length > 0 && !bundleReady && (
+          {revisionOps && revisionOps.length > 0 && showRevisionReview && (
             <div className="wizard-step">
               <h4 className="op-list__title">Step 3: Review Changes</h4>
 
@@ -552,9 +564,9 @@ export default function PreviewPanel({
                 <button
                   className="btn btn--sm btn--secondary"
                   onClick={() => onRevisionBulkApprove('approve')}
-                  disabled={loading}
+                  disabled={loading || revisionOps.every(op => op.requires_force)}
                 >
-                  Approve All
+                  {revisionOps.some(op => op.requires_force) ? 'Approve eligible changes' : 'Approve All'}
                 </button>
                 <button
                   className="btn btn--sm btn--ghost"
@@ -613,11 +625,12 @@ export default function PreviewPanel({
                         </span>
                       </div>
                       <p className="revision-op-item__desc">{op.description}</p>
+                      {op.requires_force && <p className="text-xs">Low match confidence. Refine the alignment or reject this change.</p>}
                       <div className="revision-op-item__actions">
                         <button
                           className={`btn btn--sm ${isApproved ? 'btn--primary' : 'btn--secondary'}`}
                           onClick={(e) => { e.stopPropagation(); onRevisionApproveOp(op.op_id, 'approve'); }}
-                          disabled={loading}
+                          disabled={loading || op.requires_force}
                           aria-pressed={isApproved}
                         >
                           {isApproved ? 'Approved' : 'Approve'}
@@ -674,7 +687,7 @@ export default function PreviewPanel({
           {bundleReady && revisionApplyResult && (
             <div className="bundle-download">
               <p className="bundle-download__status">
-                Applied {revisionApplyResult.success_count} change(s) successfully
+                Run {revisionApplyResult.run_id} · {revisionApplyResult.success_count} applied{' '}
                 {revisionApplyResult.failure_count > 0 && (
                   <span className="comparison-badge comparison-badge--removed" style={{ marginLeft: 'var(--space-2)' }}>
                     {revisionApplyResult.failure_count} failed
@@ -687,8 +700,17 @@ export default function PreviewPanel({
               >
                 Download Bundle (.zip)
               </button>
+              {!showRevisionReview && (
+                <button className="btn btn--ghost btn--sm" onClick={() => setReviewRunId(revisionApplyResult.run_id)}>
+                  Review decisions
+                </button>
+              )}
               <p className="bundle-download__hint">
-                Contains updated master DXF, diff overlay, changelog, alignment result, and metadata
+                {revisionApplyResult.failure_count
+                  ? revisionApplyResult.success_count
+                    ? 'Includes a partial drawing for inspection and the apply receipt.'
+                    : 'Includes the failure receipt and comparison reports. No updated drawing was produced.'
+                  : 'Includes the updated drawing, comparison reports, and apply receipt.'}
               </p>
             </div>
           )}
@@ -706,6 +728,9 @@ export default function PreviewPanel({
                 <span className="comparison-badge comparison-badge--removed" style={{ marginLeft: 'var(--space-2)' }}>Blocked</span>
               )}
             </h4>
+            {editPreview.data?.selected_entity_handles?.length > 0 && (
+              <p className="text-xs text-secondary">Source selection {editPreview.data.selected_entity_handles.join(', ')}</p>
+            )}
             {editPreview.operations?.map((op, i) => (
               <div key={op.action_id || i} className="revision-op-item" data-testid="edit-op-item" style={{ cursor: 'pointer' }} onClick={() => handleFocusEditOp(op)}>
                 <div className="revision-op-item__header">
@@ -720,6 +745,10 @@ export default function PreviewPanel({
                   )}
                 </div>
                 <p className="revision-op-item__desc">{op.description}</p>
+                {op.target_space && <div className="text-xs text-secondary">Layout {op.target_space}</div>}
+                {op.params && Object.keys(op.params).length > 0 && (
+                  <div className="text-xs text-secondary">Parameters {JSON.stringify(op.params)}</div>
+                )}
                 {op.before_state && Object.keys(op.before_state).length > 0 && (
                   <div className="text-xs text-secondary">Before: {JSON.stringify(op.before_state)}</div>
                 )}
@@ -735,14 +764,14 @@ export default function PreviewPanel({
             ))}
           </div>
 
-          {editPreview.data?.status !== 'blocked' && !structuredApplyResult && (
+          {editPreview.data?.status === 'ready' && (!structuredApplyResult || canRetryApply) && (
             <div className="flex gap-2" style={{ marginTop: 'var(--space-2)' }}>
               <button
                 className="btn btn--primary btn--full"
-                onClick={() => onApproveAndApplyPlan?.()}
+                onClick={() => canRetryApply ? onApplyPlan?.() : onApproveAndApplyPlan?.()}
                 disabled={loading}
               >
-                {loading ? <span className="spinner" aria-hidden="true" /> : 'Approve & Apply'}
+                {loading ? <span className="spinner" aria-hidden="true" /> : (canRetryApply ? 'Retry apply' : 'Approve & Apply')}
               </button>
               <button
                 className="btn btn--ghost"
@@ -765,15 +794,27 @@ export default function PreviewPanel({
                   </span>
                 )}
               </p>
-              <button
+              {structuredApplyResult.data?.warnings?.map((warning) => (
+                <p key={warning} role="status">{warning}</p>
+              ))}
+              {structuredApplyResult.data?.output_path && <button
                 className="btn btn--secondary btn--full"
                 onClick={onDownload}
                 disabled={loading}
               >
                 Download Edited DXF
-              </button>
+              </button>}
             </div>
           )}
+        </div>
+      )}
+
+      {(history?.can_undo || history?.can_redo) && activeTab !== 'comparison' && (
+        <div className="flex gap-2">
+          <button className="btn btn--secondary" disabled={loading || !history.can_undo}
+            onClick={() => onMoveInHistory('undo')}>Undo</button>
+          <button className="btn btn--secondary" disabled={loading || !history.can_redo}
+            onClick={() => onMoveInHistory('redo')}>Redo</button>
         </div>
       )}
 
@@ -814,6 +855,13 @@ export default function PreviewPanel({
                 disabled={loading || selectedOps.length === 0}
               >
                 {loading ? <span className="spinner" aria-hidden="true" /> : 'Apply Changes'}
+              </button>
+              <button
+                className="btn btn--secondary btn--full"
+                onClick={onPreviewPlan}
+                disabled={loading || selectedOps.length === 0}
+              >
+                Review Selected
               </button>
             </div>
           )}

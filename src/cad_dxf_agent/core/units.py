@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import ezdxf
+from ezdxf.document import Drawing
 
 from ..models.cad_schema import DrawingUnit
 
@@ -44,11 +46,18 @@ class DrawingUnitMismatchError(ValueError):
 
 def read_drawing_unit(path: str | Path) -> DrawingUnit:
     """Read ``$INSUNITS`` from a DXF, treating invalid values as unitless."""
-    doc = ezdxf.readfile(str(path))
-    raw = int(doc.header.get("$INSUNITS", 0) or 0)
+    return drawing_unit_from_document(ezdxf.readfile(str(path)))
+
+
+def drawing_unit_from_document(doc: Drawing) -> DrawingUnit:
+    """Resolve model-space units from an open document without reading it again."""
+    raw = doc.header.get("$INSUNITS", 0)
     try:
         return DrawingUnit(raw)
-    except ValueError:
+    except (TypeError, ValueError):
+        logging.getLogger(__name__).warning(
+            "Invalid $INSUNITS value %s; treating drawing as unitless", raw
+        )
         return DrawingUnit.UNITLESS
 
 

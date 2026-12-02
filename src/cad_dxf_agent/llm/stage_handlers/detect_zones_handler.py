@@ -11,6 +11,21 @@ from typing import Any
 from cad_dxf_agent.core.zone_detector import detect_zones
 from cad_dxf_agent.models.cad_schema import DrawingContext
 from cad_dxf_agent.models.objective_schema import ObjectiveClassification
+from cad_dxf_agent.models.zone_schema import ZoneDetectionResult
+
+
+def zones_from_stage_context(context: dict[str, Any]) -> ZoneDetectionResult | None:
+    """Read the flattened zone-stage output or an explicitly supplied zone result."""
+    zones = context.get("zones")
+    if isinstance(zones, list):
+        return ZoneDetectionResult(
+            zones=zones,
+            total_area=context.get("total_area", 0.0),
+            zone_count=context.get("zone_count", len(zones)),
+            confidence=context.get("zone_confidence", 0.0),
+            warnings=context.get("zone_warnings", []),
+        )
+    return None if zones is None else ZoneDetectionResult.model_validate(zones)
 
 
 class DetectZonesHandler:
@@ -43,6 +58,10 @@ class DetectZonesHandler:
         # Build human-readable summary
         if result.zone_count == 0:
             summary = "No enclosed zones detected in the drawing."
+        elif result.total_area is None:
+            summary = (
+                f"{result.zone_count} enclosed contours detected. Review the floor-area total."
+            )
         elif result.zone_count == 1:
             z = result.zones[0]
             summary = f"1 zone detected: {z.inferred_type or 'unknown'} ({z.area:.1f} sq units)"

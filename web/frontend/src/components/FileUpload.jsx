@@ -1,7 +1,7 @@
 import { useState, useRef, useCallback } from 'react';
 
 const ACCEPTED_TYPES = ['.dxf', '.pdf', '.dwg'];
-const MAX_SIZE_MB = 50;
+const MAX_SIZE_MB = 25;
 
 export default function FileUpload({ onUpload, loading }) {
   const [dragActive, setDragActive] = useState(false);
@@ -20,6 +20,7 @@ export default function FileUpload({ onUpload, loading }) {
   }, []);
 
   const handleFile = useCallback((file) => {
+    if (loading) return;
     const err = validate(file);
     if (err) {
       setError(err);
@@ -27,7 +28,7 @@ export default function FileUpload({ onUpload, loading }) {
     }
     setError(null);
     onUpload(file);
-  }, [validate, onUpload]);
+  }, [loading, validate, onUpload]);
 
   const handleDrop = useCallback((e) => {
     e.preventDefault();
@@ -58,16 +59,17 @@ export default function FileUpload({ onUpload, loading }) {
         onDrop={handleDrop}
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
-        onClick={() => inputRef.current?.click()}
+        onClick={() => { if (!loading) inputRef.current?.click(); }}
         role="button"
-        tabIndex={0}
+        tabIndex={loading ? -1 : 0}
+        aria-disabled={loading}
         aria-label="Upload a DXF or PDF file"
-        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') inputRef.current?.click(); }}
+        onKeyDown={(e) => { if (!loading && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); inputRef.current?.click(); } }}
       >
         {loading ? (
           <div className="flex flex-col items-center gap-2">
             <div className="spinner spinner--lg" aria-hidden="true" />
-            <p className="upload-zone__text">Uploading and analyzing...</p>
+            <p className="upload-zone__text">Opening drawing…</p>
           </div>
         ) : (
           <>
@@ -81,6 +83,7 @@ export default function FileUpload({ onUpload, loading }) {
         <input
           ref={inputRef}
           type="file"
+          disabled={loading}
           accept=".dxf,.dwg,.pdf"
           data-testid="file-upload-input"
           onChange={handleInputChange}

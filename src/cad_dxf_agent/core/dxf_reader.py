@@ -3,14 +3,20 @@
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import ezdxf
+from ezdxf.entities import Insert, Polyline
+from ezdxf.lldxf.const import (
+    POLYLINE_CURVE_FIT_VERTICES_ADDED,
+    POLYLINE_SPLINE_FIT_VERTICES_ADDED,
+    VTX_3D_POLYLINE_VERTEX,
+)
 
 from ..models.cad_schema import (
     DrawingContext,
-    DrawingUnit,
     EntityGeometry,
     EntityRef,
     EntityType,
@@ -24,7 +30,10 @@ from ..models.cad_schema import (
 )
 from ..otel import get_tracer
 from ..settings import settings
+from .block_quantities import grid_data
 from .crs import resolve_drawing_crs, validate_crs_units
+from .pdf_classifier import PDF_IMPORT_SCOPE_KEY
+from .units import drawing_unit_from_document
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
@@ -84,12 +93,7 @@ def load_dxf(file_path: str | Path, *, crs: Any | None = None) -> DrawingContext
 
         doc = ezdxf.readfile(str(file_path))
         resolved_crs = resolve_drawing_crs(doc, file_path, crs)
-        raw_insunits = int(doc.header.get("$INSUNITS", 0) or 0)
-        try:
-            drawing_unit = DrawingUnit(raw_insunits)
-        except ValueError:
-            logger.warning("Invalid $INSUNITS value %s; treating drawing as unitless", raw_insunits)
-            drawing_unit = DrawingUnit.UNITLESS
+        drawing_unit = drawing_unit_from_document(doc)
         validate_crs_units(resolved_crs, drawing_unit)
 
         entities: list[EntityRef] = []
@@ -163,6 +167,10 @@ def load_dxf(file_path: str | Path, *, crs: Any | None = None) -> DrawingContext
             },
         )
 
+        scope = doc.ezdxf_metadata().get(PDF_IMPORT_SCOPE_KEY)
+        if scope:
+            ctx.metadata["pdf_import_scope"] = scope
+
         span.set_attribute("cad.entities.count", len(entities))
         span.set_attribute("cad.layers.count", len(layers))
         span.set_attribute("cad.layouts.count", len(layout_infos))
@@ -195,16 +203,23 @@ def _parse_entity(
         if end_point.z is not None:
             attributes["end_z"] = end_point.z
     elif dxf_type == "LWPOLYLINE":
-        points = list(entity.get_points(format="xy"))  # type: ignore[attr-defined]
+        if entity.dxf.extrusion != (0, 0, 1):
+            attributes["lwpolyline_normal"] = tuple(entity.dxf.extrusion)
+        points = list(entity.get_points(format="xyb"))  # type: ignore[attr-defined]
         elevation = _elevation(entity.dxf.get("elevation", None))
         if points:
-            vertices = [_point(p, z=elevation) for p in points]
+            vertices = [_point(p[:2], z=elevation) for p in points]
+            bulges = [float(p[2]) for p in points]
+            if any(bulges):
+                attributes["bulges"] = bulges
             insert_point = vertices[0]
             _store_vertices(attributes, vertices)
             attributes["is_closed"] = entity.closed  # type: ignore[attr-defined]
     elif dxf_type == "TEXT":
         insert = entity.dxf.insert
         insert_point = _point(insert)
+        if entity.dxf.extrusion != (0, 0, 1):
+            attributes["world_insert"] = tuple(entity.ocs().to_wcs(insert))
         text_content = entity.dxf.text
         text_geometry = _extract_text_geometry(entity)
     elif dxf_type == "MTEXT":
@@ -219,6 +234,11 @@ def _parse_entity(
         insert = entity.dxf.insert
         insert_point = _point(insert)
         block_name = entity.dxf.name
+        instances = entity.mcount  # type: ignore[attr-defined]
+        if instances > 1:
+            attributes["insert_count"] = instances
+        if instances > 1 or entity.dxf.extrusion != (0, 0, 1):
+            attributes["insert_grid"] = grid_data(cast(Insert, entity))
         insert_xscale = entity.dxf.get("xscale", 1.0)
         insert_yscale = entity.dxf.get("yscale", 1.0)
         insert_rotation = _normalize_rotation(entity.dxf.get("rotation", 0.0))
@@ -332,12 +352,7 @@ def _parse_entity(
             logger.debug("SPLINE %s: control point read failed", handle)
     elif dxf_type == "POLYLINE":
         try:
-            polyline_vertices = list(entity.vertices)  # type: ignore[attr-defined]
-            if polyline_vertices:
-                parsed_points = [_point(v.dxf.location) for v in polyline_vertices]
-                insert_point = parsed_points[0]
-                _store_vertices(attributes, parsed_points)
-                attributes["is_closed"] = bool(entity.is_closed)  # type: ignore[attr-defined]
+            insert_point = _read_classic_polyline(cast(Polyline, entity), attributes)
         except Exception:
             logger.debug("POLYLINE %s: vertex read failed", handle)
     elif dxf_type == "MLEADER":
@@ -381,6 +396,44 @@ def _parse_entity(
         attributes=attributes,
         text_geometry=text_geometry,
     )
+
+
+def _read_classic_polyline(entity: Polyline, attributes: dict[str, Any]) -> Point2D | None:
+    vertices = entity.vertices
+    if not vertices:
+        return None
+    points = [_point(v.dxf.location) for v in vertices]
+    fit_flags = POLYLINE_CURVE_FIT_VERTICES_ADDED | POLYLINE_SPLINE_FIT_VERTICES_ADDED
+    if entity.is_2d_polyline:
+        bulges = [float(v.dxf.get("bulge", 0)) for v in vertices]
+        normal = entity.dxf.extrusion
+        # Fitted paths may mix generated and control vertices. Their chain is not a length.
+        if (
+            not (entity.dxf.flags & fit_flags)
+            and not any(v.dxf.flags for v in vertices)
+            and normal.magnitude > 0
+            and all(math.isfinite(c) for c in normal)
+        ):
+            horizontal = normal.x == normal.y == 0
+            attributes["polyline_plane"] = "horizontal" if horizontal else "tilted"
+            # Keep tilted paths in their drawing plane. Map horizontal -Z into world XY.
+            sign = -1 if horizontal and normal.z < 0 else 1
+            elevation = sign * entity.dxf.elevation.z
+            points = [Point2D(x=sign * p.x, y=p.y, z=elevation) for p in points]
+            bulges = [sign * b for b in bulges]
+        if any(bulges):
+            attributes["bulges"] = bulges
+    elif (
+        entity.is_3d_polyline
+        and not entity.is_polygon_mesh
+        and not entity.is_poly_face_mesh
+        and not (entity.dxf.flags & fit_flags)
+        and all(v.dxf.flags in (0, VTX_3D_POLYLINE_VERTEX) for v in vertices)
+    ):
+        attributes["spatial_polyline"] = True
+    _store_vertices(attributes, points)
+    attributes["is_closed"] = bool(entity.is_closed)
+    return points[0]
 
 
 def _build_entity_geometry(
@@ -463,9 +516,15 @@ def _extract_text_geometry(entity: ezdxf.entities.DXFGraphic) -> TextGeometry:
 def _extract_mtext_geometry(entity: ezdxf.entities.DXFGraphic) -> TextGeometry:
     """Extract text geometry from a DXF MTEXT entity."""
     dxf = entity.dxf
+    direction = dxf.get("text_direction", None)
+    rotation = (
+        math.degrees(math.atan2(direction[1], direction[0]))
+        if direction is not None
+        else dxf.get("rotation", 0.0)
+    )
     return TextGeometry(
         height=dxf.get("char_height", None),
-        rotation=_normalize_rotation(dxf.get("rotation", 0.0)),
+        rotation=_normalize_rotation(rotation),
         attachment_point=dxf.get("attachment_point", None),
         char_height=dxf.get("char_height", None),
         provenance=TextProvenance.NATIVE_CAD_TEXT,

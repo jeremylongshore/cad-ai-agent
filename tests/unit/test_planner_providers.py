@@ -293,3 +293,30 @@ class TestPlannerValidationLoop:
         result = run_planner("test", {}, provider=_SimpleProvider())
         # No context → no validation → result returned immediately
         assert isinstance(result, ChangeSet)
+
+
+def test_offline_column_edits_require_an_editable_matching_block():
+    from cad_dxf_agent.llm.mock_provider import MockProvider
+
+    provider = MockProvider()
+    context = {
+        "layers": [{"name": "SEAL", "protected": True}],
+        "entities": [
+            {"handle": "A", "type": "LINE", "layer": "WALLS"},
+            {"handle": "B", "type": "INSERT", "block_name": "COLUMN_MARK", "layer": "SEAL"},
+            {"handle": "C", "type": "INSERT", "block_name": "COLLECTOR", "layer": "PIPING"},
+        ],
+    }
+    for verb in ("move", "delete"):
+        assert not provider.plan(f"{verb} the column", context).operations
+    context["entities"].append(
+        {"handle": "D", "type": "INSERT", "block_name": "COLUMN_MARK", "layer": "S"}
+    )
+    for verb in ("move", "delete"):
+        assert provider.plan(f"{verb} the column", context).operations[0].target_handle == "D"
+    context["entities"].append(
+        {"handle": "E", "type": "INSERT", "block_name": "COL-2", "layer": "S"}
+    )
+    assert not provider.plan("move the column", context).operations
+    assert provider.plan("delete the first column", context).operations[0].target_handle == "D"
+    assert provider.plan("move the first entity", context).operations[0].target_handle == "A"

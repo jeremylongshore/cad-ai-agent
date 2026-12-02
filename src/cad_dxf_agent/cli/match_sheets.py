@@ -1,0 +1,66 @@
+"""Compare the sheet inventories of two drawing revisions."""
+
+import sys
+from argparse import Namespace
+from pathlib import Path
+
+from ..core.comparison.sheets import match_sheets
+from ..core.sheet_manifest import build_manifest, save_sidecar
+from .formatters import model_json
+
+
+def cmd_match_sheets(args: Namespace) -> int:
+    try:
+        old = build_manifest(args.before, label_files=tuple(args.before_label))
+        new = build_manifest(args.after, label_files=tuple(args.after_label))
+        report = match_sheets(old, new, args.pair)
+        if args.output:
+            save_sidecar(report, args.output)
+    except (OSError, ValueError) as exc:
+        print(f"cad-analyze: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(model_json(report))
+    else:
+        print(
+            f"{len(report.matches)} pairs ({len(args.pair)} reviewer-confirmed) "
+            f"across {len(old.sheets)} before and {len(new.sheets)} after sheets"
+        )
+        for match in report.matches:
+            print(f"  {match.before} -> {match.after} ({match.method})")
+            for field, (previous, current) in match.label_changes.items():
+                print(f"    {field}: {previous} -> {current}")
+        for side, entries in [
+            ("before", report.unresolved_before),
+            ("after", report.unresolved_after),
+        ]:
+            for entry in entries:
+                print(f"  Review {side} {entry.sheet}: {entry.reason.replace('_', ' ')}")
+    return 0
+
+
+def add_match_sheets_command(sub):
+    parser = sub.add_parser("match-sheets", help="Pair sheets across two DXF or PDF revisions")
+    parser.add_argument("before", type=Path)
+    parser.add_argument("after", type=Path)
+    for side in ("before", "after"):
+        parser.add_argument(
+            f"--{side}-label",
+            type=Path,
+            action="append",
+            default=[],
+            help=f"Reviewed printed label for the {side} PDF (repeatable)",
+        )
+    parser.add_argument(
+        "--pair",
+        nargs=2,
+        action="append",
+        default=[],
+        metavar=("BEFORE", "AFTER"),
+        help="Confirm a pair of sheet locators, e.g. page:2 layout:A101 (repeatable)",
+    )
+    parser.add_argument("--output", type=Path, help="Write a new JSON correspondence report")
+    parser.add_argument(
+        "--json", action="store_true", help="Print the full report and both source manifests"
+    )
+    parser.set_defaults(handler=cmd_match_sheets)

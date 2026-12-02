@@ -1,0 +1,25 @@
+{
+	admin off
+	persist_config off
+	auto_https off
+}
+
+:3000 {
+	root * /srv/workstation
+	encode gzip zstd
+
+	@api path /api /api/*
+	handle @api {
+		reverse_proxy api:8080
+	}
+
+	@static path /assets/* /fonts/*
+	handle @static {
+		file_server
+	}
+
+	handle {
+		try_files {path} /index.html
+		file_server
+	}
+}

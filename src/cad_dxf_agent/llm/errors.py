@@ -11,6 +11,20 @@ class PlannerTimeoutError(Exception):
         super().__init__(message or f"Planner timed out after {timeout_seconds}s")
 
 
+class PlannerOutputBudgetError(Exception):
+    """The configured chat output allowance for this edit has been spent."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The edit reached its model output-token budget. Try a smaller edit or "
+            "ask the server operator to increase CAD_LLM_JOB_OUTPUT_TOKENS."
+        )
+
+
+class PlannerWorkerStoppedError(Exception):
+    """A provider stopped its own worker before producing an edit plan."""
+
+
 class PlannerRetryExhaustedError(Exception):
     """Raised when all planner retry attempts have failed."""
 

@@ -569,6 +569,13 @@ class TestArcFittingEdgeCases:
         assert result is None
 
 
+class _PlumberPageFrame:
+    height = 792.0
+
+    def point2coord(self, point):
+        return (point[0], self.height - point[1])
+
+
 class TestPdfplumberFallback:
     """Tests for the pdfplumber extraction path."""
 
@@ -584,9 +591,8 @@ class TestPdfplumberFallback:
             x0, top, bottom = 5.0, 10.0, 20.0
             text = "Label"
 
-        class MockPage:
-            height = 792.0
-            lines = [{"x0": 0.0, "top": 0.0, "x1": 100.0, "bottom": 10.0}]
+        class MockPage(_PlumberPageFrame):
+            lines = [{"pts": [(0.0, 0.0), (100.0, 10.0)]}]
             rects = [{"x0": 10.0, "top": 20.0, "x1": 50.0, "bottom": 60.0}]
 
             def extract_words(self):
@@ -623,8 +629,7 @@ class TestPdfplumberFallback:
 
         from cad_dxf_agent.core.converter import _extract_pdf_page_plumber
 
-        class EmptyPage:
-            height = 792.0
+        class EmptyPage(_PlumberPageFrame):
             lines = []
             rects = []
 
@@ -642,9 +647,8 @@ class TestPdfplumberFallback:
 
         from cad_dxf_agent.core.converter import _extract_pdf_page_plumber
 
-        class SingleLinePage:
-            height = 792.0
-            lines = [{"x0": 0.0, "top": 0.0, "x1": 50.0, "bottom": 0.0}]
+        class SingleLinePage(_PlumberPageFrame):
+            lines = [{"pts": [(0.0, 0.0), (50.0, 0.0)]}]
             rects = []
 
             def extract_words(self):
@@ -886,9 +890,8 @@ class TestPdfEntityColors:
 
         from cad_dxf_agent.core.converter import _extract_pdf_page_plumber
 
-        class SingleLinePage:
-            height = 792.0
-            lines = [{"x0": 0.0, "top": 0.0, "x1": 50.0, "bottom": 0.0}]
+        class SingleLinePage(_PlumberPageFrame):
+            lines = [{"pts": [(0.0, 0.0), (50.0, 0.0)]}]
             rects = []
 
             def extract_words(self):

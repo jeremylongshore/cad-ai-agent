@@ -16,7 +16,9 @@ from ..models.cad_schema import DrawingContext
 from ..models.config_schema import RevisionNoteConfig, RuleConfig
 from ..models.plan_schema import EditPlan
 from .edit_engine import EditEngine
-from .plan_converter import plan_to_changeset
+from .plan_converter import drawing_digest, plan_to_changeset
+from .save_as import staged_save
+from .validators import validate_changeset
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +54,7 @@ class ApplyPipeline:
         6. Insert revision notes (if enabled)
         7. Build and return ApplyResult
         """
-        total_start = time.monotonic()
+        total_start = time.perf_counter()
         result = ApplyResult(
             plan_id=plan.plan_id,
             request_id=plan.request_id,
@@ -62,20 +64,22 @@ class ApplyPipeline:
         if plan.is_blocked:
             result.status = ApplyStatus.REJECTED
             result.summary = "Plan is blocked: " + "; ".join(plan.blocked_reasons)
-            result.total_ms = (time.monotonic() - total_start) * 1000
+            result.total_ms = (time.perf_counter() - total_start) * 1000
             return result
 
         if plan.needs_clarification:
             result.status = ApplyStatus.REJECTED
             result.summary = "Plan needs clarification before applying."
-            result.total_ms = (time.monotonic() - total_start) * 1000
+            result.total_ms = (time.perf_counter() - total_start) * 1000
             return result
 
         # 2. Check approval
-        if plan.requires_approval and (approval is None or not approval.approved):
+        if (plan.requires_approval and approval is None) or (
+            approval is not None and (not approval.approved or approval.plan_id != plan.plan_id)
+        ):
             result.status = ApplyStatus.REJECTED
             result.summary = "Plan requires approval before applying."
-            result.total_ms = (time.monotonic() - total_start) * 1000
+            result.total_ms = (time.perf_counter() - total_start) * 1000
             return result
 
         # 3. Convert plan → changeset
@@ -84,52 +88,34 @@ class ApplyPipeline:
         if not changeset.operations:
             result.status = ApplyStatus.FAILED
             result.summary = "No operations to apply."
-            result.total_ms = (time.monotonic() - total_start) * 1000
+            result.total_ms = (time.perf_counter() - total_start) * 1000
             return result
 
         # 4. Apply via EditEngine
-        apply_start = time.monotonic()
+        apply_start = time.perf_counter()
         try:
+            if plan.source_sha256 and drawing_digest(dxf_path) != plan.source_sha256:
+                result.status = ApplyStatus.REJECTED
+                result.summary = "The source drawing has changed. Request a new plan."
+                result.total_ms = (time.perf_counter() - total_start) * 1000
+                return result
+            validation = validate_changeset(changeset, self._context, self._rules)
+            if validation.blockers:
+                result.status = ApplyStatus.REJECTED
+                result.summary = "; ".join(b.message for b in validation.blockers)
+                result.total_ms = (time.perf_counter() - total_start) * 1000
+                return result
             engine = EditEngine(dxf_path)
             applied_changes = engine.apply_changeset(changeset)
         except Exception as e:
             logger.error("EditEngine failed: %s", e, exc_info=True)
             result.status = ApplyStatus.FAILED
             result.summary = f"Apply failed: {e}"
-            result.total_ms = (time.monotonic() - total_start) * 1000
+            result.total_ms = (time.perf_counter() - total_start) * 1000
             return result
-        result.apply_ms = (time.monotonic() - apply_start) * 1000
+        result.apply_ms = (time.perf_counter() - apply_start) * 1000
 
-        # 5. Save output
-        save_start = time.monotonic()
-        try:
-            saved_path = engine.save(output_path)
-            result.output_path = str(saved_path)
-        except Exception as e:
-            logger.error("Save failed: %s", e, exc_info=True)
-            result.status = ApplyStatus.FAILED
-            result.summary = f"Save failed: {e}"
-            result.total_ms = (time.monotonic() - total_start) * 1000
-            return result
-        result.save_ms = (time.monotonic() - save_start) * 1000
-
-        # 6. Insert revision notes
-        if revision_config and revision_config.enabled:
-            try:
-                from .revision_notes import insert_revision_note
-
-                note_text = insert_revision_note(
-                    dxf_path=output_path,
-                    output_path=output_path,
-                    changes=applied_changes,
-                    config=revision_config,
-                )
-                result.revision_note = note_text
-            except Exception as e:
-                logger.warning("Revision note insertion failed: %s", e)
-                result.warnings.append(f"Revision note failed: {e}")
-
-        # 7. Build action results
+        # Record in-memory outcomes before deciding whether to publish.
         action_results: list[ActionResult] = []
         success_count = 0
         failure_count = 0
@@ -164,6 +150,33 @@ class ApplyPipeline:
             result.status = ApplyStatus.FAILED
 
         result.summary = f"Applied {success_count}/{success_count + failure_count} operations."
-        result.total_ms = (time.monotonic() - total_start) * 1000
+        if failure_count:
+            result.summary += " The edited copy could not be published."
+        else:
+            save_start = time.perf_counter()
+            try:
+                with staged_save(Path(output_path), ".dxf", Path(dxf_path)) as staged:
+                    engine.save(staged)
+                    if revision_config and revision_config.enabled:
+                        from .revision_notes import insert_revision_note
 
+                        annotated = staged.with_name("annotated.dxf")
+                        try:
+                            result.revision_note = insert_revision_note(
+                                dxf_path=staged,
+                                output_path=annotated,
+                                changes=applied_changes,
+                                config=revision_config,
+                            )
+                            if annotated.is_file():
+                                annotated.replace(staged)
+                        except Exception as exc:
+                            result.warnings.append(f"Revision note failed: {exc}")
+                result.output_path = str(output_path)
+            except Exception as exc:
+                logger.error("Save failed: %s", exc, exc_info=True)
+                result.status = ApplyStatus.FAILED
+                result.summary = f"Save failed: {exc}"
+            result.save_ms = (time.perf_counter() - save_start) * 1000
+        result.total_ms = (time.perf_counter() - total_start) * 1000
         return result

@@ -220,6 +220,61 @@ class TestLineSegmentCycles:
         areas = [z.area for z in result.zones]
         assert any(pytest.approx(200.0, rel=0.01) == a for a in areas)
 
+    @pytest.mark.parametrize("rooms", [2, 260])
+    def test_shared_walls_count_each_room_once(self, tmp_path, rooms):
+        doc = ezdxf.new()
+        walls = doc.modelspace()
+        rails = {walls.add_line((0, y), (10 * rooms, y)).dxf.handle for y in (0, 10)}
+        dividers = [walls.add_line((10 * i, 0), (10 * i, 10)).dxf.handle for i in range(rooms + 1)]
+        walls.add_line((0, 0), (-10, -10))
+        path = tmp_path / "rooms.dxf"
+        doc.saveas(path)
+        ctx = load_dxf(path)
+        result = detect_zones(ctx)
+        assert result.zone_count == rooms
+        assert result.total_area == pytest.approx(rooms * 100)
+        for i, zone in enumerate(sorted(result.zones, key=lambda z: z.centroid.x)):
+            assert zone.area == pytest.approx(100)
+            assert zone.perimeter == pytest.approx(40)
+            assert set(zone.source_handles) == rails | set(dividers[i : i + 2])
+        assert detect_zones(ctx) == result
+
+    def test_nested_faces_and_layout_isolation(self, tmp_path):
+        doc = ezdxf.new()
+        walls = doc.modelspace()
+        for lo, hi in [(0, 20), (5, 15)]:
+            corners = [(lo, lo), (hi, lo), (hi, hi), (lo, hi), (lo, lo)]
+            for start, end in zip(corners[:-1], corners[1:], strict=True):
+                walls.add_line(start, end)
+        sheet = doc.layouts.new("Sheet A")
+        sheet.add_line((0, 10), (20, 10))
+        sheet.add_text("KITCHEN", dxfattribs={"insert": (10, 10)})
+        path = tmp_path / "nested.dxf"
+        doc.saveas(path)
+        result = detect_zones(load_dxf(path))
+        assert not result.warnings
+        inner, outer = sorted(result.zones, key=lambda z: z.area)
+        assert result.total_area == pytest.approx(400)
+        assert (inner.area, outer.area, outer.perimeter) == (100, 300, 120)
+        assert len(outer.holes) == 1
+        assert len(outer.source_handles) == 8
+        assert inner.space == outer.space == "Model"
+        assert inner.inferred_type == "room"
+
+    def test_dense_linework_warns_and_preserves_other_zones(self, tmp_path, monkeypatch):
+        monkeypatch.setattr("cad_dxf_agent.core.zone_detector._MAX_WALL_CROSSINGS", 1)
+        doc = ezdxf.new()
+        walls = doc.modelspace()
+        walls.add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True)
+        for x in (2, 5):
+            walls.add_line((x, -1), (x, 11))
+        walls.add_line((0, 4), (10, 4))
+        path = tmp_path / "dense.dxf"
+        doc.saveas(path)
+        result = detect_zones(load_dxf(path))
+        assert result.zone_count == 1
+        assert result.warnings and "Model" in result.warnings[0]
+
 
 # ---------------------------------------------------------------------------
 # Area calculation tests
@@ -584,3 +639,60 @@ class TestGeometryHelpers:
         c = _polygon_centroid(points)
         assert c.x == pytest.approx(30.0)
         assert c.y == pytest.approx(7.5)
+
+
+def test_projection_of_disconnected_levels_never_closes_a_floor(tmp_path):
+    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+
+    path = tmp_path / "separate-walls.dxf"
+    d = ezdxf.new(units=ezdxf.units.FT)
+    points = [(0, 0), (5, 0), (5, 5), (0, 5)]
+    for i, start in enumerate(points):
+        z = 8 * (i % 2)
+        d.modelspace().add_line((*start, z), (*points[(i + 1) % 4], z))
+    # A sloping replacement for a missing horizontal edge still cannot close the room.
+    d.modelspace().add_line((5, 0, 0), (5, 5, 8))
+    d.saveas(path)
+    assert detect_zones(load_dxf(path)).zone_count == 0
+    assert all(r.category.value != "area" for r in compare_takeoff(path, path, unit="ft").rows)
+    for version in (1, 2, 3, 4):
+        old = compare_takeoff(path, path, unit="ft", version=version)
+        assert [r.before for r in old.rows if r.category.value == "area"] == [25]
+
+
+def test_stacked_floors_have_independent_topology_overlaps_and_labels(tmp_path):
+    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+
+    path = tmp_path / "floors.dxf"
+    d = ezdxf.new(units=ezdxf.units.FT)
+    d.layers.add("WALLS")
+    m = d.modelspace()
+    points = [(0, 0), (5, 0), (5, 5), (0, 5)]
+    lower = {
+        m.add_line((*p, 0), (*points[(i + 1) % 4], 0), dxfattribs={"layer": "WALLS"}).dxf.handle
+        for i, p in enumerate(points)
+    }
+    # Reversed OCS reflects X and Z into world space.
+    upper = m.add_lwpolyline(
+        [(-x, y) for x, y in points],
+        close=True,
+        dxfattribs={"layer": "WALLS", "extrusion": (0, 0, -1), "elevation": -8},
+    )
+    m.add_lwpolyline(points, close=True, dxfattribs={"layer": "WALLS", "extrusion": (0, 1, 0)})
+    m.add_text("KITCHEN", dxfattribs={"insert": (2, 2, 0)})
+    m.add_text("OFFICE", dxfattribs={"insert": (-2, 2, -8), "extrusion": (0, 0, -1)})
+    d.saveas(path)
+    result = detect_zones(load_dxf(path))
+    assert result.total_area == 50 and not result.warnings
+    by_z = {z.centroid.z: z for z in result.zones}
+    assert set(by_z[0].source_handles) == lower
+    assert by_z[0].inferred_type == "kitchen"
+    assert by_z[8].source_handles == [upper.dxf.handle]
+    assert by_z[8].centroid.x == 2.5 and by_z[8].inferred_type == "office"
+    # Convert both floor elevations and quantities to the schedule units.
+    (row,) = (r for r in compare_takeoff(path, path, unit="in").rows if r.category.value == "area")
+    assert row.before == 7200 and row.delta == 0
+    assert {i.notes for i in row.before_items} == {
+        "Perimeter: 240.0 in, floor elevation 0 in",
+        "Perimeter: 240.0 in, floor elevation 96 in",
+    }

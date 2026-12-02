@@ -13,6 +13,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from threading import Lock
+from typing import TYPE_CHECKING
+from weakref import WeakValueDictionary
 
 from cad_dxf_agent.core.session_store import (
     DEFAULT_SESSION_DIR,
@@ -21,6 +23,9 @@ from cad_dxf_agent.core.session_store import (
     SessionMetadata,
     SessionStore,
 )
+
+if TYPE_CHECKING:
+    from cad_dxf_agent.core.drawing_picker import DrawingPicker
 
 logger = logging.getLogger(__name__)
 
@@ -44,6 +49,7 @@ class Session:
     diff_render: Path | None = None
     changeset: object | None = None
     context: object | None = None
+    drawing_picker: DrawingPicker | None = field(default=None, repr=False)
     file_info: dict = field(default_factory=dict)
     conversation_history: list[dict] = field(default_factory=list)
     # Comparison state
@@ -63,12 +69,13 @@ class Session:
     edit_plan: object | None = None
     edit_preview: object | None = None
     edit_approval: object | None = None
-    edit_apply_result: object | None = None
+    completed_edit_response: dict | None = None
     audit_events: list = field(default_factory=list)
     # EPIC-CAD-27: Edit history for undo/redo + named snapshots
     edit_history: object | None = None  # EditHistory instance (transient)
     # EPIC-CAD-15: Document library binding
     document_id: str = ""
+    library_warning: str = ""
     # EPIC-CAD-30: Tenant scope
     tenant_id: str = ""
 
@@ -76,6 +83,24 @@ class Session:
     def session_dir(self) -> Path:
         """Directory for this session's files."""
         return DEFAULT_SESSION_DIR / self.session_id
+
+    @property
+    def current_render(self) -> Path | None:
+        return self.edited_render if self.edited_path else self.original_render
+
+    def next_edit_path(self) -> Path:
+        """Write the next revision separately so a failed save preserves the active DXF."""
+        delivery = self.session_dir / "delivery"
+        first = delivery / "edited.dxf"
+        return delivery / "alternate" / "edited.dxf" if self.edited_path == first else first
+
+    def clear_pending_edits(self) -> None:
+        """Invalidate proposals and approvals when the request or drawing changes."""
+        self.changeset = None
+        self.edit_plan = None
+        self.edit_preview = None
+        self.edit_approval = None
+        self.completed_edit_response = None
 
     def to_metadata(self) -> SessionMetadata:
         """Extract durable metadata from this runtime session."""
@@ -148,6 +173,9 @@ class SessionManager:
         self._sessions: dict[str, Session] = {}
         self._lock = Lock()
         self._session_locks: dict[str, asyncio.Lock] = {}
+        self._document_locks: WeakValueDictionary[tuple[str, str], asyncio.Lock] = (
+            WeakValueDictionary()
+        )
 
     @property
     def store(self) -> SessionStore:
@@ -164,6 +192,33 @@ class SessionManager:
             if session_id not in self._session_locks:
                 self._session_locks[session_id] = asyncio.Lock()
             return self._session_locks[session_id]
+
+    def document_lock(self, user_id: str, document_id: str) -> asyncio.Lock:
+        """Serialize saves, resets and opens for one library document in this API process."""
+        key = (user_id, document_id)
+        with self._lock:
+            lock = self._document_locks.get(key)
+            if lock is None:
+                lock = asyncio.Lock()
+                self._document_locks[key] = lock
+            return lock
+
+    def detach_document(self, user_id: str, document_id: str) -> None:
+        """Preserve working downloads while detaching cleared library revisions."""
+        with self._lock:
+            detached = [
+                s
+                for s in self._sessions.values()
+                if s.user_id == user_id and s.document_id == document_id
+            ]
+            for session in detached:
+                session.document_id = ""
+                session.library_warning = (
+                    "Saved progress was cleared. Download this temporary edit or reopen "
+                    "the document from the library."
+                )
+        for session in detached:
+            self.save_metadata(session)
 
     def create(self, user_id: str) -> Session:
         """Create a new session with a temp directory."""

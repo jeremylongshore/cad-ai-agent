@@ -9,9 +9,12 @@ from ...models.comparison_schema import (
     ChangeCategory,
     ComparisonResult,
     EntityChange,
+    GeometrySnapshot,
     RevisionOp,
     RevisionOpType,
 )
+from .block_definitions import block_review_note
+from .block_references import array_description
 
 
 def entity_change_to_ops(change: EntityChange, change_index: int) -> list[RevisionOp]:
@@ -75,6 +78,7 @@ def _ops_for_moved(change: EntityChange, change_index: int) -> list[RevisionOp]:
     assert change.master_snapshot is not None
     assert change.displacement is not None
     dx, dy, dz = change.displacement.x, change.displacement.y, change.displacement.z
+    offset = f"{dx}, {dy}, {dz}" if dz else f"{dx}, {dy}"
     forward = {"dx": dx, "dy": dy}
     reverse = {"dx": -dx, "dy": -dy}
     if dz is not None:
@@ -93,7 +97,7 @@ def _ops_for_moved(change: EntityChange, change_index: int) -> list[RevisionOp]:
             match_method=change.match_method,
             description=(
                 f"Move {change.master_snapshot.entity_type} "
-                f"on {change.master_snapshot.layer} by ({dx}, {dy})"
+                f"on {change.master_snapshot.layer} by ({offset})"
             ),
         )
     ]
@@ -121,6 +125,10 @@ def _ops_for_removed(change: EntityChange, change_index: int) -> list[RevisionOp
 
 def _ops_for_added(change: EntityChange, change_index: int) -> list[RevisionOp]:
     assert change.revision_snapshot is not None
+    snap = change.revision_snapshot
+    description = f"Add {snap.entity_type} on {snap.layer}"
+    if record := snap.attributes.get("block_definition"):
+        description += f". {block_review_note(snap.block_name or '', record)}"
     return [
         RevisionOp(
             op_id=_make_id(),
@@ -132,11 +140,21 @@ def _ops_for_added(change: EntityChange, change_index: int) -> list[RevisionOp]:
             reverse={},
             confidence=change.confidence,
             match_method=change.match_method,
-            description=(
-                f"Add {change.revision_snapshot.entity_type} on {change.revision_snapshot.layer}"
-            ),
+            description=description,
         )
     ]
+
+
+def _geometry_payload(snap: GeometrySnapshot) -> dict:
+    payload: dict = {"new_points": [_point_dict(p) for p in snap.points]}
+    if snap.entity_type.value == "LWPOLYLINE" and "closed" in snap.attributes:
+        payload["polyline"] = {
+            "closed": snap.attributes["closed"],
+            "extrusion": snap.attributes.get("extrusion", (0, 0, 1)),
+            "const_width": snap.attributes.get("const_width", 0.0),
+            "vertex_shape": snap.attributes.get("vertex_shape", []),
+        }
+    return payload
 
 
 def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionOp]:
@@ -144,6 +162,62 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
     assert change.revision_snapshot is not None
     mods = change.modifications or {}
     ops: list[RevisionOp] = []
+
+    if "block_definition" in mods:
+        master, revised = change.master_snapshot, change.revision_snapshot
+        definition = revised.attributes["block_definition"]
+        axes = ("xscale", "yscale", "zscale")
+        description = (
+            f"Use revision definition of {revised.block_name} for instance {master.handle}"
+        )
+        if "error" in definition:
+            description += f". {definition['error']}"
+        ops.append(
+            RevisionOp(
+                op_id=_make_id(),
+                op_type=RevisionOpType.MODIFY_ATTRIBUTES,
+                change_index=change_index,
+                target_handle=master.handle,
+                target_layer=master.layer,
+                forward={
+                    "block_definition": definition,
+                    **{
+                        axis: revised.attributes.get(f"insert_{axis}", 1)
+                        * definition.get("scale", 1)
+                        for axis in axes
+                    },
+                },
+                reverse={
+                    "name": master.block_name,
+                    **{axis: master.attributes.get(f"insert_{axis}", 1) for axis in axes},
+                },
+                confidence=change.confidence,
+                match_method=change.match_method,
+                description=description,
+            )
+        )
+    if change.displacement:
+        ops.extend(_ops_for_moved(change, change_index))
+    if "block_array" in mods:
+        grid = mods["block_array"]
+        snap = change.master_snapshot
+        ops.append(
+            RevisionOp(
+                op_id=_make_id(),
+                op_type=RevisionOpType.MODIFY_ATTRIBUTES,
+                change_index=change_index,
+                target_handle=snap.handle,
+                target_layer=snap.layer,
+                forward=grid["to"],
+                reverse=grid["from"],
+                confidence=change.confidence,
+                match_method=change.match_method,
+                description=(
+                    f"Change {snap.block_name} array {snap.handle} from "
+                    f"{array_description(grid['from'])} to {array_description(grid['to'])}"
+                ),
+            )
+        )
 
     # Text modification
     if "text_content" in mods:
@@ -164,7 +238,14 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
         )
 
     # Geometry modification (point changes)
-    geom_keys = {"point_count", "changed_point_indices"}
+    geom_keys = {
+        "point_count",
+        "changed_point_indices",
+        "closed",
+        "const_width",
+        "vertex_shape",
+        "polyline_plane",
+    }
     if geom_keys & mods.keys():
         ops.append(
             RevisionOp(
@@ -173,8 +254,8 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
                 change_index=change_index,
                 target_handle=change.master_snapshot.handle,
                 target_layer=change.master_snapshot.layer,
-                forward={"new_points": [_point_dict(p) for p in change.revision_snapshot.points]},
-                reverse={"new_points": [_point_dict(p) for p in change.master_snapshot.points]},
+                forward=_geometry_payload(change.revision_snapshot),
+                reverse=_geometry_payload(change.master_snapshot),
                 confidence=change.confidence,
                 match_method=change.match_method,
                 description=f"Modify geometry on {change.master_snapshot.layer}",
@@ -182,11 +263,23 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
         )
 
     # Attribute modifications (radius, angles, etc.)
-    attrib_keys = {"radius", "start_angle", "end_angle", "ratio"}
+    attrib_keys = {
+        "radius",
+        "start_angle",
+        "end_angle",
+        "ratio",
+        "major_axis",
+        "extrusion",
+        "start_param",
+        "end_param",
+        "text_rotation",
+        "insert_rotation",
+    }
     found_attribs = attrib_keys & mods.keys()
     if found_attribs:
-        fwd = {k: mods[k]["to"] for k in found_attribs}
-        rev = {k: mods[k]["from"] for k in found_attribs}
+        native_keys = {"text_rotation": "rotation", "insert_rotation": "rotation"}
+        fwd = {native_keys.get(k, k): mods[k]["to"] for k in found_attribs}
+        rev = {native_keys.get(k, k): mods[k]["from"] for k in found_attribs}
         ops.append(
             RevisionOp(
                 op_id=_make_id(),

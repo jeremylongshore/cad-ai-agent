@@ -9,14 +9,18 @@ Subcommands:
   compliance  built-in ADA/IBC/residential rule screening
   health      drawing quality / health report
   takeoff     automated quantity takeoff
+  compare-takeoff  signed changes in model-space quantities
   summary     plain-English drawing summary
   rfi         RFIs generated from detected ambiguities
+  manifest    inventory DXF layouts and PDF pages
+  match-sheets  pair layouts or pages across revisions
   zones       closed-loop room/zone detection
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import sys
 from argparse import Namespace
 from pathlib import Path
@@ -29,8 +33,9 @@ from ..core.drawing_summarizer import summarize_drawing
 from ..core.dxf_reader import load_dxf
 from ..core.health_checker import check_drawing_health
 from ..core.rfi_generator import generate_rfi
-from ..core.takeoff_engine import generate_takeoff
+from ..core.takeoff_engine import TAKEOFF_UNITS, generate_takeoff
 from ..core.zone_detector import detect_zones
+from .formatters import model_json, spreadsheet_text
 
 
 def _load_context(path: str):
@@ -49,7 +54,7 @@ def _load_context(path: str):
 def _emit(report, *, title: str, as_json: bool) -> None:
     """Print the report as indented JSON (--json) or a readable text summary."""
     if as_json:
-        print(report.model_dump_json(indent=2))
+        print(model_json(report))
         return
     data = report.model_dump()
     print(f"# {title}")
@@ -82,9 +87,21 @@ def cmd_health(args: Namespace) -> int:
 
 def cmd_takeoff(args: Namespace) -> int:
     ctx = _load_context(args.dxf)
-    zones = detect_zones(ctx)
-    report = generate_takeoff(ctx, zones=zones)
-    _emit(report, title="Quantity Takeoff", as_json=args.json)
+    try:
+        report = generate_takeoff(ctx, unit=args.unit, join_mm=args.join_mm)
+    except ValueError as exc:
+        print(f"cad-analyze: {exc}", file=sys.stderr)
+        return 2
+    if not args.json:
+        for warning in report.warnings:
+            print(warning, file=sys.stderr)
+    if args.csv:
+        writer = csv.writer(sys.stdout, lineterminator="\n", quoting=csv.QUOTE_ALL)
+        for row in report.to_csv_rows():
+            # Drawing-supplied names must remain literal cells in spreadsheet applications.
+            writer.writerow([spreadsheet_text(cell) for cell in row])
+    else:
+        _emit(report, title="Quantity Takeoff", as_json=args.json)
     return 0
 
 
@@ -107,14 +124,81 @@ def cmd_rfi(args: Namespace) -> int:
 def cmd_zones(args: Namespace) -> int:
     ctx = _load_context(args.dxf)
     report = detect_zones(ctx, tolerance=args.tolerance)
+    if not args.json:
+        for warning in report.warnings:
+            print(warning, file=sys.stderr)
     _emit(report, title="Zone Detection", as_json=args.json)
     return 0
+
+
+def cmd_manifest(args: Namespace) -> int:
+    from ..core.sheet_manifest import build_manifest, save_manifest
+
+    try:
+        report = build_manifest(args.source, args.revision, label_files=tuple(args.label))
+        if args.output:
+            save_manifest(report, args.output)
+    except (ValueError, OSError) as exc:
+        print(f"cad-analyze: {exc}", file=sys.stderr)
+        return 2
+    if args.json:
+        print(model_json(report))
+    else:
+        print(f"{report.filename}  SHA-256 {report.source_sha256}")
+        for sheet in report.sheets:
+            name = f"Page {sheet.page_number}" if sheet.kind == "pdf" else sheet.layout_name
+            print(f"{name}  sheet {sheet.sheet_number or '?'}  revision {sheet.revision or '?'}")
+            if sheet.kind == "pdf" and sheet.sheet_title:
+                print(f"  Title: {sheet.sheet_title}")
+            if sheet.review:
+                print(f"  Review: {', '.join(sheet.review)}")
+    return 0
+
+
+def cmd_inspect_import(args: Namespace) -> int:
+    import json
+    from tempfile import TemporaryDirectory
+
+    from ..core.converter import convert_to_dxf
+
+    try:
+        with TemporaryDirectory() as output:
+            result = convert_to_dxf(args.source, output_dir=output)
+    except (OSError, ValueError) as exc:
+        print(f"cad-analyze: {exc}", file=sys.stderr)
+        return 2
+    pages = [page.report() for page in result.classifications or []]
+    report = {
+        "source": result.source_path.name,
+        "format": result.source_format,
+        "success": result.success,
+        "backend": result.backend,
+        "backend_available": result.backend_available,
+        "warnings": result.warnings,
+        "error": result.error,
+        "pages": pages,
+    }
+    if result.pdf_import_scope:
+        report["pdf_import_scope"] = result.pdf_import_scope
+    if result.source_format == "dwg":
+        report["fidelity"] = "unverified" if result.success else "not_assessed"
+    if args.json:
+        print(json.dumps(report, indent=2))
+    else:
+        print(f"{report['source']} — {result.backend or result.source_format}")
+        for warning in result.warnings:
+            print(warning)
+        if result.error:
+            print(result.error, file=sys.stderr)
+        elif result.source_format == "dwg":
+            print("DWG conversion succeeded. Fidelity requires comparison with the source drawing.")
+    return 0 if result.success else 2
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="cad-analyze",
-        description="Headless deterministic DXF analysis — no LLM or API key required.",
+        description="Local drawing analysis for DXF and PDF — no LLM or API key required.",
     )
     parser.add_argument("--version", action="version", version=f"cad-analyze {__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -122,12 +206,27 @@ def build_parser() -> argparse.ArgumentParser:
     def _add(name: str, handler, help_text: str) -> argparse.ArgumentParser:
         sp = sub.add_parser(name, help=help_text)
         sp.add_argument("dxf", help="Path to the DXF file to analyze")
-        sp.add_argument("--json", action="store_true", help="Emit the structured report as JSON")
+        formats = sp.add_mutually_exclusive_group()
+        formats.add_argument(
+            "--json", action="store_true", help="Emit the structured report as JSON"
+        )
+        if name == "takeoff":
+            formats.add_argument(
+                "--csv", action="store_true", help="Write spreadsheet CSV to stdout"
+            )
         sp.set_defaults(handler=handler)
         return sp
 
     _add("health", cmd_health, "Drawing quality / health report")
-    _add("takeoff", cmd_takeoff, "Automated quantity takeoff")
+    takeoff = _add("takeoff", cmd_takeoff, "Automated quantity takeoff")
+    takeoff.add_argument(
+        "--unit",
+        choices=TAKEOFF_UNITS,
+        help="Convert model-space quantities using DXF $INSUNITS (default: native, all layouts)",
+    )
+    takeoff.add_argument(
+        "--join-mm", type=float, help="Room boundary join tolerance in millimeters"
+    )
     _add("summary", cmd_summary, "Plain-English drawing summary")
     _add("rfi", cmd_rfi, "Generate RFIs from detected ambiguities")
 
@@ -144,6 +243,43 @@ def build_parser() -> argparse.ArgumentParser:
         "--tolerance", type=float, default=0.5, help="Loop-closing tolerance (default: 0.5)"
     )
 
+    inspect_import = sub.add_parser("inspect-import", help="Check what survives drawing conversion")
+    inspect_import.add_argument("source", type=Path)
+    inspect_import.add_argument("--json", action="store_true")
+    inspect_import.set_defaults(handler=cmd_inspect_import)
+
+    manifest = sub.add_parser("manifest", help="Inventory DXF layouts or PDF pages")
+    manifest.add_argument("source", type=Path)
+    manifest.add_argument("--revision", help="Revision label supplied by the reviewer")
+    manifest.add_argument("--output", type=Path, help="Write a new JSON sidecar")
+    manifest.add_argument("--json", action="store_true", help="Print the full JSON manifest")
+    manifest.add_argument(
+        "--label",
+        type=Path,
+        action="append",
+        default=[],
+        help="Include a reviewed PDF sheet label (repeatable)",
+    )
+    manifest.set_defaults(handler=cmd_manifest)
+
+    from .compare_takeoff import add_compare_takeoff_command
+    from .example import run_example
+    from .match_sheets import add_match_sheets_command
+    from .pdf_measure import add_pdf_measure_commands
+    from .review_takeoff import add_review_takeoff_command
+    from .sheet_label import add_sheet_label_command
+
+    example = sub.add_parser("example", help="Review the office drawing pair included with the CLI")
+    example.add_argument(
+        "--output", type=Path, help="Save both drawings and the report as a new ZIP"
+    )
+    example.set_defaults(handler=run_example)
+
+    add_compare_takeoff_command(sub)
+    add_match_sheets_command(sub)
+    add_pdf_measure_commands(sub)
+    add_review_takeoff_command(sub)
+    add_sheet_label_command(sub)
     return parser
 
 

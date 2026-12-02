@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from argparse import Namespace
 from pathlib import Path
 from typing import Any
@@ -16,11 +17,15 @@ from ..core.comparison.changelog import generate_changelog
 from ..core.comparison.engine import ComparisonEngine
 from ..core.comparison.geometry import extract_snapshots
 from ..core.comparison.revision_ops import comparison_result_to_ops
+from ..core.comparison_sources import source_hashes
 from ..core.profiles import load_profile
+from ..core.save_as import check_save_path, staged_save
 from ..models.comparison_schema import (
     AlignmentConfig,
+    ApplyResult,
     ComparisonConfig,
     ComparisonResult,
+    RevisionReviewer,
 )
 from . import formatters
 
@@ -91,7 +96,8 @@ def cmd_diff(args: Namespace) -> int:
 
     if getattr(args, "output_dir", None):
         ComparisonEngine().generate_outputs(master_path, revision_path, result, args.output_dir)
-        print(f"\nOutputs written to: {args.output_dir}")
+        stream = sys.stderr if getattr(args, "json", False) else sys.stdout
+        print(f"\nOutputs written to: {args.output_dir}", file=stream)
 
     return 0 if result.total_changes == 0 else 1
 
@@ -143,18 +149,29 @@ def cmd_dry_run(args: Namespace) -> int:
 
     if getattr(args, "output_dir", None):
         ComparisonEngine().generate_outputs(master_path, revision_path, result, args.output_dir)
-        print(f"\nOutputs written to: {args.output_dir}")
+        stream = sys.stderr if getattr(args, "json", False) else sys.stdout
+        print(f"\nOutputs written to: {args.output_dir}", file=stream)
 
     return 0 if result.total_changes == 0 else 1
+
+
+def _report_apply_failures(result: ApplyResult) -> None:
+    for operation in result.applied:
+        if not operation.success:
+            print(
+                f"Failed {operation.op_type.value} ({operation.op_id}): {operation.error}",
+                file=sys.stderr,
+            )
 
 
 def cmd_apply(args: Namespace) -> int:
     """Apply revision changes to master, saving to --output path.
 
-    Exit codes: 0 = no changes, 1 = changes applied.
+    Exit codes: 0 = no operations applied, 1 = changes applied, 2 = application error.
     """
     master_path, revision_path = _validate_inputs(args.master, args.revision)
     output_path = Path(args.output)
+    check_save_path(output_path, master_path, revision_path)
 
     result = _compare_with_profile(master_path, revision_path, args)
     ops = comparison_result_to_ops(result)
@@ -167,12 +184,19 @@ def cmd_apply(args: Namespace) -> int:
     if args.approve_all:
         approve_all_pending(approval_set)
 
+    source_hashes(master_path, revision_path, result.source_sha256)
     doc = ezdxf.readfile(str(master_path))
     applier = RevisionApplier(doc)
     apply_result = applier.apply(ops, approval_set)
 
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    doc.saveas(str(output_path))
+    if apply_result.failure_count:
+        _report_apply_failures(apply_result)
+        print(f"Output was not written: {output_path}", file=sys.stderr)
+        return 2
+
+    with staged_save(output_path, ".dxf", master_path, revision_path, overwrite=True) as staged:
+        doc.saveas(str(staged))
+        source_hashes(master_path, revision_path, result.source_sha256)
 
     print(f"Applied {apply_result.success_count} ops, {apply_result.failure_count} failures.")
     print(f"Output: {output_path}")
@@ -183,8 +207,15 @@ def cmd_apply(args: Namespace) -> int:
 def cmd_bundle(args: Namespace) -> int:
     """Full pipeline: compare, apply, export bundle.
 
-    Exit codes: 0 = no changes, 1 = bundle created.
+    Exit codes: 0 = no changes, 1 = bundle created, 2 = application error.
     """
+    reviewer = None
+    label = getattr(args, "reviewer", None)
+    if label is not None:
+        if not args.approve_all or not label.strip():
+            raise ValueError("--reviewer requires a nonempty label and --approve-all.")
+        reviewer = RevisionReviewer(source="cli_label", identifier=label.strip())
+
     master_path, revision_path = _validate_inputs(args.master, args.revision)
 
     result = _compare_with_profile(master_path, revision_path, args)
@@ -196,8 +227,9 @@ def cmd_bundle(args: Namespace) -> int:
 
     approval_set = build_initial_approvals(ops)
     if args.approve_all:
-        approve_all_pending(approval_set)
+        approve_all_pending(approval_set, reviewer=reviewer)
 
+    source_hashes(master_path, revision_path, result.source_sha256)
     doc = ezdxf.readfile(str(master_path))
     applier = RevisionApplier(doc)
     apply_result = applier.apply(ops, approval_set)
@@ -215,9 +247,14 @@ def cmd_bundle(args: Namespace) -> int:
 
     print(f"Bundle created: {bundle.bundle_dir}")
     print(f"  Run ID: {bundle.run_id}")
-    print(f"  Updated master: {bundle.updated_master_path}")
+    if bundle.updated_master_path:
+        print(f"  Updated master: {bundle.updated_master_path}")
+    if partial := bundle.metadata.get("partial_drawing"):
+        print(f"  Partial drawing for inspection: {Path(bundle.bundle_dir) / partial}")
     print(f"  Applied: {apply_result.success_count}, Failed: {apply_result.failure_count}")
-
+    if apply_result.failure_count:
+        _report_apply_failures(apply_result)
+        return 2
     return 1
 
 

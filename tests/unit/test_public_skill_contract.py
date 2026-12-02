@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import yaml
@@ -19,13 +20,20 @@ def _frontmatter() -> dict:
 
 def test_skill_and_plugin_versions_match() -> None:
     manifest = json.loads((ROOT / "plugin" / ".claude-plugin" / "plugin.json").read_text())
-    assert _frontmatter()["version"] == manifest["version"] == "0.2.0"
+    assert _frontmatter()["version"] == manifest["version"] == "0.3.0"
 
 
 def test_skill_install_is_consent_bound_and_commit_pinned() -> None:
     text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     assert "ask for approval with `AskUserQuestion`" in text
-    assert "cad-ai-agent.git@6393e61869187eec7416f7fe54bd2cec861ad39a" in text
+    readme = (ROOT / "plugin" / "README.md").read_text(encoding="utf-8")
+    pins = re.compile(r"cad-ai-agent\.git@([0-9a-f]{40})")
+    assert (
+        pins.findall(text) == pins.findall(readme) == ["f44f87ad0a1dad4c6fd8a0b1e639b73ce5e3add8"]
+    )
+    for guide in (text, readme):
+        assert "cad-analyze compare-takeoff --help" in guide
+        assert "cad-analyze review-takeoff --help" in guide
     assert 'cad-ai-agent.git"' not in text
     assert "pip install cad-dxf-agent" not in text
 
@@ -50,3 +58,24 @@ def test_skill_limits_compliance_claims() -> None:
     assert "Screening, not certification" in text
     assert "one drawing unit equals one inch" in text
     assert "Empty `findings`/`issues` means no finding was produced" in text
+
+
+def test_piped_plugin_json_preserves_legacy_and_non_bmp_text(monkeypatch):
+    import io
+    import sys
+
+    from pydantic import BaseModel
+
+    from cad_dxf_agent.cli.formatters import model_json
+
+    class Narrative(BaseModel):
+        description: str
+
+    model = Narrative(description="Café — Ø50 隔壁 🏠")
+    for encoding in ("cp1252", "ascii", "utf-8"):
+        raw = io.BytesIO()
+        stream = io.TextIOWrapper(raw, encoding=encoding, write_through=True)
+        with monkeypatch.context() as active:
+            active.setattr(sys, "stdout", stream)
+            print(model_json(model))
+        assert json.loads(raw.getvalue().decode("utf-8")) == model.model_dump()

@@ -1,12 +1,13 @@
-import { auth } from './firebase';
+import { LOCAL_WORKSPACE } from './authMode';
 
 const API_BASE = import.meta.env.VITE_API_URL || '';
 const DEFAULT_TIMEOUT_MS = 60_000;   // 60s for most requests
 const UPLOAD_TIMEOUT_MS = 300_000;   // 5min for large PDF uploads
 
 async function getToken() {
-  // Dev-mode auth bypass — matches backend CAD_WEB_DEV_MODE
-  if (import.meta.env.VITE_DEV_AUTH === '1') return 'dev-token';
+  // The single-user backend supplies the local identity.
+  if (LOCAL_WORKSPACE) return 'dev-token';
+  const { auth } = await import('./firebase');
   const user = auth.currentUser;
   if (!user) throw new Error('Not authenticated');
   return user.getIdToken();
@@ -26,15 +27,15 @@ function friendlyError(err) {
 async function request(path, options = {}) {
   const token = await getToken();
   const url = `${API_BASE}${path}`;
-  const timeoutMs = options._timeout || DEFAULT_TIMEOUT_MS;
+  const { _timeout: timeoutMs = DEFAULT_TIMEOUT_MS, ...fetchOptions } = options;
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = timeoutMs > 0 ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
   let res;
   try {
     res = await fetch(url, {
-      ...options,
+      ...fetchOptions,
       signal: controller.signal,
       headers: {
         ...options.headers,
@@ -50,10 +51,14 @@ async function request(path, options = {}) {
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    if (res.status === 404 || /not found/i.test(body.detail || '')) {
-      throw new Error("Your session has expired. Please click 'New File' and re-upload your drawing.");
-    }
-    throw new Error(body.detail || `API error: ${res.status}`);
+    const libraryRequest = path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
+    const bundleUnavailable = path.startsWith('/api/revision/download?') && typeof body.detail === 'string' && body.detail.startsWith('No bundle available');
+    const missingSession = !bundleUnavailable && !libraryRequest && (res.status === 404 || /not found/i.test(body.detail || ''));
+    const error = new Error(missingSession
+      ? "Your session has expired. Please click 'New File' and re-upload your drawing."
+      : (body.detail || `API error: ${res.status}`));
+    error.status = res.status;
+    throw error;
   }
 
   return res;
@@ -84,8 +89,14 @@ export async function uploadFile(file) {
   return res.json();
 }
 
+export async function openOfficeExample() {
+  const res = await request('/api/examples/office', { method: 'POST', _timeout: UPLOAD_TIMEOUT_MS });
+  return res.json();
+}
+
 export async function planEdit(sessionId, prompt) {
   const res = await request('/api/plan', {
+    _timeout: 0, // The API enforces the configured planner deadline.
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ session_id: sessionId, prompt }),
@@ -98,6 +109,7 @@ export async function v2Prompt(sessionId, prompt, selectedRegions = null, client
   if (selectedRegions) body.selected_regions = selectedRegions;
   if (clientMetadata) body.client_metadata = clientMetadata;
   const res = await request('/api/v2/prompt', {
+    _timeout: 0, // The API enforces the configured planner deadline.
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -110,6 +122,19 @@ export async function applyChanges(sessionId, selectedOps = null) {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ session_id: sessionId, selected_ops: selectedOps }),
+  });
+  return res.json();
+}
+
+export async function getEditHistory(sessionId) {
+  return (await request(`/api/history?session_id=${encodeURIComponent(sessionId)}`)).json();
+}
+
+export async function restoreEdit(sessionId, direction) {
+  const res = await request(direction === 'undo' ? '/api/undo' : '/api/redo', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: sessionId }),
   });
   return res.json();
 }
@@ -177,6 +202,10 @@ export async function downloadFile(sessionId) {
   const match = disposition.match(/filename="?(.+?)"?$/);
   const filename = match ? match[1] : 'edited.dxf';
 
+  saveBlob(blob, filename);
+}
+
+export function saveBlob(blob, filename) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -235,8 +264,10 @@ export async function revisionApply(sessionId) {
   return res.json();
 }
 
-export async function revisionDownloadBlob(sessionId) {
-  const res = await request(`/api/revision/download?session_id=${sessionId}`);
+export async function revisionDownloadBlob(sessionId, runId) {
+  const query = new URLSearchParams({ session_id: sessionId });
+  if (runId) query.set('run_id', runId);
+  const res = await request(`/api/revision/download?${query}`);
   return res.blob();
 }
 
@@ -292,13 +323,13 @@ export async function getStorageUsage() {
   return res.json();
 }
 
-export async function compareLibraryDocuments(masterDocId, revisionDocId, profile = null) {
-  const res = await request('/api/documents/compare', {
+export async function compareLibraryDocuments(masterDocId, revisionDocId, profile = null, output = 'report') {
+  const res = await request(`/api/documents/compare?output=${output}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ master_doc_id: masterDocId, revision_doc_id: revisionDocId, profile }),
   });
-  return res.json();
+  return output === 'overlay' ? res.blob() : res.json();
 }
 
 // --- Profile + Workspace (EPIC-CAD-30) ---
@@ -345,11 +376,11 @@ export async function entitiesNear(sessionId, x, y, radius = 50, limit = 5) {
 
 // --- v2 Preview / Approve / Apply (EPIC-CAD-08) ---
 
-export async function v2Preview(sessionId) {
+export async function v2Preview(sessionId, selectedOps) {
   const res = await request('/api/v2/preview', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: sessionId }),
+    body: JSON.stringify({ session_id: sessionId, selected_ops: selectedOps }),
   });
   return res.json();
 }
@@ -363,11 +394,11 @@ export async function v2Approve(sessionId, planId, approved, notes = '') {
   return res.json();
 }
 
-export async function v2Apply(sessionId) {
+export async function v2Apply(sessionId, planId) {
   const res = await request('/api/v2/apply', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: sessionId }),
+    body: JSON.stringify({ session_id: sessionId, plan_id: planId }),
   });
   return res.json();
 }

@@ -100,3 +100,152 @@ class TestPlan:
             json={"session_id": "anything", "prompt": "move"},
         )
         assert resp.status_code == 401
+
+
+@pytest.mark.web
+@pytest.mark.parametrize("endpoint", ["/api/plan", "/api/v2/prompt"])
+def test_slow_planning_keeps_health_responsive_and_clear_ordered(
+    client, upload_dxf, auth_user, monkeypatch, endpoint
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from web.backend.main import session_mgr
+
+    from cad_dxf_agent.llm import planner
+
+    session_id, _ = upload_dxf
+    started, release = Event(), Event()
+    run_planner = planner.run_planner
+
+    def waiting_planner(**kwargs):
+        started.set()
+        if not release.wait(10):
+            raise RuntimeError("Test did not release the planner")
+        return run_planner(**kwargs)
+
+    monkeypatch.setattr(planner, "run_planner", waiting_planner)
+    session_body = {"session_id": session_id}
+    with ThreadPoolExecutor(max_workers=3) as requests:
+        plan = requests.submit(
+            client.post, endpoint, json={**session_body, "prompt": "move entity A1 by 10,0"}
+        )
+        try:
+            assert started.wait(5)
+            clear = requests.submit(client.post, "/api/clear-history", json=session_body)
+            health = requests.submit(client.get, "/api/health")
+            assert health.result(timeout=3).status_code == 200
+            with pytest.raises(TimeoutError):
+                clear.result(timeout=0.1)
+        finally:
+            release.set()
+        assert plan.result(timeout=5).status_code == 200
+        assert clear.result(timeout=5).status_code == 200
+
+    session = session_mgr.get(session_id, auth_user["uid"])
+    assert session.conversation_history == []
+    assert session.changeset is None
+    assert session.edit_plan is None
+
+
+@pytest.mark.web
+@pytest.mark.parametrize("endpoint", ["/api/plan", "/api/v2/prompt"])
+@pytest.mark.parametrize("failure", ["timeout", "unavailable"])
+def test_planner_failure_is_actionable_and_the_session_can_plan_again(
+    client, upload_dxf, monkeypatch, endpoint, failure
+):
+    from cad_dxf_agent.llm import planner
+    from cad_dxf_agent.llm.errors import PlannerRetryExhaustedError, PlannerTimeoutError
+
+    sid = {"session_id": upload_dxf[0]}
+    body = {**sid, "prompt": "move the first line east"}
+    expected_status = 504 if failure == "timeout" else 502
+
+    def fail(**kwargs):
+        if failure == "timeout":
+            raise PlannerTimeoutError(12)
+        raise PlannerRetryExhaustedError(2, ValueError("private endpoint diagnostics"))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(planner, "run_planner", fail)
+        response = client.post(endpoint, json=body)
+    assert response.status_code == expected_status
+    detail = response.json()["detail"]
+    assert ("12s budget" if failure == "timeout" else "model endpoint") in detail
+    assert "private endpoint diagnostics" not in detail
+    assert client.post("/api/apply", json=sid).status_code == 400
+    assert client.post(endpoint, json=body).status_code == 200
+
+
+@pytest.mark.web
+@pytest.mark.parametrize("endpoint", ["/api/plan", "/api/v2/prompt"])
+def test_explicit_move_survives_unavailable_model_plugin(
+    client, upload_dxf, sample_dxf, tmp_path, monkeypatch, endpoint
+):
+    import ezdxf
+
+    from cad_dxf_agent.llm import planner
+
+    monkeypatch.setattr(planner.settings, "llm_provider", "missing_cad_plugin:Provider")
+    sid = {"session_id": upload_dxf[0]}
+    line = ezdxf.readfile(sample_dxf).modelspace().query("LINE").first
+    handle = line.dxf.handle
+    prompt = f"move {handle} by (10, 5)"
+    planned = client.post(endpoint, json={**sid, "prompt": prompt})
+    planned.raise_for_status()
+    client.post("/api/apply", json={**sid, "selected_ops": [0]}).raise_for_status()
+    download = client.get("/api/dxf", params={**sid, "type": "edited"})
+    download.raise_for_status()
+    delivered = tmp_path / "offline-move.dxf"
+    delivered.write_bytes(download.content)
+    moved = ezdxf.readfile(delivered).entitydb[handle]
+    assert moved.dxf.start == line.dxf.start + (10, 5, 0)
+    assert moved.dxf.end == line.dxf.end + (10, 5, 0)
+
+
+@pytest.mark.web
+@pytest.mark.parametrize("endpoint", ["/api/plan", "/api/v2/prompt"])
+def test_provider_exit_is_scoped_to_one_browser_request(client, upload_dxf, monkeypatch, endpoint):
+    from cad_dxf_agent.llm import planner
+
+    sid = {"session_id": upload_dxf[0]}
+    request = {**sid, "prompt": "move the first line east"}
+    client.post(endpoint, json=request).raise_for_status()
+
+    def stopped(**kwargs):
+        raise SystemExit("private plugin diagnostics")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(planner, "get_provider", stopped)
+        failed = client.post(endpoint, json=request)
+    assert failed.status_code == 502
+    assert "provider stopped" in failed.json()["detail"]
+    assert "private plugin diagnostics" not in failed.text
+    assert client.post("/api/apply", json=sid).status_code == 400
+    client.get("/api/health").raise_for_status()
+    client.post(endpoint, json=request).raise_for_status()
+
+
+@pytest.mark.web
+@pytest.mark.parametrize("endpoint", ["/api/plan", "/api/v2/prompt"])
+def test_chat_budget_preserves_drawing_and_allows_next_edit(
+    client, upload_dxf, monkeypatch, endpoint
+):
+    import httpx
+
+    from cad_dxf_agent.settings import settings
+
+    sid = {"session_id": upload_dxf[0]}
+    body = {**sid, "prompt": "move the first line east"}
+    client.post(endpoint, json=body).raise_for_status()
+    with monkeypatch.context() as patched:
+        patched.setattr(settings, "llm_provider", "chat-completions")
+        patched.setattr(settings, "llm_base_url", "http://127.0.0.1:11434/v1")
+        patched.setattr(settings, "llm_model", "fixture")
+        patched.setattr(settings, "llm_job_output_tokens", 0)
+        patched.setattr(httpx, "post", lambda *a, **kw: pytest.fail("no completion authorized"))
+        failed = client.post(endpoint, json=body)
+    assert failed.status_code == 422
+    assert "CAD_LLM_JOB_OUTPUT_TOKENS" in failed.json()["detail"]
+    assert client.post("/api/apply", json=sid).status_code == 400
+    client.post(endpoint, json=body).raise_for_status()

@@ -251,3 +251,133 @@ test.describe('Document Library', () => {
     }
   });
 });
+
+test('reconnect remembers the drawing through an outage and clears a confirmed missing document', async ({ page }) => {
+  const key = 'intentcad_active_document_id';
+  const doc = {doc_id: 'recovery-fixture', filename: 'recovery.dxf', file_size_bytes: 120};
+  await page.addInitScript(({key, id}) => {
+    if (!sessionStorage.getItem('recovery-test-started')) {
+      localStorage.setItem(key, id);
+      sessionStorage.setItem('recovery-test-started', '1');
+    }
+  }, {key, id: doc.doc_id});
+  await page.route('**/api/documents', route => route.fulfill({json: {documents: [doc]}}));
+  let missing = false;
+  await page.route('**/api/session/reconnect', route => {
+    expect(route.request().postDataJSON().document_id).toBe(doc.doc_id);
+    return route.fulfill({
+      status: missing ? 404 : 503,
+      json: {detail: missing ? 'Library document not found.' : 'Saved work progress is unavailable.'},
+    });
+  });
+  await page.goto('/');
+  await expect(page.getByText('Saved work progress is unavailable.')).toBeVisible();
+  await expect(page.getByRole('button', {name: doc.filename, exact: true})).toBeVisible();
+  expect(await page.evaluate(k => localStorage.getItem(k), key)).toBe(doc.doc_id);
+  missing = true;
+  await page.reload();
+  await expect(page.getByText('Library document not found.')).toBeVisible();
+  expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
+});
+
+test('library comparison keeps the active drawing and exports both forms of change evidence', async ({ page }) => {
+  const issued = path.join(PROJECT_ROOT, 'tests', 'fixtures', 'revision', 'clean');
+  const suffix = Date.now().toString(36);
+  const docs = [];
+  try {
+    await page.goto('/');
+    for (const [role, fixture] of [['master', 'master'], ['revision', 'revision'], ['copy', 'master']]) {
+      const filename = `${role}-${suffix}.dxf`;
+      const uploaded = page.waitForResponse(res => res.request().method() === 'POST' && res.url().endsWith('/api/documents'));
+      const chooser = page.waitForEvent('filechooser');
+      await page.getByRole('button', { name: 'Upload DXF to library' }).click();
+      await (await chooser).setFiles({
+        name: filename, mimeType: 'application/dxf', buffer: fs.readFileSync(path.join(issued, `${fixture}.dxf`)),
+      });
+      const res = await uploaded;
+      expect(res.ok()).toBeTruthy();
+      const { document } = await res.json();
+      docs.push({ document, url: res.url(), auth: await res.request().headerValue('authorization') });
+    }
+    const [master, revision, copy] = docs.map(d => d.document);
+    await page.getByRole('button', { name: master.filename, exact: true }).click();
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('intentcad_active_document_id'))).toBe(master.doc_id);
+    await page.getByTitle('Show file info').click();
+    await page.getByRole('button', { name: 'Compare from library' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Compare documents from library' });
+    await dialog.getByRole('group', { name: 'Master (baseline)' }).getByRole('button', { name: master.filename }).click();
+    await dialog.getByRole('group', { name: 'Revision' }).getByRole('button', { name: revision.filename }).click();
+    await dialog.getByLabel('Comparison profile (optional)').selectOption('all');
+    await page.route('**/api/documents/compare?output=report', route => route.fulfill({
+      status: 404, json: { detail: 'Revision document not found' },
+    }), { times: 1 });
+    await dialog.getByRole('button', { name: 'Compare', exact: true }).click();
+    await expect(dialog.getByRole('alert')).toHaveText('Revision document not found');
+    await dialog.getByRole('button', { name: 'Compare', exact: true }).click();
+    await expect(dialog.getByRole('heading', { name: '4 changes' })).toBeVisible();
+    await expect(dialog.getByText('Master handle 56 · Revision handle 56')).toBeVisible();
+
+    const reportDownload = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download report' }).click();
+    const report = JSON.parse(fs.readFileSync(await (await reportDownload).path(), 'utf8'));
+    expect(report.sources.master.doc_id).toBe(master.doc_id);
+    expect(report.sources.revision.filename).toBe(revision.filename);
+    expect(report.profile).toBe('all');
+    expect(report.changelog.entries).toHaveLength(4);
+
+    const overlayDownload = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download DXF overlay' }).click();
+    const overlay = await overlayDownload;
+    expect(overlay.suggestedFilename()).toBe('comparison-overlay.dxf');
+    expect(fs.readFileSync(await overlay.path(), 'utf8')).toContain('AI_MOVED');
+    await dialog.getByRole('button', { name: 'Compare another pair' }).click();
+    await dialog.getByRole('group', { name: 'Revision' }).getByRole('button', { name: copy.filename }).click();
+    await dialog.getByRole('button', { name: 'Compare', exact: true }).click();
+    await expect(dialog.getByRole('heading', { name: '0 changes' })).toBeVisible();
+    await dialog.getByRole('button', { name: 'Close compare dialog' }).click();
+    expect(await page.evaluate(() => localStorage.getItem('intentcad_active_document_id'))).toBe(master.doc_id);
+  } finally {
+    for (const { document, url, auth } of docs) {
+      const res = await page.request.delete(`${url}/${document.doc_id}`, { headers: { Authorization: auth } });
+      expect(res.ok()).toBeTruthy();
+    }
+  }
+});
+
+test('retry a failed listing and preserve the last visible drawing on refresh', async ({ page }) => {
+  test.skip(isProduction, 'Exercises a simulated storage outage on the local workstation.');
+  const existing = { doc_id: 'shop', filename: 'shop.dxf', file_size_bytes: 17 };
+  const added = { doc_id: 'office', filename: 'office.dxf', file_size_bytes: 25 };
+  let unavailable = true;
+  const saved = [existing];
+  await page.route('**/api/documents', async route => {
+    if (route.request().method() === 'POST') {
+      saved.push(added);
+      return route.fulfill({ json: { document: added } });
+    }
+    if (unavailable) {
+      return route.fulfill({ status: 503, json: { detail: 'Could not read the document list. Please retry.' } });
+    }
+    return route.fulfill({ json: { documents: saved } });
+  });
+  await page.goto('/');
+  const library = page.getByRole('complementary', { name: 'Document library', exact: true });
+  const retry = library.getByRole('button', { name: 'Retry', exact: true });
+  const existingCard = library.getByRole('button', { name: 'shop.dxf', exact: true });
+  await expect(retry).toBeVisible();
+  await expect(library.getByText('No saved documents.')).toHaveCount(0);
+  unavailable = false;
+  await retry.click();
+  await expect(existingCard).toBeVisible();
+
+  unavailable = true;
+  await library.locator('input[type=file]').setInputFiles({
+    name: 'office.dxf', mimeType: 'application/dxf', buffer: Buffer.from('fixture'),
+  });
+  await expect(retry).toBeVisible();
+  await expect(existingCard).toBeVisible();
+  unavailable = false;
+  await retry.click();
+  await expect(library.getByRole('button', { name: 'office.dxf', exact: true })).toBeVisible();
+  await expect(retry).toHaveCount(0);
+});

@@ -30,6 +30,8 @@ class DetectedZone(BaseModel):
 
     zone_id: str = ""
     boundary: list[Point2D]
+    holes: list[list[Point2D]] = Field(default_factory=list)
+    space: str = "Model"
     area: float
     perimeter: float
     centroid: Point2D
@@ -47,7 +49,9 @@ class ZoneDetectionResult(BaseModel):
     """Aggregate result of zone detection across the drawing."""
 
     zones: list[DetectedZone] = Field(default_factory=list)
-    total_area: float = 0.0
+    total_area: float | None = Field(
+        default=0.0, description="Combined area, or None when the total requires review."
+    )
     zone_count: int = 0
     confidence: float = 0.0
     method: str = "polyline_and_line_tracing"

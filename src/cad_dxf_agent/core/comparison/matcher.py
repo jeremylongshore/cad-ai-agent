@@ -16,6 +16,7 @@ from ...models.comparison_schema import (
     ScoredMatch,
 )
 from ...otel import get_tracer
+from .polyline import active_segments
 from .scorer import find_candidates, score_match
 
 tracer = get_tracer(__name__)
@@ -130,9 +131,18 @@ def _fingerprint(snap: GeometrySnapshot) -> str:
         snap.layer,
         str(rounded_pts),
         snap.text_content or "",
-        snap.block_name or "",
+        snap.matching_block_name or "",
         attrib_str,
     ]
+    if snap.entity_type.value == "LWPOLYLINE":
+        parts.extend(
+            [
+                str(snap.attributes.get("closed", False)),
+                str(round(float(snap.attributes.get("const_width", 0.0)), 9)),
+                str(tuple(round(v, 9) for v in snap.attributes.get("extrusion", (0.0, 0.0, 1.0)))),
+                str(active_segments(snap.attributes)),
+            ]
+        )
     raw = "|".join(parts)
     return hashlib.sha256(raw.encode()).hexdigest()
 

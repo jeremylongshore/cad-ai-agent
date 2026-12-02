@@ -1,8 +1,8 @@
 """Zone detector — finds enclosed spaces in architectural drawings.
 
 Deterministic (no LLM). Two detection strategies:
-1. Closed LWPOLYLINE extraction — entities where first vertex ≈ last vertex
-2. Connected LINE tracing — build endpoint graph, find minimal cycles
+1. Closed planar polyline extraction — entities where first vertex ≈ last vertex
+2. Polygonization of LINE walls, grouped by drawing space
 
 Each detected zone gets area (shoelace formula), perimeter, centroid,
 and a heuristic type label based on area ranges + nearby text.
@@ -12,19 +12,23 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
+from itertools import pairwise
 
+from shapely import STRtree
+from shapely.geometry import LineString, Point, box
 from shapely.geometry import Polygon as ShapelyPolygon
+from shapely.ops import polygonize, unary_union
 
 from cad_dxf_agent.core.primitive_extractors import LayerClassification, classify_layers
 from cad_dxf_agent.models.cad_schema import DrawingContext, EntityType, Point2D
 from cad_dxf_agent.models.zone_schema import DetectedZone, ZoneDetectionResult
 
 from .entity_geometry import entity_is_closed, entity_points
+from .polyline_geometry import polyline_area, polyline_boundary, polyline_length
 
-# --- Detection limits ---
-_MAX_GRAPH_NODES = 500  # Skip cycle detection for graphs larger than this
-_MAX_CYCLES = 50  # Stop cycle search after this many results
-_MAX_CYCLE_LENGTH = 20  # Maximum edges in a single cycle
+# Intersecting detail strokes can produce quadratically many faces during noding.
+_MAX_WALL_CROSSINGS = 20_000
+_MAX_ZONE_OVERLAP_CHECKS = 20_000
 
 # --- Zone classification thresholds (area in drawing units²) ---
 _AREA_CLOSET_MAX = 20
@@ -43,12 +47,16 @@ def detect_zones(
     context: DrawingContext,
     *,
     tolerance: float = 0.5,
+    replay_legacy_schedule: bool = False,
+    separate_elevations: bool = True,
 ) -> ZoneDetectionResult:
     """Detect enclosed zones/rooms from drawing geometry.
 
     Args:
         context: Drawing context with entities.
         tolerance: Distance threshold for point matching (default 0.5 units).
+        replay_legacy_schedule: Reproduce the room and warning rules of v1/v2 evidence.
+        separate_elevations: Find floor boundaries and labels in their horizontal world plane (v5).
 
     Returns:
         ZoneDetectionResult with detected zones, total area, and confidence.
@@ -60,31 +68,85 @@ def detect_zones(
     structural_layers = _get_structural_layers(layer_cls)
 
     # Collect text entities for zone label inference
-    text_entities = _collect_text_entities(context)
+    separate_elevations = separate_elevations and not replay_legacy_schedule
+    text_entities = _collect_text_entities(context, separate_elevations)
 
     zones: list[DetectedZone] = []
 
-    # Strategy 1: closed LWPOLYLINE extraction
-    polyline_zones = _extract_closed_polylines(context, structural_layers, tolerance)
+    # Strategy 1: closed planar polyline boundaries
+    polyline_zones = _extract_closed_polylines(
+        context, structural_layers, tolerance, not replay_legacy_schedule, separate_elevations
+    )
     zones.extend(polyline_zones)
 
     # Strategy 2: connected LINE tracing
-    line_zones = _extract_line_cycles(context, structural_layers, tolerance)
+    warnings: list[str] = []
+    line_zones = _extract_line_cycles(
+        context, structural_layers, tolerance, warnings, separate_elevations
+    )
     zones.extend(line_zones)
+    # Replaying older schedules must reproduce their original boundary and warning rules.
+    ambiguous = (
+        [] if replay_legacy_schedule else _overlapping_room_warnings(zones, separate_elevations)
+    )
+    warnings.extend(ambiguous)
 
     # Classify zone types based on area + nearby text
     for zone in zones:
-        zone.inferred_type = _classify_zone(zone, text_entities)
+        plane = (zone.space, (zone.centroid.z or 0.0) if separate_elevations else None)
+        zone.inferred_type = _classify_zone(zone, text_entities.get(plane, []))
 
-    total_area = sum(z.area for z in zones)
+    total_area = None if ambiguous else sum(z.area for z in zones)
     confidence = min(1.0, len(zones) * 0.2) if zones else 0.0
 
     return ZoneDetectionResult(
+        warnings=warnings,
         zones=zones,
         total_area=total_area,
         zone_count=len(zones),
         confidence=confidence,
     )
+
+
+def _overlapping_room_warnings(zones: list[DetectedZone], separate_elevations: bool) -> list[str]:
+    """Check for overlap within each measured plane, respecting interior rings and shared walls."""
+    by_plane: dict[tuple[str, float | None], list[DetectedZone]] = defaultdict(list)
+    for zone in zones:
+        elevation = (zone.centroid.z or 0.0) if separate_elevations else None
+        by_plane[zone.space, elevation].append(zone)
+    warnings = []
+    for (space, _), candidates in by_plane.items():
+        polygons = [
+            ShapelyPolygon(
+                [(p.x, p.y) for p in zone.boundary],
+                [[(p.x, p.y) for p in ring] for ring in zone.holes],
+            )
+            for zone in candidates
+        ]
+        tree = STRtree(polygons)
+        checks = 0
+        for i, poly in enumerate(polygons):
+            if not poly.is_valid:
+                warnings.append(
+                    f"{space}: invalid boundary for zone {candidates[i].zone_id}. Review room area."
+                )
+                break
+            nearby = tree.query(poly)
+            previous = nearby[nearby < i]
+            checks += len(previous)
+            if checks > _MAX_ZONE_OVERLAP_CHECKS:
+                warnings.append(f"{space}: too many possible room overlaps to verify the total.")
+                break
+            overlap = next(
+                (j for j in previous if poly.relate_pattern(polygons[j], "T********")), None
+            )
+            if overlap is not None:
+                warnings.append(
+                    f"{space}: zones {candidates[overlap].zone_id} and {candidates[i].zone_id} "
+                    "overlap in plan. Review the floor-area total before using it."
+                )
+                break
+    return warnings
 
 
 def _get_structural_layers(layer_cls: LayerClassification) -> set[str]:
@@ -109,14 +171,19 @@ def _get_structural_layers(layer_cls: LayerClassification) -> set[str]:
 
 def _collect_text_entities(
     context: DrawingContext,
-) -> list[tuple[Point2D, str]]:
-    """Collect (position, text) pairs from TEXT and MTEXT entities."""
-    results = []
+    separate_elevations: bool,
+) -> dict[tuple[str, float | None], list[tuple[Point2D, str]]]:
+    """Group room labels by layout and, for current measurements, their world elevation."""
+    results: dict[tuple[str, float | None], list[tuple[Point2D, str]]] = defaultdict(list)
     for entity in context.entities:
         if entity.entity_type not in (EntityType.TEXT, EntityType.MTEXT):
             continue
         if entity.text_content and entity.insert_point:
-            results.append((entity.insert_point, entity.text_content.strip().upper()))
+            point = entity.insert_point
+            if separate_elevations and (world := entity.attributes.get("world_insert")):
+                point = Point2D(x=world[0], y=world[1], z=world[2])
+            elevation = (point.z or 0.0) if separate_elevations else None
+            results[entity.space, elevation].append((point, entity.text_content.strip().upper()))
     return results
 
 
@@ -124,11 +191,17 @@ def _extract_closed_polylines(
     context: DrawingContext,
     structural_layers: set[str],
     tolerance: float,
+    include_classic_polylines: bool,
+    separate_elevations: bool,
 ) -> list[DetectedZone]:
-    """Find closed LWPOLYLINE entities and convert to zones."""
+    """Find planar closed boundaries eligible for floor-area detection."""
     zones = []
     for entity in context.entities:
-        if entity.entity_type != EntityType.LWPOLYLINE:
+        if entity.entity_type != EntityType.LWPOLYLINE and not (
+            include_classic_polylines
+            and entity.entity_type == EntityType.POLYLINE
+            and entity.attributes.get("polyline_plane") == "horizontal"
+        ):
             continue
 
         # Layer filtering: skip non-structural layers if we have structural ones
@@ -136,31 +209,44 @@ def _extract_closed_polylines(
             continue
 
         vertices = entity_points(entity)
-        if len(vertices) < 3:
+        if len(vertices) < 2:
             continue
-
-        # Check closure: explicit is_closed flag OR first vertex ≈ last vertex
         is_closed = entity_is_closed(entity)
         if not is_closed and not _points_close(vertices[0], vertices[-1], tolerance):
             continue
 
-        # Remove duplicated closing vertex if present
-        working = vertices[:]
-        if len(working) > 1 and _points_close(working[0], working[-1], tolerance):
-            working = working[:-1]
-
-        if len(working) < 3:
+        bulges = entity.attributes.get("bulges", ())
+        if separate_elevations and (normal := entity.attributes.get("lwpolyline_normal")):
+            if normal[0] != 0 or normal[1] != 0 or not normal[2]:
+                continue
+            if normal[2] < 0:
+                vertices = [Point2D(x=-p.x, y=p.y, z=-(p.z or 0.0)) for p in vertices]
+                bulges = [-b for b in bulges]
+        if any(bulges if is_closed else bulges[:-1]):
+            working = polyline_boundary(vertices, bulges, is_closed)
+            area = polyline_area(vertices, bulges, is_closed)
+            perimeter = polyline_length(vertices, bulges, is_closed)
+            if not is_closed:
+                perimeter += math.hypot(
+                    vertices[-1].x - vertices[0].x, vertices[-1].y - vertices[0].y
+                )
+        else:
+            working = vertices
+            if _points_close(working[0], working[-1], tolerance):
+                working = working[:-1]
+            if len(working) < 3:
+                continue
+            area = _shoelace_area(working)
+            perimeter = _polygon_perimeter(working)
+        if area <= 0 or len(working) < 3:
             continue
-
-        area = _shoelace_area(working)
-        if area <= 0:
-            continue
-
-        perimeter = _polygon_perimeter(working)
         centroid = _polygon_centroid(working)
+        if separate_elevations:
+            centroid.z = working[0].z or 0.0
 
         zones.append(
             DetectedZone(
+                space=entity.space,
                 boundary=working,
                 area=area,
                 perimeter=perimeter,
@@ -176,12 +262,11 @@ def _extract_line_cycles(
     context: DrawingContext,
     structural_layers: set[str],
     tolerance: float,
+    warnings: list[str],
+    separate_elevations: bool,
 ) -> list[DetectedZone]:
-    """Find cycles formed by connected LINE segments."""
-    # Build adjacency graph from LINE endpoints
-    graph: dict[tuple[float, float], list[tuple[tuple[float, float], str]]] = defaultdict(list)
-    line_entities = []
-
+    """Node wall intersections and extract bounded faces within each horizontal plane."""
+    by_plane: dict[tuple[str, float | None], list[tuple[LineString, str]]] = defaultdict(list)
     for entity in context.entities:
         if entity.entity_type != EntityType.LINE:
             continue
@@ -190,112 +275,69 @@ def _extract_line_cycles(
         points = entity_points(entity)
         if len(points) < 2:
             continue
-
-        start = _snap_point(points[0].x, points[0].y, tolerance)
-        end = _snap_point(points[1].x, points[1].y, tolerance)
-
-        if start == end:
+        elevation = (points[0].z or 0.0) if separate_elevations else None
+        if separate_elevations and elevation != (points[1].z or 0.0):
             continue
-
-        graph[start].append((end, entity.handle))
-        graph[end].append((start, entity.handle))
-        line_entities.append(entity)
-
-    if len(graph) < 3:
-        return []
-
-    # Find minimal cycles using DFS
-    cycles = _find_minimal_cycles(graph)
+        start, end = (_snap_point(p.x, p.y, tolerance) for p in points[:2])
+        if start != end:
+            by_plane[entity.space, elevation].append((LineString([start, end]), entity.handle))
 
     zones = []
-    for cycle_points, cycle_handles in cycles:
-        vertices = [Point2D(x=p[0], y=p[1]) for p in cycle_points]
-        if len(vertices) < 3:
-            continue
-
-        area = _shoelace_area(vertices)
-        if area <= 0:
-            continue
-
-        perimeter = _polygon_perimeter(vertices)
-        centroid = _polygon_centroid(vertices)
-
-        zones.append(
-            DetectedZone(
-                boundary=vertices,
-                area=area,
-                perimeter=perimeter,
-                centroid=centroid,
-                source_handles=list(cycle_handles),
-                confidence=0.8,  # lower than polyline zones
+    for (space, elevation), walls in by_plane.items():
+        lines = [line for line, _ in walls]
+        index = STRtree(lines)
+        if _too_many_crossings(lines, index):
+            warnings.append(
+                f"Skipped LINE zones in {space}: more than {_MAX_WALL_CROSSINGS} wall crossings."
             )
-        )
-
+            continue
+        # Union splits walls at T-junctions and crossings and dissolves duplicate edges.
+        for face in polygonize(unary_union(lines)):
+            polygon = face.normalize()
+            handles: set[str] = set()
+            for ring in (polygon.exterior, *polygon.interiors):
+                for start, end in pairwise(ring.coords):
+                    # A GEOS intersection can lie a few ulps off its original line.
+                    # Both endpoints must lie on the source, excluding corner touches.
+                    epsilon = 8 * max(math.ulp(v) for v in (*start, *end))
+                    a, b = Point(start), Point(end)
+                    for i in index.query(
+                        box(a.x - epsilon, a.y - epsilon, a.x + epsilon, a.y + epsilon)
+                    ):
+                        line, handle = walls[i]
+                        if line.distance(a) <= epsilon and line.distance(b) <= epsilon:
+                            handles.add(handle)
+            zones.append(
+                DetectedZone(
+                    space=space,
+                    boundary=[
+                        Point2D(x=x, y=y, z=elevation) for x, y in polygon.exterior.coords[:-1]
+                    ],
+                    holes=[
+                        [Point2D(x=x, y=y, z=elevation) for x, y in ring.coords[:-1]]
+                        for ring in polygon.interiors
+                    ],
+                    area=polygon.area,
+                    perimeter=polygon.length,
+                    centroid=Point2D(x=polygon.centroid.x, y=polygon.centroid.y, z=elevation),
+                    source_handles=sorted(handles),
+                    confidence=0.8,
+                )
+            )
     return zones
 
 
-def _find_minimal_cycles(
-    graph: dict[tuple[float, float], list[tuple[tuple[float, float], str]]],
-) -> list[tuple[list[tuple[float, float]], set[str]]]:
-    """Find minimal cycles in the LINE endpoint graph.
-
-    Returns list of (ordered_vertices, handle_set) pairs.
-    Uses bounded DFS to avoid combinatorial explosion.
-    """
-    found: list[tuple[list[tuple[float, float]], set[str]]] = []
-    seen_cycles: set[frozenset[tuple[float, float]]] = set()
-
-    nodes = list(graph.keys())
-    if len(nodes) > _MAX_GRAPH_NODES:
-        return []  # Too many nodes, skip cycle detection
-
-    for start_node in nodes:
-        if len(found) >= _MAX_CYCLES:
-            break
-        _dfs_cycles(graph, start_node, _MAX_CYCLE_LENGTH, found, seen_cycles)
-
-    return found
-
-
-def _dfs_cycles(
-    graph: dict[tuple[float, float], list[tuple[tuple[float, float], str]]],
-    start: tuple[float, float],
-    max_depth: int,
-    found: list[tuple[list[tuple[float, float]], set[str]]],
-    seen_cycles: set[frozenset[tuple[float, float]]],
-) -> None:
-    """DFS from start to find cycles back to start."""
-    # Stack: (current_node, path, handles, visited)
-    stack: list[
-        tuple[
-            tuple[float, float],
-            list[tuple[float, float]],
-            set[str],
-            set[tuple[float, float]],
-        ]
-    ] = [(start, [start], set(), {start})]
-
-    while stack:
-        if len(found) >= _MAX_CYCLES:
-            return
-
-        node, path, handles, visited = stack.pop()
-
-        for neighbor, handle in graph[node]:
-            if neighbor == start and len(path) >= 3:
-                # Found a cycle
-                cycle_key = frozenset(path)
-                if cycle_key not in seen_cycles:
-                    seen_cycles.add(cycle_key)
-                    found.append((list(path), handles | {handle}))
-                continue
-
-            if neighbor in visited:
-                continue
-            if len(path) >= max_depth:
-                continue
-
-            stack.append((neighbor, path + [neighbor], handles | {handle}, visited | {neighbor}))
+def _too_many_crossings(lines: list[LineString], index: STRtree) -> bool:
+    """Bound face creation on dense cross-hatching without capping sparse floor plans."""
+    if len(lines) * (len(lines) - 1) // 2 <= _MAX_WALL_CROSSINGS:
+        return False
+    crossings = 0
+    for i, line in enumerate(lines):
+        # Each pair is returned twice; count it only at its lower index.
+        crossings += int((index.query(line, predicate="crosses") > i).sum())
+        if crossings > _MAX_WALL_CROSSINGS:
+            return True
+    return False
 
 
 def _classify_zone(

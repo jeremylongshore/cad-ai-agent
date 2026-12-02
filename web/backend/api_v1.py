@@ -247,6 +247,7 @@ async def detect_zones(file: UploadFile = File(...)):
         return {
             "zone_count": result.zone_count,
             "total_area": result.total_area,
+            "warnings": result.warnings,
             "zones": zones,
         }
 

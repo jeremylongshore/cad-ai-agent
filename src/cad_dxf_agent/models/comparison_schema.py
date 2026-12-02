@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, computed_field, model_validator
 
@@ -201,6 +201,10 @@ class GeometrySnapshot(BaseModel):
         description="Geometry-based stable ID (assigned by assign_stable_ids)",
     )
 
+    @property
+    def matching_block_name(self) -> str | None:
+        return self.attributes.get("block_family_id", self.block_name)
+
     @computed_field  # type: ignore[prop-decorator]
     @property
     def centroid(self) -> Point2D:
@@ -379,6 +383,10 @@ class DiffSummaryData(BaseModel):
 class ComparisonResult(BaseModel):
     """Full result of comparing two DXF files."""
 
+    source_sha256: tuple[str, str] | None = Field(
+        default=None, description="SHA-256 of the master and revision used for comparison, in order"
+    )
+
     changes: list[EntityChange] = Field(default_factory=list)
     summary: dict[str, int] = Field(
         default_factory=lambda: {
@@ -467,6 +475,13 @@ class ApprovalStatus(StrEnum):
     FORCE_APPROVED = "force_approved"
 
 
+class RevisionReviewer(BaseModel, frozen=True):
+    """Source and identifier supplied when a revision decision was made."""
+
+    source: Literal["browser_session", "cli_label"]
+    identifier: str = Field(min_length=1)
+
+
 class ApprovalDecision(BaseModel):
     """A user or system decision on a single RevisionOp."""
 
@@ -474,6 +489,7 @@ class ApprovalDecision(BaseModel):
     status: ApprovalStatus = ApprovalStatus.PENDING
     reason: str = ""
     decided_at: str | None = Field(default=None, description="ISO-8601 timestamp")
+    reviewer: RevisionReviewer | None = None
 
 
 class ApprovalConfig(BaseModel):

@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import logging
+import math
+from collections.abc import Iterator
 from pathlib import Path
 
 import ezdxf
+from ezdxf.lldxf.const import DXF12
+from ezdxf.lldxf.encoding import encode
 
+from ..models.cad_schema import DrawingUnit
 from ..models.config_schema import RevisionNoteConfig
 from ..models.ops_schema import AppliedChange, OpType
 from ..otel import get_tracer
+from .units import drawing_unit_from_document
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
@@ -18,6 +24,8 @@ tracer = get_tracer(__name__)
 def generate_note_text(
     changes: list[AppliedChange],
     config: RevisionNoteConfig,
+    *,
+    drawing_unit: DrawingUnit = DrawingUnit.UNITLESS,
 ) -> str:
     """Generate deterministic revision note text from applied changes.
 
@@ -34,7 +42,7 @@ def generate_note_text(
 
     summaries = []
     for change in successful:
-        summary = _summarize_change(change)
+        summary = _summarize_change(change, drawing_unit)
         if summary:
             summaries.append(summary)
 
@@ -87,16 +95,30 @@ def insert_revision_note(
         if config.layer_name not in doc.layers:
             doc.layers.add(config.layer_name, color=7)
 
-        note_text = generate_note_text(changes, config)
-
-        target.add_mtext(
-            note_text,
-            dxfattribs={
-                "layer": config.layer_name,
-                "insert": (config.anchor_point.x, config.anchor_point.y),
-                "char_height": config.text_height,
-            },
+        note_text = generate_note_text(
+            changes, config, drawing_unit=drawing_unit_from_document(doc)
         )
+
+        x, y = config.anchor_point.x, config.anchor_point.y
+        if doc.dxfversion <= DXF12:
+            for line_number, line in enumerate(_r12_note_lines(note_text, doc.output_encoding)):
+                target.add_text(
+                    line,
+                    dxfattribs={
+                        "layer": config.layer_name,
+                        "insert": (x, y - line_number * 1.5 * config.text_height),
+                        "height": config.text_height,
+                    },
+                )
+        else:
+            target.add_mtext(
+                note_text,
+                dxfattribs={
+                    "layer": config.layer_name,
+                    "insert": (x, y),
+                    "char_height": config.text_height,
+                },
+            )
 
         doc.saveas(str(output_path))
         logger.info(
@@ -108,16 +130,35 @@ def insert_revision_note(
         return note_text
 
 
-def _summarize_change(change: AppliedChange) -> str:
+def _r12_note_lines(text: str, encoding: str) -> Iterator[str]:
+    """Keep each legacy TEXT value within 255 encoded bytes, including DXF escapes."""
+    for paragraph in text.splitlines():
+        start = 0
+        size = 0
+        for index, char in enumerate(paragraph):
+            char_size = len(encode(char, encoding))
+            if size + char_size > 255:
+                yield paragraph[start:index]
+                start, size = index, 0
+            size += char_size
+        yield paragraph[start:]
+
+
+def _summarize_change(change: AppliedChange, drawing_unit: DrawingUnit) -> str:
     """Generate a concise summary for a single applied change."""
     op = change.operation
 
     if op.op_type == OpType.MOVE_ENTITY:
         dx = op.params.get("dx", 0)
         dy = op.params.get("dy", 0)
-        direction = _describe_direction(dx, dy)
-        distance = _format_distance(dx, dy)
-        return f"Moved entity {direction} {distance}"
+        space = change.entity_space or op.target_space
+        unit = drawing_unit.name.lower().replace("_", " ")
+        if space.casefold() != "model":
+            unit = "layout units"
+        elif drawing_unit == DrawingUnit.UNITLESS:
+            unit = "drawing units"
+        distance = math.hypot(dx, dy)
+        return f"Moved entity (dx {dx}, dy {dy}), distance {distance:.12g} ({unit})"
 
     elif op.op_type == OpType.EDIT_TEXT:
         new_text = op.params.get("new_text", "")
@@ -184,25 +225,3 @@ def _summarize_change(change: AppliedChange) -> str:
         return f"Added text '{truncated}'"
 
     return ""
-
-
-def _describe_direction(dx: float, dy: float) -> str:
-    """Describe movement direction in cardinal terms."""
-    parts = []
-    if abs(dy) > 0.001:
-        parts.append("north" if dy > 0 else "south")
-    if abs(dx) > 0.001:
-        parts.append("east" if dx > 0 else "west")
-    return "-".join(parts) if parts else ""
-
-
-def _format_distance(dx: float, dy: float) -> str:
-    """Format distance as engineering-friendly string."""
-    import math
-
-    dist = math.hypot(dx, dy)
-    if dist < 12:
-        return f'{dist:.1f}"'
-    feet = int(dist // 12)
-    inches = dist % 12
-    return f"{feet}'-{inches:.0f}\""

@@ -1,11 +1,13 @@
-import { Component } from 'react';
+import { Component, lazy, Suspense } from 'react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
-import { useAuth } from './hooks/useAuth';
+import { LOCAL_WORKSPACE } from './lib/authMode';
 import Workspace from './components/Workspace';
-import LoginPage from './components/LoginPage';
 import Privacy from './components/Privacy';
 import Terms from './components/Terms';
 import NotFound from './components/NotFound';
+
+const HostedWorkspace = LOCAL_WORKSPACE ? null : lazy(() => import('./components/HostedWorkspace'));
+const localUser = { uid: 'dev-user', displayName: 'Local workstation' };
 
 class ErrorBoundary extends Component {
   constructor(props) {
@@ -49,43 +51,18 @@ class ErrorBoundary extends Component {
   }
 }
 
-function AuthGate({ user, loading, authState }) {
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center" style={{ height: '100vh' }}>
-        <div className="spinner spinner--lg" role="status">
-          <span className="sr-only">Loading...</span>
-        </div>
-      </div>
-    );
-  }
-
-  if (!user) {
-    return (
-      <LoginPage
-        onSignInWithGoogle={authState.signInWithGoogle}
-        onSignInWithEmail={authState.signInWithEmail}
-        onSignUpWithEmail={authState.signUpWithEmail}
-        error={authState.error}
-        clearError={authState.clearError}
-      />
-    );
-  }
-
-  return <Workspace user={user} onSignOut={authState.signOut} />;
-}
-
 export default function App() {
-  const authState = useAuth();
-  const { user, loading } = authState;
-
   return (
     <ErrorBoundary>
       <BrowserRouter>
         <Routes>
           <Route
             path="/"
-            element={<AuthGate user={user} loading={loading} authState={authState} />}
+            element={LOCAL_WORKSPACE ? <Workspace user={localUser} /> : (
+              <Suspense fallback={<div role="status">Loading workspace…</div>}>
+                <HostedWorkspace />
+              </Suspense>
+            )}
           />
           <Route path="/app" element={<Navigate to="/" replace />} />
           <Route path="/login" element={<Navigate to="/" replace />} />

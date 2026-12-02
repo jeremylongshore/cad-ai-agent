@@ -1262,6 +1262,7 @@
 
 .control-point-marker {
   position: absolute;
+  transform: translate(-50%, -50%);
   width: 22px;
   height: 22px;
   border: 2px solid var(--accent-primary);

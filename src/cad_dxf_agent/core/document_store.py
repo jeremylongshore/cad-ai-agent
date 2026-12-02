@@ -1,16 +1,22 @@
 """Document store — ABC + InMemory + GCS implementations for persistent user documents.
 
 Documents are permanently stored per-user, independent of ephemeral sessions.
-InMemoryDocumentStore is for testing. GCSDocumentStore is for production.
+The local SQLite implementation lives in local_document_store. InMemoryDocumentStore
+is for temporary sessions and tests. GCSDocumentStore serves hosted deployments.
 """
 
 from __future__ import annotations
 
 import abc
+import base64
+import json
 import logging
 from pathlib import Path
 from threading import Lock
 from typing import Any
+from uuid import uuid4
+
+from pydantic import ValidationError
 
 from cad_dxf_agent.models.document_schema import UserDocument
 from cad_dxf_agent.models.work_progress_schema import WorkProgress
@@ -25,6 +31,10 @@ MAX_TOTAL_STORAGE_BYTES = 100 * 1024 * 1024  # 100 MB per user
 
 class StorageLimitError(Exception):
     """Raised when a storage limit is exceeded."""
+
+
+class DocumentListUnavailableError(Exception):
+    """The store could not read a complete document listing."""
 
 
 class DocumentStore(abc.ABC):
@@ -85,6 +95,16 @@ class DocumentStore(abc.ABC):
     def get_working_dxf(self, user_id: str, doc_id: str) -> bytes | None:
         """Retrieve the saved working DXF bytes, or None."""
         return None
+
+    def get_work_snapshot(
+        self, user_id: str, doc_id: str
+    ) -> tuple[WorkProgress | None, bytes | None]:
+        """Read the saved progress and any associated drawing for restoration."""
+        progress = self.get_work_progress(user_id, doc_id)
+        drawing = (
+            self.get_working_dxf(user_id, doc_id) if progress and progress.has_working_dxf else None
+        )
+        return progress, drawing
 
     def clear_work_progress(self, user_id: str, doc_id: str) -> bool:
         """Remove saved work progress. Returns True if there was something to clear."""
@@ -310,81 +330,113 @@ class GCSDocumentStore(DocumentStore):
 
         return doc
 
-    def get_document(self, user_id: str, doc_id: str) -> UserDocument | None:
-        try:
-            meta_blob = self._bucket().blob(f"{self._doc_prefix(user_id, doc_id)}metadata.json")
-            if not meta_blob.exists():
-                return None
-            doc = UserDocument.model_validate_json(meta_blob.download_as_text())
-            if doc.status != "active":
-                return None
-            return doc
-        except Exception:
-            logger.warning("Failed to fetch document from GCS", exc_info=True)
+    def _get_document_record(self, user_id: str, doc_id: str) -> tuple[UserDocument, int] | None:
+        blob = self._bucket().get_blob(f"{self._doc_prefix(user_id, doc_id)}metadata.json")
+        if blob is None:
             return None
+        # Media downloads can replace blob properties with response headers.
+        generation = int(blob.generation)
+        doc = UserDocument.model_validate_json(blob.download_as_text())
+        return (doc, generation) if doc.status == "active" else None
+
+    def get_document(self, user_id: str, doc_id: str) -> UserDocument | None:
+        record = self._get_document_record(user_id, doc_id)
+        if record is None:
+            return None
+        doc, _ = record
+        progress = self._bucket().get_blob(f"{self._doc_prefix(user_id, doc_id)}work_progress.json")
+        if progress is not None:
+            doc.has_work_progress = self._has_progress(progress)
+        return doc
 
     def list_documents(self, user_id: str) -> list[UserDocument]:
         results = []
+        progress_states = {}
         try:
             blobs = self._bucket().list_blobs(prefix=f"{self._prefix}{user_id}/")
             for blob in blobs:
-                if not blob.name.endswith("metadata.json"):
+                if blob.name.endswith("/work_progress.json"):
+                    progress_states[blob.name.rsplit("/", 2)[-2]] = self._has_progress(blob)
                     continue
+                if not blob.name.endswith("/metadata.json"):
+                    continue
+                raw = blob.download_as_bytes()
                 try:
-                    doc = UserDocument.model_validate_json(blob.download_as_text())
+                    doc = UserDocument.model_validate_json(raw)
                     if doc.status == "active":
                         results.append(doc)
-                except Exception as exc:
+                except ValidationError as exc:
                     logger.debug("Skipping malformed doc blob %s: %s", blob.name, exc)
         except Exception as exc:
-            logger.exception("Failed to list documents from GCS: %s", exc)
+            raise DocumentListUnavailableError("Document listing incomplete.") from exc
+        for doc in results:
+            doc.has_work_progress = progress_states.get(doc.doc_id, doc.has_work_progress)
         return results
 
-    def delete_document(self, user_id: str, doc_id: str) -> bool:
-        doc = self.get_document(user_id, doc_id)
-        if doc is None:
+    def _update_metadata(self, user_id: str, doc_id: str, *, delete: bool) -> bool:
+        record = self._get_document_record(user_id, doc_id)
+        if record is None:
             return False
+        doc, generation = record
+        if delete:
+            doc.status = "deleted"
+        else:
+            doc.touch()
+        blob = self._bucket().blob(f"{self._doc_prefix(user_id, doc_id)}metadata.json")
+        blob.upload_from_string(
+            doc.model_dump_json(),
+            content_type="application/json",
+            if_generation_match=generation,
+        )
+        return True
 
-        doc.status = "deleted"
-        try:
-            meta_blob = self._bucket().blob(f"{self._doc_prefix(user_id, doc_id)}metadata.json")
-            meta_blob.upload_from_string(
-                doc.model_dump_json(),
-                content_type="application/json",
-            )
-            return True
-        except Exception:
-            logger.exception("Failed to delete document from GCS")
-            return False
+    def delete_document(self, user_id: str, doc_id: str) -> bool:
+        return self._update_metadata(user_id, doc_id, delete=True)
 
     def touch_document(self, user_id: str, doc_id: str) -> bool:
-        doc = self.get_document(user_id, doc_id)
-        if doc is None:
-            return False
-        doc.touch()
         try:
-            meta_blob = self._bucket().blob(f"{self._doc_prefix(user_id, doc_id)}metadata.json")
-            meta_blob.upload_from_string(
-                doc.model_dump_json(),
-                content_type="application/json",
-            )
-            return True
+            return self._update_metadata(user_id, doc_id, delete=False)
         except Exception:
+            # Recording access is best effort. A later edit or deletion takes precedence.
             logger.warning("Failed to touch document in GCS", exc_info=True)
             return False
 
     def get_file_data(self, user_id: str, doc_id: str) -> bytes | None:
-        doc = self.get_document(user_id, doc_id)
-        if doc is None:
+        if self._get_document_record(user_id, doc_id) is None:
             return None
+        file_blob = self._bucket().blob(f"{self._doc_prefix(user_id, doc_id)}original.dxf")
+        if not file_blob.exists():
+            return None
+        return bytes(file_blob.download_as_bytes())
+
+    @staticmethod
+    def _has_progress(blob: Any) -> bool:
+        # Legacy progress objects have no custom metadata and always represent a save.
+        return (blob.metadata or {}).get("cad-work-state") != "cleared"
+
+    @staticmethod
+    def _publish_progress(bucket: Any, key: str, previous: Any, record: dict[str, Any]) -> None:
+        # Contents and badge are replaced together. A concurrent change rejects this write.
+        blob = bucket.blob(key)
+        publication_id = uuid4().hex
+        blob.metadata = {
+            "cad-work-state": "saved" if record["progress"] is not None else "cleared",
+            "cad-publication-id": publication_id,
+        }
         try:
-            file_blob = self._bucket().blob(f"{self._doc_prefix(user_id, doc_id)}original.dxf")
-            if not file_blob.exists():
-                return None
-            return bytes(file_blob.download_as_bytes())
+            blob.upload_from_string(
+                json.dumps(record, separators=(",", ":")),
+                content_type="application/json",
+                if_generation_match=int(previous.generation) if previous is not None else 0,
+            )
         except Exception:
-            logger.warning("Failed to download document from GCS", exc_info=True)
-            return None
+            # A transport error can arrive after GCS has committed the write.
+            current = bucket.get_blob(key)
+            if (
+                current is None
+                or (current.metadata or {}).get("cad-publication-id") != publication_id
+            ):
+                raise
 
     def save_work_progress(
         self,
@@ -393,83 +445,88 @@ class GCSDocumentStore(DocumentStore):
         progress: WorkProgress,
         working_dxf_path: Path | None = None,
     ) -> None:
-        try:
-            bucket = self._bucket()
-            prefix = self._doc_prefix(user_id, doc_id)
+        if (progress.user_id, progress.doc_id) != (user_id, doc_id):
+            raise ValueError("Work progress belongs to another document.")
+        if progress.has_working_dxf != (working_dxf_path is not None):
+            raise ValueError("Work progress and the edited drawing must be saved together.")
+        if self._get_document_record(user_id, doc_id) is None:
+            raise ValueError("The library document no longer exists.")
 
-            # Save progress JSON
-            prog_blob = bucket.blob(f"{prefix}work_progress.json")
-            prog_blob.upload_from_string(
-                progress.model_dump_json(),
-                content_type="application/json",
-            )
+        bucket = self._bucket()
+        key = f"{self._doc_prefix(user_id, doc_id)}work_progress.json"
+        previous = bucket.get_blob(key)
+        encoded = None
+        if working_dxf_path is not None:
+            drawing = working_dxf_path.read_bytes()
+            if not drawing:
+                raise ValueError("The edited drawing is empty.")
+            encoded = base64.b64encode(drawing).decode("ascii")
 
-            # Save working DXF if provided
-            if working_dxf_path and working_dxf_path.exists():
-                dxf_blob = bucket.blob(f"{prefix}working.dxf")
-                dxf_blob.upload_from_filename(str(working_dxf_path))
+        self._publish_progress(
+            bucket,
+            key,
+            previous,
+            {
+                "snapshot_version": 1,
+                "progress": progress.model_dump(mode="json"),
+                "working_dxf": encoded,
+            },
+        )
 
-            # Update has_work_progress on document metadata
-            doc = self.get_document(user_id, doc_id)
-            if doc:
-                doc.has_work_progress = True
-                meta_blob = bucket.blob(f"{prefix}metadata.json")
-                meta_blob.upload_from_string(
-                    doc.model_dump_json(),
-                    content_type="application/json",
-                )
+    def get_work_snapshot(
+        self, user_id: str, doc_id: str
+    ) -> tuple[WorkProgress | None, bytes | None]:
+        bucket = self._bucket()
+        prefix = self._doc_prefix(user_id, doc_id)
+        blob = bucket.get_blob(f"{prefix}work_progress.json")
+        if blob is None:
+            return None, None
+        record = json.loads(blob.download_as_text())
+        if "snapshot_version" in record:
+            if record["snapshot_version"] != 1:
+                raise ValueError("Unknown hosted work snapshot version.")
+            progress_data, encoded = record["progress"], record["working_dxf"]
+            if progress_data is None and encoded is None:
+                return None, None
+            progress = WorkProgress.model_validate(progress_data)
+            working = base64.b64decode(encoded, validate=True) if encoded is not None else None
+            if progress.has_working_dxf != (working is not None) or working == b"":
+                raise ValueError("The saved progress and working DXF do not match.")
+        else:
+            progress = WorkProgress.model_validate(record)
+            drawing = bucket.get_blob(f"{prefix}working.dxf") if progress.has_working_dxf else None
+            working = bytes(drawing.download_as_bytes()) if drawing is not None else None
 
-            logger.info("Saved work progress")
-        except Exception:
-            logger.warning("Failed to save work progress", exc_info=True)
+        if (progress.user_id, progress.doc_id) != (user_id, doc_id):
+            raise ValueError("Saved progress belongs to another document.")
+        return progress, working
 
     def get_work_progress(self, user_id: str, doc_id: str) -> WorkProgress | None:
-        try:
-            prefix = self._doc_prefix(user_id, doc_id)
-            blob = self._bucket().blob(f"{prefix}work_progress.json")
-            if not blob.exists():
-                return None
-            return WorkProgress.model_validate_json(blob.download_as_text())
-        except Exception:
-            logger.warning("Failed to load work progress", exc_info=True)
-            return None
+        return self.get_work_snapshot(user_id, doc_id)[0]
 
     def get_working_dxf(self, user_id: str, doc_id: str) -> bytes | None:
-        try:
-            prefix = self._doc_prefix(user_id, doc_id)
-            blob = self._bucket().blob(f"{prefix}working.dxf")
-            if not blob.exists():
-                return None
-            return bytes(blob.download_as_bytes())
-        except Exception:
-            logger.warning("Failed to load working DXF", exc_info=True)
-            return None
+        return self.get_work_snapshot(user_id, doc_id)[1]
 
     def clear_work_progress(self, user_id: str, doc_id: str) -> bool:
-        try:
-            bucket = self._bucket()
-            prefix = self._doc_prefix(user_id, doc_id)
-
-            prog_blob = bucket.blob(f"{prefix}work_progress.json")
-            had: bool = bool(prog_blob.exists())
-            if had:
-                prog_blob.delete()
-
-            dxf_blob = bucket.blob(f"{prefix}working.dxf")
-            if dxf_blob.exists():
-                dxf_blob.delete()
-
-            # Update metadata
-            doc = self.get_document(user_id, doc_id)
-            if doc:
-                doc.has_work_progress = False
-                meta_blob = bucket.blob(f"{prefix}metadata.json")
-                meta_blob.upload_from_string(
-                    doc.model_dump_json(),
-                    content_type="application/json",
-                )
-
-            return had
-        except Exception:
-            logger.warning("Failed to clear work progress", exc_info=True)
-            return False
+        bucket = self._bucket()
+        prefix = self._doc_prefix(user_id, doc_id)
+        key = f"{prefix}work_progress.json"
+        previous = bucket.get_blob(key)
+        had_progress = previous is not None and self._has_progress(previous)
+        if had_progress:
+            self._publish_progress(
+                bucket,
+                key,
+                previous,
+                {
+                    "snapshot_version": 1,
+                    "progress": None,
+                    "working_dxf": None,
+                },
+            )
+        # The marker already hides the old pair. A retry can finish legacy cleanup.
+        legacy = bucket.get_blob(f"{prefix}working.dxf")
+        if legacy is not None:
+            legacy.delete(if_generation_match=int(legacy.generation))
+            return True
+        return had_progress

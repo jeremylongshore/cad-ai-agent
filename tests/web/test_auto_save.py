@@ -194,3 +194,38 @@ class TestRestoreWorkProgressHelper:
 
         assert session.conversation_history == []
         assert session.audit_events == []
+
+
+@pytest.mark.web
+def test_reconnected_library_drawing_keeps_last_edit_as_download_and_planning_source(
+    client, _use_inmemory_doc_store, tmp_path
+):
+    import ezdxf
+    from web.backend.main import session_mgr
+
+    doc = ezdxf.new()
+    handle = doc.modelspace().add_text("STORE").dxf.handle
+    path = tmp_path / "rooms.dxf"
+    doc.saveas(path)
+    original = path.read_bytes()
+    record = _use_inmemory_doc_store.save_document("test-user-123", path.name, original)
+    loaded = client.post(f"/api/documents/{record.doc_id}/load").json()
+    sid = {"session_id": loaded["session_id"]}
+    client.post(
+        "/api/plan", json={**sid, "prompt": f"Change text of {handle} to 'ARCHIVE'"}
+    ).raise_for_status()
+    client.post("/api/apply", json=sid).raise_for_status()
+    saved = client.get("/api/download", params=sid).content
+    client.post(f"/api/documents/{record.doc_id}/save-progress").raise_for_status()
+    session_mgr.delete(loaded["session_id"])
+
+    restored = client.post("/api/session/reconnect", json={"document_id": record.doc_id}).json()
+    assert restored["has_edited"] and restored["restored"]
+    current = {"session_id": restored["session_id"]}
+    assert client.get("/api/download", params=current).content == saved
+    assert client.get("/api/dxf", params={**current, "type": "original"}).content == original
+    client.post(
+        "/api/v2/prompt", json={**current, "prompt": f"Change text of {handle} to 'LAB'"}
+    ).raise_for_status()
+    preview = client.post("/api/v2/preview", json=current).json()
+    assert preview["operations"][0]["before_state"]["text"] == "ARCHIVE"

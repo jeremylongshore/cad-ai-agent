@@ -27,6 +27,7 @@ class EditPreviewBuilder:
 
         preview = EditPreview(
             plan_id=plan.plan_id,
+            selected_entity_handles=plan.selected_entity_handles,
             request_id=plan.request_id,
             requires_approval=plan.requires_approval,
             approval_requirements=[r.description for r in plan.approval_requirements],
@@ -117,6 +118,8 @@ class EditPreviewBuilder:
             action_type=action.action_type.value,
             description=action.rationale,
             target_handle=action.target_handle,
+            target_space=action.target_space,
+            params=action.params,
             target_layer=action.target_layer or (entity.layer if entity else None),
             target_entity_type=action.target_entity_type
             or (entity.entity_type.value if entity else None),

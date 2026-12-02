@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import re
 import tempfile
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -19,6 +20,7 @@ import ezdxf
 
 from ..otel import get_tracer
 from ..settings import settings
+from .pdf_classifier import PDF_IMPORT_SCOPE_KEY, PageClassification, classify_plumber_page
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
@@ -38,7 +40,10 @@ class ConversionResult:
     success: bool
     warnings: list[str] = field(default_factory=list)
     error: str | None = None
-    classifications: list | None = None  # list[PageClassification] when available
+    classifications: list[PageClassification] | None = None
+    backend: str | None = None
+    backend_available: bool | None = None
+    pdf_import_scope: str | None = None
 
 
 class ConversionError(Exception):
@@ -141,6 +146,8 @@ def _convert_dwg_cloud_api(source_path: Path, output_dir: str | Path | None) -> 
         source_format="dwg",
         output_path=source_path,
         success=False,
+        backend="ODA File Converter",
+        backend_available=False,
         error=(
             "DWG conversion unavailable — ODA File Converter not installed "
             "and cloud API fallback not yet implemented. "
@@ -168,6 +175,8 @@ def _convert_dwg(source_path: Path, output_dir: str | Path | None) -> Conversion
         return ConversionResult(
             source_path=source_path,
             source_format="dwg",
+            backend="ODA File Converter",
+            backend_available=True,
             output_path=output_path,
             success=True,
             warnings=warnings,
@@ -177,6 +186,8 @@ def _convert_dwg(source_path: Path, output_dir: str | Path | None) -> Conversion
         return ConversionResult(
             source_path=source_path,
             source_format="dwg",
+            backend="ODA File Converter",
+            backend_available=True,
             output_path=source_path,
             success=False,
             error=f"DWG conversion failed: {e}",
@@ -193,8 +204,8 @@ def _convert_pdf(source_path: Path, output_dir: str | Path | None) -> Conversion
     """Convert vector PDF to DXF by extracting geometric primitives.
 
     Prefers PyMuPDF (fitz) for better curve/arc extraction. Falls back to
-    pdfplumber if PyMuPDF is not installed. Only handles CAD-generated
-    vector PDFs — scanned/raster PDFs are out of scope.
+    pdfplumber if PyMuPDF is not installed. Only vector content yields
+    editable geometry. Scanned pages retain page-level import evidence.
     """
     # Try PyMuPDF first (better curve support), fall back to pdfplumber
     has_fitz = False
@@ -220,14 +231,14 @@ def _convert_pdf(source_path: Path, output_dir: str | Path | None) -> Conversion
             source_format="pdf",
             output_path=source_path,
             success=False,
-            error=(
-                "No PDF library installed. Install with: "
-                "pip install pymupdf  (recommended) or  pip install pdfplumber"
-            ),
+            error="No PDF library installed. Install with: pip install 'cad-dxf-agent[convert]'",
         )
 
     output_path = _get_output_path(source_path, output_dir)
-    warnings: list[str] = [_PDF_WARNING]
+    warnings: list[str] = [
+        _PDF_WARNING,
+        "DXF coordinates are unitless PDF page geometry. Calibrate the source PDF for lengths.",
+    ]
 
     # Run classifier if PyMuPDF is available
     classifications = None
@@ -236,16 +247,12 @@ def _convert_pdf(source_path: Path, output_dir: str | Path | None) -> Conversion
             from .pdf_classifier import classify_pdf_pages
 
             classifications = classify_pdf_pages(source_path)
-            for c in classifications:
-                warnings.append(
-                    f"Page {c.page_num + 1}: {c.content_type.value} "
-                    f"(vectors={c.vector_count}, text={c.text_count})"
-                )
         except Exception as e:
             logger.warning("PDF classification failed (non-fatal): %s", e)
 
     try:
-        doc = ezdxf.new(dxfversion=_version_to_acdb(settings.target_dxf_version))
+        # Extractors produce paper coordinates; each detail can have its own print scale.
+        doc = ezdxf.new(dxfversion=_version_to_acdb(settings.target_dxf_version), units=0)
         # Ensure layer "0" has explicit color
         doc.layers.get("0").color = PDF_ENTITY_COLOR
         msp = doc.modelspace()
@@ -260,7 +267,7 @@ def _convert_pdf(source_path: Path, output_dir: str | Path | None) -> Conversion
         else:
             import pdfplumber as _pdfplumber
 
-            warnings.append("Using pdfplumber fallback — curves will be lost. Install pymupdf.")
+            classifications = []
             with _pdfplumber.open(str(source_path)) as pdf:
                 if len(pdf.pages) == 0:
                     return ConversionResult(
@@ -275,8 +282,10 @@ def _convert_pdf(source_path: Path, output_dir: str | Path | None) -> Conversion
                     layer = f"PDF_PAGE_{page_num + 1}" if page_num > 0 else "0"
                     if page_num > 0 and layer not in doc.layers:
                         doc.layers.add(layer, color=PDF_ENTITY_COLOR)
+                    words = page.extract_words() or []
+                    classifications.append(classify_plumber_page(page, page_num, len(words)))
                     total_entities += _extract_pdf_page_plumber(
-                        msp, page, page_num, x_offset=plumber_x_offset
+                        msp, page, page_num, x_offset=plumber_x_offset, words=words
                     )
                     plumber_x_offset += float(page.width) + PDF_PAGE_GAP
 
@@ -284,6 +293,39 @@ def _convert_pdf(source_path: Path, output_dir: str | Path | None) -> Conversion
                     warnings.append(
                         "No vector geometry found in PDF — may be a raster/scanned document"
                     )
+
+        scope = None
+        if classifications:
+            geometry_by_layer = Counter(
+                entity.dxf.layer for entity in msp if entity.dxftype() not in {"TEXT", "MTEXT"}
+            )
+            for classification in classifications:
+                page_number = classification.page_num + 1
+                layer = "0" if page_number == 1 else f"PDF_PAGE_{page_number}"
+                classification.imported_geometry = geometry_by_layer[layer]
+                details = " ".join(classification.report()["review"])
+                warnings.append(
+                    f"Page {page_number}: {classification.content_type.value} "
+                    f"({classification.confidence} classification confidence), "
+                    f"{classification.vector_count} source vectors, "
+                    f"{classification.imported_geometry} imported geometry entities. "
+                    f"{details}".rstrip()
+                )
+
+            if not geometry_by_layer:
+                scope = "no_vector_geometry"
+            elif any(
+                c.image_count
+                or c.dropped_curves
+                or (c.vector_count and not c.imported_geometry)
+                or (c.backend == "pdfplumber" and c.imported_geometry != c.vector_count)
+                for c in classifications
+            ):
+                scope = "partial"
+        else:
+            scope = "unassessed"
+        if scope:
+            doc.ezdxf_metadata()[PDF_IMPORT_SCOPE_KEY] = scope
 
         doc.saveas(str(output_path))
         logger.info(
@@ -297,6 +339,9 @@ def _convert_pdf(source_path: Path, output_dir: str | Path | None) -> Conversion
             success=True,
             warnings=warnings,
             classifications=classifications,
+            pdf_import_scope=scope,
+            backend="pymupdf" if has_fitz else "pdfplumber",
+            backend_available=True,
         )
     except Exception as e:
         return ConversionResult(
@@ -836,7 +881,9 @@ def _bezier_to_points(p1, p2, p3, p4, page_height: float, segments: int = 8):
 # ── pdfplumber extraction (fallback) ─────────────────────────────
 
 
-def _extract_pdf_page_plumber(msp, page, page_num: int, x_offset: float = 0.0) -> int:
+def _extract_pdf_page_plumber(
+    msp, page, page_num: int, x_offset: float = 0.0, *, words=None
+) -> int:
     """Extract vector geometry from a single PDF page using pdfplumber.
 
     Fallback when PyMuPDF is not installed. Only extracts lines, rects,
@@ -849,15 +896,16 @@ def _extract_pdf_page_plumber(msp, page, page_num: int, x_offset: float = 0.0) -
     layer = f"PDF_PAGE_{page_num + 1}" if page_num > 0 else "0"
     attribs = {"layer": layer, "color": PDF_ENTITY_COLOR}
 
-    # Extract lines
-    lines = page.lines or []
-    for line in lines:
-        x0, y0 = x_offset + float(line["x0"]), float(line["top"])
-        x1, y1 = x_offset + float(line["x1"]), float(line["bottom"])
-        # Flip Y axis (PDF origin is top-left, DXF is bottom-left)
-        page_height = float(page.height)
-        y0 = page_height - y0
-        y1 = page_height - y1
+    # Invert pdfplumber's page transform once, including any MediaBox offset.
+    origin_x, origin_y = page.point2coord((0, 0))
+
+    def drawing_point(x: float, top: float) -> tuple[float, float]:
+        return x_offset + x - origin_x, origin_y - top
+
+    for line in page.lines or []:
+        start, end = line["pts"]
+        x0, y0 = drawing_point(*start)
+        x1, y1 = drawing_point(*end)
         if math.hypot(x1 - x0, y1 - y0) < settings.pdf_min_entity_size:
             continue
         msp.add_line((x0, y0), (x1, y1), dxfattribs=attribs)
@@ -866,11 +914,8 @@ def _extract_pdf_page_plumber(msp, page, page_num: int, x_offset: float = 0.0) -
     # Extract rectangles as polylines
     rects = page.rects or []
     for rect in rects:
-        x0, y0 = x_offset + float(rect["x0"]), float(rect["top"])
-        x1, y1 = x_offset + float(rect["x1"]), float(rect["bottom"])
-        page_height = float(page.height)
-        y0 = page_height - y0
-        y1 = page_height - y1
+        x0, y0 = drawing_point(rect["x0"], rect["top"])
+        x1, y1 = drawing_point(rect["x1"], rect["bottom"])
         min_sz = settings.pdf_min_entity_size
         if abs(x1 - x0) < min_sz and abs(y1 - y0) < min_sz:
             continue
@@ -879,10 +924,10 @@ def _extract_pdf_page_plumber(msp, page, page_num: int, x_offset: float = 0.0) -
         count += 1
 
     # Extract text
-    words = page.extract_words() or []
+    if words is None:
+        words = page.extract_words() or []
     for word in words:
-        x = x_offset + float(word["x0"])
-        y = float(page.height) - float(word["top"])
+        x, y = drawing_point(word["x0"], word["top"])
         text = word["text"]
         height = max(float(word["bottom"]) - float(word["top"]), 1.0)
         msp.add_text(

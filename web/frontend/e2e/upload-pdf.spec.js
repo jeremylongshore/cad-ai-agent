@@ -2,53 +2,28 @@
 import { test, expect } from '@playwright/test';
 import path from 'path';
 
-// Use real PDFs from the project's test fixtures
-const PROJECT_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
-const PDF_DIR = path.join(PROJECT_ROOT, 'tests', 'fixtures', 'test_pdfs');
+const FIXTURES = path.resolve(import.meta.dirname, '..', '..', '..', 'tests', 'fixtures');
 
-test.describe('PDF Upload', () => {
-  test('uploads simple_geometry.pdf — succeeds or gives user-friendly error', async ({ page }) => {
+for (const filename of ['simple_geometry.pdf', 'structural_plan.pdf']) {
+  test(`review the source page and imported geometry of ${filename}`, async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('h2')).toContainText('Upload a drawing', { timeout: 15_000 });
+    await page.getByTestId('file-upload-input').setInputFiles(path.join(FIXTURES, 'test_pdfs', filename));
 
-    await page.locator('[data-testid="file-upload-input"]').setInputFiles(path.join(PDF_DIR, 'simple_geometry.pdf'));
+    await expect(page.getByRole('tab', { name: 'PDF page 1' })).toHaveAttribute('aria-selected', 'true');
+    const source = page.getByRole('img', { name: 'Original PDF page 1' });
+    await expect(source).toBeVisible();
+    await expect.poll(() => source.evaluate((img) => img.naturalWidth)).toBeGreaterThan(0);
+    await page.getByRole('tab', { name: 'Imported geometry' }).click();
+    await expect(page.getByTestId('dxf-viewer')).toBeVisible();
+    await page.getByRole('tab', { name: 'PDF page 1' }).click();
+    await expect(source).toBeVisible();
 
-    // Wait for either success or error (PDF conversion can be slow)
-    const result = await Promise.race([
-      page.locator('.message--system').filter({ hasText: 'Loaded' }).waitFor({ timeout: 30_000 }).then(() => 'success'),
-      page.locator('[role="alert"]').waitFor({ timeout: 30_000 }).then(() => 'error'),
-    ]);
-
-    if (result === 'success') {
-      await expect(page.locator('.upload-bar-compact__filename')).toBeVisible();
-    } else {
-      const errorText = await page.locator('[role="alert"]').textContent();
-      // Must be user-friendly — no internal tracebacks
-      expect(errorText).not.toContain('pip install');
-      expect(errorText).not.toContain('Traceback');
-      expect(errorText).not.toContain('ModuleNotFoundError');
-    }
+    // Replacing the source must switch the panel back to the native DXF viewer.
+    await page.locator('.workspace__upload-bar input[type=file]').setInputFiles(
+      path.join(FIXTURES, 'revision', 'clean', 'master.dxf'),
+    );
+    await expect(page.getByRole('tab', { name: 'Original', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('dxf-viewer')).toBeVisible();
+    await expect(source).toHaveCount(0);
   });
-
-  test('uploads structural_plan.pdf — larger file handles OK', async ({ page }) => {
-    await page.goto('/');
-    await expect(page.locator('h2')).toContainText('Upload a drawing', { timeout: 15_000 });
-
-    await page.locator('[data-testid="file-upload-input"]').setInputFiles(path.join(PDF_DIR, 'structural_plan.pdf'));
-
-    const result = await Promise.race([
-      page.locator('.message--system').filter({ hasText: 'Loaded' }).waitFor({ timeout: 30_000 }).then(() => 'success'),
-      page.locator('[role="alert"]').waitFor({ timeout: 30_000 }).then(() => 'error'),
-    ]);
-
-    if (result === 'success') {
-      await expect(page.locator('.upload-bar-compact__filename')).toBeVisible();
-      const metaText = await page.locator('.upload-bar-compact__meta').textContent();
-      expect(metaText).toMatch(/\d+\s+entities/);
-    } else {
-      const errorText = await page.locator('[role="alert"]').textContent();
-      expect(errorText).not.toContain('Traceback');
-      expect(errorText).not.toContain('pip install');
-    }
-  });
-});
+}

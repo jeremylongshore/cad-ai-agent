@@ -40,6 +40,11 @@ Repository = "https://github.com/jeremylongshore/cad-ai-agent"
 Documentation = "https://github.com/jeremylongshore/cad-ai-agent/tree/main/000-docs"
 
 [project.optional-dependencies]
+web = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "python-multipart>=0.0.12",
+]
 gui = [
     "PySide6>=6.6",
 ]
@@ -56,10 +61,12 @@ gcp-trace = [
 ]
 convert = [
     "pdfplumber>=0.10",
+    "pypdfium2>=4.18",
     "Pillow>=10.0",
 ]
 convert-fallback = [
     "pdfplumber>=0.10",
+    "pypdfium2>=4.18",
     "Pillow>=10.0",
 ]
 draw = [
@@ -67,7 +74,7 @@ draw = [
     "Pillow>=10.0",
 ]
 adk = [
-    "google-adk>=1.18.0,<2.10.0",
+    "google-adk>=1.18.0,<2.16.0",
 ]
 build = [
     "pyinstaller>=6.0",
@@ -85,6 +92,7 @@ dev = [
     "opentelemetry-api>=1.21",
     "opentelemetry-sdk>=1.21",
     "pdfplumber>=0.10",
+    "pypdfium2>=4.18",
     "Pillow>=10.0",
     "matplotlib>=3.8",
     "fpdf2>=2.7",
@@ -138,7 +146,7 @@ disallow_untyped_defs = false
 check_untyped_defs = true
 
 [[tool.mypy.overrides]]
-module = ["ezdxf.*", "PySide6.*", "opentelemetry.*", "pdfplumber.*", "fitz.*", "matplotlib.*", "fpdf.*", "google.*", "vertexai.*", "rtree.*", "shapely.*", "pyproj.*"]
+module = ["pypdfium2.*", "ezdxf.*", "PySide6.*", "opentelemetry.*", "pdfplumber.*", "fitz.*", "matplotlib.*", "fpdf.*", "google.*", "vertexai.*", "rtree.*", "shapely.*", "pyproj.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

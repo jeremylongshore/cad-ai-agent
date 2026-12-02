@@ -7,12 +7,14 @@ from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field
 
+from ...models.cad_schema import Point2D
 from ...models.comparison_schema import (
     ChangeCategory,
     ComparisonResult,
     EntityChange,
 )
 from ...otel import get_tracer
+from .block_references import array_description
 
 # Diff summary warning thresholds
 _LARGE_MOVE_THRESHOLD = 10.0
@@ -108,6 +110,13 @@ def generate_changelog(result: ComparisonResult) -> ChangeLog:
         )
 
 
+def _changelog_point(point: Point2D) -> dict[str, float]:
+    coords = {"x": round(point.x, 4), "y": round(point.y, 4)}
+    if point.z is not None:
+        coords["z"] = round(point.z, 4)
+    return coords
+
+
 def _build_entry(change: EntityChange) -> ChangeLogEntry:
     """Build a single change log entry."""
     snap = change.revision_snapshot or change.master_snapshot
@@ -120,13 +129,13 @@ def _build_entry(change: EntityChange) -> ChangeLogEntry:
     if change.category == ChangeCategory.ADDED:
         assert change.revision_snapshot is not None
         c = change.revision_snapshot.centroid
-        to_point = {"x": round(c.x, 4), "y": round(c.y, 4)}
+        to_point = _changelog_point(c)
         desc = _describe_added(change)
 
     elif change.category == ChangeCategory.REMOVED:
         assert change.master_snapshot is not None
         c = change.master_snapshot.centroid
-        from_point = {"x": round(c.x, 4), "y": round(c.y, 4)}
+        from_point = _changelog_point(c)
         desc = _describe_removed(change)
 
     elif change.category == ChangeCategory.MOVED:
@@ -134,14 +143,14 @@ def _build_entry(change: EntityChange) -> ChangeLogEntry:
         assert change.revision_snapshot is not None
         mc = change.master_snapshot.centroid
         rc = change.revision_snapshot.centroid
-        from_point = {"x": round(mc.x, 4), "y": round(mc.y, 4)}
-        to_point = {"x": round(rc.x, 4), "y": round(rc.y, 4)}
+        from_point = _changelog_point(mc)
+        to_point = _changelog_point(rc)
         desc = _describe_moved(change)
 
     elif change.category == ChangeCategory.MODIFIED:
         assert change.master_snapshot is not None
         mc = change.master_snapshot.centroid
-        from_point = {"x": round(mc.x, 4), "y": round(mc.y, 4)}
+        from_point = _changelog_point(mc)
         desc = _describe_modified(change)
 
     else:
@@ -191,11 +200,14 @@ def _describe_moved(change: EntityChange) -> str:
     c = snap.centroid
     dx = change.displacement.x
     dy = change.displacement.y
-    return (
-        f"{snap.entity_type.value} on layer {snap.layer} "
-        f"moved from ({c.x:.1f}, {c.y:.1f}) "
-        f"by ({dx:+.1f}, {dy:+.1f})"
-    )
+    dz = change.displacement.z
+    origin = f"{c.x:.1f}, {c.y:.1f}"
+    offset = f"{dx:+.1f}, {dy:+.1f}"
+    if dz:
+        if c.z is not None:
+            origin += f", {c.z:.1f}"
+        offset += f", {dz:+.1f}"
+    return f"{snap.entity_type.value} on layer {snap.layer} moved from ({origin}) by ({offset})"
 
 
 def _describe_modified(change: EntityChange) -> str:
@@ -204,6 +216,13 @@ def _describe_modified(change: EntityChange) -> str:
     c = snap.centroid
     parts = [f"{snap.entity_type.value} on layer {snap.layer} modified at ({c.x:.1f}, {c.y:.1f})"]
     if change.modifications:
+        if "block_array" in change.modifications:
+            grid = change.modifications["block_array"]
+            parts.append(
+                f"array {array_description(grid['from'])} → {array_description(grid['to'])}"
+            )
+        if "block_definition" in change.modifications:
+            parts.append(f"revised block definition {change.modifications['block_definition']}")
         if "text_content" in change.modifications:
             tc = change.modifications["text_content"]
             parts.append(f'text: "{tc["from"]}" → "{tc["to"]}"')
@@ -213,6 +232,22 @@ def _describe_modified(change: EntityChange) -> str:
         if "radius" in change.modifications:
             r = change.modifications["radius"]
             parts.append(f"radius: {r['from']} → {r['to']}")
+        if "vertex_shape" in change.modifications:
+            parts.append("polyline segment width or curvature changed")
+        for key in (
+            "closed",
+            "const_width",
+            "polyline_plane",
+            "text_rotation",
+            "insert_rotation",
+            "major_axis",
+            "extrusion",
+            "start_param",
+            "end_param",
+        ):
+            if key in change.modifications:
+                edit = change.modifications[key]
+                parts.append(f"{key.replace('_', ' ')}: {edit['from']} → {edit['to']}")
     return " — ".join(parts)
 
 
@@ -264,7 +299,9 @@ def generate_summary(result: ComparisonResult) -> DiffSummary:
     large_moves = 0
     for change in result.changes:
         if change.displacement is not None:
-            dist = math.hypot(change.displacement.x, change.displacement.y)
+            dist = math.hypot(
+                change.displacement.x, change.displacement.y, change.displacement.z or 0.0
+            )
             if dist > _LARGE_MOVE_THRESHOLD:
                 large_moves += 1
     if large_moves > 0:

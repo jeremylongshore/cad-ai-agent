@@ -20,7 +20,8 @@
             "from": null,
             "to": ""
           }
-        }
+        },
+        "block_definition": "DOOR"
       },
       "point_count": 1,
       "block_name": "DOOR"
@@ -45,7 +46,8 @@
             "from": "36",
             "to": "42"
           }
-        }
+        },
+        "block_definition": "DOOR"
       },
       "point_count": 1,
       "block_name": "DOOR"
@@ -62,7 +64,8 @@
             "from": null,
             "to": "1HR"
           }
-        }
+        },
+        "block_definition": "DOOR"
       },
       "point_count": 1,
       "block_name": "DOOR"

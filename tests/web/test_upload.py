@@ -1,7 +1,7 @@
 """Tests for POST /api/upload endpoint.
 
 Uses real pipeline components: dxf_reader, converter. No mocks.
-PDF tests require pymupdf + fpdf2 (installed in dev deps), skip otherwise.
+PDF tests use the supported conversion stack and fpdf2 fixtures.
 """
 
 from __future__ import annotations
@@ -73,11 +73,31 @@ class TestUpload:
             "/api/upload",
             files={"file": ("plan.pdf", real_pdf_bytes, "application/pdf")},
         )
-        # Conversion may succeed or fail depending on converter quality with
-        # this synthetic PDF, but it should not 500
-        assert resp.status_code in (200, 422)
-        if resp.status_code == 200:
-            assert "session_id" in resp.json()
+        assert resp.status_code == 200
+        render = client.get("/api/render", params={"session_id": resp.json()["session_id"]})
+        assert render.status_code == 200 and render.headers["content-type"] == "image/png"
+
+    def test_scan_preview_preserves_pixels_without_vector_geometry(self, client, monkeypatch):
+        import sys
+        from io import BytesIO
+
+        from fpdf import FPDF
+        from PIL import Image
+
+        monkeypatch.setitem(sys.modules, "fitz", None)
+        pdf = FPDF(unit="pt", format=(240, 6000))
+        pdf.add_page()
+        pdf.image(Image.new("RGB", (10, 10), "navy"), 0, 0, 240, 6000)
+        result = client.post(
+            "/api/upload", files={"file": ("scan.pdf", bytes(pdf.output()), "application/pdf")}
+        )
+        assert result.status_code == 200
+        assert result.json()["file_info"]["pdf_import_scope"] == "no_vector_geometry"
+        preview = client.get("/api/render", params={"session_id": result.json()["session_id"]})
+        assert preview.status_code == 200
+        with Image.open(BytesIO(preview.content)) as image:
+            assert image.height == 4096
+            assert image.getpixel((image.width // 2, image.height // 2))[:3] == (0, 0, 128)
 
     def test_upload_pdf_bad_content_returns_422(self, client):
         """Garbage bytes with .pdf extension should fail conversion."""
@@ -159,3 +179,81 @@ class TestUpload:
             files={"file": ("test.dxf", sample_dxf_bytes, "application/octet-stream")},
         )
         assert resp.status_code == 401
+
+
+@pytest.mark.web
+def test_image_only_upload_reports_omitted_geometry_and_withholds_takeoff(client):
+    from fpdf import FPDF
+    from PIL import Image
+
+    pdf = FPDF(unit="pt", format=(200, 300))
+    pdf.add_page()
+    pdf.image(Image.new("RGB", (40, 60), "navy"), 0, 0, 200, 300)
+    uploaded = client.post(
+        "/api/upload", files={"file": ("scan.pdf", bytes(pdf.output()), "application/pdf")}
+    )
+    assert uploaded.status_code == 200, uploaded.text
+    data = uploaded.json()
+    (page,) = data["page_classifications"]
+    assert page["type"] == "raster_scanned"
+    assert page["imported_geometry"] == 0
+    assert page["review"]
+    assert data["file_info"]["page_classifications"] == [page]
+
+    drawing = client.get("/api/dxf", params={"session_id": data["session_id"], "type": "original"})
+    assert drawing.status_code == 200
+    report = client.post(
+        "/api/v1/takeoff", files={"file": ("working.dxf", drawing.content, "application/dxf")}
+    )
+    assert report.status_code == 200, report.text
+    assert report.json()["total_quantity_items"] is None
+    assert report.json()["ambiguity_flags"] == ["incomplete_pdf_geometry"]
+
+
+@pytest.mark.web
+def test_office_example_uses_independent_user_sessions(client, auth_user):
+    from importlib.resources import files
+
+    from web.backend.main import session_mgr
+
+    source = files("cad_dxf_agent").joinpath("examples", "office", "issued.dxf")
+    original = source.read_bytes()
+    responses = [client.post("/api/examples/office") for _ in range(2)]
+    assert all(r.status_code == 200 for r in responses)
+    first, second = [r.json()["session_id"] for r in responses]
+    assert first != second
+    try:
+        for response in responses:
+            data = response.json()
+            assert data["file_info"]["filename"] == "office-issued.dxf"
+            assert data["file_info"]["entity_count"] > 0
+            session = session_mgr.get(data["session_id"], auth_user["uid"])
+            assert not session.document_id
+            assert session.working_path.read_bytes() == original
+            assert session.original_path.read_bytes() == original
+            with pytest.raises(PermissionError):
+                session_mgr.get(data["session_id"], "another-user")
+        session_mgr.get(first, auth_user["uid"]).working_path.write_bytes(b"independent edit")
+        assert session_mgr.get(second, auth_user["uid"]).working_path.read_bytes() == original
+        assert source.read_bytes() == original
+    finally:
+        for session_id in (first, second):
+            session_mgr.delete(session_id)
+
+
+@pytest.mark.web
+def test_unreadable_temporary_drawing_releases_session(client, auth_user):
+    from web.backend.main import session_mgr
+
+    def sessions():
+        return {s.session_id for s in session_mgr.list_user_sessions(auth_user["uid"])}
+
+    before = sessions()
+    response = client.post("/api/upload", files={"file": ("broken.dxf", b"unreadable DXF")})
+    assert response.status_code == 422
+    assert sessions() == before
+
+
+@pytest.mark.web
+def test_hosted_office_example_requires_auth(unauth_client):
+    assert unauth_client.post("/api/examples/office").status_code == 401

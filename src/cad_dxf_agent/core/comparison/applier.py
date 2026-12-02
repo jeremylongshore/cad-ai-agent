@@ -2,18 +2,36 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import math
 import uuid
+from collections.abc import Callable
+from contextlib import ExitStack
+from copy import deepcopy
+from io import StringIO
 
 import ezdxf
+from ezdxf import xref
+from ezdxf.document import Drawing
+from ezdxf.entities import Insert, LWPolyline, MText, Polyline, Text
+from ezdxf.entities.mtext import ColumnType, MTextColumns
+from ezdxf.lldxf.const import DXF2000, DXF2018
+from ezdxf.math import OCS, Matrix44
 
 from ...models.comparison_schema import (
     AppliedRevisionOp,
     ApplyResult,
     ApprovalSet,
+    ApprovalStatus,
     RevisionOp,
     RevisionOpType,
 )
+from .annotations import COLUMN_FIELDS, MTEXT_FIELDS, STYLE_FIELDS, TEXT_FIELDS, style_data
+from .approval import approval_error
+from .block_definitions import remember_import
+from .block_references import INSTANCE_FIELDS
+from .polyline import native_polyline
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +53,7 @@ class RevisionApplier:
     """
 
     def __init__(self, master_doc: ezdxf.document.Drawing) -> None:
+        self.imported_blocks: dict[str, str] = {}
         self.doc = master_doc
         self.msp = master_doc.modelspace()
 
@@ -54,7 +73,7 @@ class RevisionApplier:
         skipped = 0
         rejected = 0
 
-        approved_ids = approval_set.approved_op_ids
+        statuses = {decision.op_id: decision.status for decision in approval_set.decisions}
         rejected_ids = approval_set.rejected_op_ids
 
         sorted_ops = sorted(ops, key=lambda o: _OP_ORDER.get(o.op_type, 99))
@@ -63,11 +82,22 @@ class RevisionApplier:
             if op.op_id in rejected_ids:
                 rejected += 1
                 continue
-            if op.op_id not in approved_ids:
+            status = statuses.get(op.op_id, ApprovalStatus.PENDING)
+            if status in (ApprovalStatus.PENDING, ApprovalStatus.DEFERRED):
                 skipped += 1
                 continue
 
-            result = self._apply_one(op)
+            error = approval_error(op, status, approval_set.config)
+            if error:
+                result = AppliedRevisionOp(
+                    op_id=op.op_id,
+                    op_type=op.op_type,
+                    entity_handle=op.target_handle,
+                    success=False,
+                    error=error,
+                )
+            else:
+                result = self._apply_one(op)
             applied.append(result)
 
             if fail_fast and not result.success:
@@ -98,6 +128,8 @@ class RevisionApplier:
                     success=False,
                     error=f"Unknown op type: {op.op_type}",
                 )
+            if op.op_type in (RevisionOpType.MODIFY_ATTRIBUTES, RevisionOpType.MODIFY_GEOMETRY):
+                return self._apply_entity_update(op, handler)
             return handler(op)
         except Exception as exc:
             logger.warning("Failed to apply op %s: %s", op.op_id, exc)
@@ -107,6 +139,31 @@ class RevisionApplier:
                 success=False,
                 error=str(exc),
             )
+
+    def _apply_entity_update(
+        self, op: RevisionOp, handler: Callable[[RevisionOp], AppliedRevisionOp]
+    ) -> AppliedRevisionOp:
+        entity = self._find_entity(op.target_handle)
+        if entity is None:
+            return handler(op)
+
+        # One operation can write several native fields before a later setter fails.
+        # Retain the state at the start of this operation, including earlier successes.
+        with ExitStack() as rollback:
+            rollback.callback(setattr, entity, "dxf", entity.dxf.copy(entity))
+            if op.op_type == RevisionOpType.MODIFY_GEOMETRY and isinstance(entity, LWPolyline):
+                rollback.callback(setattr, entity, "lwpoints", deepcopy(entity.lwpoints))
+            if op.op_type == RevisionOpType.MODIFY_ATTRIBUTES:
+                if isinstance(entity, MText) and "text" in op.forward:
+                    rollback.callback(setattr, entity, "text", entity.text)
+                if isinstance(entity, Polyline) and {"layer", "linetype"}.intersection(op.forward):
+                    # Native setters propagate these attributes to the linked vertices.
+                    for vertex in entity.vertices:
+                        rollback.callback(setattr, vertex, "dxf", vertex.dxf.copy(vertex))
+            result = handler(op)
+            if result.success:
+                rollback.pop_all()
+            return result
 
     def _find_entity(self, handle: str):
         return self.doc.entitydb.get(handle)
@@ -156,6 +213,25 @@ class RevisionApplier:
         layer = snapshot.get("layer", op.target_layer)
         points = snapshot.get("points", [])
 
+        polyline = None
+        if entity_type == "LWPOLYLINE" and points:
+            polyline = native_polyline(points, snapshot.get("attributes", {}))
+
+        annotation = None
+        record = snapshot.get("attributes", {}).get("annotation")
+        if entity_type in ("TEXT", "MTEXT") and record is not None:
+            annotation = _restore_annotation(self.doc, entity_type, record, layer)
+
+        if entity_type == "INSERT":
+            block = _add_block_reference(self.doc, snapshot, layer, self.imported_blocks)
+            return AppliedRevisionOp(
+                op_id=op.op_id,
+                op_type=op.op_type,
+                success=True,
+                entity_handle=block.dxf.handle,
+                description=f"Added INSERT on {layer}",
+            )
+
         # Ensure layer exists
         if layer not in self.doc.layers:
             self.doc.layers.add(layer)
@@ -163,41 +239,25 @@ class RevisionApplier:
         new_entity: ezdxf.entities.DXFGraphic | None = None
 
         if entity_type == "LINE" and len(points) >= 2:
-            start = (points[0]["x"], points[0]["y"])
-            end = (points[1]["x"], points[1]["y"])
+            start = (points[0]["x"], points[0]["y"], points[0].get("z") or 0.0)
+            end = (points[1]["x"], points[1]["y"], points[1].get("z") or 0.0)
             new_entity = self.msp.add_line(start, end, dxfattribs={"layer": layer})
-        elif entity_type == "LWPOLYLINE" and points:
-            pts = [(p["x"], p["y"]) for p in points]
-            new_entity = self.msp.add_lwpolyline(pts, dxfattribs={"layer": layer})
+        elif polyline is not None:
+            pts, attrs, closed = polyline
+            new_entity = self.msp.add_lwpolyline(
+                pts, format="xyseb", close=closed, dxfattribs={"layer": layer, **attrs}
+            )
+        elif annotation is not None:
+            self.msp.add_entity(annotation)
+            new_entity = annotation
         elif entity_type == "TEXT":
             text = snapshot.get("text_content", "")
-            insert = (points[0]["x"], points[0]["y"]) if points else (0, 0)
+            insert = (points[0]["x"], points[0]["y"], points[0].get("z") or 0) if points else (0, 0)
             new_entity = self.msp.add_text(text, dxfattribs={"layer": layer, "insert": insert})
         elif entity_type == "MTEXT":
             text = snapshot.get("text_content", "")
-            insert = (points[0]["x"], points[0]["y"]) if points else (0, 0)
+            insert = (points[0]["x"], points[0]["y"], points[0].get("z") or 0) if points else (0, 0)
             new_entity = self.msp.add_mtext(text, dxfattribs={"layer": layer, "insert": insert})
-        elif entity_type == "INSERT":
-            block_name = snapshot.get("block_name", "")
-            if not block_name or block_name not in self.doc.blocks:
-                return AppliedRevisionOp(
-                    op_id=op.op_id,
-                    op_type=op.op_type,
-                    success=False,
-                    error=f"Block definition not found: {block_name}",
-                )
-            insert = (points[0]["x"], points[0]["y"]) if points else (0, 0)
-            attribs = snapshot.get("attributes", {})
-            new_entity = self.msp.add_blockref(
-                block_name,
-                insert=insert,
-                dxfattribs={
-                    "layer": layer,
-                    "xscale": attribs.get("xscale", 1.0),
-                    "yscale": attribs.get("yscale", 1.0),
-                    "rotation": attribs.get("rotation", 0.0),
-                },
-            )
         else:
             return AppliedRevisionOp(
                 op_id=op.op_id,
@@ -272,18 +332,11 @@ class RevisionApplier:
                 new_points[1].get("z", 0),
             )
         elif dxf_type == "LWPOLYLINE":
-            pts = [(p["x"], p["y"]) for p in new_points]
-            elevations = {p.get("z") for p in new_points if p.get("z") is not None}
-            if len(elevations) > 1:
-                return AppliedRevisionOp(
-                    op_id=op.op_id,
-                    op_type=op.op_type,
-                    success=False,
-                    error="LWPOLYLINE vertices cannot carry different elevations",
-                )
-            entity.set_points(pts, format="xy")
-            if elevations:
-                entity.dxf.elevation = elevations.pop()
+            pts, attrs, closed = native_polyline(new_points, op.forward.get("polyline", {}), entity)
+            entity.set_points(pts, format="xyseb")
+            entity.closed = closed
+            for key, value in attrs.items():
+                setattr(entity.dxf, key, value)
         else:
             return AppliedRevisionOp(
                 op_id=op.op_id,
@@ -310,9 +363,15 @@ class RevisionApplier:
                 error=f"Entity {op.target_handle} not found",
             )
 
+        definition = op.forward.get("block_definition")
         for key, value in op.forward.items():
+            if key == "block_definition":
+                continue
             try:
-                setattr(entity.dxf, key, value)
+                if key == "rotation" and isinstance(entity, MText):
+                    entity.set_rotation(value)
+                else:
+                    setattr(entity.dxf, key, value)
             except Exception as exc:
                 return AppliedRevisionOp(
                     op_id=op.op_id,
@@ -321,6 +380,11 @@ class RevisionApplier:
                     error=f"Failed to set {key}={value}: {exc}",
                 )
 
+        if definition is not None:
+            if not isinstance(entity, Insert):
+                raise ValueError("A block definition requires an INSERT target")
+            entity.dxf.name = _resolve_definition(self.doc, definition, self.imported_blocks)
+
         return AppliedRevisionOp(
             op_id=op.op_id,
             op_type=op.op_type,
@@ -328,3 +392,182 @@ class RevisionApplier:
             entity_handle=op.target_handle,
             description=f"Attributes modified: {list(op.forward.keys())}",
         )
+
+
+def _install_style(doc: Drawing, name: str, data: dict, rollback: ExitStack | None) -> str:
+    candidate = name
+    index = 1
+    while candidate in doc.styles:
+        if style_data(doc.styles.get(candidate)) == data:
+            return candidate
+        candidate = f"{name}_revision_{index}"
+        index += 1
+    family, italic, bold = data["extended_font"]
+    style = doc.styles.new(candidate, dxfattribs={k: data["properties"][k] for k in STYLE_FIELDS})
+    if rollback is not None:
+        rollback.callback(doc.styles.remove, candidate)
+    if family or italic or bold:
+        style.set_extended_font_data(family, italic=italic, bold=bold)
+    return candidate
+
+
+def _restore_columns(entity: MText, data: dict, version: str) -> None:
+    columns = MTextColumns()
+    columns.column_type = ColumnType(data["column_type"])
+    for key in COLUMN_FIELDS:
+        setattr(columns, key, data[key])
+    linked = data["linked"]
+    if version < DXF2018:
+        if len(linked) + 1 != columns.count:
+            raise ValueError("This column layout requires a DXF R2018 or newer master drawing")
+        for link in linked:
+            child = MText.new(dxfattribs={**entity.dxfattribs(), "insert": link["insert"]})
+            child.text = link["content"]
+            columns.linked_columns.append(child)
+    else:
+        entity.text += "".join(link["content"] for link in linked)
+    entity.setup_columns(columns)
+
+
+def _restore_annotation(
+    doc: Drawing, kind: str, record: dict, layer: str, rollback: ExitStack | None = None
+) -> Text | MText:
+    """Build and transform an unbound label before installing its target text style."""
+    if kind == "MTEXT" and doc.dxfversion < DXF2000:
+        raise ValueError("MTEXT requires a DXF R2000 or newer master drawing")
+    fields = MTEXT_FIELDS if kind == "MTEXT" else TEXT_FIELDS
+    props = {key: value for key, value in record["dxf"].items() if key in fields}
+    entity: MText | Text
+    if kind == "MTEXT":
+        entity = MText.new(dxfattribs={**props, "layer": layer})
+        entity.text = record["content"]
+        if "columns" in record:
+            _restore_columns(entity, record["columns"], doc.dxfversion)
+    else:
+        entity = Text.new(dxfattribs={**props, "layer": layer, "text": record["content"]})
+    for key in props:
+        definition = entity.DXFATTRIBS.get(key)
+        if definition is not None and definition.dxfversion > doc.dxfversion:
+            raise ValueError(f"{kind} property {key} requires a newer master DXF version")
+
+    style = record.get("style")
+    if "matrix" in record:
+        matrix = Matrix44(record["matrix"])
+        entity.transform(matrix)
+        scale = matrix.transform_direction((0, 0, 1)).magnitude
+        if isinstance(entity, MText) and entity.dxf.hasattr("defined_height"):
+            entity.dxf.defined_height *= scale
+        if style and style["properties"]["height"]:
+            height = style["properties"]["height"] * scale
+            style = {**style, "properties": {**style["properties"], "height": height}}
+    if style:
+        entity.dxf.style = _install_style(doc, entity.dxf.style, style, rollback)
+    return entity
+
+
+def _import_definition(doc: Drawing, name: str, data: str, source_name: str) -> str:
+    source = ezdxf.read(StringIO(data))
+    markers = list(source.modelspace())
+    if len(markers) != 1 or not isinstance(markers[0], Insert) or markers[0].dxf.name != name:
+        raise ValueError(f"Invalid portable block definition for {name}")
+    if name not in source.blocks or source.dxfversion > doc.dxfversion:
+        raise ValueError(f"Block {name} is missing or incompatible with the master DXF version")
+    model = doc.modelspace()
+    start = len(model)
+    loader = xref.Loader(source, doc, conflict_policy=xref.ConflictPolicy.NUM_PREFIX)
+    loader.load_modelspace()
+    loader.execute()
+    marker = model[start]
+    try:
+        if not isinstance(marker, Insert) or marker.dxf.name not in doc.blocks:
+            raise ValueError(f"Could not import revision definition for {name}")
+        remember_import(source, name, source_name, doc, marker.dxf.name)
+        return str(marker.dxf.name)
+    finally:
+        model.delete_entity(marker)
+
+
+def _resolve_definition(doc: Drawing, definition: dict, imported: dict[str, str]) -> str:
+    if "error" in definition:
+        raise ValueError(definition["error"])
+    drawing = definition["drawing"]
+    key = hashlib.sha256(drawing.encode()).hexdigest()
+    if key not in imported:
+        imported[key] = _import_definition(
+            doc, definition["root"], drawing, definition.get("source_name", definition["root"])
+        )
+    return imported[key]
+
+
+def _add_block_reference(
+    doc: Drawing, snapshot: dict, layer: str, imported: dict[str, str]
+) -> Insert:
+    name = snapshot.get("block_name")
+    attrs = snapshot.get("attributes", {})
+    definition = attrs.get("block_definition", {})
+    if "error" in definition:
+        raise ValueError(definition["error"])
+    if not name or (not definition and name not in doc.blocks):
+        raise ValueError(f"Block definition not found: {name}")
+    points = snapshot.get("points", [])
+    point = points[0] if points else {}
+    position = (point.get("x", 0), point.get("y", 0), point.get("z") or 0)
+    normal = attrs.get("extrusion", (0, 0, 1))
+    props = {key: attrs[key] for key in INSTANCE_FIELDS if key in attrs}
+    # Older operation producers used the unprefixed names for instance transforms.
+    for key in ("xscale", "yscale", "zscale", "rotation"):
+        props[key] = attrs.get(f"insert_{key}", attrs.get(key, 0 if key == "rotation" else 1))
+    block = Insert.new(
+        dxfattribs={
+            **props,
+            "name": name,
+            "layer": layer,
+            "extrusion": normal,
+            "insert": OCS(normal).from_wcs(position),
+        }
+    )
+    with ExitStack() as rollback:
+        layers = {layer}
+        for label in attrs.get("block_labels", []):
+            kind, tag_layer = label["kind"], label["layer"]
+            if kind == "MTEXT" and doc.dxfversion < DXF2018:
+                raise ValueError("Multiline block attributes require a DXF R2018 or newer master")
+            text = _restore_annotation(doc, kind, label["annotation"], tag_layer, rollback)
+            attr_props = {
+                k: v
+                for k, v in label["properties"].items()
+                if k in {"flags", "field_length", "lock_position"}
+            }
+            if isinstance(text, MText):
+                attrib = block.add_attrib(
+                    label["tag"], "", dxfattribs={**attr_props, "layer": tag_layer}
+                )
+                attrib.set_mtext(text)
+            else:
+                attr_props.update(text.dxfattribs(drop={"handle", "owner", "text", "insert"}))
+                block.add_attrib(label["tag"], text.dxf.text, text.dxf.insert, attr_props)
+            layers.add(tag_layer)
+        for layer_name in layers:
+            if layer_name not in doc.layers:
+                doc.layers.add(layer_name)
+                rollback.callback(doc.layers.remove, layer_name)
+        if definition:
+            scale = definition["scale"]
+            if not math.isfinite(scale) or scale <= 0:
+                raise ValueError(f"Invalid unit scale for revision block {name}")
+            for axis in ("xscale", "yscale", "zscale"):
+                setattr(block.dxf, axis, getattr(block.dxf, axis) * scale)
+            block.dxf.name = _resolve_definition(doc, definition, imported)
+        doc.modelspace().add_entity(block)
+        rollback.callback(doc.modelspace().delete_entity, block)
+        if "block_labels" not in attrs and attrs.get("attribs"):
+            # Legacy snapshots carry only values. Recover placement from the master's ATTDEFs.
+            block.add_auto_attribs(attrs["attribs"])
+            for default in list(block.attribs):
+                if default.dxf.tag not in attrs["attribs"]:
+                    block.delete_attrib(default.dxf.tag)
+            for tag, value in attrs["attribs"].items():
+                if not block.has_attrib(tag):
+                    block.add_attrib(tag, value, block.dxf.insert, {"extrusion": normal})
+        rollback.pop_all()
+    return block
