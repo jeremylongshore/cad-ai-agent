@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
+import math
 import uuid
 from collections.abc import Callable
 from contextlib import ExitStack
 from copy import deepcopy
+from io import StringIO
 
 import ezdxf
+from ezdxf import xref
 from ezdxf.document import Drawing
 from ezdxf.entities import Insert, LWPolyline, MText, Polyline, Text
 from ezdxf.entities.mtext import ColumnType, MTextColumns
@@ -48,6 +52,7 @@ class RevisionApplier:
     """
 
     def __init__(self, master_doc: ezdxf.document.Drawing) -> None:
+        self.imported_blocks: dict[str, str] = {}
         self.doc = master_doc
         self.msp = master_doc.modelspace()
 
@@ -217,7 +222,7 @@ class RevisionApplier:
             annotation = _restore_annotation(self.doc, entity_type, record, layer)
 
         if entity_type == "INSERT":
-            block = _add_block_reference(self.doc, snapshot, layer)
+            block = _add_block_reference(self.doc, snapshot, layer, self.imported_blocks)
             return AppliedRevisionOp(
                 op_id=op.op_id,
                 op_type=op.op_type,
@@ -451,11 +456,37 @@ def _restore_annotation(
     return entity
 
 
-def _add_block_reference(doc: Drawing, snapshot: dict, layer: str) -> Insert:
+def _import_definition(doc: Drawing, name: str, data: str) -> str:
+    source = ezdxf.read(StringIO(data))
+    markers = list(source.modelspace())
+    if len(markers) != 1 or not isinstance(markers[0], Insert) or markers[0].dxf.name != name:
+        raise ValueError(f"Invalid portable block definition for {name}")
+    if name not in source.blocks or source.dxfversion > doc.dxfversion:
+        raise ValueError(f"Block {name} is missing or incompatible with the master DXF version")
+    model = doc.modelspace()
+    start = len(model)
+    loader = xref.Loader(source, doc, conflict_policy=xref.ConflictPolicy.NUM_PREFIX)
+    loader.load_modelspace()
+    loader.execute()
+    marker = model[start]
+    try:
+        if not isinstance(marker, Insert) or marker.dxf.name not in doc.blocks:
+            raise ValueError(f"Could not import revision definition for {name}")
+        return str(marker.dxf.name)
+    finally:
+        model.delete_entity(marker)
+
+
+def _add_block_reference(
+    doc: Drawing, snapshot: dict, layer: str, imported: dict[str, str]
+) -> Insert:
     name = snapshot.get("block_name")
-    if not name or name not in doc.blocks:
-        raise ValueError(f"Block definition not found: {name}")
     attrs = snapshot.get("attributes", {})
+    definition = attrs.get("block_definition", {})
+    if "error" in definition:
+        raise ValueError(definition["error"])
+    if not name or (not definition and name not in doc.blocks):
+        raise ValueError(f"Block definition not found: {name}")
     points = snapshot.get("points", [])
     point = points[0] if points else {}
     position = (point.get("x", 0), point.get("y", 0), point.get("z") or 0)
@@ -498,6 +529,19 @@ def _add_block_reference(doc: Drawing, snapshot: dict, layer: str) -> Insert:
             if layer_name not in doc.layers:
                 doc.layers.add(layer_name)
                 rollback.callback(doc.layers.remove, layer_name)
+        if definition:
+            scale = definition["scale"]
+            if not math.isfinite(scale) or scale <= 0:
+                raise ValueError(f"Invalid unit scale for revision block {name}")
+            for axis in ("xscale", "yscale", "zscale"):
+                setattr(block.dxf, axis, getattr(block.dxf, axis) * scale)
+            drawing = definition["drawing"]
+            key = hashlib.sha256(drawing.encode()).hexdigest()
+            mapped = imported.get(key)
+            if mapped is None:
+                mapped = _import_definition(doc, definition["root"], drawing)
+                imported[key] = mapped
+            block.dxf.name = mapped
         doc.modelspace().add_entity(block)
         rollback.callback(doc.modelspace().delete_entity, block)
         if "block_labels" not in attrs and attrs.get("attribs"):

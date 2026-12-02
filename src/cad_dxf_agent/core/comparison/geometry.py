@@ -35,6 +35,7 @@ def extract_snapshots(
     config: ComparisonConfig | None = None,
     _profile_warnings: list[str] | None = None,
     _source: str = "",
+    _document: ezdxf.document.Drawing | None = None,
 ) -> list[GeometrySnapshot]:
     """Extract GeometrySnapshot objects from all model-space entities in a DXF.
 
@@ -56,7 +57,7 @@ def extract_snapshots(
         if not dxf_path.exists():
             raise FileNotFoundError(f"DXF file not found: {dxf_path}")
 
-        doc = ezdxf.readfile(str(dxf_path))
+        doc = _document if _document is not None else ezdxf.readfile(str(dxf_path))
         msp = doc.modelspace()
 
         ignored_upper = {layer.upper() for layer in config.ignored_layers}

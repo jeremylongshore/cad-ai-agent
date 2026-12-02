@@ -13,6 +13,7 @@ from ...models.comparison_schema import (
     RevisionOp,
     RevisionOpType,
 )
+from .block_definitions import block_review_note
 
 
 def entity_change_to_ops(change: EntityChange, change_index: int) -> list[RevisionOp]:
@@ -123,6 +124,10 @@ def _ops_for_removed(change: EntityChange, change_index: int) -> list[RevisionOp
 
 def _ops_for_added(change: EntityChange, change_index: int) -> list[RevisionOp]:
     assert change.revision_snapshot is not None
+    snap = change.revision_snapshot
+    description = f"Add {snap.entity_type} on {snap.layer}"
+    if record := snap.attributes.get("block_definition"):
+        description += f". {block_review_note(snap.block_name or '', record)}"
     return [
         RevisionOp(
             op_id=_make_id(),
@@ -134,9 +139,7 @@ def _ops_for_added(change: EntityChange, change_index: int) -> list[RevisionOp]:
             reverse={},
             confidence=change.confidence,
             match_method=change.match_method,
-            description=(
-                f"Add {change.revision_snapshot.entity_type} on {change.revision_snapshot.layer}"
-            ),
+            description=description,
         )
     ]
 

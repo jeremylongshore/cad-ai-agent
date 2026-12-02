@@ -12,8 +12,9 @@ from ...models.comparison_schema import ComparisonConfig, ComparisonResult, Matc
 from ...otel import get_tracer
 from ..comparison_sources import ComparisonSourceChangedError, source_hashes
 from ..save_as import staged_artifacts
-from ..units import conversion_factor, inches_to_drawing_units, read_drawing_unit
+from ..units import conversion_factor, drawing_unit_from_document, inches_to_drawing_units
 from .alignment import align_drawings, apply_alignment
+from .block_definitions import prepare_block_additions
 from .canonical import QuantizationConfig, assign_stable_ids, sort_changes, sort_snapshots
 from .changelog import ChangeLog, generate_changelog, generate_summary
 from .classifier import classify_changes
@@ -72,8 +73,10 @@ class ComparisonEngine:
             profile_warnings: list[str] = []
 
             source_sha256 = source_hashes(master_path, revision_path)
-            master_unit = read_drawing_unit(master_path)
-            revision_unit = read_drawing_unit(revision_path)
+            master_doc = ezdxf.readfile(master_path)
+            revision_doc = ezdxf.readfile(revision_path)
+            master_unit = drawing_unit_from_document(master_doc)
+            revision_unit = drawing_unit_from_document(revision_doc)
             unit_scale = conversion_factor(revision_unit, master_unit)
 
             if master_unit.value == 0 and revision_unit.value == 0:
@@ -100,7 +103,7 @@ class ComparisonEngine:
             # Auto-detect titleblock region once from master, apply to both
             if config.profile and not config.profile.exclude_regions:
                 logger.info("Extracting raw master snapshots for titleblock detection")
-                raw_master = extract_snapshots(master_path)
+                raw_master = extract_snapshots(master_path, _document=master_doc)
                 detected = detect_titleblock_region(raw_master)
                 if detected is not None:
                     logger.info("Auto-detected titleblock region: %s", detected)
@@ -114,12 +117,20 @@ class ComparisonEngine:
 
             logger.info("Extracting geometry from master: %s", Path(master_path).name)
             master_snaps = extract_snapshots(
-                master_path, config, _profile_warnings=profile_warnings, _source="master"
+                master_path,
+                config,
+                _profile_warnings=profile_warnings,
+                _source="master",
+                _document=master_doc,
             )
 
             logger.info("Extracting geometry from revision: %s", Path(revision_path).name)
             revision_snaps = extract_snapshots(
-                revision_path, config, _profile_warnings=profile_warnings, _source="revision"
+                revision_path,
+                config,
+                _profile_warnings=profile_warnings,
+                _source="revision",
+                _document=revision_doc,
             )
             revision_snaps = scale_snapshots(revision_snaps, unit_scale)
 
@@ -175,6 +186,9 @@ class ComparisonEngine:
                 len(match_result.revision_only),
             )
             classified = classify_changes(match_result, config)
+            prepare_block_additions(
+                classified.changes, master_doc, revision_doc, unit_scale, profile_warnings
+            )
 
             # Build match summary
             method_dist: dict[str, int] = {}

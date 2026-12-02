@@ -748,6 +748,7 @@ class TestRevisionDownload:
                 "rotation": 22,
             },
         )
+        doc.blocks.get("DEVICE")[0].dxf.end = (0, 4)
         reference = doc.modelspace().add_blockref(
             "DEVICE", (2, 5, 9), dxfattribs={"rotation": 18, "xscale": -2}
         )
@@ -757,6 +758,7 @@ class TestRevisionDownload:
             "/api/revision/upload", params=sid, files={"file": ("revision.dxf", path.read_bytes())}
         ).raise_for_status()
         ops = client.post("/api/revision/diff", json=sid).json()["ops"]
+        assert any("separate revision definition" in op["description"] for op in ops)
         client.post(
             "/api/revision/approve",
             json={
@@ -771,9 +773,12 @@ class TestRevisionDownload:
         with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
             metadata = json.loads(archive.read("run_metadata.json"))
             path.write_bytes(archive.read(metadata["output_drawing"]["filename"]))
-        model = ezdxf.readfile(path).modelspace()
+        restored = ezdxf.readfile(path)
+        model = restored.modelspace()
         (ref,) = model.query("INSERT")
         assert (ref.dxf.insert, ref.dxf.rotation, ref.dxf.xscale) == ((2, 5, 9), 18, -2)
+        assert restored.blocks.get("DEVICE")[0].dxf.end == (1, 0, 0)
+        assert restored.blocks.get(ref.dxf.name)[0].dxf.end == (0, 4, 0)
         (tag,) = ref.attribs
         assert (tag.dxf.tag, tag.dxf.text, tag.dxf.insert) == ("ID", "S1", (2, 7, 9))
         (note,) = model.query("MTEXT")
@@ -881,7 +886,8 @@ def test_zip_labels_failed_and_partial_drawings(client, tmp_path, partial):
     master = tmp_path / "issued.dxf"
     revision = tmp_path / "revision.dxf"
     doc.saveas(master)
-    doc.blocks.new("NEW-FITTING").add_line((0, 0), (1, 0))
+    # An unbound external definition cannot be delivered in a standalone DXF.
+    doc.blocks.new("NEW-FITTING", dxfattribs={"flags": 4, "xref_path": "supplier.dxf"})
     doc.modelspace().add_blockref("NEW-FITTING", (90, 80))
     if partial:
         doc.modelspace().add_line((50, 60, -3), (64, 60, 10), dxfattribs={"layer": "NEW-LINES"})

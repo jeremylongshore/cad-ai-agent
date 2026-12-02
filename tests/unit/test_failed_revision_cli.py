@@ -16,7 +16,8 @@ def drawings(directory, partial):
     doc.saveas(original)
     if partial:
         line.translate(2, 0, 0)
-    doc.blocks.new("NEW-FITTING").add_circle((0, 0), 1)
+    # An unbound external definition cannot be delivered in a standalone DXF.
+    doc.blocks.new("NEW-FITTING", dxfattribs={"flags": 4, "xref_path": "supplier.dxf"})
     doc.modelspace().add_blockref("NEW-FITTING", (30, 30))
     doc.saveas(revised)
     return original, revised
