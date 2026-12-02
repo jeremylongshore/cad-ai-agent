@@ -115,6 +115,8 @@ jobs:
         with:
           name: coverage-report
           path: .coverage
+          include-hidden-files: true
+          if-no-files-found: error
 
   benchmark:
     runs-on: ubuntu-latest
