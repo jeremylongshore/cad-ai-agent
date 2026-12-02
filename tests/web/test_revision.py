@@ -7,8 +7,11 @@ Factory helpers build deterministic DXF pairs for each scenario.
 from __future__ import annotations
 
 import io
+import json
 import zipfile
+from pathlib import Path
 
+import ezdxf
 import pytest
 
 
@@ -402,6 +405,112 @@ class TestRevisionApply:
 
         return session_id
 
+    def test_repeat_apply_downloads_only_the_named_run(
+        self, client, session_ready_to_apply, tmp_path
+    ):
+        sid = session_ready_to_apply
+        body = {"session_id": sid}
+        first = client.post("/api/revision/apply", json=body).json()
+        previous = client.get("/api/revision/download", params={**body, "run_id": first["run_id"]})
+        second = client.post("/api/revision/apply", json=body).json()
+        assert first["run_id"] != second["run_id"]
+        assert not Path(first["bundle_dir"]).exists()
+        stale = client.get("/api/revision/download", params={**body, "run_id": first["run_id"]})
+        assert stale.status_code == 409
+        current = client.get("/api/revision/download", params=body)
+        for response, run in ((previous, first), (current, second)):
+            assert response.status_code == 200
+            rid = run["run_id"]
+            with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                assert json.loads(archive.read("run_metadata.json"))["run_id"] == rid
+                assert json.loads(archive.read("apply_result.json"))["run_id"] == rid
+                drawings = [name for name in archive.namelist() if name.startswith("master.")]
+                assert drawings == [f"master.updated.{rid}.dxf"]
+                assert "diff_overlay.dxf" in archive.namelist()
+                path = tmp_path / f"opened-{rid}.dxf"
+                path.write_bytes(archive.read(drawings[0]))
+                assert ezdxf.readfile(path).modelspace().query('LINE[layer=="STRUCTURAL"]')
+
+    def test_failed_retry_and_changed_decisions(self, client, session_ready_to_apply, monkeypatch):
+        import web.backend.main as backend
+
+        sid = session_ready_to_apply
+        body = {"session_id": sid}
+        before = client.post("/api/revision/apply", json=body).json()
+        params = {**body, "run_id": before["run_id"]}
+        session = backend.session_mgr._sessions[sid]
+        prior = client.get("/api/revision/download", params=params).content
+
+        def interrupted(directory):
+            raise OSError("failed ZIP write")
+
+        monkeypatch.setattr(backend, "seal_archive", interrupted)
+        assert client.post("/api/revision/apply", json=body).status_code == 500
+        assert client.get("/api/revision/download", params=params).content == prior
+        assert list(session.original_path.parent.glob("revision-bundle-*")) == [session.bundle_dir]
+        op_id = session.revision_ops[0].op_id
+        changes = [{"op_id": op_id, "action": "reject"}]
+        invalid = client.post(
+            "/api/revision/approve",
+            json={
+                **body,
+                "approvals": changes
+                + [
+                    {"op_id": "absent", "action": "approve"},
+                ],
+            },
+        )
+        assert invalid.status_code == 400
+        assert client.get("/api/revision/download", params=params).content == prior
+        assert (
+            client.post("/api/revision/approve", json={**body, "approvals": changes}).status_code
+            == 200
+        )
+        assert client.get("/api/revision/download", params=params).status_code == 404
+
+    @pytest.mark.parametrize("event", ["upload", "compare", "align", "diff"])
+    def test_changed_review_invalidates_prior_bundle(self, client, session_ready_to_apply, event):
+        from web.backend.main import session_mgr
+
+        sid = session_ready_to_apply
+        session = session_mgr._sessions[sid]
+        body = {"session_id": sid}
+        assert client.post("/api/revision/apply", json=body).status_code == 200
+        if event in {"upload", "compare"}:
+            url = "/api/compare" if event == "compare" else "/api/revision/upload"
+            response = client.post(
+                url, params=body, files={"file": ("new.dxf", session.original_path.read_bytes())}
+            )
+        else:
+            response = client.post(f"/api/revision/{event}", json=body)
+        assert response.status_code == 200
+        assert client.get("/api/revision/download", params=body).status_code == 404
+        if event != "diff":
+            assert client.post("/api/revision/apply", json=body).status_code == 400
+
+    def test_legacy_bundle_recovers_only_verified_run_files(self, client, session_ready_to_apply):
+        from web.backend.main import session_mgr
+
+        sid = session_ready_to_apply
+        body = {"session_id": sid}
+        run = client.post("/api/revision/apply", json=body).json()
+        session = session_mgr._sessions[sid]
+        legacy = session.original_path.parent / "bundle"
+        session.bundle_dir.rename(legacy)
+        session.bundle_dir = legacy
+        (legacy / "revision_bundle.zip").write_bytes(b"unrelated old archive")
+        (legacy / "master.updated.deadbeef.dxf").write_bytes(b"prior geometry")
+        response = client.get("/api/revision/download", params=body)
+        assert response.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            assert set(archive.namelist()) == {
+                "run_metadata.json",
+                "apply_result.json",
+                f"master.updated.{run['run_id']}.dxf",
+            }
+        session.revision_path.write_bytes(b"superseded")
+        assert client.get("/api/revision/download", params=body).status_code == 409
+
     def test_revision_apply_creates_bundle(self, client, session_ready_to_apply):
         """Apply creates a bundle directory with artifacts."""
         session_id = session_ready_to_apply
@@ -586,3 +695,52 @@ class TestRevisionEndToEnd:
         buf = io.BytesIO(resp.content)
         with zipfile.ZipFile(buf) as zf:
             assert len(zf.namelist()) > 0
+
+
+@pytest.mark.web
+@pytest.mark.parametrize("partial", [False, True])
+def test_zip_labels_failed_and_partial_drawings(client, tmp_path, partial):
+    doc = ezdxf.new()
+    for x in (0, 20, 60):
+        doc.modelspace().add_line((x, 0), (x, 10))
+    master = tmp_path / "issued.dxf"
+    revision = tmp_path / "revision.dxf"
+    doc.saveas(master)
+    doc.blocks.new("NEW-FITTING").add_line((0, 0), (1, 0))
+    doc.modelspace().add_blockref("NEW-FITTING", (90, 80))
+    if partial:
+        doc.modelspace().add_line((50, 60, -3), (64, 60, 10), dxfattribs={"layer": "NEW-LINES"})
+    doc.saveas(revision)
+    upload = client.post("/api/upload", files={"file": (master.name, master.read_bytes())})
+    body = {"session_id": upload.json()["session_id"]}
+    assert (
+        client.post(
+            "/api/revision/upload",
+            params=body,
+            files={"file": (revision.name, revision.read_bytes())},
+        ).status_code
+        == 200
+    )
+    ops = client.post("/api/revision/diff", json=body).json()["ops"]
+    changes = [{"op_id": op["op_id"], "action": "approve"} for op in ops]
+    assert (
+        client.post("/api/revision/approve", json={**body, "approvals": changes}).status_code == 200
+    )
+    run = client.post("/api/revision/apply", json=body).json()
+    assert run["apply_outcome"] == ("partial" if partial else "failed")
+    response = client.get("/api/revision/download", params={**body, "run_id": run["run_id"]})
+    assert response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        meta = json.loads(archive.read("run_metadata.json"))
+        assert meta["success_count"] == int(partial)
+        assert meta["failure_count"] == 1
+        drawings = [name for name in archive.namelist() if name.startswith("master.")]
+        if partial:
+            assert drawings == [f"master.partial.{run['run_id']}.dxf"]
+            reopened = tmp_path / "reopened.dxf"
+            reopened.write_bytes(archive.read(drawings[0]))
+            line = ezdxf.readfile(reopened).modelspace().query('LINE[layer=="NEW-LINES"]').first
+            assert tuple(line.dxf.start) == (50, 60, -3)
+            assert tuple(line.dxf.end) == (64, 60, 10)
+        else:
+            assert drawings == []

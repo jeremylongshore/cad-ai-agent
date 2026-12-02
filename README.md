@@ -620,6 +620,8 @@ cad-revision diff master.dxf revision.dxf \
 
 For `cad-revision apply`, choose an output DXF separate from both input drawings. For `diff`, `dry-run`, and `bundle`, choose an output directory whose report and overlay filenames are distinct from both inputs. The CLI checks file identity, including links, before it publishes the generated files. Concurrent publishers to the same directory may receive a reservation error. Retry when the other export finishes. If its process was killed during publication, verify it has stopped and inspect the delivered files before removing the empty `.cad-revision-publishing` directory and rerunning the export.
 
+After applying reviewed changes in the browser, download the ZIP for the displayed run ID. A partial run includes a partial drawing and the operation receipt. A run where every approved operation failed includes the receipt and comparison reports. Choose **Review decisions** to return to the operation list. Changing the revision, alignment or approvals requires a new apply before downloading. Sessions created by older versions can recover matching receipts and their run-specific drawing; apply again to regenerate the full archive.
+
 The web revision workflow is a 5-step wizard in the **Compare** tab:
 
 1. **Upload** — Upload a revision DXF to compare against the current master

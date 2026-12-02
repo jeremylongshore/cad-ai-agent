@@ -169,8 +169,8 @@ class RevisionApplier:
         new_entity: ezdxf.entities.DXFGraphic | None = None
 
         if entity_type == "LINE" and len(points) >= 2:
-            start = (points[0]["x"], points[0]["y"])
-            end = (points[1]["x"], points[1]["y"])
+            start = (points[0]["x"], points[0]["y"], points[0].get("z") or 0.0)
+            end = (points[1]["x"], points[1]["y"], points[1].get("z") or 0.0)
             new_entity = self.msp.add_line(start, end, dxfattribs={"layer": layer})
         elif polyline is not None:
             pts, attrs, closed = polyline

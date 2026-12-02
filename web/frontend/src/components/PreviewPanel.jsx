@@ -80,6 +80,8 @@ export default function PreviewPanel({
   const revisionInputRef = useRef(null);
   const [profileNames, setProfileNames] = useState([]);
   const [selectedProfile, setSelectedProfile] = useState('');
+  const [reviewRunId, setReviewRunId] = useState(null);
+  const showRevisionReview = !bundleReady || reviewRunId === revisionApplyResult?.run_id;
   const [focusedOpIndex, setFocusedOpIndex] = useState(-1);
   const opsListRef = useRef(null);
 
@@ -522,7 +524,7 @@ export default function PreviewPanel({
           )}
 
           {/* Compact file summary after revision loaded */}
-          {(revisionOps?.length > 0 || alignmentResult) && !bundleReady && (
+          {(revisionOps?.length > 0 || alignmentResult) && showRevisionReview && (
             <div className="wizard-step-compact">
               <input
                 ref={revisionInputRef}
@@ -550,7 +552,7 @@ export default function PreviewPanel({
           )}
 
           {/* Step 3: Review & approve ops (cad-du8.5 / cad-du8.7) */}
-          {revisionOps && revisionOps.length > 0 && !bundleReady && (
+          {revisionOps && revisionOps.length > 0 && showRevisionReview && (
             <div className="wizard-step">
               <h4 className="op-list__title">Step 3: Review Changes</h4>
 
@@ -681,7 +683,7 @@ export default function PreviewPanel({
           {bundleReady && revisionApplyResult && (
             <div className="bundle-download">
               <p className="bundle-download__status">
-                Applied {revisionApplyResult.success_count} change(s) successfully
+                Run {revisionApplyResult.run_id} · {revisionApplyResult.success_count} applied{' '}
                 {revisionApplyResult.failure_count > 0 && (
                   <span className="comparison-badge comparison-badge--removed" style={{ marginLeft: 'var(--space-2)' }}>
                     {revisionApplyResult.failure_count} failed
@@ -694,8 +696,17 @@ export default function PreviewPanel({
               >
                 Download Bundle (.zip)
               </button>
+              {!showRevisionReview && (
+                <button className="btn btn--ghost btn--sm" onClick={() => setReviewRunId(revisionApplyResult.run_id)}>
+                  Review decisions
+                </button>
+              )}
               <p className="bundle-download__hint">
-                Contains updated master DXF, diff overlay, changelog, alignment result, and metadata
+                {revisionApplyResult.failure_count
+                  ? revisionApplyResult.success_count
+                    ? 'Includes a partial drawing for inspection and the apply receipt.'
+                    : 'Includes the failure receipt and comparison reports. No updated drawing was produced.'
+                  : 'Includes the updated drawing, comparison reports, and apply receipt.'}
               </p>
             </div>
           )}

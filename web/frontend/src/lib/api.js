@@ -51,7 +51,8 @@ async function request(path, options = {}) {
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
     const libraryRequest = path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
-    const missingSession = !libraryRequest && (res.status === 404 || /not found/i.test(body.detail || ''));
+    const bundleUnavailable = path.startsWith('/api/revision/download?') && typeof body.detail === 'string' && body.detail.startsWith('No bundle available');
+    const missingSession = !bundleUnavailable && !libraryRequest && (res.status === 404 || /not found/i.test(body.detail || ''));
     const error = new Error(missingSession
       ? "Your session has expired. Please click 'New File' and re-upload your drawing."
       : (body.detail || `API error: ${res.status}`));
@@ -257,8 +258,10 @@ export async function revisionApply(sessionId) {
   return res.json();
 }
 
-export async function revisionDownloadBlob(sessionId) {
-  const res = await request(`/api/revision/download?session_id=${sessionId}`);
+export async function revisionDownloadBlob(sessionId, runId) {
+  const query = new URLSearchParams({ session_id: sessionId });
+  if (runId) query.set('run_id', runId);
+  const res = await request(`/api/revision/download?${query}`);
   return res.blob();
 }
 

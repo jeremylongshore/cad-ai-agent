@@ -38,7 +38,7 @@ import shutil
 import sys
 from contextlib import ExitStack, asynccontextmanager, closing
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
@@ -67,6 +67,7 @@ from .auth import (  # noqa: E402
     get_licensed_user,
     is_dev_mode,
 )
+from .revision_bundle import discard_bundle, open_archive, reset_review, seal_archive  # noqa: E402
 from .session import Session, SessionManager  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -2412,6 +2413,26 @@ async def get_history(session_id: str = Query(...), user: dict = Depends(get_use
     }
 
 
+def _replace_revision(session: Session, content: bytes, ext: str) -> Path:
+    directory = session.original_path.parent
+    revision = directory / "revision.dxf"
+    with TemporaryDirectory(dir=directory) as tmp:
+        work = Path(tmp)
+        staged = work / "revision.dxf"
+        if ext == ".dwg":
+            dwg = work / "revision_upload.dwg"
+            dwg.write_bytes(content)
+            _convert_dwg_to_dxf(dwg, output_dir=work, dest_path=staged)
+        else:
+            staged.write_bytes(content)
+        os.replace(staged, revision)
+    reset_review(session)
+    session.alignment_result = None
+    session.alignment_control_points = None
+    session.revision_path = revision
+    return revision
+
+
 @app.post("/api/compare")
 async def compare(
     file: UploadFile = File(...),
@@ -2447,14 +2468,7 @@ async def compare(
             )
 
         session_dir = Path("/tmp/cad-sessions") / session.session_id
-        revision_path = session_dir / "revision.dxf"
-
-        if ext == ".dwg":
-            dwg_path = session_dir / "revision_upload.dwg"
-            dwg_path.write_bytes(content)
-            _convert_dwg_to_dxf(dwg_path, output_dir=session_dir, dest_path=revision_path)
-        else:
-            revision_path.write_bytes(content)
+        revision_path = _replace_revision(session, content, ext)
 
         try:
             from cad_dxf_agent.core.comparison.engine import ComparisonEngine
@@ -2674,16 +2688,7 @@ async def revision_upload(
                 detail=f"File too large ({len(content) / 1024 / 1024:.1f} MB). Maximum is 25 MB.",
             )
 
-        session_dir = Path("/tmp/cad-sessions") / session.session_id
-        revision_path = session_dir / "revision.dxf"
-
-        if ext == ".dwg":
-            dwg_path = session_dir / "revision_upload.dwg"
-            dwg_path.write_bytes(content)
-            _convert_dwg_to_dxf(dwg_path, output_dir=session_dir, dest_path=revision_path)
-        else:
-            revision_path.write_bytes(content)
-        session.revision_path = revision_path
+        _replace_revision(session, content, ext)
 
         return {"session_id": session.session_id, "filename": file.filename}
 
@@ -2719,6 +2724,7 @@ async def revision_align(body: RevisionAlignRequest, user: dict = Depends(get_us
             revision_snaps = extract_snapshots(session.revision_path)
 
             result = align_drawings(master_snaps, revision_snaps, config)
+            reset_review(session)
             session.alignment_result = result
             session.alignment_control_points = control_points
 
@@ -2818,17 +2824,16 @@ async def revision_diff(body: RevisionDiffRequest, user: dict = Depends(get_user
             ops = comparison_result_to_ops(result)
             approval_set = build_initial_approvals(ops)
 
-            # Store in session
-            session.comparison_result = result
-            session.revision_ops = ops
-            session.approval_set = approval_set
-
             # Generate outputs for changelog
             session_dir = Path("/tmp/cad-sessions") / session.session_id
             output_dir = session_dir / "comparison"
             outputs = engine.generate_outputs(
                 session.original_path, session.revision_path, result, output_dir
             )
+            reset_review(session)
+            session.comparison_result = result
+            session.revision_ops = ops
+            session.approval_set = approval_set
             session.comparison_changelog = outputs.changelog
             session.diff_overlay_path = outputs.diff_overlay_path
 
@@ -2887,13 +2892,15 @@ async def revision_approve(body: RevisionApproveRequest, user: dict = Depends(ge
         try:
             from cad_dxf_agent.core.comparison.approval import approve_op, reject_op
 
+            approval_set = session.approval_set.model_copy(deep=True)
             for item in body.approvals:
                 if item.action == "approve":
-                    approve_op(session.approval_set, item.op_id)
+                    approve_op(approval_set, item.op_id)
                 else:
-                    reject_op(session.approval_set, item.op_id)
-
-            approval_set = session.approval_set
+                    reject_op(approval_set, item.op_id)
+            if body.approvals:
+                discard_bundle(session)
+                session.approval_set = approval_set
             return {
                 "ops": [
                     {"op_id": d.op_id, "status": d.status.value} for d in approval_set.decisions
@@ -2934,21 +2941,24 @@ async def revision_apply(body: RevisionApplyRequest, user: dict = Depends(get_us
             master_doc = ezdxf.readfile(str(session.original_path))
             applier = RevisionApplier(master_doc)
             apply_result = applier.apply(session.revision_ops, session.approval_set)
+            bundle_dir = Path(mkdtemp(prefix="revision-bundle-", dir=session.original_path.parent))
+            try:
+                bundle = export_bundle(
+                    master_path=session.original_path,
+                    revision_path=session.revision_path,
+                    comparison_result=session.comparison_result,
+                    apply_result=apply_result,
+                    ops=session.revision_ops,
+                    approval_set=session.approval_set,
+                    updated_doc=master_doc,
+                    output_dir=bundle_dir,
+                )
+                seal_archive(bundle_dir)
+            except BaseException:
+                shutil.rmtree(bundle_dir, ignore_errors=True)
+                raise
+            discard_bundle(session)
             session.apply_result = apply_result
-
-            # Export bundle
-            session_dir = Path("/tmp/cad-sessions") / session.session_id
-            bundle_dir = session_dir / "bundle"
-            bundle = export_bundle(
-                master_path=session.original_path,
-                revision_path=session.revision_path,
-                comparison_result=session.comparison_result,
-                apply_result=apply_result,
-                ops=session.revision_ops,
-                approval_set=session.approval_set,
-                updated_doc=master_doc,
-                output_dir=bundle_dir,
-            )
             session.bundle_dir = bundle_dir
 
             return {
@@ -2956,6 +2966,7 @@ async def revision_apply(body: RevisionApplyRequest, user: dict = Depends(get_us
                 "success_count": apply_result.success_count,
                 "failure_count": apply_result.failure_count,
                 "bundle_dir": str(bundle.bundle_dir),
+                "apply_outcome": bundle.metadata["apply_outcome"],
             }
 
         except Exception as e:
@@ -2969,11 +2980,14 @@ async def revision_apply(body: RevisionApplyRequest, user: dict = Depends(get_us
 @app.get("/api/revision/download")
 async def revision_download(
     session_id: str = Query(...),
+    run_id: str | None = Query(None),
     user: dict = Depends(get_user),
 ):
-    """Download the revision bundle as a zip file."""
-    import io
-    import zipfile
+    """Download the published revision bundle, optionally verifying the apply run."""
+    from zipfile import BadZipFile
+
+    from fastapi.responses import StreamingResponse
+    from starlette.background import BackgroundTask
 
     try:
         session = session_mgr.get(session_id, user["uid"])
@@ -2986,19 +3000,24 @@ async def revision_download(
             detail="No bundle available. Run /api/revision/apply first.",
         )
 
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for file_path in session.bundle_dir.iterdir():
-            if file_path.is_file():
-                zf.write(file_path, arcname=file_path.name)
-    buf.seek(0)
+    try:
+        published_id, archive = open_archive(session.bundle_dir, session.original_path, session.revision_path)
+    except (OSError, ValueError, KeyError, TypeError, BadZipFile):
+        raise HTTPException(status_code=409, detail="Revision bundle unavailable. Apply again.") from None
+    if run_id is not None and run_id != published_id:
+        archive.close()
+        raise HTTPException(status_code=409, detail="This revision bundle was superseded. Review the current run.")
 
-    from fastapi.responses import StreamingResponse
+    def chunks():
+        with archive:
+            while chunk := archive.read(65536):
+                yield chunk
 
     return StreamingResponse(
-        buf,
+        chunks(),
         media_type="application/zip",
         headers={"Content-Disposition": 'attachment; filename="revision_bundle.zip"'},
+        background=BackgroundTask(archive.close),
     )
 
 

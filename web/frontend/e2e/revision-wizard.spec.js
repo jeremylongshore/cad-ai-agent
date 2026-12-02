@@ -1,6 +1,7 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
 import path from 'path';
+import fs from 'fs';
 
 // Real DXF files from the project's test fixtures
 const PROJECT_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
@@ -16,7 +17,7 @@ const APPLY_TIMEOUT = 45_000;
  */
 async function uploadMasterAndRevision(page, masterFile, revisionFile) {
   await page.goto('/');
-  await expect(page.locator('h2')).toContainText('Upload a drawing', { timeout: 15_000 });
+  await expect(page.getByRole('heading', {name: /Upload a drawing/})).toBeVisible({ timeout: 15_000 });
 
   // Upload master
   await page.locator('[data-testid="file-upload-input"]').setInputFiles(path.join(DXF_ZOO, masterFile));
@@ -137,35 +138,41 @@ test.describe('Revision Wizard', () => {
 
     // Status text should confirm success
     const statusText = await page.locator('.bundle-download__status').textContent();
-    expect(statusText).toContain('successfully');
+    expect(statusText).toMatch(/Run [0-9a-f]{8} · \d+ applied/);
 
     console.log(`Apply succeeded: ${statusText}`);
   });
 
-  test('bundle download button appears post-apply', async ({ page }) => {
+  test('download follows the displayed apply run and changing approvals clears it', async ({ page }) => {
     await uploadMasterAndRevision(page, 'r2000_blocks.dxf', 'r2000_revision.dxf');
-
-    // Approve all and apply
-    await expect(page.locator('.revision-op-item').first()).toBeVisible({ timeout: 5_000 });
-    await page.locator('button').filter({ hasText: 'Approve All' }).click();
-
-    const applyBtn = page.locator('button').filter({ hasText: /Apply.*Approved Change/ });
-    await expect(applyBtn).toBeEnabled({ timeout: 5_000 });
-    await applyBtn.click();
-
-    // Bundle download section
-    const bundleDownload = page.locator('.bundle-download');
-    await expect(bundleDownload).toBeVisible({ timeout: APPLY_TIMEOUT });
-
-    // Download button present
-    const downloadBtn = page.locator('button').filter({ hasText: 'Download Bundle' });
-    await expect(downloadBtn).toBeVisible();
-
-    // Hint text should explain bundle contents
-    const hint = page.locator('.bundle-download__hint');
-    await expect(hint).toBeVisible();
-
-    console.log('Bundle download section rendered with download button and hint');
+    await page.getByRole('button', {name: 'Approve All', exact: true}).click();
+    const apply = page.getByRole('button', {name: /Apply.*Approved Change/});
+    const previousRuns = [];
+    for (let i = 0; i < 2; i += 1) {
+      const applied = page.waitForResponse(r => r.url().endsWith('/api/revision/apply'));
+      await apply.click();
+      const run = await (await applied).json();
+      await expect(page.locator('.bundle-download__status')).toContainText(run.run_id);
+      const transfer = page.waitForResponse(r => r.url().includes('/api/revision/download?'));
+      const file = page.waitForEvent('download');
+      await page.getByRole('button', {name: /Download Bundle/}).click();
+      const response = await transfer;
+      expect(new URL(response.url()).searchParams.get('run_id')).toBe(run.run_id);
+      const download = await file;
+      expect(download.suggestedFilename()).toBe(`revision-${run.run_id}.zip`);
+      const archive = fs.readFileSync(await download.path());
+      expect(run.apply_outcome).toBe('partial');
+      await expect(page.locator('.bundle-download__hint')).toContainText('partial drawing');
+      expect(archive.includes(Buffer.from(`master.partial.${run.run_id}.dxf`))).toBeTruthy();
+      expect(archive.includes(Buffer.from('master.updated.'))).toBeFalsy();
+      for (const prior of previousRuns) {
+        expect(archive.includes(Buffer.from(`master.partial.${prior}.dxf`))).toBeFalsy();
+      }
+      previousRuns.push(run.run_id);
+      await page.getByRole('button', {name: 'Review decisions'}).click();
+    }
+    await page.getByRole('button', {name: 'Reject All', exact: true}).click();
+    await expect(page.getByRole('button', {name: /Download Bundle/})).toHaveCount(0);
   });
 
   test('Refine button visible in floating alignment bar', async ({ page }) => {
@@ -183,7 +190,7 @@ test.describe('Revision Wizard', () => {
 
   test('profile selector visible with options', async ({ page }) => {
     await page.goto('/');
-    await expect(page.locator('h2')).toContainText('Upload a drawing', { timeout: 15_000 });
+    await expect(page.getByRole('heading', {name: /Upload a drawing/})).toBeVisible({ timeout: 15_000 });
 
     // Upload master
     await page.locator('[data-testid="file-upload-input"]').setInputFiles(path.join(DXF_ZOO, 'r2000_blocks.dxf'));

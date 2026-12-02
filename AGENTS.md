@@ -23,6 +23,8 @@ SQLite library when `CAD_LOCAL_LIBRARY_DIR` is set. Verify a library change by r
 
 For model-backed edit proposals, configure the desktop or API server with the [chat endpoint settings](README.md#plan-edits-with-a-local-model). Review the proposed operations against the drawing before applying. For viewer selections, check the proposed handles and reopen the downloaded DXF to verify that only the approved geometry changed. After a browser edit, verify the next preview and download against the active revision. Use Undo and Redo to check the restored geometry.
 
+For browser revision bundles, apply twice and verify the downloaded ZIP against the displayed run ID. Reopen the updated or partial DXF, check its native coordinates, and compare the operation counts with the receipt.
+
 For a shared workspace, the operator hosts the frontend and API and supplies Firebase
 Auth, Firestore and a Google Cloud Storage bucket. A provider-issued HTTPS hostname works. When changing hosted saves, exercise both legacy two-object records and the versioned progress object. Compare the downloaded DXF before and after an interrupted write and retry.
 [Shared hosting](README.md#host-the-browser-app-for-a-team)

@@ -33,7 +33,6 @@ export function useSession() {
   const [comparisonResult, setComparisonResult] = useState(null);
   const [revisionOps, setRevisionOps] = useState(null);
   const [revisionApplyResult, setRevisionApplyResult] = useState(null);
-  const [bundleReady, setBundleReady] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadingStartTime, setLoadingStartTime] = useState(null);
   const [error, setError] = useState(null);
@@ -91,6 +90,13 @@ export function useSession() {
     replaceUrls(render, setPreviewUrls);
     replaceUrls(dxf, setDxfUrls);
     setHistory(null);
+    setRevisionApplyResult(null);
+    setRevisionFile(null);
+    setRevisionOps(null);
+    setComparisonResult(null);
+    setAlignmentResult(null);
+    setDiffSummary(null);
+    setWizardStep(1);
     if (data.has_edited) await refreshEdited(data.session_id);
     setSessionId(data.session_id);
     setFileInfo({ ...data.file_info, page_classifications: data.page_classifications || data.file_info.page_classifications || null });
@@ -337,6 +343,7 @@ export function useSession() {
     setError(null);
     try {
       const data = await compareFiles(sessionId, file, profile);
+      setRevisionApplyResult(null);
       setComparisonResult(data);
       setMessages((prev) => [...prev,
         msg('system', `Comparison complete: ${data.total_changes} change(s) found — ${data.summary.added || 0} added, ${data.summary.removed || 0} removed, ${data.summary.modified || 0} modified, ${data.summary.moved || 0} moved.`),
@@ -389,9 +396,20 @@ export function useSession() {
     setLoading(true);
     setLoadingStartTime(Date.now());
     setError(null);
-    setRevisionFile(file.name);
     try {
       await revisionUpload(sessionId, file);
+      setRevisionFile(file.name);
+      setRevisionApplyResult(null);
+      setRevisionOps(null);
+      setComparisonResult(null);
+      setAlignmentResult(null);
+      setDiffSummary(null);
+      setWizardStep(1);
+      setDxfUrls(prev => {
+        revokeIfBlob(prev.revision);
+        revokeIfBlob(prev.comparison);
+        return { ...prev, revision: null, comparison: null };
+      });
       setMessages((prev) => [...prev,
         msg('system', `Revision file uploaded: ${file.name}`),
       ]);
@@ -450,6 +468,7 @@ export function useSession() {
     setError(null);
     try {
       const data = await revisionApprove(sessionId, [{ op_id: opId, action }]);
+      setRevisionApplyResult(null);
       // Update local ops state
       setRevisionOps((prev) =>
         prev.map((op) => {
@@ -475,6 +494,7 @@ export function useSession() {
         .map((op) => ({ op_id: op.op_id, action }));
       if (approvals.length === 0) return;
       const data = await revisionApprove(sessionId, approvals);
+      setRevisionApplyResult(null);
       setRevisionOps((prev) =>
         prev.map((op) => {
           const updated = data.ops.find((d) => d.op_id === op.op_id);
@@ -493,10 +513,9 @@ export function useSession() {
     try {
       const data = await revisionApply(sessionId);
       setRevisionApplyResult(data);
-      setBundleReady(true);
       const failMsg = data.failure_count > 0 ? ` (${data.failure_count} failed)` : '';
       setMessages((prev) => [...prev,
-        msg('system', `Applied ${data.success_count} revision change(s) successfully${failMsg}.`),
+        msg('system', `Revision run ${data.run_id}: ${data.success_count} applied${failMsg}.`),
       ]);
     } catch (err) {
       setError(err.message);
@@ -512,6 +531,10 @@ export function useSession() {
     setError(null);
     try {
       const alignData = await revisionAlign(sessionId, controlPointStrings);
+      setRevisionApplyResult(null);
+      setRevisionOps(null);
+      setComparisonResult(null);
+      setWizardStep(2);
       setAlignmentResult(alignData);
       setMessages((prev) => [...prev,
         msg('system', `Re-aligned with ${controlPointStrings.length} control point(s): ${alignData.method} (${(alignData.confidence * 100).toFixed(0)}% confidence)`),
@@ -522,6 +545,7 @@ export function useSession() {
       setComparisonResult(diffData);
       setRevisionOps(diffData.ops || []);
       setDiffSummary(diffData.diff_summary || null);
+      setWizardStep(3);
 
       // Re-fetch comparison DXF
       try {
@@ -542,13 +566,13 @@ export function useSession() {
   }, [sessionId]);
 
   const handleBundleDownload = useCallback(async () => {
-    if (!sessionId) return;
+    if (!sessionId || !revisionApplyResult) return;
     try {
-      const blob = await revisionDownloadBlob(sessionId);
+      const blob = await revisionDownloadBlob(sessionId, revisionApplyResult.run_id);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'revision_bundle.zip';
+      a.download = `revision-${revisionApplyResult.run_id}.zip`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -556,7 +580,7 @@ export function useSession() {
     } catch (err) {
       setError(err.message);
     }
-  }, [sessionId]);
+  }, [sessionId, revisionApplyResult]);
 
   // --- Structured edit plan preview/approve/apply (EPIC-CAD-08) ---
 
@@ -701,7 +725,6 @@ export function useSession() {
     setComparisonResult(null);
     setRevisionOps(null);
     setRevisionApplyResult(null);
-    setBundleReady(false);
     setError(null);
     setLoadingStartTime(null);
     setRevisionFile(null);
@@ -750,7 +773,7 @@ export function useSession() {
     diffSummary,
     wizardStep,
     revisionApplyResult,
-    bundleReady,
+    bundleReady: Boolean(revisionApplyResult),
     handleRevisionUpload,
     loadRevisionForPicking,
     handleRevisionApproveOp,
