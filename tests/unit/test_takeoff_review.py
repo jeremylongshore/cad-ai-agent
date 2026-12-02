@@ -158,3 +158,95 @@ def test_unavailable_ambiguous_and_unknown_rows(schedule, capsys):
         )
         == 0
     )
+
+
+def test_verify_corrected_schedule_with_renamed_sources_before_issuing(schedule, tmp_path, capsys):
+    root = Path(__file__).resolve().parents[1] / "fixtures/revision/clean"
+    old, new = tmp_path / "issued.DXF", tmp_path / "addendum.dxf"
+    old.write_bytes((root / "master.dxf").read_bytes())
+    new.write_bytes((root / "revision.dxf").read_bytes())
+    verify = ["--verify", "--before", old, "--after", new]
+    original = json.loads(schedule.read_bytes())
+    row = next(r for r in original["rows"] if r["scope"] == "STRUCTURAL")
+    review, output = tmp_path / "review.json", tmp_path / "reviewed.csv"
+    assert (
+        run(
+            schedule,
+            *verify,
+            "--row",
+            row["row_id"],
+            "--correct",
+            295,
+            330,
+            "--note",
+            "Field measurement",
+            "--reviewer",
+            "Jo",
+            "--save",
+            review,
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert run(review, *verify, "--csv-file", output) == 0
+    assert f"all {len(original['rows'])} measured rows" in capsys.readouterr().err
+    saved = output.read_bytes()
+    record = next(
+        r for r in csv.DictReader(io.StringIO(saved.decode())) if r["Row ID"] == row["row_id"]
+    )
+    assert record["Measured delta"] == "32.8" and record["Reviewed delta"] == "35.0"
+    assert run(review, *verify, "--csv") == 0
+    assert capsys.readouterr().out == saved.decode()
+    assert run(review, *verify, "--csv-file", output) == 2 and output.read_bytes() == saved
+    assert run(review, *verify, "--json") == 0
+    assert json.loads(capsys.readouterr().out) == json.loads(review.read_bytes())
+
+
+@pytest.mark.parametrize(
+    "fault", ["changed bytes", "swapped files", "other row handles", "false delta"]
+)
+def test_verification_failure_prevents_exports_and_signoff(schedule, tmp_path, capsys, fault):
+    root = Path(__file__).resolve().parents[1] / "fixtures/revision/clean"
+    before, after = root / "master.dxf", root / "revision.dxf"
+    rows = json.loads(schedule.read_bytes())
+    if fault == "swapped files":
+        before, after = after, before
+    elif fault == "changed bytes":
+        after = tmp_path / "changed.dxf"
+        after.write_bytes((root / "revision.dxf").read_bytes() + b"\n")
+    elif fault == "other row handles":
+        rows["rows"][0]["before_items"][0]["entity_handles"] = ["BAD"]
+    else:
+        rows["rows"][0]["delta"] = 42
+    schedule.write_text(json.dumps(rows))
+    args = ["--verify", "--before", before, "--after", after, "--row", rows["rows"][-1]["row_id"]]
+    for mode in ["--csv", "--json"]:
+        assert run(schedule, *args, mode) == 2
+        captured = capsys.readouterr()
+        assert captured.out == "" and (
+            "hash differs" in captured.err or "do not reproduce" in captured.err
+        )
+    for path, mode in [
+        (tmp_path / "issued.csv", "--csv-file"),
+        (tmp_path / "accepted.json", "--save"),
+    ]:
+        action = ["--accept", "--reviewer", "Jo"] if mode == "--save" else []
+        assert run(schedule, *args, *action, mode, path) == 2
+        assert not path.exists()
+        path.write_bytes(b"prior delivery")
+        assert run(schedule, *args, *action, mode, path) == 2
+        assert path.read_bytes() == b"prior delivery"
+
+
+def test_verification_replays_original_v1_rules_without_rendering(tmp_path, capsys):
+    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+
+    root = Path(__file__).resolve().parents[1] / "fixtures/dxf_zoo/sourced"
+    first, second = root / "jscad-2Darcs.dxf", root / "jscad-2Dcircles.dxf"
+    old = compare_takeoff(first, second, unit="in", version=1).model_dump(mode="json")
+    old.pop("version")
+    saved = tmp_path / "legacy.json"
+    saved.write_text(json.dumps(old))
+    assert run(saved, "--verify", "--before", first, "--after", second) == 0
+    assert "measurement version 1" in capsys.readouterr().err
+    assert run(saved, "--verify", "--before", first) == 2

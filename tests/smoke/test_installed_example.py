@@ -85,9 +85,21 @@ class InstalledExampleTest(unittest.TestCase):
                 "--save",
                 "reviewed.json",
             )
-            records = csv.DictReader(
-                io.StringIO(run("review-takeoff", "reviewed.json", "--csv").stdout)
+            verified = run(
+                "review-takeoff",
+                "reviewed.json",
+                "--verify",
+                "--before",
+                "issued.dxf",
+                "--after",
+                "addendum.dxf",
+                "--csv-file",
+                "verified quantities.csv",
             )
+            self.assertIn("all 4 measured rows", verified.stderr)
+            exported = (cwd / "verified quantities.csv").read_text(encoding="utf-8")
+            self.assertEqual(exported, run("review-takeoff", "reviewed.json", "--csv").stdout)
+            records = csv.DictReader(io.StringIO(exported))
             partition = next(r for r in records if r["Scope"] == "PARTITIONS")
             self.assertEqual(partition["Review status"], "accepted")
             self.assertEqual(float(partition["Reviewed delta"]), 20)

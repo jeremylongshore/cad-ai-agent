@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -12,7 +14,8 @@ from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
-from .takeoff_comparison import QuantityDelta, TakeoffComparison
+from .sheet_manifest import drawing_snapshot
+from .takeoff_comparison import QuantityDelta, TakeoffComparison, compare_takeoff
 
 Decision = Literal["accepted", "corrected", "rfi", "reopened"]
 Quantity = Annotated[FiniteFloat, Field(ge=0)]
@@ -120,6 +123,36 @@ def load_review(path: Path) -> QuantityReview:
         return QuantityReview.model_validate(data)
     schedule = TakeoffComparison.model_validate(data)
     return QuantityReview(schedule=schedule, schedule_sha256=schedule_digest(schedule))
+
+
+@contextmanager
+def verified_source_drawings(
+    review: QuantityReview, before: Path, after: Path
+) -> Iterator[tuple[Path, Path]]:
+    """Remeasure the frozen schedule and keep its exact source bytes available to the caller."""
+    schedule = review.schedule
+    for path in (before, after):
+        if path.suffix.lower() != ".dxf":
+            raise ValueError(f"{path.name}: expected a DXF for quantity verification")
+    with (
+        drawing_snapshot(before) as (first, old_hash),
+        drawing_snapshot(after) as (second, new_hash),
+    ):
+        for path, digest, expected in (
+            (before, old_hash, schedule.before.sha256),
+            (after, new_hash, schedule.after.sha256),
+        ):
+            if digest != expected:
+                raise ValueError(f"{path.name}: source hash differs from the quantity schedule")
+        fresh = compare_takeoff(
+            first, second, unit=schedule.unit, join_mm=schedule.join_mm, version=schedule.version
+        )
+        # The recipient may rename either file. Its bytes identify the source.
+        fresh.before.filename = schedule.before.filename
+        fresh.after.filename = schedule.after.filename
+        if schedule_digest(fresh) != review.schedule_sha256:
+            raise ValueError("The source drawings do not reproduce the saved quantity schedule")
+        yield first, second
 
 
 def reviewed_amounts(

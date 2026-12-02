@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from textwrap import shorten
@@ -13,9 +12,8 @@ from ezdxf import bbox
 from ezdxf.entities import DXFGraphic, Insert
 from ezdxf.math import BoundingBox
 
-from .sheet_manifest import drawing_snapshot
-from .takeoff_comparison import QuantityDelta, QuantitySource, compare_takeoff
-from .takeoff_review import QuantityReview, reviewed_amounts, schedule_digest
+from .takeoff_comparison import QuantityDelta, QuantitySource
+from .takeoff_review import QuantityReview, reviewed_amounts, verified_source_drawings
 
 
 def _draw_source(
@@ -181,30 +179,12 @@ def export_row_pdf(
         raise FileExistsError(f"Output already exists: {output}")
     row = review.find_row(row_id)
     schedule = review.schedule
-    with ExitStack() as stack:
-        paths = []
-        for path, source in ((before, schedule.before), (after, schedule.after)):
-            if path.suffix.lower() != ".dxf":
-                raise ValueError(f"Expected a DXF for {source.filename}")
-            private, digest = stack.enter_context(drawing_snapshot(path))
-            if digest != source.sha256:
-                raise ValueError(f"{path.name}: source hash differs from the quantity schedule")
-            paths.append(private)
-        fresh = compare_takeoff(
-            paths[0],
-            paths[1],
-            unit=schedule.unit,
-            join_mm=schedule.join_mm,
-            version=schedule.version,
-        )
-        fresh.before.filename, fresh.after.filename = (
-            schedule.before.filename,
-            schedule.after.filename,
-        )
-        if schedule_digest(fresh) != review.schedule_sha256:
-            raise ValueError("The source drawings do not reproduce the saved quantity schedule")
-        staging = Path(stack.enter_context(TemporaryDirectory(dir=output.parent))) / "highlight.pdf"
+    with (
+        verified_source_drawings(review, before, after) as (first, second),
+        TemporaryDirectory(dir=output.parent) as directory,
+    ):
+        staging = Path(directory) / "highlight.pdf"
         with rc_context({"text.parse_math": False, "text.usetex": False}), PdfPages(staging) as pdf:
-            _draw_source(pdf, paths[0], schedule.before, row, review, before=True)
-            _draw_source(pdf, paths[1], schedule.after, row, review, before=False)
+            _draw_source(pdf, first, schedule.before, row, review, before=True)
+            _draw_source(pdf, second, schedule.after, row, review, before=False)
         os.link(staging, output)

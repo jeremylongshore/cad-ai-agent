@@ -345,6 +345,19 @@ cad-analyze review-takeoff review-2.json --csv > reviewed-quantities.csv
 
 A unique prefix of the row ID works. Use `--rfi "Question for the designer"` to record an unresolved question or `--reopen` to return a row to pending. Each saved JSON file carries the original measurements, source evidence, and the complete decision history. Each save uses a new filename. The CSV includes all rows, measured and reviewed quantities, the latest reviewer and note, and the total minutes recorded for each row. Pending and RFI rows have blank reviewed quantities.
 
+Before issuing a spreadsheet, reproduce the measured schedule from the original DXFs.
+The base CLI checks both files by SHA-256 and recomputes every row and its source
+handles using the saved measurement version, unit and join tolerance.
+
+```bash
+cad-analyze review-takeoff review-2.json --verify --before before.dxf --after after.dxf --csv-file verified-quantities.csv
+```
+
+A successful check prints the verified row count to stderr. A mismatch exits with
+status 2 before writing any CSV rows or saving a decision. The named CSV is written atomically to a new path. Use `--csv` to stream it to stdout.
+You can also add the verification flags when recording a decision or listing rows.
+Corrected quantities and RFI notes remain reviewer entries alongside the verified measurements.
+
 With the drawing extra installed (`pip install '.[draw]'` from the checkout), give the same row and both original DXFs to the PDF exporter.
 
 ```bash

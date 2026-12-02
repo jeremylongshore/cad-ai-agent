@@ -6,16 +6,23 @@ import argparse
 import csv
 import sys
 from pathlib import Path
+from typing import TextIO
 
 from ezdxf.lldxf.const import DXFError
 
-from ..core.sheet_manifest import save_sidecar
-from ..core.takeoff_review import QuantityReview, ReviewAction, load_review, reviewed_amounts
+from ..core.sheet_manifest import new_text_output, save_sidecar
+from ..core.takeoff_review import (
+    QuantityReview,
+    ReviewAction,
+    load_review,
+    reviewed_amounts,
+    verified_source_drawings,
+)
 from .formatters import model_json, spreadsheet_text
 
 
-def _csv(review: QuantityReview) -> None:
-    writer = csv.writer(sys.stdout, lineterminator="\n", quoting=csv.QUOTE_NONNUMERIC)
+def _csv(review: QuantityReview, stream: TextIO) -> None:
+    writer = csv.writer(stream, lineterminator="\n", quoting=csv.QUOTE_NONNUMERIC)
     writer.writerow(
         [
             "Row ID",
@@ -91,8 +98,12 @@ def _run(args: argparse.Namespace) -> int:
             export_row_pdf(review, row.row_id, args.before, args.after, args.pdf)
             print(f"Saved {args.pdf}")
             return 0
-        if args.before or args.after:
-            raise ValueError("--before and --after are used with --pdf")
+        if args.csv_file and args.save:
+            raise ValueError("Save the JSON review first, then export it with --csv-file")
+        if args.verify and not (args.before and args.after):
+            raise ValueError("--verify requires both --before and --after")
+        if not args.verify and (args.before or args.after):
+            raise ValueError("Use --verify or --pdf with the source drawings")
         if args.decision or args.correct is not None or args.rfi is not None:
             if row is None or not args.reviewer:
                 raise ValueError("Supply --row and --reviewer when recording a decision")
@@ -122,13 +133,25 @@ def _run(args: argparse.Namespace) -> int:
             )
         elif args.reviewer is not None or args.note is not None or args.minutes is not None:
             raise ValueError("Reviewer, note and minutes require a decision")
+        if args.verify:
+            with verified_source_drawings(review, args.before, args.after):
+                print(
+                    f"Verified both DXFs and all {len(review.schedule.rows)} measured rows "
+                    f"(measurement version {review.schedule.version}).",
+                    file=sys.stderr,
+                )
+        if args.csv_file:
+            with new_text_output(args.csv_file) as stream:
+                _csv(review, stream)
+            print(f"Saved {args.csv_file}")
+            return 0
         if args.save:
             save_sidecar(review, args.save)
     except (ValueError, OSError, DXFError) as exc:
         print(f"cad-analyze: {exc}", file=sys.stderr)
         return 2
     if args.csv:
-        _csv(review)
+        _csv(review, sys.stdout)
     elif args.json:
         print(model_json(review))
     else:
@@ -163,12 +186,16 @@ def add_review_takeoff_command(sub) -> None:
     parser.add_argument("--note", help="Reason for a correction or optional note")
     parser.add_argument("--minutes", type=float, help="Minutes spent on this action")
     parser.add_argument("--save", type=Path, help="Write the complete review to a new JSON file")
-    parser.add_argument("--before", type=Path, help="Original DXF for a highlighted PDF")
-    parser.add_argument("--after", type=Path, help="Revised DXF for a highlighted PDF")
+    parser.add_argument(
+        "--verify", action="store_true", help="Reproduce the full measured schedule from both DXFs"
+    )
+    parser.add_argument("--before", type=Path, help="Original DXF for verification or highlights")
+    parser.add_argument("--after", type=Path, help="Revised DXF for verification or highlights")
     formats = parser.add_mutually_exclusive_group()
     formats.add_argument(
         "--pdf", type=Path, help="Write both source views for one row to a new PDF"
     )
+    formats.add_argument("--csv-file", type=Path, help="Publish reviewed rows to a new UTF-8 CSV")
     formats.add_argument("--csv", action="store_true", help="Export measured and reviewed rows")
     formats.add_argument(
         "--json", action="store_true", help="Print the complete review and history"

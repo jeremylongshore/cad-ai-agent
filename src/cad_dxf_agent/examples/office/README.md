@@ -18,7 +18,7 @@ cad-analyze compare-takeoff issued.dxf addendum.dxf --unit ft
 cad-analyze compare-takeoff issued.dxf addendum.dxf --unit ft --output measured.json
 cad-analyze review-takeoff schedule.json --row 9581978c280f
 cad-analyze review-takeoff schedule.json --row 9581978c280f --accept --reviewer "Example reviewer" --save reviewed.json
-cad-analyze review-takeoff reviewed.json --csv
+cad-analyze review-takeoff reviewed.json --verify --before issued.dxf --after addendum.dxf --csv-file verified.csv
 ```
 
 The schedule contains both source hashes and the handles of the contributing entities. With the optional drawing extra installed, export the partition row on both source views.
