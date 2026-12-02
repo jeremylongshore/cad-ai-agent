@@ -751,6 +751,8 @@ class TestRevisionDownload:
             },
         )
         doc.blocks.get("DEVICE")[0].dxf.end = (0, 4)
+        existing.dxf.row_count = 3
+        existing.dxf.row_spacing = 8
         reference = doc.modelspace().add_blockref(
             "DEVICE", (2, 5, 9), dxfattribs={"rotation": 18, "xscale": -2}
         )
@@ -761,6 +763,7 @@ class TestRevisionDownload:
         ).raise_for_status()
         ops = client.post("/api/revision/diff", json=sid).json()["ops"]
         assert any("separate revision definition" in op["description"] for op in ops)
+        assert any("3 placements" in op["description"] for op in ops)
         client.post(
             "/api/revision/approve",
             json={
@@ -769,7 +772,7 @@ class TestRevisionDownload:
             },
         ).raise_for_status()
         run = client.post("/api/revision/apply", json=sid).json()
-        assert (run["success_count"], run["failure_count"]) == (3, 0)
+        assert (run["success_count"], run["failure_count"]) == (4, 0)
         response = client.get("/api/revision/download", params={**sid, "run_id": run["run_id"]})
         response.raise_for_status()
         with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
@@ -782,6 +785,11 @@ class TestRevisionDownload:
         assert previous.dxf.name == ref.dxf.name
         assert previous.get_attrib_text("ID") == "KEEP"
         assert previous.dxf.insert == (30, 0, 0)
+        assert [tuple(r.dxf.insert) for r in previous.multi_insert()] == [
+            (30, 0, 0),
+            (30, 8, 0),
+            (30, 16, 0),
+        ]
         assert (ref.dxf.insert, ref.dxf.rotation, ref.dxf.xscale) == ((2, 5, 9), 18, -2)
         assert restored.blocks.get("DEVICE")[0].dxf.end == (1, 0, 0)
         assert restored.blocks.get(ref.dxf.name)[0].dxf.end == (0, 4, 0)

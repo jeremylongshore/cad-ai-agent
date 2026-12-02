@@ -14,6 +14,7 @@ from ...models.comparison_schema import (
     RevisionOpType,
 )
 from .block_definitions import block_review_note
+from .block_references import array_description
 
 
 def entity_change_to_ops(change: EntityChange, change_index: int) -> list[RevisionOp]:
@@ -195,8 +196,28 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
                 description=description,
             )
         )
-        if change.displacement:
-            ops.extend(_ops_for_moved(change, change_index))
+    if change.displacement:
+        ops.extend(_ops_for_moved(change, change_index))
+    if "block_array" in mods:
+        grid = mods["block_array"]
+        snap = change.master_snapshot
+        ops.append(
+            RevisionOp(
+                op_id=_make_id(),
+                op_type=RevisionOpType.MODIFY_ATTRIBUTES,
+                change_index=change_index,
+                target_handle=snap.handle,
+                target_layer=snap.layer,
+                forward=grid["to"],
+                reverse=grid["from"],
+                confidence=change.confidence,
+                match_method=change.match_method,
+                description=(
+                    f"Change {snap.block_name} array {snap.handle} from "
+                    f"{array_description(grid['from'])} to {array_description(grid['to'])}"
+                ),
+            )
+        )
 
     # Text modification
     if "text_content" in mods:

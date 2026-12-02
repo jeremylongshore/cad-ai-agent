@@ -8,7 +8,7 @@ from pathlib import Path
 import ezdxf
 from ezdxf import xref
 from ezdxf.document import Drawing
-from ezdxf.entities import DXFGraphic, Hatch, Polyline, Solid
+from ezdxf.entities import DXFGraphic, Hatch, Insert, Polyline, Solid
 from ezdxf.entities.boundary_paths import PolylinePath
 from ezdxf.math import Matrix44, Vec3
 
@@ -364,6 +364,11 @@ def _draw_native_changes(master: Drawing, revision: Drawing, result: ComparisonR
             )
         if transform:
             clone.transform(matrix)
+            if isinstance(clone, Insert) and scale != 1:
+                # DXF grid spacing is independent of the block instance scale.
+                for field in ("row_spacing", "column_spacing"):
+                    if clone.dxf.hasattr(field):
+                        setattr(clone.dxf, field, getattr(clone.dxf, field) * scale)
         _highlight(clone, layer)
         if old_center is not None:
             layout.add_line(old_center, _center(clone, snap), dxfattribs={"layer": layer})

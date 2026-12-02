@@ -14,6 +14,7 @@ from ...models.comparison_schema import (
     EntityChange,
 )
 from ...otel import get_tracer
+from .block_references import array_description
 
 # Diff summary warning thresholds
 _LARGE_MOVE_THRESHOLD = 10.0
@@ -215,6 +216,11 @@ def _describe_modified(change: EntityChange) -> str:
     c = snap.centroid
     parts = [f"{snap.entity_type.value} on layer {snap.layer} modified at ({c.x:.1f}, {c.y:.1f})"]
     if change.modifications:
+        if "block_array" in change.modifications:
+            grid = change.modifications["block_array"]
+            parts.append(
+                f"array {array_description(grid['from'])} → {array_description(grid['to'])}"
+            )
         if "block_definition" in change.modifications:
             parts.append(f"revised block definition {change.modifications['block_definition']}")
         if "text_content" in change.modifications:

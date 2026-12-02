@@ -16,6 +16,7 @@ from ...models.comparison_schema import (
     MatchResult,
 )
 from ...otel import get_tracer
+from .block_references import array_change
 from .polyline import active_segments
 
 tracer = get_tracer(__name__)
@@ -132,11 +133,17 @@ def _classify_pair(
 
     # Something changed — MODIFIED
     modifications = _describe_modifications(m_snap, r_snap)
+    # An INSERT has one insertion point. Moving it translates the linked ATTRIBs
+    # as well, and can be approved independently of a grid or rotation change.
+    is_insert = m_snap.entity_type == r_snap.entity_type == EntityType.INSERT
+    if is_insert:
+        modifications.pop("changed_point_indices", None)
     return EntityChange(
         category=ChangeCategory.MODIFIED,
         master_snapshot=m_snap,
         revision_snapshot=r_snap,
         modifications=modifications,
+        displacement=displacement if is_insert and not points_match else None,
     )
 
 
@@ -227,6 +234,10 @@ def _ellipse_changes(a: GeometrySnapshot, b: GeometrySnapshot) -> dict[str, obje
 
 def _geometry_changes(a: GeometrySnapshot, b: GeometrySnapshot) -> dict[str, object]:
     changes: dict[str, object] = {}
+    if a.entity_type == b.entity_type == EntityType.INSERT:
+        grid = array_change(a.attributes, b.attributes)
+        if grid:
+            changes["block_array"] = grid
     if a.entity_type == b.entity_type == EntityType.LWPOLYLINE:
         for key, default in (("closed", False), ("const_width", 0.0)):
             old, new = a.attributes.get(key, default), b.attributes.get(key, default)
