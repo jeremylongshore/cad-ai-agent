@@ -8,6 +8,8 @@ For a local first-run review, start the browser with `docker compose up --build`
 
 For a private workstation on another machine, use the documented SSH tunnel. `CAD_BROWSER_PORT` sets the Compose host port. Verify the published address stays on loopback and that a restored library can open beside the primary one. [Personal remote access](README.md#use-your-workstation-over-ssh)
 
+For a team deployment review, check the operator’s Firebase Auth, Firestore, and Cloud Storage configuration. For a personal workstation, verify the example with local SQLite and the default mock planner. A personal workstation needs no domain or Firebase project. [Team hosting](README.md#host-the-browser-app-for-a-team)
+
 ## Review Priorities
 1. **Safety**: Protected layers (TITLE, TITLEBLOCK, SEAL, REVISION) must never be editable
 2. **LLM boundary**: LLM must never produce raw DXF — only structured EditOperation objects
@@ -21,7 +23,7 @@ import-loss report and the takeoff response for missing geometry. Check feature 
 [Agent instructions](AGENTS.md#working-on-a-module)
 
 ## Patterns to Enforce
-- Provider ABC pattern for LLM backends (never call Gemini/OpenAI directly)
+- Route model-backed edits through the configured planner provider. Exercise the built-in chat adapter with an offline response fixture and verify the resulting drawing. [Planner setup](README.md#plan-edits-with-a-local-model)
 - Save-as workflow (original file untouched)
 - Check each edit against `OpType` in `src/cad_dxf_agent/models/ops_schema.py` and the operation validator. Supported creation operations include lines, polylines, circles, arcs, text, and block inserts.
 - Use the configuration names defined by each component, including `CAD_*` for the backend and `VITE_*` for frontend build settings.

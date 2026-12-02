@@ -7,7 +7,7 @@ This project uses **bd** (beads) for issue tracking. Run `bd prime` to load the 
 Record the design, dependencies and acceptance checks in Beads before changing a module.
 Implement on a feature branch. Explain the user-visible change, rationale and verification
 in the commit and PR. Run repo-sweep after each module, record its findings in Beads, and
-verify the pushed branch.
+verify the pushed branch. Use [the Claude guide](CLAUDE.md) for architecture and test commands and [the Gemini guide](GEMINI.md) for review priorities.
 
 For physical quantities, verify the drawing units or the reviewed PDF viewport calibration.
 For a PDF, run `cad-analyze inspect-import` to check which geometry survived conversion.
@@ -21,7 +21,7 @@ contains only the far column. Verify both quantities against native insertion po
 
 ## Running the tool
 
-Run `cad-analyze example` to check an installed CLI against the bundled office plans. When using the Claude Code plugin, check the requested CLI command against its [installation guidance](plugin/README.md#prerequisite). The CLI analyzes DXFs offline. Start the single-user browser with `docker compose up --build` and open `http://localhost:3000`. Choose **Open example office plan** and send **Summarize this drawing** to verify a first session using the packaged DXF. Check that the document library count stays the same. Run the office-example and local-data-boundary Playwright tests with `TARGET=workstation` against the running Compose stack. Verify that the compiled viewer opens the DXF with external requests blocked and both interface fonts loaded locally. Check that the default hosted build still requires sign-in when `VITE_DEV_AUTH=1` is set. Compose keeps a SQLite library in a named volume. The source-based browser keeps a
+Install the checkout into the active virtual environment with `python -m pip install .`. Run `cad-analyze example` from outside the repository to check that the installed CLI includes the office plans. An older installation can report “invalid choice” for a command present in the checkout. When using the Claude Code plugin, check the requested CLI command against its [installation guidance](plugin/README.md#prerequisite). The CLI analyzes DXFs offline. Start the single-user browser with `docker compose up --build` and open `http://localhost:3000`. Choose **Open example office plan** and send **Summarize this drawing** to verify a first session using the packaged DXF. Check that the document library count stays the same. Run the office-example and local-data-boundary Playwright tests with `TARGET=workstation` against the running Compose stack. Verify that the compiled viewer opens the DXF with external requests blocked and both interface fonts loaded locally. Check that the default hosted build still requires sign-in when `VITE_DEV_AUTH=1` is set. Compose keeps a SQLite library in a named volume. The source-based browser keeps a
 SQLite library when `CAD_LOCAL_LIBRARY_DIR` is set. Verify a library change by restarting the backend and reopening a saved entry. Both work without a domain or Firebase credentials.
 [CLI quickstart](README.md#quickstart) · [Local browser](README.md#run-the-browser-app-locally)
 
