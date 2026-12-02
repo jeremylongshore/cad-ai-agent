@@ -59,6 +59,7 @@ export default function PreviewPanel({
   onRealign,
   onLoadRevisionForPicking,
   editPreview,
+  editApproval,
   editApplyResult: structuredApplyResult,
   onPreviewPlan,
   onApprovePlan,
@@ -77,6 +78,8 @@ export default function PreviewPanel({
   const viewerUrl = isPdf && activeTab === 'original' ? null : dxfUrls?.[geometryTab];
   const hasEdited = !!(previewUrls.edited || dxfUrls?.edited);
   const hasOperations = operations.length > 0;
+  const reviewed = editApproval?.approved && editApproval.plan_id === editPreview?.data?.plan_id;
+  const canRetryApply = reviewed && (!structuredApplyResult || structuredApplyResult.data?.status === 'failed');
   const revisionInputRef = useRef(null);
   const [profileNames, setProfileNames] = useState([]);
   const [selectedProfile, setSelectedProfile] = useState('');
@@ -760,14 +763,14 @@ export default function PreviewPanel({
             ))}
           </div>
 
-          {editPreview.data?.status === 'ready' && !structuredApplyResult && (
+          {editPreview.data?.status === 'ready' && (!structuredApplyResult || canRetryApply) && (
             <div className="flex gap-2" style={{ marginTop: 'var(--space-2)' }}>
               <button
                 className="btn btn--primary btn--full"
-                onClick={() => onApproveAndApplyPlan?.()}
+                onClick={() => canRetryApply ? onApplyPlan?.() : onApproveAndApplyPlan?.()}
                 disabled={loading}
               >
-                {loading ? <span className="spinner" aria-hidden="true" /> : 'Approve & Apply'}
+                {loading ? <span className="spinner" aria-hidden="true" /> : (canRetryApply ? 'Retry apply' : 'Approve & Apply')}
               </button>
               <button
                 className="btn btn--ghost"

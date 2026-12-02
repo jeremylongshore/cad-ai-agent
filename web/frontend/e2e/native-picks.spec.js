@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
 
@@ -133,14 +134,29 @@ test('retry and approval move only the picked wall in the downloaded native draw
   const count = info.locator('.file-info__stat').filter({hasText:'Entities'}).locator('.file-info__stat-value');
   const noteLayer = info.getByText('AI_REV_NOTES', {exact:true});
   await expect(count).toHaveText('7');
-  const applied = page.waitForResponse(res => res.url().endsWith('/api/v2/apply'));
+  let savedReceipt;
+  let approvals = 0;
+  page.on('request', request => {
+    if (request.url().endsWith('/api/v2/approve')) approvals++;
+  });
+  await page.route('**/api/v2/apply', async route => {
+    const response = await route.fetch();
+    expect(response.ok()).toBeTruthy();
+    savedReceipt = await response.json();
+    await route.abort('connectionreset');
+  }, {times: 1});
   await page.getByRole('button', {name:'Approve & Apply'}).click();
-  expect((await applied).ok()).toBeTruthy();
+  const recovered = page.waitForResponse(res => res.url().endsWith('/api/v2/apply'));
+  await page.getByRole('button', {name:'Retry apply'}).click();
+  expect(await (await recovered).json()).toEqual(savedReceipt);
+  expect(approvals).toBe(1);
   const download = page.waitForEvent('download');
   await page.getByRole('button', {name:'Download Edited DXF'}).click();
   const path = testInfo.outputPath('approved.dxf');
   await (await download).saveAs(path);
-  const edited = lineGeometry(await readFile(path, 'utf8'));
+  const bytes = await readFile(path);
+  expect(createHash('sha256').update(bytes).digest('hex')).toBe(savedReceipt.data.output_sha256);
+  const edited = lineGeometry(bytes.toString());
   expect([...edited.keys()].sort()).toEqual([...original.keys()].sort());
   for (const [handle, coords] of original) {
     const expected = {...coords};

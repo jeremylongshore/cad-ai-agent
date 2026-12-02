@@ -379,6 +379,7 @@ export default function Workspace({ user, onSignOut }) {
               onRealign={session.handleRealign}
               onLoadRevisionForPicking={session.loadRevisionForPicking}
               editPreview={session.editPreview}
+              editApproval={session.editApproval}
               editApplyResult={session.editApplyResult}
               onPreviewPlan={session.previewPlan}
               onApprovePlan={session.approvePlan}

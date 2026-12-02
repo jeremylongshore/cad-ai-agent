@@ -68,7 +68,7 @@ class Session:
     edit_plan: object | None = None
     edit_preview: object | None = None
     edit_approval: object | None = None
-    edit_apply_result: object | None = None
+    completed_edit_response: dict | None = None
     audit_events: list = field(default_factory=list)
     # EPIC-CAD-27: Edit history for undo/redo + named snapshots
     edit_history: object | None = None  # EditHistory instance (transient)
@@ -99,6 +99,7 @@ class Session:
         self.edit_plan = None
         self.edit_preview = None
         self.edit_approval = None
+        self.completed_edit_response = None
 
     def to_metadata(self) -> SessionMetadata:
         """Extract durable metadata from this runtime session."""

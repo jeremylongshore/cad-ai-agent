@@ -5,7 +5,11 @@ Uses shared fixtures from conftest.py (client, upload_dxf, etc.)
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
+
 import ezdxf
+import httpx
 import pytest
 
 
@@ -230,7 +234,7 @@ def test_preview_after_rejection_still_works(client, session_with_plan):
 
 
 def test_reviewed_operations_are_the_operations_in_the_delivered_dxf(
-    client, uploaded_session, tmp_path, monkeypatch
+    client, uploaded_session, tmp_path, monkeypatch, auth_user
 ):
     from web.backend.main import session_mgr
 
@@ -272,13 +276,27 @@ def test_reviewed_operations_are_the_operations_in_the_delivered_dxf(
         for field in ("target_handle", "target_space", "params"):
             assert getattr(op, field) == shown[field] == reviewed[field]
     assert preview["operations"][0]["before_state"]["text"] == "Test Label"
-    assert (
-        client.post(
-            "/api/v2/approve", json={**sid, "plan_id": plan_id, "approved": True}
-        ).status_code
-        == 200
-    )
-    result = client.post("/api/v2/apply", json={**sid, "plan_id": plan_id}).json()["data"]
+    reviewed_plan = {**sid, "plan_id": plan_id}
+    decision = {**reviewed_plan, "approved": True, "notes": "Checked the handles"}
+    first_approval = client.post("/api/v2/approve", json=decision)
+    first_approval.raise_for_status()
+    assert client.post("/api/v2/approve", json=decision).json() == first_approval.json()
+    applied = client.post("/api/v2/apply", json=reviewed_plan)
+    applied.raise_for_status()
+    with monkeypatch.context() as foreign:
+        foreign.setitem(auth_user, "uid", "other-user")
+        assert client.post("/api/v2/apply", json=reviewed_plan).status_code == 404
+        assert client.post("/api/v2/approve", json=decision).status_code == 404
+    assert client.post("/api/v2/apply", json=reviewed_plan).json() == applied.json()
+    assert client.post("/api/v2/approve", json=decision).json() == first_approval.json()
+    assert client.post("/api/v2/approve", json={**decision, "approved": False}).status_code == 409
+    assert client.post("/api/v2/apply", json=sid).status_code == 400
+    events = [event["event_type"] for event in session.audit_events]
+    assert events.count("approval_granted") == events.count("apply_executed") == 1
+    result = applied.json()["data"]
+    assert result["approval"]["notes"] == decision["notes"]
+    assert result["approval"]["approved_by"] == "test-user-123"
+    assert result["source_sha256"] == hashlib.sha256(source).hexdigest()
     assert (result["status"], result["success_count"], result["plan_id"], result["preview_id"]) == (
         "success",
         3,
@@ -294,6 +312,95 @@ def test_reviewed_operations_are_the_operations_in_the_delivered_dxf(
     assert (tuple(added.dxf.start), tuple(added.dxf.end)) == ((1, 2, 0), (3, 4, 0))
     assert reopened.entitydb[control].dxf.insert == drawing.entitydb[control].dxf.insert
     assert session.original_path.read_bytes() == source
+    assert result["output_sha256"] == hashlib.sha256(out.read_bytes()).hexdigest()
+    session.working_path.write_bytes(source)
+    assert client.post("/api/v2/apply", json=reviewed_plan).status_code == 409
+    session.working_path.write_bytes(out.read_bytes())
+    assert client.post("/api/undo", json=sid).json()["undone"]
+    assert not session.edit_history.can_undo
+    assert client.post("/api/v2/apply", json=reviewed_plan).status_code == 400
+
+
+@pytest.fixture
+def approved_text_plan(client, uploaded_session):
+    from web.backend import main
+
+    session = main.session_mgr.get(uploaded_session, "test-user-123")
+    handle = ezdxf.readfile(session.original_path).modelspace().query("TEXT").first.dxf.handle
+    sid = {"session_id": uploaded_session}
+    prompt = f"Change text of {handle} to 'ARCHIVE'"
+    client.post("/api/v2/prompt", json={**sid, "prompt": prompt}).raise_for_status()
+    plan_id = client.post("/api/v2/preview", json=sid).json()["data"]["plan_id"]
+    plan = {**sid, "plan_id": plan_id}
+    client.post("/api/v2/approve", json={**plan, "approved": True}).raise_for_status()
+    return session, plan
+
+
+def test_retry_after_dxf_publication_fails(approved_text_plan, client, monkeypatch):
+    from web.backend import main
+
+    session, plan = approved_text_plan
+    original = session.working_path.read_bytes()
+
+    def fail_publication(*args):
+        raise OSError("Staged DXF is unavailable")
+
+    with monkeypatch.context() as failed:
+        failed.setattr(main, "_activate_edited_drawing", fail_publication)
+        result = client.post("/api/v2/apply", json=plan).json()["data"]
+    assert result["status"] == "failed"
+    assert not result["output_path"]
+    assert not session.edit_history.can_undo
+    assert session.working_path.read_bytes() == original
+    recovered = client.post("/api/v2/apply", json=plan).json()["data"]
+    assert recovered["status"] == "success"
+    assert recovered["apply_id"] != result["apply_id"]
+    assert session.edit_history.cursor == 0
+
+
+@pytest.mark.asyncio
+async def test_simultaneous_apply_retries_publish_one_library_revision(
+    approved_text_plan, monkeypatch
+):
+    from web.backend import main
+
+    session, plan = approved_text_plan
+    session.document_id = "library-drawing"
+    saving, retry_arrived, resume = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    session_lock = main.session_mgr.session_lock
+
+    def observe_retry(session_id):
+        if saving.is_set():
+            retry_arrived.set()
+        return session_lock(session_id)
+
+    monkeypatch.setattr(main.session_mgr, "session_lock", observe_retry)
+    saves = []
+
+    async def save(current, actor):
+        saves.append((current.document_id, actor))
+        saving.set()
+        await resume.wait()
+        return False
+
+    monkeypatch.setattr(main, "_save_work_progress", save)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=main.app), base_url="http://test"
+    ) as api:
+        first = asyncio.create_task(api.post("/api/v2/apply", json=plan))
+        try:
+            await asyncio.wait_for(saving.wait(), timeout=5)
+            second = asyncio.create_task(api.post("/api/v2/apply", json=plan))
+            await asyncio.wait_for(retry_arrived.wait(), timeout=5)
+        finally:
+            resume.set()
+        first_result, retry_result = await asyncio.gather(first, second)
+    first_result.raise_for_status()
+    assert first_result.json() == retry_result.json()
+    assert first_result.json()["data"]["status"] == "success"
+    assert "Library save failed" in first_result.json()["data"]["warnings"][-1]
+    assert saves == [("library-drawing", "test-user-123")]
+    assert session.edit_history.cursor == 0
 
 
 @pytest.mark.parametrize("path", ["/api/plan", "/api/v2/prompt"])

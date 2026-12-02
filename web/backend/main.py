@@ -2008,6 +2008,18 @@ async def v2_approve(body: V2ApproveRequest, user: dict = Depends(get_user)):
     except (KeyError, PermissionError) as e:
         raise HTTPException(status_code=404, detail=str(e)) from None
 
+    async with session_mgr.session_lock(body.session_id):
+        return _record_edit_approval(session, body, user["uid"])
+
+
+def _record_edit_approval(session: Session, body: V2ApproveRequest, actor: str):
+    completed = session.completed_edit_response
+    if completed and completed["data"]["plan_id"] == body.plan_id:
+        decision = completed["data"]["approval"]
+        if not (body.approved and decision and decision["notes"] == body.notes):
+            raise HTTPException(409, "This reviewed plan has already been applied.")
+        return {"plan_id": body.plan_id, "approved": True, "event_type": "approval_granted"}
+
     if session.edit_plan is None:
         raise HTTPException(status_code=400, detail="No edit plan in session.")
 
@@ -2016,20 +2028,30 @@ async def v2_approve(body: V2ApproveRequest, user: dict = Depends(get_user)):
 
     from cad_dxf_agent.models.apply_schema import ApprovalDecision, AuditEvent
 
+    previous = session.edit_approval
+    event_type = "approval_granted" if body.approved else "approval_rejected"
+    if (
+        previous
+        and previous.plan_id == body.plan_id
+        and previous.approved_by == actor
+        and previous.approved == body.approved
+        and previous.notes == body.notes
+    ):
+        return {"plan_id": body.plan_id, "approved": body.approved, "event_type": event_type}
+
     decision = ApprovalDecision(
         plan_id=body.plan_id,
         approved=body.approved,
-        approved_by=user["uid"],
+        approved_by=actor,
         notes=body.notes,
     )
     session.edit_approval = decision
 
-    event_type = "approval_granted" if body.approved else "approval_rejected"
     session.audit_events.append(
         AuditEvent(
             event_type=event_type,
             plan_id=body.plan_id,
-            actor=user["uid"],
+            actor=actor,
             details={"approved": body.approved, "notes": body.notes},
         ).model_dump()
     )
@@ -2076,10 +2098,31 @@ async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
     except (KeyError, PermissionError) as e:
         raise HTTPException(status_code=404, detail=str(e)) from None
 
+    async with session_mgr.session_lock(body.session_id):
+        return await _apply_reviewed_edit(session, body.plan_id, user["uid"])
+
+
+async def _apply_reviewed_edit(session: Session, plan_id: str | None, actor: str):
+    from cad_dxf_agent.core.plan_converter import drawing_digest
+
+    completed = session.completed_edit_response
+    if completed and plan_id == completed["data"]["plan_id"]:
+        expected = completed["data"]["output_sha256"]
+        try:
+            matches = all(
+                path is not None and drawing_digest(path) == expected
+                for path in (session.working_path, session.edited_path)
+            )
+        except OSError:
+            matches = False
+        if not matches:
+            raise HTTPException(409, "The applied drawing has changed. Review the current DXF.")
+        return completed
+
     if session.edit_plan is None:
         raise HTTPException(status_code=400, detail="No edit plan in session.")
 
-    if body.plan_id is not None and body.plan_id != session.edit_plan.plan_id:
+    if plan_id is not None and plan_id != session.edit_plan.plan_id:
         raise HTTPException(status_code=409, detail="The reviewed plan has been replaced.")
 
     if session.context is None:
@@ -2091,23 +2134,26 @@ async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
     from cad_dxf_agent.models.config_schema import RevisionNoteConfig, RuleConfig
     from cad_dxf_agent.models.response_schema import AuditMetadata
 
+    plan = session.edit_plan
+    approval = session.edit_approval
     output_path = session.next_edit_path()
 
     pipeline = ApplyPipeline(session.context, RuleConfig(protected_layers=cad_settings.protected_layers))
     result = pipeline.apply(
-        plan=session.edit_plan,
+        plan=plan,
         dxf_path=session.working_path or session.original_path,
         output_path=output_path,
-        approval=session.edit_approval,
+        approval=approval,
         revision_config=RevisionNoteConfig(enabled=True),
     )
 
     if session.edit_preview is not None:
         result.preview_id = session.edit_preview.preview_id
-    session.edit_apply_result = result
-    label = session.edit_plan.prompt or "edit"
+    label = plan.prompt or "edit"
+    output_sha256 = None
     if result.output_path:
         try:
+            output_sha256 = drawing_digest(output_path)
             _activate_edited_drawing(session, output_path)
         except Exception as exc:
             from cad_dxf_agent.models.apply_schema import ApplyStatus
@@ -2133,7 +2179,7 @@ async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
             event_type="apply_executed",
             plan_id=result.plan_id,
             apply_id=result.apply_id,
-            actor=user["uid"],
+            actor=actor,
             details={
                 "status": result.status.value,
                 "success_count": result.success_count,
@@ -2144,15 +2190,30 @@ async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
 
     audit = AuditMetadata()
 
-    if session.document_id and not await _save_work_progress(session, user["uid"]):
-        result.warnings.append(
-            "Library save failed. Download the edited DXF before closing this session."
-        )
-
     response = ResponseBuilder.structured_apply_result(result=result, audit=audit)
     if result.output_path:
         response.data["file_info"] = session.file_info
-    return response.model_dump()
+        response.data.update(
+            source_sha256=plan.source_sha256,
+            output_sha256=output_sha256,
+            request_id=result.request_id,
+            approval=approval.model_dump() if approval else None,
+        )
+    receipt = response.model_dump()
+    if result.output_path:
+        # Publish before the first await after activating the DXF. A lost client
+        # can retry with its plan ID even if the library write gets interrupted.
+        session.completed_edit_response = receipt
+    if session.document_id:
+        warnings = receipt["data"]["warnings"]
+        warnings.append("Library save could not be confirmed. Download the edited DXF.")
+        if await _save_work_progress(session, actor):
+            warnings.pop()
+        else:
+            warnings[-1] = (
+                "Library save failed. Download the edited DXF before closing this session."
+            )
+    return receipt
 
 
 @app.post("/api/apply")
