@@ -58,7 +58,8 @@ export function useSession() {
   const clearError = useCallback(() => setError(null), []);
 
   const [history, setHistory] = useState(null);
-  const refreshEdited = useCallback(async (id) => {
+  const refreshEdited = useCallback(async (id, fileInfo) => {
+    if (fileInfo) setFileInfo(fileInfo);
     const [render, dxf, timeline] = await Promise.allSettled([
       getRenderBlob(id, 'edited'), getDxfBlob(id, 'edited'), getEditHistory(id),
     ]);
@@ -268,7 +269,7 @@ export function useSession() {
       // Fetch PNG render and DXF blob in parallel
       setOperations([]);
       setSelectedOps([]);
-      await refreshEdited(sessionId);
+      await refreshEdited(sessionId, data.file_info);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -292,7 +293,7 @@ export function useSession() {
         setOperations([]);
         setSelectedOps([]);
         setValidation(null);
-        await refreshEdited(sessionId);
+        await refreshEdited(sessionId, state.file_info);
       }
       setHistory(state);
       setMessages(prev => [...prev, msg('system', state.message)]);
@@ -614,7 +615,7 @@ export function useSession() {
 
       setOperations([]);
       setSelectedOps([]);
-      await refreshEdited(sessionId);
+      await refreshEdited(sessionId, data.data?.file_info);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -642,7 +643,7 @@ export function useSession() {
 
       setOperations([]);
       setSelectedOps([]);
-      await refreshEdited(sessionId);
+      await refreshEdited(sessionId, data.data?.file_info);
     } catch (err) {
       setError(err.message);
     } finally {

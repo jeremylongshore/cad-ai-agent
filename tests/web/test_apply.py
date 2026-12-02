@@ -122,7 +122,13 @@ def test_failed_or_empty_edit_preserves_the_download(client, upload_dxf, monkeyp
     session.changeset = ChangeSet(operations=[move, move])
     original = session.original_path.read_bytes()
     selected = {"session_id": session_id, "selected_ops": [0]}
-    assert client.post("/api/apply", json=selected).status_code == 200
+    pages = [{"page": 1, "type": "vector"}]
+    session.file_info["page_classifications"] = pages
+    response = client.post("/api/apply", json=selected)
+    assert response.status_code == 200
+    active_info = response.json()["file_info"]
+    assert active_info["page_classifications"] == pages
+    assert active_info["entity_count"] == session.context.entity_count
     delivered = client.get("/api/download", params={"session_id": session_id}).content
     assert delivered == session.edited_path.read_bytes()
     previous_render = session.edited_render
@@ -155,6 +161,7 @@ def test_failed_or_empty_edit_preserves_the_download(client, upload_dxf, monkeyp
         == {"validation": 422, "operation": 422, "save": 500, "empty": 200}[failure]
     )
     assert client.get("/api/download", params={"session_id": session_id}).content == delivered
+    assert session.file_info == active_info
     assert session.edited_render == previous_render
     assert session.original_path.read_bytes() == original
 

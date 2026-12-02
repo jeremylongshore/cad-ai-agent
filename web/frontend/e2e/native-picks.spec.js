@@ -110,7 +110,9 @@ test('retry and approval move only the picked wall in the downloaded native draw
   const source = drawing('walls.dxf', 701234.5678, 4498765.4321);
   const original = lineGeometry(source.buffer.toString());
   await page.goto('/');
+  const uploaded = page.waitForResponse(res => res.url().endsWith('/api/upload'));
   await page.getByTestId('file-upload-input').setInputFiles(source);
+  expect((await uploaded).ok()).toBeTruthy();
   const viewer = page.getByTestId('dxf-viewer');
   const canvas = viewer.locator('canvas');
   await expect(canvas).toBeVisible();
@@ -126,7 +128,14 @@ test('retry and approval move only the picked wall in the downloaded native draw
   expect((await retry).request().postDataJSON().selected_regions).toEqual([{handles:['101']}]);
   await page.getByRole('button', {name:'Review Selected'}).click();
   await expect(page.getByText('Source selection 101')).toBeVisible();
+  await page.getByRole('button', {name:'Info', exact:true}).click();
+  const info = page.locator('.file-info');
+  const count = info.locator('.file-info__stat').filter({hasText:'Entities'}).locator('.file-info__stat-value');
+  const noteLayer = info.getByText('AI_REV_NOTES', {exact:true});
+  await expect(count).toHaveText('7');
+  const applied = page.waitForResponse(res => res.url().endsWith('/api/v2/apply'));
   await page.getByRole('button', {name:'Approve & Apply'}).click();
+  expect((await applied).ok()).toBeTruthy();
   const download = page.waitForEvent('download');
   await page.getByRole('button', {name:'Download Edited DXF'}).click();
   const path = testInfo.outputPath('approved.dxf');
@@ -141,4 +150,16 @@ test('retry and approval move only the picked wall in the downloaded native draw
     }
     expect(edited.get(handle)).toEqual(expected);
   }
+  await expect(count).toHaveText('8');
+  await expect(noteLayer).toBeVisible();
+  const undone = page.waitForResponse(res => res.url().endsWith('/api/undo'));
+  await page.getByRole('button', {name:'Undo', exact:true}).click();
+  expect((await undone).ok()).toBeTruthy();
+  await expect(count).toHaveText('7');
+  await expect(noteLayer).toHaveCount(0);
+  const redone = page.waitForResponse(res => res.url().endsWith('/api/redo'));
+  await page.getByRole('button', {name:'Redo', exact:true}).click();
+  expect((await redone).ok()).toBeTruthy();
+  await expect(count).toHaveText('8');
+  await expect(noteLayer).toBeVisible();
 });

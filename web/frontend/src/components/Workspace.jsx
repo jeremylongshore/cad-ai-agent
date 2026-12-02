@@ -57,8 +57,8 @@ export default function Workspace({ user, onSignOut }) {
 
   // Auto-collapse sidebar when file is uploaded (compact bar already shows info)
   useEffect(() => {
-    if (fileInfo) setSidebarCollapsed(true);
-  }, [fileInfo]);
+    if (sessionId) setSidebarCollapsed(true);
+  }, [sessionId]);
 
   // Load a document from the library into the active session
   const handleLibraryLoad = useCallback(async (docId) => {

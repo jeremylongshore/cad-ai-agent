@@ -55,6 +55,15 @@ def test_restart_restores_last_approved_dxf(client, sample_dxf, tmp_path, monkey
     ).raise_for_status()
     result = client.post("/api/v2/apply", json={**sid, "plan_id": plan}).json()["data"]
     assert result["status"] == "success" and not result["warnings"]
+    active_info = result["file_info"]
+    assert active_info["filename"] == info["filename"]
+    assert active_info["entity_count"] == info["entity_count"] + 1
+    assert set(active_info["layers"]) == {*info["layers"], "AI_REV_NOTES"}
+    assert client.post(route + "/load").json()["file_info"] == active_info
+    resume = client.post("/api/session/reconnect", json={"document_id": record["doc_id"]})
+    assert resume.json()["file_info"] == active_info
+    assert client.post("/api/undo", json=sid).json()["file_info"] == info
+    assert client.post("/api/redo", json=sid).json()["file_info"] == active_info
     before = client.get("/api/download", params=sid).content
     main.session_mgr.delete(sid["session_id"])
     monkeypatch.setattr(main, "_document_store", None)
@@ -63,6 +72,7 @@ def test_restart_restores_last_approved_dxf(client, sample_dxf, tmp_path, monkey
     store = main._get_document_store()
     assert store.get_work_progress(record["user_id"], record["doc_id"]).last_prompt == prompt
     edited_info = reopened["file_info"]
+    assert edited_info == active_info
     assert edited_info["drawing_units"] == "millimeters"
     assert set(edited_info["layers"]) == {*info["layers"], "AI_REV_NOTES"}
     assert edited_info["layer_count"] == len(edited_info["layers"])

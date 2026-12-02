@@ -2023,12 +2023,14 @@ def _activate_edited_drawing(session: Session, path: Path) -> None:
 
     working = session.session_dir / "working.dxf"
     context = load_dxf(path)
+    updated_info = _drawing_file_info(session.file_info.get("filename"), context)
     with staged_save(working, ".dxf", session.original_path, path) as staged:
         shutil.copyfile(path, staged)
     context.file_path = str(working)
     session.working_path = working
     session.edited_path = path
     session.context = context
+    session.file_info = {**session.file_info, **updated_info}
     session.drawing_picker = None
     session.clear_pending_edits()
     session.edited_render = None
@@ -2121,10 +2123,10 @@ async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
             "Library save failed. Download the edited DXF before closing this session."
         )
 
-    return ResponseBuilder.structured_apply_result(
-        result=result,
-        audit=audit,
-    ).model_dump()
+    response = ResponseBuilder.structured_apply_result(result=result, audit=audit)
+    if result.output_path:
+        response.data["file_info"] = session.file_info
+    return response.model_dump()
 
 
 @app.post("/api/apply")
@@ -2212,6 +2214,7 @@ async def apply_changes(body: ApplyRequest, user: dict = Depends(get_user)):
                 "message": f"Applied {success_count}/{len(results)} operations.",
                 "library_saved": library_saved,
                 "render_available": render_available,
+                "file_info": session.file_info,
                 "results": [
                     {
                         "success": r.success,
@@ -2323,6 +2326,7 @@ async def undo(body: UndoRedoRequest, user: dict = Depends(get_user)):
         return {
             "library_saved": library_saved,
             "undone": True,
+            "file_info": session.file_info,
             "message": f"Undone. Now at: {history.current_label}",
             "can_undo": history.can_undo,
             "can_redo": history.can_redo,
@@ -2360,6 +2364,7 @@ async def redo(body: UndoRedoRequest, user: dict = Depends(get_user)):
         return {
             "library_saved": library_saved,
             "redone": True,
+            "file_info": session.file_info,
             "message": f"Redone. Now at: {history.current_label}",
             "can_undo": history.can_undo,
             "can_redo": history.can_redo,
