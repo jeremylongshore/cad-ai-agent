@@ -10,6 +10,7 @@ from ...models.comparison_schema import (
     ApprovalSet,
     ApprovalStatus,
     RevisionOp,
+    RevisionReviewer,
 )
 
 
@@ -42,7 +43,13 @@ def build_initial_approvals(
     return ApprovalSet(decisions=decisions, config=config)
 
 
-def approve_op(approval_set: ApprovalSet, op_id: str, *, reason: str = "") -> None:
+def approve_op(
+    approval_set: ApprovalSet,
+    op_id: str,
+    *,
+    reason: str = "",
+    reviewer: RevisionReviewer | None = None,
+) -> None:
     """Approve a pending op."""
     decision = approval_set.get_decision(op_id)
     if decision is None:
@@ -50,9 +57,16 @@ def approve_op(approval_set: ApprovalSet, op_id: str, *, reason: str = "") -> No
     decision.status = ApprovalStatus.APPROVED
     decision.reason = reason or "manually approved"
     decision.decided_at = _now_iso()
+    decision.reviewer = reviewer
 
 
-def reject_op(approval_set: ApprovalSet, op_id: str, *, reason: str = "") -> None:
+def reject_op(
+    approval_set: ApprovalSet,
+    op_id: str,
+    *,
+    reason: str = "",
+    reviewer: RevisionReviewer | None = None,
+) -> None:
     """Reject a pending op."""
     decision = approval_set.get_decision(op_id)
     if decision is None:
@@ -60,9 +74,16 @@ def reject_op(approval_set: ApprovalSet, op_id: str, *, reason: str = "") -> Non
     decision.status = ApprovalStatus.REJECTED
     decision.reason = reason or "manually rejected"
     decision.decided_at = _now_iso()
+    decision.reviewer = reviewer
 
 
-def force_approve_op(approval_set: ApprovalSet, op_id: str, *, reason: str = "") -> None:
+def force_approve_op(
+    approval_set: ApprovalSet,
+    op_id: str,
+    *,
+    reason: str = "",
+    reviewer: RevisionReviewer | None = None,
+) -> None:
     """Force-approve a low-confidence op (requires allow_force in config)."""
     if not approval_set.config.allow_force:
         raise ValueError("Force approval is disabled in config (allow_force=False)")
@@ -72,9 +93,12 @@ def force_approve_op(approval_set: ApprovalSet, op_id: str, *, reason: str = "")
     decision.status = ApprovalStatus.FORCE_APPROVED
     decision.reason = reason or "force approved"
     decision.decided_at = _now_iso()
+    decision.reviewer = reviewer
 
 
-def approve_all_pending(approval_set: ApprovalSet, *, reason: str = "") -> int:
+def approve_all_pending(
+    approval_set: ApprovalSet, *, reason: str = "", reviewer: RevisionReviewer | None = None
+) -> int:
     """Approve all PENDING ops. Returns count of ops approved."""
     count = 0
     for d in approval_set.decisions:
@@ -82,6 +106,7 @@ def approve_all_pending(approval_set: ApprovalSet, *, reason: str = "") -> int:
             d.status = ApprovalStatus.APPROVED
             d.reason = reason or "batch approved"
             d.decided_at = _now_iso()
+            d.reviewer = reviewer
             count += 1
     return count
 

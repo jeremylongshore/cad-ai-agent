@@ -20,6 +20,7 @@ from ...models.comparison_schema import (
     RunBundle,
 )
 from ..comparison_sources import source_hashes
+from ..plan_converter import drawing_digest
 from ..save_as import staged_artifacts
 from .engine import ComparisonEngine, ComparisonOutputs
 
@@ -96,7 +97,13 @@ def export_bundle(
         "ops_count": len(ops),
         "approved_count": len(approval_set.approved_op_ids),
         "rejected_count": len(approval_set.rejected_op_ids),
+        "review": {
+            "schema_version": 1,
+            "operations": [op.model_dump(mode="json") for op in ops],
+            "approval_set": approval_set.model_dump(mode="json"),
+        },
         "apply_outcome": outcome,
+        "output_drawing": None,
         "partial_drawing": partial_path.name if partial_path else None,
         "success_count": apply_result.success_count,
         "failure_count": apply_result.failure_count,
@@ -110,7 +117,12 @@ def export_bundle(
         if drawing_path:
             original_filename = updated_doc.filename
             try:
-                updated_doc.saveas(str(staging / drawing_path.name))
+                staged_drawing = staging / drawing_path.name
+                updated_doc.saveas(str(staged_drawing))
+                metadata["output_drawing"] = {
+                    "filename": drawing_path.name,
+                    "sha256": drawing_digest(staged_drawing),
+                }
             finally:
                 updated_doc.filename = original_filename
         outputs = _engine.generate_outputs(master_path, revision_path, comparison_result, staging)

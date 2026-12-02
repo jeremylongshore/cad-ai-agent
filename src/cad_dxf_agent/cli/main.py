@@ -80,6 +80,9 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Request all pending changes. Low-confidence matches still require force approval.",
     )
+    p_bundle.add_argument(
+        "--reviewer", help="Label the operator requesting pending changes with --approve-all."
+    )
     _add_profile_arg(p_bundle)
 
     # --- explain ---

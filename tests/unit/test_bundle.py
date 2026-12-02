@@ -179,6 +179,25 @@ class TestExportBundle:
         assert bundle.alignment_result_path is None
         assert not (out / "alignment_result.json").exists()
 
+    def test_failed_only_run_has_review_and_no_output_descriptor(self, comparison_pair, tmp_path):
+        master, revision, result = comparison_pair
+        ops = comparison_result_to_ops(result)
+        for op in ops:
+            op.target_handle = "FFFFFF"
+        decisions = build_initial_approvals(ops, ApprovalConfig(auto_approve_threshold=0))
+        doc = ezdxf.readfile(master)
+        applied = RevisionApplier(doc).apply(ops, decisions)
+        assert applied.failure_count and not applied.success_count
+        out = tmp_path / "failed"
+        export_bundle(master, revision, result, applied, ops, decisions, doc, out)
+        metadata = json.loads((out / "run_metadata.json").read_text())
+        assert metadata["apply_outcome"] == "failed"
+        assert metadata["output_drawing"] is None
+        assert not list(out.glob("master.*.dxf"))
+        assert {op["op_id"] for op in metadata["review"]["operations"]} == {
+            op.op_id for op in applied.applied
+        }
+
     def test_empty_apply_result(self, tmp_path):
         """Bundle with no ops produces valid output."""
         master_path = tmp_path / "master.dxf"

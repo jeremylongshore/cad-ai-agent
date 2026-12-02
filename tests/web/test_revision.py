@@ -6,6 +6,7 @@ Factory helpers build deterministic DXF pairs for each scenario.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import zipfile
@@ -298,7 +299,9 @@ class TestRevisionApprove:
         ops = diff_resp.json()["ops"]
         return session_id, ops
 
-    def test_review_excludes_weak_text_match_and_applies_eligible_addition(self, client, tmp_path):
+    def test_review_excludes_weak_text_match_and_applies_eligible_addition(
+        self, client, tmp_path, auth_user
+    ):
         from tests.helpers.comparison_factory import make_low_confidence_text_pair
 
         master, revision = make_low_confidence_text_pair(tmp_path)
@@ -322,7 +325,8 @@ class TestRevisionApprove:
         assert invalid.status_code == 400
         assert "Refine" in invalid.json()["detail"]
         approved = client.post(
-            "/api/revision/approve", json={**sid, "approvals": [{**approve, "action": "reject"}]}
+            "/api/revision/approve",
+            json={**sid, "approvals": [{**approve, "action": "reject", "reviewer": "forged"}]},
         )
         assert approved.json()["approved_count"] == approved.json()["rejected_count"] == 1
         run = client.post("/api/revision/apply", json=sid).json()
@@ -331,6 +335,24 @@ class TestRevisionApprove:
         with zipfile.ZipFile(io.BytesIO(download.content)) as archive:
             out = tmp_path / "downloaded.dxf"
             out.write_bytes(archive.read(f"master.updated.{run['run_id']}.dxf"))
+            metadata = json.loads(archive.read("run_metadata.json"))
+            result = json.loads(archive.read("apply_result.json"))
+        assert metadata["run_id"] == result["run_id"] == run["run_id"]
+        assert metadata["output_drawing"]["filename"] == f"master.updated.{run['run_id']}.dxf"
+        assert metadata["output_drawing"]["sha256"] == hashlib.sha256(out.read_bytes()).hexdigest()
+        assert metadata["master_hash"] == hashlib.sha256(master.read_bytes()).hexdigest()
+        review = metadata["review"]
+        assert review["schema_version"] == 1
+        assert review["approval_set"]["config"]["force_required_threshold"] == 0.60
+        decisions = {d["op_id"]: d for d in review["approval_set"]["decisions"]}
+        assert decisions[weak["op_id"]]["status"] == "rejected"
+        assert decisions[weak["op_id"]]["reviewer"] == {
+            "source": "browser_session",
+            "identifier": auth_user["uid"],
+        }
+        assert decisions[eligible["op_id"]]["reviewer"] is None
+        assert {op["op_id"] for op in review["operations"]} == set(decisions)
+        assert [op["op_id"] for op in result["applied"]] == [eligible["op_id"]]
         drawing = ezdxf.readfile(out).modelspace()
         assert drawing.query("TEXT").first.dxf.text == "AAA"
         assert len(drawing.query("LINE")) == 1

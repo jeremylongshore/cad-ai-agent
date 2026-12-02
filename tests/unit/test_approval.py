@@ -14,9 +14,11 @@ from cad_dxf_agent.core.comparison.approval import (
 )
 from cad_dxf_agent.models.comparison_schema import (
     ApprovalConfig,
+    ApprovalDecision,
     ApprovalStatus,
     RevisionOp,
     RevisionOpType,
+    RevisionReviewer,
 )
 
 
@@ -138,3 +140,20 @@ class TestValidateApprovals:
         force_approve_op(aset, "a")
         errors = validate_approvals(ops, aset)
         assert errors == []
+
+
+def test_legacy_decisions_and_replaced_reviewers():
+    previous = ApprovalDecision.model_validate({"op_id": "label", "status": "pending"})
+    approvals = build_initial_approvals([_make_op("label", 0.5)], ApprovalConfig(allow_force=True))
+    approvals.decisions = [previous]
+    assert previous.reviewer is None
+    session_reviewer = RevisionReviewer(source="browser_session", identifier="user-one")
+    approve_op(approvals, "label", reviewer=session_reviewer)
+    assert previous.reviewer == session_reviewer
+    reject_op(approvals, "label")
+    assert previous.status == ApprovalStatus.REJECTED
+    assert previous.reviewer is None
+    operator = RevisionReviewer(source="cli_label", identifier="Shift B")
+    force_approve_op(approvals, "label", reviewer=operator)
+    assert previous.status == ApprovalStatus.FORCE_APPROVED
+    assert previous.reviewer == operator

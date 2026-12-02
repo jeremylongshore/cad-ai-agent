@@ -3001,8 +3001,9 @@ async def revision_approve(body: RevisionApproveRequest, user: dict = Depends(ge
 
         try:
             from cad_dxf_agent.core.comparison.approval import approval_error, approve_op, reject_op
-            from cad_dxf_agent.models.comparison_schema import ApprovalStatus
+            from cad_dxf_agent.models.comparison_schema import ApprovalStatus, RevisionReviewer
 
+            reviewer = RevisionReviewer(source="browser_session", identifier=user["uid"])
             approval_set = session.approval_set.model_copy(deep=True)
             ops = {op.op_id: op for op in session.revision_ops or []}
             for item in body.approvals:
@@ -3012,9 +3013,9 @@ async def revision_approve(body: RevisionApproveRequest, user: dict = Depends(ge
                         raise ValueError(f"No revision operation found for op_id={item.op_id!r}")
                     if error := approval_error(op, ApprovalStatus.APPROVED, approval_set.config):
                         raise ValueError(error)
-                    approve_op(approval_set, item.op_id)
+                    approve_op(approval_set, item.op_id, reviewer=reviewer)
                 else:
-                    reject_op(approval_set, item.op_id)
+                    reject_op(approval_set, item.op_id, reviewer=reviewer)
             if body.approvals:
                 discard_bundle(session)
                 session.approval_set = approval_set

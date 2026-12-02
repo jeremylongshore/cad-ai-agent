@@ -25,6 +25,7 @@ from ..models.comparison_schema import (
     ApplyResult,
     ComparisonConfig,
     ComparisonResult,
+    RevisionReviewer,
 )
 from . import formatters
 
@@ -208,6 +209,13 @@ def cmd_bundle(args: Namespace) -> int:
 
     Exit codes: 0 = no changes, 1 = bundle created, 2 = application error.
     """
+    reviewer = None
+    label = getattr(args, "reviewer", None)
+    if label is not None:
+        if not args.approve_all or not label.strip():
+            raise ValueError("--reviewer requires a nonempty label and --approve-all.")
+        reviewer = RevisionReviewer(source="cli_label", identifier=label.strip())
+
     master_path, revision_path = _validate_inputs(args.master, args.revision)
 
     result = _compare_with_profile(master_path, revision_path, args)
@@ -219,7 +227,7 @@ def cmd_bundle(args: Namespace) -> int:
 
     approval_set = build_initial_approvals(ops)
     if args.approve_all:
-        approve_all_pending(approval_set)
+        approve_all_pending(approval_set, reviewer=reviewer)
 
     source_hashes(master_path, revision_path, result.source_sha256)
     doc = ezdxf.readfile(str(master_path))

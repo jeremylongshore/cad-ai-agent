@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from argparse import Namespace
 
@@ -207,7 +208,16 @@ class TestCmdApply:
         bundle = tmp_path / "bundle"
         assert (
             main(
-                ["bundle", str(master), str(revision), "--output-dir", str(bundle), "--approve-all"]
+                [
+                    "bundle",
+                    str(master),
+                    str(revision),
+                    "--output-dir",
+                    str(bundle),
+                    "--approve-all",
+                    "--reviewer",
+                    "Shift B",
+                ]
             )
             == 2
         )
@@ -220,7 +230,24 @@ class TestCmdApply:
         operations = json.loads((bundle / "apply_result.json").read_text())["applied"]
         (failed,) = [op for op in operations if not op["success"]]
         assert "requires force_approve" in failed["error"]
-        drawing = ezdxf.readfile(bundle / metadata["partial_drawing"])
+        partial = bundle / metadata["partial_drawing"]
+        assert metadata["output_drawing"] == {
+            "filename": partial.name,
+            "sha256": hashlib.sha256(partial.read_bytes()).hexdigest(),
+        }
+        review = metadata["review"]
+        decisions = {item["op_id"]: item for item in review["approval_set"]["decisions"]}
+        requested = {op["op_id"]: op for op in review["operations"]}
+        assert set(requested) == set(decisions) == {op["op_id"] for op in operations}
+        assert decisions[failed["op_id"]]["reviewer"] == {
+            "source": "cli_label",
+            "identifier": "Shift B",
+        }
+        assert requested[failed["op_id"]]["target_handle"] == failed["entity_handle"]
+        assert all(
+            d["reviewer"] is None for d in decisions.values() if d["status"] == "auto_approved"
+        )
+        drawing = ezdxf.readfile(partial)
         assert drawing.entitydb[failed["entity_handle"]].dxf.text == "AAA"
         assert len(drawing.modelspace().query("LINE")) == 1
 
@@ -240,6 +267,22 @@ class TestCmdApply:
 
 
 class TestCmdBundle:
+    def test_pending_and_auto_decisions_in_offline_bundle(self, tmp_path):
+        from cad_dxf_agent.cli.main import main
+
+        master, revision = make_low_confidence_text_pair(tmp_path)
+        out = tmp_path / "bundle"
+        args = ["bundle", str(master), str(revision), "--output-dir", str(out)]
+        assert main([*args, "--reviewer", "Shift B"]) == 2
+        assert main([*args, "--approve-all", "--reviewer", " "]) == 2
+        assert not out.exists()
+        assert main(args) == 1
+        metadata = json.loads((out / "run_metadata.json").read_text())
+        decisions = metadata["review"]["approval_set"]["decisions"]
+        assert {d["status"] for d in decisions} == {"pending", "auto_approved"}
+        assert all(d["reviewer"] is None for d in decisions)
+        assert all(d["reason"] and d["decided_at"] for d in decisions)
+
     def test_bundle_creates_metadata(self, tmp_path):
         dxf_dir = tmp_path / "dxf"
         dxf_dir.mkdir()
