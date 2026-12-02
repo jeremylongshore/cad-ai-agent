@@ -9,7 +9,11 @@ from contextlib import ExitStack
 from copy import deepcopy
 
 import ezdxf
-from ezdxf.entities import LWPolyline, MText, Polyline
+from ezdxf.document import Drawing
+from ezdxf.entities import LWPolyline, MText, Polyline, Text
+from ezdxf.entities.mtext import ColumnType, MTextColumns
+from ezdxf.lldxf.const import DXF2000, DXF2018
+from ezdxf.math import Matrix44
 
 from ...models.comparison_schema import (
     AppliedRevisionOp,
@@ -19,6 +23,7 @@ from ...models.comparison_schema import (
     RevisionOp,
     RevisionOpType,
 )
+from .annotations import COLUMN_FIELDS, MTEXT_FIELDS, STYLE_FIELDS, TEXT_FIELDS, style_data
 from .approval import approval_error
 from .polyline import native_polyline
 
@@ -205,6 +210,11 @@ class RevisionApplier:
         if entity_type == "LWPOLYLINE" and points:
             polyline = native_polyline(points, snapshot.get("attributes", {}))
 
+        annotation = None
+        record = snapshot.get("attributes", {}).get("annotation")
+        if entity_type in ("TEXT", "MTEXT") and record is not None:
+            annotation = _restore_annotation(self.doc, entity_type, record, layer)
+
         # Ensure layer exists
         if layer not in self.doc.layers:
             self.doc.layers.add(layer)
@@ -220,13 +230,16 @@ class RevisionApplier:
             new_entity = self.msp.add_lwpolyline(
                 pts, format="xyseb", close=closed, dxfattribs={"layer": layer, **attrs}
             )
+        elif annotation is not None:
+            self.msp.add_entity(annotation)
+            new_entity = annotation
         elif entity_type == "TEXT":
             text = snapshot.get("text_content", "")
-            insert = (points[0]["x"], points[0]["y"]) if points else (0, 0)
+            insert = (points[0]["x"], points[0]["y"], points[0].get("z") or 0) if points else (0, 0)
             new_entity = self.msp.add_text(text, dxfattribs={"layer": layer, "insert": insert})
         elif entity_type == "MTEXT":
             text = snapshot.get("text_content", "")
-            insert = (points[0]["x"], points[0]["y"]) if points else (0, 0)
+            insert = (points[0]["x"], points[0]["y"], points[0].get("z") or 0) if points else (0, 0)
             new_entity = self.msp.add_mtext(text, dxfattribs={"layer": layer, "insert": insert})
         elif entity_type == "INSERT":
             block_name = snapshot.get("block_name", "")
@@ -375,3 +388,70 @@ class RevisionApplier:
             entity_handle=op.target_handle,
             description=f"Attributes modified: {list(op.forward.keys())}",
         )
+
+
+def _install_style(doc: Drawing, name: str, data: dict) -> str:
+    candidate = name
+    index = 1
+    while candidate in doc.styles:
+        if style_data(doc.styles.get(candidate)) == data:
+            return candidate
+        candidate = f"{name}_revision_{index}"
+        index += 1
+    family, italic, bold = data["extended_font"]
+    style = doc.styles.new(candidate, dxfattribs={k: data["properties"][k] for k in STYLE_FIELDS})
+    if family or italic or bold:
+        style.set_extended_font_data(family, italic=italic, bold=bold)
+    return candidate
+
+
+def _restore_columns(entity: MText, data: dict, version: str) -> None:
+    columns = MTextColumns()
+    columns.column_type = ColumnType(data["column_type"])
+    for key in COLUMN_FIELDS:
+        setattr(columns, key, data[key])
+    linked = data["linked"]
+    if version < DXF2018:
+        if len(linked) + 1 != columns.count:
+            raise ValueError("This column layout requires a DXF R2018 or newer master drawing")
+        for link in linked:
+            child = MText.new(dxfattribs={**entity.dxfattribs(), "insert": link["insert"]})
+            child.text = link["content"]
+            columns.linked_columns.append(child)
+    else:
+        entity.text += "".join(link["content"] for link in linked)
+    entity.setup_columns(columns)
+
+
+def _restore_annotation(doc: Drawing, kind: str, record: dict, layer: str) -> Text | MText:
+    """Build and transform an unbound label before installing its target text style."""
+    if kind == "MTEXT" and doc.dxfversion < DXF2000:
+        raise ValueError("MTEXT requires a DXF R2000 or newer master drawing")
+    fields = MTEXT_FIELDS if kind == "MTEXT" else TEXT_FIELDS
+    props = {key: value for key, value in record["dxf"].items() if key in fields}
+    entity: MText | Text
+    if kind == "MTEXT":
+        entity = MText.new(dxfattribs={**props, "layer": layer})
+        entity.text = record["content"]
+        if "columns" in record:
+            _restore_columns(entity, record["columns"], doc.dxfversion)
+    else:
+        entity = Text.new(dxfattribs={**props, "layer": layer, "text": record["content"]})
+    for key in props:
+        definition = entity.DXFATTRIBS.get(key)
+        if definition is not None and definition.dxfversion > doc.dxfversion:
+            raise ValueError(f"{kind} property {key} requires a newer master DXF version")
+
+    style = record.get("style")
+    if "matrix" in record:
+        matrix = Matrix44(record["matrix"])
+        entity.transform(matrix)
+        scale = matrix.transform_direction((0, 0, 1)).magnitude
+        if isinstance(entity, MText) and entity.dxf.hasattr("defined_height"):
+            entity.dxf.defined_height *= scale
+        if style and style["properties"]["height"]:
+            height = style["properties"]["height"] * scale
+            style = {**style, "properties": {**style["properties"], "height": height}}
+    if style:
+        entity.dxf.style = _install_style(doc, entity.dxf.style, style)
+    return entity

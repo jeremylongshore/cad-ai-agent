@@ -5,9 +5,11 @@ from __future__ import annotations
 import logging
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import ezdxf
+from ezdxf.entities import MText, Text
+from ezdxf.math import Matrix44
 
 from ...models.cad_schema import EntityType, Point2D, TextGeometry
 from ...models.comparison_schema import (
@@ -18,6 +20,7 @@ from ...models.comparison_schema import (
 )
 from ...otel import get_tracer
 from ..dxf_reader import _elevation, _extract_mtext_geometry, _extract_text_geometry, _point
+from .annotations import capture_annotation, transform_annotation
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
@@ -106,9 +109,11 @@ def scale_snapshots(snapshots: list[GeometrySnapshot], factor: float) -> list[Ge
     if factor == 1.0:
         return snapshots
 
+    matrix = Matrix44.scale(factor)
     scaled: list[GeometrySnapshot] = []
     for snap in snapshots:
         attributes = dict(snap.attributes)
+        transform_annotation(attributes, matrix)
         if "radius" in attributes:
             attributes["radius"] = float(attributes["radius"]) * factor
         if "const_width" in attributes:
@@ -373,16 +378,18 @@ def _extract_one(
             if any(any(p[2:]) for p in raw):
                 attributes["vertex_shape"] = [tuple(p[2:]) for p in raw]
 
-        elif dxf_type == "TEXT":
-            insert = entity.dxf.insert
+        elif isinstance(entity, Text) and dxf_type == "TEXT":
+            attributes["annotation"] = capture_annotation(entity)
+            insert = entity.ocs().to_wcs(entity.dxf.insert)
             points = [_point(insert)]
             text_content = entity.dxf.text
             text_geometry = _extract_text_geometry(entity)
 
-        elif dxf_type == "MTEXT":
+        elif isinstance(entity, MText) and dxf_type == "MTEXT":
+            attributes["annotation"] = capture_annotation(entity)
             insert = entity.dxf.insert
             points = [_point(insert)]
-            text_content = entity.plain_text()  # type: ignore[attr-defined]
+            text_content = cast(str, entity.all_columns_plain_text())
             text_geometry = _extract_mtext_geometry(entity)
 
         elif dxf_type == "INSERT":

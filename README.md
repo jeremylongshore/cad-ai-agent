@@ -617,6 +617,8 @@ Revision matches below the default 60% confidence threshold need closer review. 
 
 **Exit codes** are 0 for no changes, 1 for changes found or successfully applied, and 2 for an error. If an approved edit fails, `apply` returns 2 and preserves the output path. A failed `bundle` also returns 2 and records each operation in `apply_result.json`. If either source DXF changes after comparison, run the comparison again and review its changes before applying. A stale export preserves the previous output, including the last downloadable revision ZIP. If an attribute or geometry update fails partway, its target keeps the state it had before that operation. Earlier successful operations on the same entity are retained. When only some edits succeeded, `run_metadata.json` identifies a `master.partial.<run_id>.dxf` for inspection.
 
+Added TEXT and MTEXT labels carry their placement, height, orientation and text style into the master. MTEXT also retains inline formatting and column layout. If the master already uses the same style name with different settings, the added labels use a separate style. For an R2018 multi-column label with embedded content, use an R2018 or newer master to preserve the column layout.
+
 ### Verify a revision bundle
 
 Extract the ZIP and open `run_metadata.json`. The `output_drawing.filename` field names the DXF for that run, including a partial delivery. Compute its SHA-256 with `sha256sum <filename>` on Linux or `Get-FileHash <filename> -Algorithm SHA256` in PowerShell and compare the result to `output_drawing.sha256`. A run in which every attempted edit failed has a null output field.

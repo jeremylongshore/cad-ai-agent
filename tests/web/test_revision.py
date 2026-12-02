@@ -727,6 +727,52 @@ class TestRevisionDownload:
             assert any("updated" in n for n in names)
             assert any("metadata" in n for n in names)
 
+    def test_downloaded_annotation_retains_native_formatting(self, client, tmp_path):
+        doc = ezdxf.new()
+        doc.modelspace().add_line((0, 0), (5, 0))
+        path = tmp_path / "drawing.dxf"
+        doc.saveas(path)
+        upload = client.post("/api/upload", files={"file": ("master.dxf", path.read_bytes())})
+        upload.raise_for_status()
+        sid = {"session_id": upload.json()["session_id"]}
+        raw = r"{\C1;VERIFY}\PFINISH"
+        doc.modelspace().add_mtext(
+            raw,
+            dxfattribs={
+                "insert": (12, 18, 9),
+                "char_height": 3,
+                "width": 21,
+                "rotation": 22,
+            },
+        )
+        doc.saveas(path)
+        client.post(
+            "/api/revision/upload", params=sid, files={"file": ("revision.dxf", path.read_bytes())}
+        ).raise_for_status()
+        (op,) = client.post("/api/revision/diff", json=sid).json()["ops"]
+        client.post(
+            "/api/revision/approve",
+            json={
+                **sid,
+                "approvals": [{"op_id": op["op_id"], "action": "approve"}],
+            },
+        ).raise_for_status()
+        run = client.post("/api/revision/apply", json=sid).json()
+        assert (run["success_count"], run["failure_count"]) == (1, 0)
+        response = client.get("/api/revision/download", params={**sid, "run_id": run["run_id"]})
+        response.raise_for_status()
+        with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+            metadata = json.loads(archive.read("run_metadata.json"))
+            path.write_bytes(archive.read(metadata["output_drawing"]["filename"]))
+        (note,) = ezdxf.readfile(path).modelspace().query("MTEXT")
+        assert note.text == raw
+        assert (note.dxf.insert, note.dxf.char_height, note.dxf.width, note.dxf.rotation) == (
+            (12, 18, 9),
+            3,
+            21,
+            22,
+        )
+
     def test_revision_download_no_bundle(self, client, upload_dxf):
         """Download without apply should return 404."""
         session_id, _ = upload_dxf

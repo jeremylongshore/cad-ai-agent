@@ -16,7 +16,7 @@ from collections import defaultdict
 from collections.abc import Callable
 
 import numpy as np
-from ezdxf.math import arc_angle_span_deg
+from ezdxf.math import Matrix44, arc_angle_span_deg
 from shapely import STRtree, points
 
 from ...models.cad_schema import EntityType, Point2D
@@ -29,6 +29,7 @@ from ...models.comparison_schema import (
     GeometrySnapshot,
 )
 from ...otel import get_tracer
+from .annotations import transform_annotation
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
@@ -104,10 +105,13 @@ def _transform_snapshots(
 ) -> list[GeometrySnapshot]:
     """Register positions and directions in the master XY frame, retaining elevation."""
     angle = _rotation_to_degrees(R)
+    matrix = Matrix44.z_rotate(math.radians(angle)) @ Matrix44.translate(t[0], t[1], 0)
     result = []
     for snap in snapshots:
         new_points = [_transform_point(p, R, t) for p in snap.points]
         attrs = snap.attributes.copy()
+        if angle or t[0] or t[1]:
+            transform_annotation(attrs, matrix)
         text = snap.text_geometry
         if angle:
             if snap.entity_type == EntityType.ARC:

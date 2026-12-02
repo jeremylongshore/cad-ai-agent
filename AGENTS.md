@@ -27,6 +27,8 @@ For revision overlay changes, reopen the exported DXF and inspect the change lay
 
 For revision approval changes, exercise a 50% text match alongside a valid addition and reopen the delivery to check the original text and new entity. For browser revision bundles, apply twice and verify the downloaded ZIP against the displayed run ID. Change one source after comparison and verify that Apply reports a conflict while the prior run still downloads byte-for-byte. Reopen the updated or partial DXF, check its native coordinates, and compare the operation counts with the receipt. For partial results, reopen an entity with a failed multi-field update and verify every field against its state after the last successful operation. Check its SHA-256 against `output_drawing` and use `op_id` to trace a reviewed change to its decision and delivered entity handle. [Bundle verification](README.md#verify-a-revision-bundle)
 
+For added drawing labels, reopen the CLI output and the downloaded revision DXF to check elevation, justification, font and raw MTEXT formatting. For registered drawings, verify placement in world coordinates after unit conversion.
+
 For a shared workspace, the operator hosts the frontend and API and supplies Firebase
 Auth, Firestore and a Google Cloud Storage bucket. A provider-issued HTTPS hostname works. When changing hosted saves, exercise both legacy two-object records and the versioned progress object. Compare the downloaded DXF before and after an interrupted write and retry.
 [Shared hosting](README.md#host-the-browser-app-for-a-team)
