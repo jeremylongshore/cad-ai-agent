@@ -1,7 +1,8 @@
 """Document store — ABC + InMemory + GCS implementations for persistent user documents.
 
 Documents are permanently stored per-user, independent of ephemeral sessions.
-InMemoryDocumentStore is for testing. GCSDocumentStore is for production.
+The local SQLite implementation lives in local_document_store. InMemoryDocumentStore
+is for temporary sessions and tests. GCSDocumentStore serves hosted deployments.
 """
 
 from __future__ import annotations
@@ -85,6 +86,16 @@ class DocumentStore(abc.ABC):
     def get_working_dxf(self, user_id: str, doc_id: str) -> bytes | None:
         """Retrieve the saved working DXF bytes, or None."""
         return None
+
+    def get_work_snapshot(
+        self, user_id: str, doc_id: str
+    ) -> tuple[WorkProgress | None, bytes | None]:
+        """Read the saved progress and any associated drawing for restoration."""
+        progress = self.get_work_progress(user_id, doc_id)
+        drawing = (
+            self.get_working_dxf(user_id, doc_id) if progress and progress.has_working_dxf else None
+        )
+        return progress, drawing
 
     def clear_work_progress(self, user_id: str, doc_id: str) -> bool:
         """Remove saved work progress. Returns True if there was something to clear."""

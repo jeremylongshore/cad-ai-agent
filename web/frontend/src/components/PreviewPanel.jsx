@@ -779,6 +779,9 @@ export default function PreviewPanel({
                   </span>
                 )}
               </p>
+              {structuredApplyResult.data?.warnings?.map((warning) => (
+                <p key={warning} role="status">{warning}</p>
+              ))}
               {structuredApplyResult.data?.output_path && <button
                 className="btn btn--secondary btn--full"
                 onClick={onDownload}

@@ -365,7 +365,7 @@ In the first terminal, from the repository root with the virtual environment act
 
 ```bash
 python -m pip install ".[draw,convert]" fastapi uvicorn python-multipart
-CAD_WEB_DEV_MODE=1 python -m uvicorn web.backend.main:app --host 127.0.0.1 --port 8322
+CAD_LOCAL_LIBRARY_DIR="$HOME/.local/share/cad-dxf-agent" CAD_WEB_DEV_MODE=1 python -m uvicorn web.backend.main:app --host 127.0.0.1 --port 8322
 ```
 
 In the second terminal, start from the repository root:
@@ -376,7 +376,9 @@ npm ci
 VITE_DEV_AUTH=1 npm run dev
 ```
 
-Open `http://localhost:3000`, choose **Upload a drawing**, and select `tests/fixtures/revision/clean/master.dxf` or your own file. These development settings use one local test identity and an in-memory document library. Restarting the backend clears that library. Keep this mode on localhost.
+Open `http://localhost:3000`. To keep a DXF, click **Upload** in the **Documents** sidebar and select `tests/fixtures/revision/clean/master.dxf` or your own drawing. Open its library entry to edit it. After restarting the API with the same directory, open the entry again to resume from the saved working DXF. The original stays in the library. Undo history starts fresh in the new session. The main **Upload a drawing** control opens a temporary session for DXF, PDF or DWG.
+
+The local library uses SQLite and one local identity. Keep this mode on localhost. To back it up, stop the API and copy the library directory. To restore that backup, start the API with `CAD_LOCAL_LIBRARY_DIR` pointing to the copied directory. Omitting that variable gives you a temporary in-memory library.
 
 Select the proposed operations you want, then choose **Review Selected** to inspect their target handles, layouts and parameters. **Approve & Apply** saves that reviewed selection. **Reject** takes you back to the list. The browser validates that selection against the working DXF and your protected layers. Download the edited copy after Apply succeeds. The DXF revision note records the movement distance and signed X/Y offsets. Model-space distances use the units declared by the drawing. Files without known units report drawing units, and paper-space moves report layout units. R12 files store the note as single-line TEXT entities. The next edit starts from that revision. Undo and Redo restore the drawing used for subsequent plans and downloads. If any selected edit or the save fails, the previous download remains available.
 
@@ -388,10 +390,16 @@ The public demo was retired. To offer a shared URL, serve the Vite production bu
 
 For authenticated use, leave both development flags unset. Configure your own Firebase Auth project, enable the sign-in methods your team uses, and authorize the frontend hostname. At frontend build time set `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, and `VITE_FIREBASE_MESSAGING_SENDER_ID`. The backend uses Firebase Admin credentials for that project, Firestore for user records, and the Google Cloud Storage bucket selected by `CAD_DOCUMENT_BUCKET` for documents. If the API has a separate origin, configure `VITE_API_URL` for the frontend and `CAD_WEB_CORS_ORIGIN` for the backend. [Hosting retirement and retained auth code](https://github.com/jeremylongshore/cad-ai-agent/pull/190)
 
-To build the API container from the repository root, run
-`docker build -t cad-review-api .`. For a local test, start it with
-`docker run --rm -p 127.0.0.1:8322:8080 -e CAD_WEB_DEV_MODE=1 cad-review-api`
-and start the frontend as above. The image includes DXF and PDF support. For DWG
+To use the local library with Docker, run these commands from the repository root and start the frontend as above. The named volume keeps your drawings when the container stops.
+
+```bash
+docker build -t cad-review-api .
+docker run --rm -p 127.0.0.1:8322:8080 \
+  --mount source=cad-local-home,target=/home/app \
+  -e CAD_WEB_DEV_MODE=1 -e CAD_LOCAL_LIBRARY_DIR=/home/app/library cad-review-api
+```
+
+The image includes DXF and PDF support. For DWG
 conversion, place your licensed `oda.deb` in the repository root and build with
 `docker build -f web/backend/Dockerfile -t cad-review-api-oda .`.
 

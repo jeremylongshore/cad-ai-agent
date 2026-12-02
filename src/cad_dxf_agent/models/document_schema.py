@@ -1,7 +1,7 @@
 """User document models for persistent document storage.
 
 Defines UserDocument — the metadata model for permanently stored user drawings.
-Documents live in GCS under per-user paths and appear in the document library.
+The configured document store owns the drawing bytes and per-user library records.
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ class UserDocument(BaseModel):
     """A permanently stored user document.
 
     Represents a DXF file uploaded to the user's personal library.
-    The actual file lives in GCS; this model tracks metadata only.
+    The document store holds the drawing bytes. This model tracks metadata.
     """
 
     user_id: str

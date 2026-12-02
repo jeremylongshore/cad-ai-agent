@@ -18,7 +18,7 @@ and review unresolved pages or layouts. For bid quantities, use the [signed mode
 ## Running the tool
 
 Run `cad-analyze example` to check an installed CLI against the bundled office plans. When using the Claude Code plugin, check the requested CLI command against its [installation guidance](plugin/README.md#prerequisite). The CLI analyzes DXFs offline. The single-user browser runs on localhost with a
-temporary in-memory library. Both work without a domain or Firebase credentials.
+SQLite library when `CAD_LOCAL_LIBRARY_DIR` is set. Verify a library change by restarting the backend and reopening a saved entry. Both work without a domain or Firebase credentials.
 [CLI quickstart](README.md#quickstart) · [Local browser](README.md#run-the-browser-app-locally)
 
 For model-backed edit proposals, configure the desktop or API server with the [chat endpoint settings](README.md#plan-edits-with-a-local-model). Review the proposed operations against the drawing before applying. For viewer selections, check the proposed handles and reopen the downloaded DXF to verify that only the approved geometry changed. After a browser edit, verify the next preview and download against the active revision. Use Undo and Redo to check the restored geometry.

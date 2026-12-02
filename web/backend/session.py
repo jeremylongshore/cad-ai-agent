@@ -74,6 +74,7 @@ class Session:
     edit_history: object | None = None  # EditHistory instance (transient)
     # EPIC-CAD-15: Document library binding
     document_id: str = ""
+    progress_lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False, compare=False)
     # EPIC-CAD-30: Tenant scope
     tenant_id: str = ""
 

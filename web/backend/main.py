@@ -607,7 +607,7 @@ async def get_profiles():
 # Document Library endpoints (EPIC-CAD-15)
 # ---------------------------------------------------------------------------
 
-# Document store singleton — InMemory for dev, GCS for production
+# Local mode supports temporary memory or a persistent SQLite library.
 _document_store = None
 
 
@@ -619,7 +619,13 @@ def _get_document_store():
             InMemoryDocumentStore,
         )
 
-        if is_dev_mode():
+        directory = os.getenv("CAD_LOCAL_LIBRARY_DIR")
+        if is_dev_mode() and directory:
+            from cad_dxf_agent.core.local_document_store import LocalDocumentStore
+
+            _document_store = LocalDocumentStore(Path(directory))
+            logger.info("Using persistent local document library")
+        elif is_dev_mode():
             _document_store = InMemoryDocumentStore()
             logger.info("Using InMemory document store (dev mode)")
         else:
@@ -634,38 +640,55 @@ def _get_document_store():
 # ---------------------------------------------------------------------------
 
 
-async def _save_work_progress(session: Session, user_id: str) -> None:
-    """Fire-and-forget: persist work progress for a document-bound session."""
+async def _save_work_progress(session: Session, user_id: str) -> bool:
+    """Return whether the current library revision and progress were saved."""
     if not session.document_id:
-        return
-    try:
-        from cad_dxf_agent.models.work_progress_schema import WorkProgress
+        return False
+    async with session.progress_lock:
+        try:
+            from cad_dxf_agent.models.work_progress_schema import WorkProgress
 
-        progress = WorkProgress(
-            user_id=user_id,
-            doc_id=session.document_id,
-            tenant_id=getattr(session, "tenant_id", ""),
-            conversation_history=session.conversation_history[-MAX_CONVERSATION_HISTORY:],
-            edit_count=len(session.audit_events),
-            last_prompt=session.conversation_history[-1].get("content", "")
-            if session.conversation_history
-            else "",
-            has_working_dxf=session.edited_path is not None and session.edited_path.exists(),
-            audit_events=session.audit_events[-50:],  # Cap at 50 events
-        )
-        working_path = session.edited_path if progress.has_working_dxf else None
-        store = _get_document_store()
-        store.save_work_progress(user_id, session.document_id, progress, working_path)
-        logger.debug("Auto-saved work progress for doc %s", session.document_id)
-    except (OSError, ValueError, TypeError) as exc:
-        logger.warning("Work progress auto-save failed (non-fatal): %s", exc)
+            progress = WorkProgress(
+                user_id=user_id,
+                doc_id=session.document_id,
+                tenant_id=getattr(session, "tenant_id", ""),
+                conversation_history=session.conversation_history[-MAX_CONVERSATION_HISTORY:],
+                edit_count=len(session.audit_events),
+                last_prompt=next(
+                    (
+                        entry.get("text", entry.get("content", ""))
+                        for entry in reversed(session.conversation_history)
+                        if entry.get("role") == "user"
+                    ),
+                    "",
+                ),
+                has_working_dxf=session.edited_path is not None,
+                audit_events=session.audit_events[-50:],  # Cap at 50 events
+            )
+            working_path = session.edited_path if progress.has_working_dxf else None
+            store = _get_document_store()
+            # Keep the write in order even if the client disconnects during publication.
+            write = asyncio.create_task(
+                asyncio.to_thread(store.save_work_progress, user_id, session.document_id, progress, working_path)
+            )
+            try:
+                await asyncio.shield(write)
+            except asyncio.CancelledError:
+                await write
+                raise
+            logger.debug("Auto-saved work progress for doc %s", session.document_id)
+        except Exception as exc:
+            # A storage failure must leave the current session and its download usable.
+            logger.warning("Library save failed: %s", exc)
+            return False
+        return True
 
 
 def _restore_work_progress(session: Session, user_id: str, store) -> bool:
     """Restore saved work progress into a session. Returns True if restored."""
     if not session.document_id:
         return False
-    progress = store.get_work_progress(user_id, session.document_id)
+    progress, working_data = store.get_work_snapshot(user_id, session.document_id)
     if progress is None:
         return False
 
@@ -674,7 +697,6 @@ def _restore_work_progress(session: Session, user_id: str, store) -> bool:
 
     # Restore working DXF if available
     if progress.has_working_dxf:
-        working_data = store.get_working_dxf(user_id, session.document_id)
         if working_data:
             working_path = session.session_dir / "working.dxf"
             working_path.write_bytes(working_data)
@@ -771,7 +793,8 @@ async def save_document_progress(doc_id: str, user: dict = Depends(get_user)):
     if existing is None:
         raise HTTPException(status_code=404, detail="No active session for this document")
 
-    await _save_work_progress(existing, user["uid"])
+    if not await _save_work_progress(existing, user["uid"]):
+        raise HTTPException(status_code=503, detail="Library save failed. Your session is still open.")
     return {"status": "saved", "doc_id": doc_id}
 
 
@@ -779,7 +802,12 @@ async def save_document_progress(doc_id: str, user: dict = Depends(get_user)):
 async def clear_document_progress(doc_id: str, user: dict = Depends(get_user)):
     """Clear saved work progress (start fresh next time)."""
     store = _get_document_store()
-    cleared = store.clear_work_progress(user["uid"], doc_id)
+    session = session_mgr.find_by_document(user["uid"], doc_id)
+    if session is None:
+        cleared = await asyncio.to_thread(store.clear_work_progress, user["uid"], doc_id)
+    else:
+        async with session.progress_lock:
+            cleared = await asyncio.to_thread(store.clear_work_progress, user["uid"], doc_id)
     if not cleared:
         raise HTTPException(status_code=404, detail="No work progress to clear")
     return {"status": "cleared", "doc_id": doc_id}
@@ -799,7 +827,9 @@ async def upload_document(
     user: dict = Depends(get_user),
 ):
     """Upload a DXF to the user's permanent document library."""
-    from cad_dxf_agent.core.document_store import StorageLimitError
+    from cad_dxf_agent.core.document_store import (
+        MAX_DOCUMENTS_PER_USER, MAX_FILE_SIZE_BYTES, MAX_TOTAL_STORAGE_BYTES, StorageLimitError,
+    )
 
     if not file.filename:
         raise HTTPException(status_code=400, detail="No file provided")
@@ -808,20 +838,14 @@ async def upload_document(
     if suffix not in (".dxf",):
         raise HTTPException(status_code=400, detail="Only DXF files are supported")
 
-    data = await file.read()
+    data = await file.read(MAX_FILE_SIZE_BYTES + 1)
     if not data:
         raise HTTPException(status_code=400, detail="Empty file")
 
     store = _get_document_store()
     try:
-        doc = store.save_document(user["uid"], file.filename, data)
+        doc = await asyncio.to_thread(store.save_document, user["uid"], file.filename, data)
     except StorageLimitError as e:
-        from cad_dxf_agent.core.document_store import (
-            MAX_DOCUMENTS_PER_USER,
-            MAX_FILE_SIZE_BYTES,
-            MAX_TOTAL_STORAGE_BYTES,
-        )
-
         docs = store.list_documents(user["uid"])
         used_bytes = sum(d.file_size_bytes for d in docs)
         raise HTTPException(
@@ -2090,9 +2114,8 @@ async def v2_apply(body: V2ApplyRequest, user: dict = Depends(get_user)):
 
     audit = AuditMetadata()
 
-    # Auto-save work progress (fire-and-forget)
-    if session.document_id:
-        asyncio.create_task(_save_work_progress(session, user["uid"]))
+    if session.document_id and not await _save_work_progress(session, user["uid"]):
+        result.warnings.append("Library save failed. Download the edited DXF before closing this session.")
 
     return ResponseBuilder.structured_apply_result(
         result=result,
@@ -2177,12 +2200,11 @@ async def apply_changes(body: ApplyRequest, user: dict = Depends(get_user)):
             render_available = session.edited_render is not None and session.edited_render.exists()
             success_count = sum(1 for r in results if r.success)
 
-            # Auto-save work progress (fire-and-forget)
-            if session.document_id:
-                asyncio.create_task(_save_work_progress(session, user["uid"]))
+            library_saved = await _save_work_progress(session, user["uid"]) if session.document_id else None
 
             return {
                 "message": f"Applied {success_count}/{len(results)} operations.",
+                "library_saved": library_saved,
                 "render_available": render_available,
                 "results": [
                     {
@@ -2281,6 +2303,7 @@ async def undo(body: UndoRedoRequest, user: dict = Depends(get_user)):
                 "depth": history.depth,
             }
 
+        library_saved = None
         doc = history.undo()
         if doc is not None:
             try:
@@ -2289,9 +2312,10 @@ async def undo(body: UndoRedoRequest, user: dict = Depends(get_user)):
                 history.redo()
                 raise
             if session.document_id:
-                await _save_work_progress(session, user["uid"])
+                library_saved = await _save_work_progress(session, user["uid"])
 
         return {
+            "library_saved": library_saved,
             "undone": True,
             "message": f"Undone. Now at: {history.current_label}",
             "can_undo": history.can_undo,
@@ -2316,6 +2340,7 @@ async def redo(body: UndoRedoRequest, user: dict = Depends(get_user)):
                 "depth": history.depth,
             }
 
+        library_saved = None
         doc = history.redo()
         if doc is not None:
             try:
@@ -2324,9 +2349,10 @@ async def redo(body: UndoRedoRequest, user: dict = Depends(get_user)):
                 history.undo()
                 raise
             if session.document_id:
-                await _save_work_progress(session, user["uid"])
+                library_saved = await _save_work_progress(session, user["uid"])
 
         return {
+            "library_saved": library_saved,
             "redone": True,
             "message": f"Redone. Now at: {history.current_label}",
             "can_undo": history.can_undo,

@@ -7,6 +7,7 @@ import {
 } from '../lib/api';
 
 
+const LIBRARY_SAVE_WARNING = 'Library save failed. Download the current DXF before closing this session.';
 const NO_CHANGES_MESSAGE = "I couldn't plan any changes. Try being more specific about which element to edit.";
 
 /** Create a message object with a unique ID and timestamp */
@@ -247,6 +248,7 @@ export function useSession() {
     setError(null);
     try {
       const data = await applyChanges(sessionId, selectedOps);
+      if (data.library_saved === false) setError(LIBRARY_SAVE_WARNING);
 
       // Build detailed post-apply summary from results array (H1)
       let summaryText = data.message || 'Changes applied.';
@@ -281,6 +283,7 @@ export function useSession() {
     setError(null);
     try {
       const state = await restoreEdit(sessionId, direction);
+      if (state.library_saved === false) setError(LIBRARY_SAVE_WARNING);
       if (state.undone || state.redone) {
         setEditPreview(null);
         setEditApproval(null);

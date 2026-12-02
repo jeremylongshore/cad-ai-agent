@@ -422,6 +422,7 @@ class ResponseBuilder:
                 "failure_count": result_dict.get("failure_count", 0),
                 "output_path": result_dict.get("output_path"),
                 "revision_note": result_dict.get("revision_note"),
+                "warnings": result_dict.get("warnings", []),
             },
             audit=audit or AuditMetadata(),
         )

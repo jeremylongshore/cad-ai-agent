@@ -56,6 +56,15 @@ export function useDocumentLibrary(isAuthenticated) {
   }, [isAuthenticated, fetchDocuments, fetchUsage]);
 
   const uploadToLibrary = useCallback(async (file) => {
+    if (!file.name.toLowerCase().endsWith('.dxf')) {
+      setLibraryError('Choose a DXF file for the document library.');
+      return null;
+    }
+    const limit = storageUsage?.max_file_size_bytes;
+    if (limit && file.size > limit) {
+      setLibraryError(`This DXF exceeds the ${limit / (1024 * 1024)} MB library upload limit.`);
+      return null;
+    }
     setLibraryLoading(true);
     setLibraryError(null);
     try {
@@ -65,11 +74,11 @@ export function useDocumentLibrary(isAuthenticated) {
       return data;
     } catch (err) {
       setLibraryError(err.message);
-      throw err;
+      return null;
     } finally {
       setLibraryLoading(false);
     }
-  }, [fetchDocuments, fetchUsage]);
+  }, [fetchDocuments, fetchUsage, storageUsage]);
 
   const deleteFromLibrary = useCallback(async (docId) => {
     setLibraryError(null);
