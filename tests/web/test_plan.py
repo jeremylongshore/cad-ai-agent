@@ -224,3 +224,28 @@ def test_provider_exit_is_scoped_to_one_browser_request(client, upload_dxf, monk
     assert client.post("/api/apply", json=sid).status_code == 400
     client.get("/api/health").raise_for_status()
     client.post(endpoint, json=request).raise_for_status()
+
+
+@pytest.mark.web
+@pytest.mark.parametrize("endpoint", ["/api/plan", "/api/v2/prompt"])
+def test_chat_budget_preserves_drawing_and_allows_next_edit(
+    client, upload_dxf, monkeypatch, endpoint
+):
+    import httpx
+
+    from cad_dxf_agent.settings import settings
+
+    sid = {"session_id": upload_dxf[0]}
+    body = {**sid, "prompt": "move the first line east"}
+    client.post(endpoint, json=body).raise_for_status()
+    with monkeypatch.context() as patched:
+        patched.setattr(settings, "llm_provider", "chat-completions")
+        patched.setattr(settings, "llm_base_url", "http://127.0.0.1:11434/v1")
+        patched.setattr(settings, "llm_model", "fixture")
+        patched.setattr(settings, "llm_job_output_tokens", 0)
+        patched.setattr(httpx, "post", lambda *a, **kw: pytest.fail("no completion authorized"))
+        failed = client.post(endpoint, json=body)
+    assert failed.status_code == 422
+    assert "CAD_LLM_JOB_OUTPUT_TOKENS" in failed.json()["detail"]
+    assert client.post("/api/apply", json=sid).status_code == 400
+    client.post(endpoint, json=body).raise_for_status()

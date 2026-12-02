@@ -17,7 +17,13 @@ from ..models.ops_schema import ChangeSet
 from ..models.trace_schema import PlannerTrace
 from ..otel import get_tracer
 from ..settings import settings
-from .errors import PlannerRetryExhaustedError, PlannerTimeoutError, PlannerWorkerStoppedError
+from .chat_provider import ChatCompletionsProvider, remaining_job_tokens
+from .errors import (
+    PlannerOutputBudgetError,
+    PlannerRetryExhaustedError,
+    PlannerTimeoutError,
+    PlannerWorkerStoppedError,
+)
 from .mock_provider import MockProvider
 from .providers import PlannerProvider
 
@@ -123,8 +129,6 @@ def get_provider(
         return MockProvider()
 
     if name == "chat-completions":
-        from .chat_provider import ChatCompletionsProvider
-
         return ChatCompletionsProvider()
 
     if name == "mock-agent":
@@ -271,6 +275,11 @@ def run_planner(
             active_provider = provider
             if active_provider is None:
                 active_provider = get_provider(image_path=image_path, request_class=request_class)
+            remaining_job_tokens.set(
+                settings.llm_job_output_tokens
+                if isinstance(active_provider, ChatCompletionsProvider)
+                else None
+            )
             _remaining_seconds(deadline, timeout)
             span.set_attribute("cad.mode", active_provider.name)
             logger.info("Running planner")
@@ -318,13 +327,15 @@ def run_planner(
 
                     span.set_attribute("cad.ops.count", changeset.op_count)
                     return changeset
-                except PlannerTimeoutError:
-                    raise  # Timeout is not retryable
+                except (PlannerTimeoutError, PlannerOutputBudgetError):
+                    raise
                 except Exception as exc:
                     _remaining_seconds(deadline, timeout)
                     last_error = exc
                     logger.warning("Planner attempt %d/%d failed: %s", attempt, max_retries, exc)
                     if attempt < max_retries:
+                        if remaining_job_tokens.get() == 0:
+                            raise PlannerOutputBudgetError() from exc
                         delay = retry_delay * (2 ** (attempt - 1))
                         logger.info("Retrying in %.1fs...", delay)
                         time.sleep(min(delay, _remaining_seconds(deadline, timeout)))

@@ -178,3 +178,124 @@ def test_mismatched_or_missing_source_text_rejects_the_entire_proposal(post, cur
     }
     with pytest.raises(ValueError, match="label text and drawing handle"):
         get_provider().plan("Rename STORE to ARCHIVE", drawing)
+
+
+def _completion(operations, usage=None):
+    choice = {
+        "finish_reason": "stop",
+        "message": {"content": json.dumps({"operations": operations})},
+    }
+    return httpx.Response(200, json={"choices": [choice], "usage": usage})
+
+
+@pytest.mark.parametrize(
+    ("usage", "second_limit"),
+    [
+        (None, 15),
+        ({"completion_tokens": -5}, 15),
+        ({"completion_tokens": True}, 15),
+        ({"completion_tokens": 25}, 40),
+    ],
+)
+def test_job_budget_counts_failed_proposals_and_resets_for_next_edit(
+    post, monkeypatch, usage, second_limit
+):
+    monkeypatch.setattr(settings, "llm_max_output_tokens", 50)
+    monkeypatch.setattr(settings, "llm_job_output_tokens", 65)
+    monkeypatch.setattr(settings, "planner_retry_delay", 0)
+    post.side_effect = [
+        _completion([{"op_type": "unknown"}], usage),
+        _completion([]),
+        _completion([]),
+    ]
+    provider = get_provider()
+    for _ in range(2):
+        run_planner("Redesign the office entrance", {}, provider=provider)
+    assert [call.kwargs["json"]["max_tokens"] for call in post.call_args_list] == [
+        50,
+        second_limit,
+        50,
+    ]
+
+
+def test_correction_uses_remaining_completion_tokens(
+    post, monkeypatch, sample_context, rule_config
+):
+    monkeypatch.setattr(settings, "llm_job_output_tokens", 70)
+    monkeypatch.setattr(settings, "llm_max_output_tokens", 50)
+    post.side_effect = [
+        _completion(
+            [{"op_type": "delete_entity", "target_handle": "NOT_IN_DRAWING"}],
+            {"completion_tokens": 37},
+        ),
+        _completion([]),
+    ]
+    result = run_planner(
+        "Redesign the office entrance", {}, context=sample_context, rule_config=rule_config
+    )
+    assert result.operations == []
+    assert [call.kwargs["json"]["max_tokens"] for call in post.call_args_list] == [50, 33]
+    assert (
+        "previous changeset was rejected"
+        in post.call_args.kwargs["json"]["messages"][-1]["content"]
+    )
+
+
+def test_failed_transport_spends_allowance_without_another_request(post, monkeypatch):
+    from cad_dxf_agent.llm.errors import PlannerOutputBudgetError
+
+    monkeypatch.setattr(settings, "llm_job_output_tokens", 32)
+    post.side_effect = httpx.ConnectError("connection lost")
+    with pytest.raises(PlannerOutputBudgetError):
+        run_planner("Redesign the office entrance", {})
+    post.assert_called_once()
+    assert post.call_args.kwargs["json"]["max_tokens"] == 32
+
+
+def test_concurrent_jobs_on_same_provider_have_separate_budgets(post, monkeypatch):
+    from collections import defaultdict
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    monkeypatch.setattr(settings, "llm_max_output_tokens", 45)
+    monkeypatch.setattr(settings, "llm_job_output_tokens", 60)
+    monkeypatch.setattr(settings, "planner_retry_delay", 0)
+    provider = get_provider()
+    both_started = Barrier(2)
+    limits = defaultdict(list)
+
+    def send(url, *, json, **kwargs):
+        prompt = json["messages"][-1]["content"]
+        key = "lobby" if "lobby" in prompt else "storeroom"
+        limits[key].append(json["max_tokens"])
+        if len(limits[key]) == 1:
+            both_started.wait(timeout=5)
+            return _completion([{"op_type": "unknown"}])
+        return _completion([])
+
+    post.side_effect = send
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        jobs = [
+            executor.submit(run_planner, f"Redesign the {room}", {}, provider)
+            for room in ("lobby", "storeroom")
+        ]
+        for job in jobs:
+            assert job.result(timeout=10).operations == []
+    assert limits == {"lobby": [45, 15], "storeroom": [45, 15]}
+
+
+def test_truncated_last_completion_reports_budget_and_full_valid_reply_can_succeed(
+    post, monkeypatch
+):
+    from cad_dxf_agent.llm.errors import PlannerOutputBudgetError
+
+    monkeypatch.setattr(settings, "llm_job_output_tokens", 25)
+    choice = {"finish_reason": "length", "message": {"content": "{"}}
+    post.side_effect = [
+        httpx.Response(200, json={"choices": [choice], "usage": {"completion_tokens": 25}}),
+        _completion([], {"completion_tokens": 25}),
+    ]
+    with pytest.raises(PlannerOutputBudgetError):
+        run_planner("Redesign the office entrance", {})
+    assert run_planner("Review the office again", {}).operations == []
+    assert [call.kwargs["json"]["max_tokens"] for call in post.call_args_list] == [25, 25]

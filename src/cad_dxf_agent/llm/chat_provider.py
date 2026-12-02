@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from contextvars import ContextVar
 
 import httpx
 from pydantic import BaseModel, ValidationError
@@ -11,11 +12,14 @@ from pydantic import BaseModel, ValidationError
 from ..models.ops_schema import ChangeSet, OpType
 from ..models.trace_schema import PlannerTrace
 from ..settings import settings
-from .errors import PlannerTimeoutError
+from .errors import PlannerOutputBudgetError, PlannerTimeoutError
 from .prompt_templates import SYSTEM_PROMPT, format_planner_prompt
 from .providers import PlannerProvider
 from .response_parser import parse_planner_response
 from .tool_definitions import ADD_LINE, EDIT_TOOLS
+
+# The planner worker owns a separate context for each edit, even with a shared provider.
+remaining_job_tokens: ContextVar[int | None] = ContextVar("remaining_job_tokens", default=None)
 
 
 class _Message(BaseModel):
@@ -30,6 +34,7 @@ class _Choice(BaseModel):
 
 class _Reply(BaseModel):
     choices: list[_Choice]
+    usage: object = None
 
 
 def _proposal_schema() -> dict:
@@ -137,6 +142,16 @@ class ChatCompletionsProvider(PlannerProvider):
                 ),
             }
         )
+        remaining = remaining_job_tokens.get()
+        # Direct calls to plan() represent one completion outside a managed planner job.
+        limit = settings.llm_job_output_tokens if remaining is None else remaining
+        max_tokens = settings.llm_max_output_tokens
+        if max_tokens <= 0:
+            raise ValueError("CAD_LLM_MAX_OUTPUT_TOKENS must be positive.")
+        if limit is not None:
+            if limit == 0:
+                raise PlannerOutputBudgetError()
+            max_tokens = min(max_tokens, limit)
         payload = {
             "model": settings.llm_model,
             "messages": messages,
@@ -146,7 +161,7 @@ class ChatCompletionsProvider(PlannerProvider):
                 "json_schema": {"name": "drawing_edit_proposal", "schema": _proposal_schema()},
             },
             "temperature": settings.llm_temperature,
-            "max_tokens": settings.llm_max_output_tokens,
+            "max_tokens": max_tokens,
         }
         if settings.llm_top_p is not None:
             payload["top_p"] = settings.llm_top_p
@@ -154,6 +169,9 @@ class ChatCompletionsProvider(PlannerProvider):
             {"Authorization": f"Bearer {settings.llm_api_key}"} if settings.llm_api_key else {}
         )
         start = time.monotonic()
+        if remaining is not None:
+            # A failed transport or unreadable reply may already have consumed the reservation.
+            remaining_job_tokens.set(remaining - max_tokens)
         try:
             response = httpx.post(
                 endpoint,
@@ -178,6 +196,12 @@ class ChatCompletionsProvider(PlannerProvider):
             choice = reply.choices[0]
         except (ValidationError, IndexError):
             raise ValueError("Chat endpoint returned a malformed completion.") from None
+        if remaining is not None and isinstance(reply.usage, dict):
+            spent = reply.usage.get("completion_tokens")
+            if type(spent) is int and spent >= 0:
+                remaining_job_tokens.set(max(0, remaining - spent))
+        if choice.finish_reason == "length" and remaining_job_tokens.get() == 0:
+            raise PlannerOutputBudgetError()
         if choice.finish_reason != "stop" or choice.message.refusal or not choice.message.content:
             raise ValueError(
                 "Chat endpoint returned no complete proposal. Check the request and token limit."

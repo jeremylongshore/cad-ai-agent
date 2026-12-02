@@ -1290,6 +1290,7 @@ def _initialize_temporary_drawing(session: Session, filename: str, content: byte
 
 def _planning_error(exc: Exception) -> HTTPException:
     from cad_dxf_agent.llm.errors import (
+        PlannerOutputBudgetError,
         PlannerRetryExhaustedError,
         PlannerTimeoutError,
         PlannerWorkerStoppedError,
@@ -1301,6 +1302,8 @@ def _planning_error(exc: Exception) -> HTTPException:
             detail=f"Planning exceeded the {exc.timeout_seconds}s budget. Try a smaller edit or "
             "ask the server operator to increase CAD_PLANNER_TIMEOUT.",
         )
+    if isinstance(exc, PlannerOutputBudgetError):
+        return HTTPException(status_code=422, detail=str(exc))
     if isinstance(exc, PlannerWorkerStoppedError):
         return HTTPException(
             status_code=502,
