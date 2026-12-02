@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Callable
+from contextlib import ExitStack
+from copy import deepcopy
 
 import ezdxf
-from ezdxf.entities import MText
+from ezdxf.entities import LWPolyline, MText, Polyline
 
 from ...models.comparison_schema import (
     AppliedRevisionOp,
@@ -113,6 +116,8 @@ class RevisionApplier:
                     success=False,
                     error=f"Unknown op type: {op.op_type}",
                 )
+            if op.op_type in (RevisionOpType.MODIFY_ATTRIBUTES, RevisionOpType.MODIFY_GEOMETRY):
+                return self._apply_entity_update(op, handler)
             return handler(op)
         except Exception as exc:
             logger.warning("Failed to apply op %s: %s", op.op_id, exc)
@@ -122,6 +127,31 @@ class RevisionApplier:
                 success=False,
                 error=str(exc),
             )
+
+    def _apply_entity_update(
+        self, op: RevisionOp, handler: Callable[[RevisionOp], AppliedRevisionOp]
+    ) -> AppliedRevisionOp:
+        entity = self._find_entity(op.target_handle)
+        if entity is None:
+            return handler(op)
+
+        # One operation can write several native fields before a later setter fails.
+        # Retain the state at the start of this operation, including earlier successes.
+        with ExitStack() as rollback:
+            rollback.callback(setattr, entity, "dxf", entity.dxf.copy(entity))
+            if op.op_type == RevisionOpType.MODIFY_GEOMETRY and isinstance(entity, LWPolyline):
+                rollback.callback(setattr, entity, "lwpoints", deepcopy(entity.lwpoints))
+            if op.op_type == RevisionOpType.MODIFY_ATTRIBUTES:
+                if isinstance(entity, MText) and "text" in op.forward:
+                    rollback.callback(setattr, entity, "text", entity.text)
+                if isinstance(entity, Polyline) and {"layer", "linetype"}.intersection(op.forward):
+                    # Native setters propagate these attributes to the linked vertices.
+                    for vertex in entity.vertices:
+                        rollback.callback(setattr, vertex, "dxf", vertex.dxf.copy(vertex))
+            result = handler(op)
+            if result.success:
+                rollback.pop_all()
+            return result
 
     def _find_entity(self, handle: str):
         return self.doc.entitydb.get(handle)
