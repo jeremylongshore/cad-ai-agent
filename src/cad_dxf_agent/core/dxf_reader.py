@@ -11,7 +11,6 @@ import ezdxf
 
 from ..models.cad_schema import (
     DrawingContext,
-    DrawingUnit,
     EntityGeometry,
     EntityRef,
     EntityType,
@@ -27,6 +26,7 @@ from ..otel import get_tracer
 from ..settings import settings
 from .crs import resolve_drawing_crs, validate_crs_units
 from .pdf_classifier import PDF_IMPORT_SCOPE_KEY
+from .units import drawing_unit_from_document
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
@@ -86,12 +86,7 @@ def load_dxf(file_path: str | Path, *, crs: Any | None = None) -> DrawingContext
 
         doc = ezdxf.readfile(str(file_path))
         resolved_crs = resolve_drawing_crs(doc, file_path, crs)
-        raw_insunits = int(doc.header.get("$INSUNITS", 0) or 0)
-        try:
-            drawing_unit = DrawingUnit(raw_insunits)
-        except ValueError:
-            logger.warning("Invalid $INSUNITS value %s; treating drawing as unitless", raw_insunits)
-            drawing_unit = DrawingUnit.UNITLESS
+        drawing_unit = drawing_unit_from_document(doc)
         validate_crs_units(resolved_crs, drawing_unit)
 
         entities: list[EntityRef] = []

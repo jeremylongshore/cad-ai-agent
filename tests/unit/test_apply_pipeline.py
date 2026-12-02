@@ -6,6 +6,8 @@ timing metadata, save-as safety, revision notes, and multi-action plans.
 
 from __future__ import annotations
 
+import pytest
+
 from cad_dxf_agent.core.apply_pipeline import ApplyPipeline
 from cad_dxf_agent.models.apply_schema import ApplyStatus, ApprovalDecision
 from cad_dxf_agent.models.config_schema import RevisionNoteConfig
@@ -40,7 +42,9 @@ def _find_text_handle(context, text: str) -> str:
     raise ValueError(f"No text entity found containing: {text!r}")
 
 
-def _move_plan(handle: str, *, requires_approval: bool = False) -> EditPlan:
+def _move_plan(
+    handle: str, *, dx: float = 5.0, dy: float = 0.0, requires_approval: bool = False
+) -> EditPlan:
     """Build a minimal move plan targeting the given handle."""
     return EditPlan(
         prompt="move entity",
@@ -49,7 +53,7 @@ def _move_plan(handle: str, *, requires_approval: bool = False) -> EditPlan:
             EditAction(
                 action_type=EditActionType.MOVE_ENTITY,
                 target_handle=handle,
-                params={"dx": 5.0, "dy": 0.0},
+                params={"dx": dx, "dy": dy},
             )
         ],
     )
@@ -417,3 +421,80 @@ def test_partial_execution_preserves_existing_delivery(
     assert applied.status == ApplyStatus.PARTIAL and not applied.output_path
     assert (applied.success_count, applied.failure_count) == (1, 1)
     assert output.read_bytes() == sample_dxf.read_bytes() == original
+
+
+@pytest.mark.parametrize(
+    ("unit_code", "dx", "dy", "distance"),
+    [
+        (4, 250, 0, "250 (millimeters)"),
+        (6, -3, 4, "5 (meters)"),
+        (2, 12, 0, "12 (feet)"),
+        (1, 23.875, 0, "23.875 (inches)"),
+        (21, 0, -0.0001, "0.0001 (us survey feet)"),
+        (0, 1, 0, "1 (drawing units)"),
+        (99, 1, 0, "1 (drawing units)"),
+    ],
+)
+def test_saved_move_note_matches_geometry_and_layout(tmp_path, unit_code, dx, dy, distance):
+    import ezdxf
+
+    from cad_dxf_agent.core.dxf_reader import load_dxf
+
+    source, output = tmp_path / "source.dxf", tmp_path / "edited.dxf"
+    doc = ezdxf.new()
+    doc.header["$INSUNITS"] = unit_code
+    handle = doc.modelspace().add_line((0, 0), (1, 2)).dxf.handle
+    sheet = doc.layouts.get("Layout1").add_line((0, 0), (5, 5)).dxf.handle
+    doc.saveas(source)
+    original = source.read_bytes()
+    plan = _move_plan(handle, dx=dx, dy=dy, requires_approval=True)
+    # Older providers can omit the target space even for a paper-space handle.
+    plan.actions.append(_move_plan(sheet, dx=3, dy=4).actions[0])
+    result = ApplyPipeline(load_dxf(source)).apply(
+        plan,
+        source,
+        output,
+        approval=ApprovalDecision(plan_id=plan.plan_id, approved=True),
+        revision_config=RevisionNoteConfig(),
+    )
+    assert result.status == ApplyStatus.SUCCESS
+    assert source.read_bytes() == original
+    edited = ezdxf.readfile(output)
+    assert tuple(edited.entitydb[handle].dxf.start) == (dx, dy, 0)
+    assert tuple(edited.entitydb[sheet].dxf.start) == (3, 4, 0)
+    note = edited.modelspace().query('MTEXT[layer=="AI_REV_NOTES"]').first.plain_text()
+    assert note == result.revision_note
+    assert f"(dx {dx}, dy {dy}), distance {distance}" in note
+    assert "(dx 3, dy 4), distance 5 (layout units)" in note
+
+
+def test_r12_delivery_keeps_long_revision_note_in_native_text(tmp_path):
+    import ezdxf
+
+    from cad_dxf_agent.core.dxf_reader import load_dxf
+
+    source, output = tmp_path / "r12.dxf", tmp_path / "approved.dxf"
+    doc = ezdxf.new("R12")
+    handle = doc.modelspace().add_line((0, 0), (1, 0)).dxf.handle
+    doc.saveas(source)
+    original = source.read_bytes()
+    plan = _move_plan(handle, dx=2, dy=0, requires_approval=True)
+    plan.actions.extend(_move_plan(handle, dx=2, dy=0).actions[0] for _ in range(7))
+    result = ApplyPipeline(load_dxf(source)).apply(
+        plan,
+        source,
+        output,
+        approval=ApprovalDecision(plan_id=plan.plan_id, approved=True),
+        revision_config=RevisionNoteConfig(),
+    )
+    assert result.status == ApplyStatus.SUCCESS and not result.warnings
+    assert source.read_bytes() == original
+    edited = ezdxf.readfile(output)
+    assert edited.dxfversion == doc.dxfversion
+    assert edited.entitydb[handle].dxf.start.x == 16
+    texts = list(edited.modelspace().query('TEXT[layer=="AI_REV_NOTES"]'))
+    assert len(texts) > 1
+    assert all(len(t.dxf.text.encode("ascii")) <= 255 for t in texts)
+    assert texts[0].dxf.insert.y > texts[1].dxf.insert.y
+    assert "".join(t.dxf.text for t in texts) == result.revision_note
+    assert result.revision_note.count("distance 2 (drawing units)") == 8

@@ -407,8 +407,8 @@ class TestRevisionNoteContent:
         note_text = insert_revision_note(edited, final, results, config)
         return note_text
 
-    def test_move_note_contains_direction(self, sample_dxf, tmp_path):
-        """Revision note for move contains cardinal direction."""
+    def test_move_note_contains_drawing_offsets(self, sample_dxf, tmp_path):
+        """Revision note records signed drawing-axis offsets."""
         context = load_dxf(sample_dxf)
         editable = next(
             e
@@ -427,7 +427,7 @@ class TestRevisionNoteContent:
         )
         note = self._apply_and_get_note(sample_dxf, tmp_path, cs)
         assert "Moved entity" in note
-        assert "north" in note
+        assert "(dx 0, dy 24.0)" in note
 
     def test_delete_note_contains_deleted(self, sample_dxf, tmp_path):
         """Revision note for delete says 'Deleted entity'."""

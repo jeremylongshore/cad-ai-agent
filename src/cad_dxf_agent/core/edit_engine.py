@@ -110,11 +110,13 @@ class EditEngine:
         dy = op.params.get("dy", 0)
 
         try:
+            layout = entity.get_layout()
             entity.translate(dx, dy, 0)
             return AppliedChange(
                 operation=op,
                 success=True,
                 entity_handle=op.target_handle,
+                entity_space=layout.name if layout is not None else None,
                 description=f"Moved entity {op.target_handle} by ({dx}, {dy})",
             )
         except Exception as e:
