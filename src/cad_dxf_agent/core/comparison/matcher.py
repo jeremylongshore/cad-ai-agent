@@ -131,7 +131,7 @@ def _fingerprint(snap: GeometrySnapshot) -> str:
         snap.layer,
         str(rounded_pts),
         snap.text_content or "",
-        snap.block_name or "",
+        snap.matching_block_name or "",
         attrib_str,
     ]
     if snap.entity_type.value == "LWPOLYLINE":

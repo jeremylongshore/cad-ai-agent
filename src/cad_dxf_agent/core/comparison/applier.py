@@ -29,6 +29,7 @@ from ...models.comparison_schema import (
 )
 from .annotations import COLUMN_FIELDS, MTEXT_FIELDS, STYLE_FIELDS, TEXT_FIELDS, style_data
 from .approval import approval_error
+from .block_definitions import remember_import
 from .block_references import INSTANCE_FIELDS
 from .polyline import native_polyline
 
@@ -362,7 +363,10 @@ class RevisionApplier:
                 error=f"Entity {op.target_handle} not found",
             )
 
+        definition = op.forward.get("block_definition")
         for key, value in op.forward.items():
+            if key == "block_definition":
+                continue
             try:
                 if key == "rotation" and isinstance(entity, MText):
                     entity.set_rotation(value)
@@ -375,6 +379,11 @@ class RevisionApplier:
                     success=False,
                     error=f"Failed to set {key}={value}: {exc}",
                 )
+
+        if definition is not None:
+            if not isinstance(entity, Insert):
+                raise ValueError("A block definition requires an INSERT target")
+            entity.dxf.name = _resolve_definition(self.doc, definition, self.imported_blocks)
 
         return AppliedRevisionOp(
             op_id=op.op_id,
@@ -456,7 +465,7 @@ def _restore_annotation(
     return entity
 
 
-def _import_definition(doc: Drawing, name: str, data: str) -> str:
+def _import_definition(doc: Drawing, name: str, data: str, source_name: str) -> str:
     source = ezdxf.read(StringIO(data))
     markers = list(source.modelspace())
     if len(markers) != 1 or not isinstance(markers[0], Insert) or markers[0].dxf.name != name:
@@ -472,9 +481,22 @@ def _import_definition(doc: Drawing, name: str, data: str) -> str:
     try:
         if not isinstance(marker, Insert) or marker.dxf.name not in doc.blocks:
             raise ValueError(f"Could not import revision definition for {name}")
+        remember_import(source, name, source_name, doc, marker.dxf.name)
         return str(marker.dxf.name)
     finally:
         model.delete_entity(marker)
+
+
+def _resolve_definition(doc: Drawing, definition: dict, imported: dict[str, str]) -> str:
+    if "error" in definition:
+        raise ValueError(definition["error"])
+    drawing = definition["drawing"]
+    key = hashlib.sha256(drawing.encode()).hexdigest()
+    if key not in imported:
+        imported[key] = _import_definition(
+            doc, definition["root"], drawing, definition.get("source_name", definition["root"])
+        )
+    return imported[key]
 
 
 def _add_block_reference(
@@ -535,13 +557,7 @@ def _add_block_reference(
                 raise ValueError(f"Invalid unit scale for revision block {name}")
             for axis in ("xscale", "yscale", "zscale"):
                 setattr(block.dxf, axis, getattr(block.dxf, axis) * scale)
-            drawing = definition["drawing"]
-            key = hashlib.sha256(drawing.encode()).hexdigest()
-            mapped = imported.get(key)
-            if mapped is None:
-                mapped = _import_definition(doc, definition["root"], drawing)
-                imported[key] = mapped
-            block.dxf.name = mapped
+            block.dxf.name = _resolve_definition(doc, definition, imported)
         doc.modelspace().add_entity(block)
         rollback.callback(doc.modelspace().delete_entity, block)
         if "block_labels" not in attrs and attrs.get("attribs"):

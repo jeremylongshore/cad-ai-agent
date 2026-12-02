@@ -215,6 +215,8 @@ def _describe_modified(change: EntityChange) -> str:
     c = snap.centroid
     parts = [f"{snap.entity_type.value} on layer {snap.layer} modified at ({c.x:.1f}, {c.y:.1f})"]
     if change.modifications:
+        if "block_definition" in change.modifications:
+            parts.append(f"revised block definition {change.modifications['block_definition']}")
         if "text_content" in change.modifications:
             tc = change.modifications["text_content"]
             parts.append(f'text: "{tc["from"]}" → "{tc["to"]}"')

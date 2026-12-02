@@ -162,6 +162,42 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
     mods = change.modifications or {}
     ops: list[RevisionOp] = []
 
+    if "block_definition" in mods:
+        master, revised = change.master_snapshot, change.revision_snapshot
+        definition = revised.attributes["block_definition"]
+        axes = ("xscale", "yscale", "zscale")
+        description = (
+            f"Use revision definition of {revised.block_name} for instance {master.handle}"
+        )
+        if "error" in definition:
+            description += f". {definition['error']}"
+        ops.append(
+            RevisionOp(
+                op_id=_make_id(),
+                op_type=RevisionOpType.MODIFY_ATTRIBUTES,
+                change_index=change_index,
+                target_handle=master.handle,
+                target_layer=master.layer,
+                forward={
+                    "block_definition": definition,
+                    **{
+                        axis: revised.attributes.get(f"insert_{axis}", 1)
+                        * definition.get("scale", 1)
+                        for axis in axes
+                    },
+                },
+                reverse={
+                    "name": master.block_name,
+                    **{axis: master.attributes.get(f"insert_{axis}", 1) for axis in axes},
+                },
+                confidence=change.confidence,
+                match_method=change.match_method,
+                description=description,
+            )
+        )
+        if change.displacement:
+            ops.extend(_ops_for_moved(change, change_index))
+
     # Text modification
     if "text_content" in mods:
         mod = mods["text_content"]

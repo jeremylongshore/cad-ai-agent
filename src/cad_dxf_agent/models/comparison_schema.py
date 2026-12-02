@@ -201,6 +201,10 @@ class GeometrySnapshot(BaseModel):
         description="Geometry-based stable ID (assigned by assign_stable_ids)",
     )
 
+    @property
+    def matching_block_name(self) -> str | None:
+        return self.attributes.get("block_family_id", self.block_name)
+
     @computed_field  # type: ignore[prop-decorator]
     @property
     def centroid(self) -> Point2D:

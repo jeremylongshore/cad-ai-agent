@@ -733,6 +733,8 @@ class TestRevisionDownload:
         doc = ezdxf.new()
         doc.modelspace().add_line((0, 0), (5, 0))
         doc.blocks.new("DEVICE").add_line((0, 0), (1, 0))
+        existing = doc.modelspace().add_blockref("DEVICE", (30, 0))
+        existing.add_attrib("ID", "KEEP", (30, 1))
         path = tmp_path / "drawing.dxf"
         doc.saveas(path)
         upload = client.post("/api/upload", files={"file": ("master.dxf", path.read_bytes())})
@@ -767,7 +769,7 @@ class TestRevisionDownload:
             },
         ).raise_for_status()
         run = client.post("/api/revision/apply", json=sid).json()
-        assert (run["success_count"], run["failure_count"]) == (2, 0)
+        assert (run["success_count"], run["failure_count"]) == (3, 0)
         response = client.get("/api/revision/download", params={**sid, "run_id": run["run_id"]})
         response.raise_for_status()
         with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
@@ -775,7 +777,11 @@ class TestRevisionDownload:
             path.write_bytes(archive.read(metadata["output_drawing"]["filename"]))
         restored = ezdxf.readfile(path)
         model = restored.modelspace()
-        (ref,) = model.query("INSERT")
+        previous, ref = model.query("INSERT")
+        assert previous.dxf.handle == existing.dxf.handle
+        assert previous.dxf.name == ref.dxf.name
+        assert previous.get_attrib_text("ID") == "KEEP"
+        assert previous.dxf.insert == (30, 0, 0)
         assert (ref.dxf.insert, ref.dxf.rotation, ref.dxf.xscale) == ((2, 5, 9), 18, -2)
         assert restored.blocks.get("DEVICE")[0].dxf.end == (1, 0, 0)
         assert restored.blocks.get(ref.dxf.name)[0].dxf.end == (0, 4, 0)

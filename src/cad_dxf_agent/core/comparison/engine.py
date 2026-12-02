@@ -14,7 +14,7 @@ from ..comparison_sources import ComparisonSourceChangedError, source_hashes
 from ..save_as import staged_artifacts
 from ..units import conversion_factor, drawing_unit_from_document, inches_to_drawing_units
 from .alignment import align_drawings, apply_alignment
-from .block_definitions import prepare_block_additions
+from .block_definitions import identify_block_families, prepare_block_changes
 from .canonical import QuantizationConfig, assign_stable_ids, sort_changes, sort_snapshots
 from .changelog import ChangeLog, generate_changelog, generate_summary
 from .classifier import classify_changes
@@ -170,6 +170,8 @@ class ComparisonEngine:
                 len(master_snaps),
                 len(revision_snaps),
             )
+            identify_block_families(master_doc, master_snaps)
+            identify_block_families(revision_doc, revision_snaps)
             match_result = match_entities(master_snaps, revision_snaps, config)
 
             # Log match statistics with confidence
@@ -186,8 +188,8 @@ class ComparisonEngine:
                 len(match_result.revision_only),
             )
             classified = classify_changes(match_result, config)
-            prepare_block_additions(
-                classified.changes, master_doc, revision_doc, unit_scale, profile_warnings
+            prepare_block_changes(
+                classified, master_doc, revision_doc, unit_scale, profile_warnings
             )
 
             # Build match summary

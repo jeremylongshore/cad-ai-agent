@@ -179,7 +179,7 @@ def _content_matches(a: GeometrySnapshot, b: GeometrySnapshot) -> bool:
     """Check if text content, block name, and key attributes match."""
     if a.text_content != b.text_content:
         return False
-    if a.block_name != b.block_name:
+    if a.matching_block_name != b.matching_block_name:
         return False
     if _geometry_changes(a, b):
         return False
@@ -286,7 +286,7 @@ def _describe_modifications(
     if m_tg and r_tg and m_tg.height != r_tg.height:
         mods["text_height"] = {"from": m_tg.height, "to": r_tg.height}
 
-    if m_snap.block_name != r_snap.block_name:
+    if m_snap.matching_block_name != r_snap.matching_block_name:
         mods["block_name"] = {
             "from": m_snap.block_name,
             "to": r_snap.block_name,
