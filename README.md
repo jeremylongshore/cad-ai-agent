@@ -204,10 +204,44 @@ cad-analyze measure-area-pdf drawing.pdf --calibration plan.json --unit ft \
   --vertex 70 40 --vertex 70 70 --vertex 10 70
 ```
 
-The output unit is squared (`ft2`, `m2`, etc.). JSON includes the source hash, page,
-ordered vertices and calibration references. Trace one simple perimeter per measurement.
-Openings or holes require separate traces and deductions. The entire filled area must lie
-inside a confirmed viewport and use one scale, including any inset inside the outline.
+#### Try the included slab plan
+
+The CLI includes a [dimensioned slab plan](src/cad_dxf_agent/examples/slab/slab.pdf)
+with a stairwell and a service shaft. From a directory where you can save files,
+export the sheet and calibrate it against the printed 40 ft dimension:
+
+```bash
+cad-analyze example --pdf-sheet slab.pdf
+cad-analyze calibrate-pdf slab.pdf --unit ft --distance 40 --output slab-scale.json \
+  --viewport 50 80 520 440 --reference 100 94 500 94
+```
+
+On a desktop, run the following command. Click the four outside corners and press
+Enter, then do the same for the stairwell and the shaft. Each window shows the
+earlier outlines. Include one `--opening` per deduction.
+
+```bash
+cad-analyze measure-area-pdf slab.pdf --calibration slab-scale.json --unit ft --opening --opening
+```
+
+For an exact headless check, use the page coordinates below. The slab is 40 × 30 ft,
+the stairwell is 6 × 10 ft and the shaft is 4 × 5 ft. The result should be
+`1120 ft2 net (1200 ft2 gross, 80 ft2 deducted)`.
+
+```bash
+cad-analyze measure-area-pdf slab.pdf --calibration slab-scale.json --unit ft \
+  --vertex 100 120 --vertex 500 120 --vertex 500 420 --vertex 100 420 \
+  --opening 170 180 230 180 230 280 170 280 \
+  --opening 385 295 425 295 425 345 385 345
+```
+
+Add `--json` to print a record of the gross area (`gross_area`), each opening's
+vertices and area (`openings`), total deductions (`deducted_area`) and net area
+(`physical_area`). All areas use the reported square unit, such as `ft2` or `m2`.
+The record includes the source hash, page, exterior vertices and calibration references.
+Trace each opening strictly inside the exterior, with space between openings. Include
+edge recesses in the exterior trace. The entire gross footprint, including openings,
+must lie within a confirmed viewport and use one scale.
 
 ### Geospatial coordinates
 
