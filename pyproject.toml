@@ -118,6 +118,13 @@ path = "src/cad_dxf_agent/__init__.py"
 exclude = [
     "/web/frontend/node_modules",
     "/web/frontend/dist",
+    ".beads",
+    ".beads-credential-key",
+    ".import_linter_cache",
+    "uv.lock",
+    ".env",
+    ".env.*",
+    "!.env.example",
 ]
 
 [tool.hatch.build.targets.wheel]
