@@ -23,7 +23,7 @@ class RevisionNoteConfig(BaseModel):
 
     enabled: bool = True
     layer_name: str = "AI_REV_NOTES"
-    anchor_point: Point2D = Field(default_factory=lambda: Point2D(x=0.0, y=-50.0))
+    anchor_point: Point2D | None = None
     text_height: float = 2.5
     prefix: str = "REV"
     revision_number: int = 1

@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from cad_dxf_agent.core.revision_notes import generate_note_text
+import ezdxf
+import pytest
+
+from cad_dxf_agent.core.revision_notes import generate_note_text, insert_revision_note
+from cad_dxf_agent.models.cad_schema import Point2D
 from cad_dxf_agent.models.config_schema import RevisionNoteConfig
 from cad_dxf_agent.models.ops_schema import AppliedChange, EditOperation, OpType
 
@@ -113,3 +117,34 @@ def test_r12_note_wrap_preserves_encoded_non_latin_labels():
     assert len(lines) > 1
     assert "".join(lines) == note
     assert all(len(encode(line, "cp1252")) <= 255 for line in lines)
+
+
+@pytest.mark.parametrize(("version", "kind"), [("R12", "TEXT"), ("R2010", "MTEXT")])
+def test_survey_note_anchor_survives_a_second_edit(tmp_path, version, kind):
+    drawing = tmp_path / "survey.dxf"
+    doc = ezdxf.new(version)
+    doc.modelspace().add_line((700000, 4500000), (700100, 4500050))
+    doc.saveas(drawing)
+
+    for revision in (1, 2):
+        insert_revision_note(drawing, drawing, [], RevisionNoteConfig(revision_number=revision))
+    notes = ezdxf.readfile(drawing).modelspace().query(f'{kind}[layer=="AI_REV_NOTES"]')
+    assert [note.dxf.insert.vec2 for note in notes] == [(700000, 4499995)] * 2
+
+    explicit = RevisionNoteConfig(anchor_point=Point2D(x=0, y=-50))
+    insert_revision_note(drawing, drawing, [], explicit)
+    notes = ezdxf.readfile(drawing).modelspace().query(f'{kind}[layer=="AI_REV_NOTES"]')
+    assert notes[-1].dxf.insert.vec2 == (0, -50)
+
+
+@pytest.mark.parametrize("layout_name", ["Model", "Layout1"])
+def test_empty_model_and_paper_use_the_legacy_note_anchor(tmp_path, layout_name):
+    drawing = tmp_path / "sheet.dxf"
+    doc = ezdxf.new()
+    if layout_name != "Model":
+        doc.layouts.get(layout_name).add_line((1000, 2000), (1100, 2100))
+    doc.saveas(drawing)
+
+    insert_revision_note(drawing, drawing, [], RevisionNoteConfig(), layout_name=layout_name)
+    target = ezdxf.readfile(drawing).layouts.get(layout_name)
+    assert target.query('MTEXT[layer=="AI_REV_NOTES"]').first.dxf.insert.vec2 == (0, -50)
