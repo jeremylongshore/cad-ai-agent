@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-test('privacy uses first-party assets and a local workspace can analyze the office offline', async ({ page, baseURL }) => {
+test('privacy uses first-party assets and a local workspace can analyze the office offline', { tag: '@seeded-workstation' }, async ({ page, baseURL }) => {
   const origin = new URL(baseURL).origin;
   const external = new Set();
   const sdkRequests = [];

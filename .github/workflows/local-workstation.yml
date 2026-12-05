@@ -22,8 +22,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+      - name: Prepare evidence directory
+        run: mkdir -p "$RUNNER_TEMP/workstation-evidence"
       - name: Build and start the loopback workspace
-        run: docker compose up -d --build --wait
+        shell: bash
+        run: docker compose up -d --build --wait 2>&1 | tee "$RUNNER_TEMP/workstation-evidence/startup.log"
       - name: Open the packaged example without populating the library
         run: |
           base=http://127.0.0.1:3000
@@ -38,6 +41,7 @@ jobs:
           cache-dependency-path: web/frontend/package-lock.json
       - name: Verify compiled workstation and hosted sign-in builds
         working-directory: web/frontend
+        shell: bash
         run: |
           set -eu
           npm ci
@@ -51,7 +55,8 @@ jobs:
             if grep -rlF "Missing Firebase config" /srv/workstation/assets; then exit 1; fi
           '
           npx playwright install --with-deps chromium
-          TARGET=workstation npx playwright test e2e/office-example.spec.js e2e/local-data-boundary.spec.js
+          TARGET=workstation npx playwright test --grep @seeded-workstation --fail-on-flaky-tests \
+            2>&1 | tee "$RUNNER_TEMP/workstation-evidence/playwright.log"
       - name: Reopen a library DXF after replacing both containers
         run: |
           base=http://127.0.0.1:3000
@@ -59,6 +64,7 @@ jobs:
           docker compose exec -T api python -c "from importlib.util import find_spec; assert find_spec('firebase_admin') is None"
           curl -fsS "$base/" | grep -F '<title>IntentCAD</title>'
           record=$(curl -fsS -F "file=@$source" "$base/api/documents" | jq -er .document.doc_id)
+          docker compose logs --no-color > "$RUNNER_TEMP/workstation-evidence/before-restart.log"
           docker compose down
           export CAD_BROWSER_PORT=8300
           docker compose up -d --wait
@@ -67,6 +73,16 @@ jobs:
           session=$(curl -fsS -X POST "$base/api/documents/$record/load" | jq -er .session_id)
           curl -fsS "$base/api/dxf?type=original&session_id=$session" -o "$RUNNER_TEMP/reopened.dxf"
           cmp "$source" "$RUNNER_TEMP/reopened.dxf"
-      - name: Show startup logs on failure
-        if: failure()
-        run: docker compose logs --tail=80
+          sha256sum "$source" "$RUNNER_TEMP/reopened.dxf" > "$RUNNER_TEMP/workstation-evidence/reopened.sha256"
+      - name: Save workstation service logs
+        if: always()
+        run: docker compose logs --no-color > "$RUNNER_TEMP/workstation-evidence/services.log"
+      - name: Retain seeded workstation evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: seeded-workstation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/workstation-evidence/
+            web/frontend/playwright-report/
+          retention-days: 14
