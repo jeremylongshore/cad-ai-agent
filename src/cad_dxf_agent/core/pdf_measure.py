@@ -88,6 +88,19 @@ class AreaMeasurement(TracedArea):
     unit: str
     calibrations: list[ViewportCalibration]
 
+    @model_validator(mode="before")
+    @classmethod
+    def read_perimeter_only_report(cls, data: object) -> object:
+        if isinstance(data, dict) and {"gross_area", "deducted_area", "openings"}.isdisjoint(data):
+            # Earlier reports measured one exterior and had no deductions.
+            return {
+                **data,
+                "gross_area": data.get("physical_area"),
+                "deducted_area": 0,
+                "openings": [],
+            }
+        return data
+
 
 @contextmanager
 def open_pdf_page(source: Path, number: int):

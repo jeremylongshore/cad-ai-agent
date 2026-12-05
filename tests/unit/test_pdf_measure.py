@@ -5,9 +5,10 @@ import pdfplumber
 import pypdfium2 as pdfium
 import pytest
 from fpdf import FPDF
+from pydantic import ValidationError
 
 from cad_dxf_agent.cli.analyze import main
-from cad_dxf_agent.core.pdf_measure import CalibrationSet, open_pdf_page
+from cad_dxf_agent.core.pdf_measure import AreaMeasurement, CalibrationSet, open_pdf_page
 
 
 @pytest.fixture
@@ -250,6 +251,29 @@ def test_concave_area_and_source_evidence(plans, tmp_path, capsys):
     assert trace(plans, scale, [outline[0], *reversed(outline)], unit="m", evidence=False) == 0
     assert capsys.readouterr().out.strip() == "0.4645152 m2"
     assert plans.read_bytes() == original
+
+
+def test_read_archived_perimeter_only_measurement(plans, tmp_path):
+    scale = tmp_path / "scale.json"
+    assert calibrate(plans, scale, unit="ft") == 0
+    records = json.loads(scale.read_bytes())["viewports"]
+    archived = {
+        "frame": records[0]["frame"],
+        "vertices": [[10, 10], [70, 10], [70, 40], [10, 40]],
+        "physical_area": 2.0,
+        "unit": "ft2",
+        "calibrations": records,
+    }
+    recovered = AreaMeasurement.model_validate_json(json.dumps(archived))
+    expected = {**archived, "gross_area": 2.0, "deducted_area": 0.0, "openings": []}
+    assert json.loads(recovered.model_dump_json()) == expected
+    assert AreaMeasurement.model_validate_json(recovered.model_dump_json()) == recovered
+    for missing in ("gross_area", "deducted_area", "openings"):
+        partial = expected.copy()
+        del partial[missing]
+        with pytest.raises(ValidationError) as error:
+            AreaMeasurement.model_validate(partial)
+        assert error.value.errors()[0]["loc"] == (missing,)
 
 
 def test_area_checks_entire_filled_region_for_insets(plans, tmp_path, capsys):
