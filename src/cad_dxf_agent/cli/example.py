@@ -1,4 +1,4 @@
-"""Run a first quantity comparison with the office plans supplied in the package."""
+"""Work with the example drawings supplied in the package."""
 
 from __future__ import annotations
 
@@ -19,8 +19,19 @@ from ..core.takeoff_comparison import compare_takeoff
 
 def run_example(args: argparse.Namespace) -> int:
     output: Path | None = args.output
-    office = files("cad_dxf_agent").joinpath("examples", "office")
+    examples = files("cad_dxf_agent").joinpath("examples")
     try:
+        if args.pdf_sheet:
+            destination = args.pdf_sheet
+            if destination.suffix.lower() != ".pdf":
+                raise ValueError("Choose a .pdf destination for the example sheet")
+            with TemporaryDirectory(dir=destination.parent) as staging:
+                staged = Path(staging) / "slab.pdf"
+                staged.write_bytes(examples.joinpath("slab", "slab.pdf").read_bytes())
+                os.link(staged, destination)
+            print(f"Saved {destination}. Calibrate the slab using the printed 40 ft dimension.")
+            return 0
+        office = examples.joinpath("office")
         # Materialize once so both the report and the bundle use the same input bytes.
         with TemporaryDirectory() as directory:
             paths = [Path(directory) / name for name in ("issued.dxf", "addendum.dxf")]

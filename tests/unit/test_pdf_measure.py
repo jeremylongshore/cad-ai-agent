@@ -342,6 +342,39 @@ SHAFT = (15, 15, 45, 15, 45, 45, 15, 45)
 STAIRS = (65, 45, 65, 75, 95, 75, 95, 45, 65, 45)
 
 
+def test_example_takeoff_matches_the_printed_sheet(tmp_path, capsys):
+    sheet, scale = tmp_path / "slab.pdf", tmp_path / "scale.json"
+    assert main(["example", "--pdf-sheet", str(sheet)]) == 0
+    with pdfplumber.open(sheet) as pdf:
+        page = pdf.pages[0]
+        labels = page.extract_text()
+        assert all(label in labels for label in ("40 ft", "30 ft", "6 x 10 ft", "4 x 5 ft"))
+        assert [(r["x0"], r["top"], r["x1"], r["bottom"]) for r in page.rects] == [
+            (100, 120, 500, 420),
+            (170, 180, 230, 280),
+            (385, 295, 425, 345),
+        ]
+    assert calibrate(sheet, scale, (50, 80, 520, 440), (100, 94, 500, 94), 40, "ft") == 0
+    capsys.readouterr()
+    assert (
+        trace(
+            sheet,
+            scale,
+            [(100, 120), (500, 120), (500, 420), (100, 420)],
+            openings=[
+                (170, 180, 230, 180, 230, 280, 170, 280),
+                (385, 295, 425, 295, 425, 345, 385, 345),
+            ],
+        )
+        == 0
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert report["unit"] == "ft2" and report["gross_area"] == 1200
+    assert [item["physical_area"] for item in report["openings"]] == [60, 20]
+    assert report["deducted_area"] == 80 and report["physical_area"] == 1120
+    assert report["frame"]["source_sha256"] == hashlib.sha256(sheet.read_bytes()).hexdigest()
+
+
 def test_net_area_and_itemized_deductions(plans, tmp_path, capsys):
     scale = tmp_path / "calibration.json"
     original = plans.read_bytes()

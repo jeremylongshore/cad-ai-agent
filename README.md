@@ -204,23 +204,35 @@ cad-analyze measure-area-pdf drawing.pdf --calibration plan.json --unit ft \
   --vertex 70 40 --vertex 70 70 --vertex 10 70
 ```
 
-To deduct stairwells, shafts or other openings, add one `--opening` per outline.
-On a desktop, leave that option empty to click the opening's corners and press Enter.
-This command prompts for the slab perimeter, then the first opening and the second.
+#### Try the included slab plan
+
+The CLI includes a [dimensioned slab plan](src/cad_dxf_agent/examples/slab/slab.pdf)
+with a stairwell and a service shaft. From a directory where you can save files,
+export the sheet and calibrate it against the printed 40 ft dimension:
 
 ```bash
-cad-analyze measure-area-pdf drawing.pdf --calibration plan.json --unit ft --opening --opening
+cad-analyze example --pdf-sheet slab.pdf
+cad-analyze calibrate-pdf slab.pdf --unit ft --distance 40 --output slab-scale.json \
+  --viewport 50 80 520 440 --reference 100 94 500 94
 ```
 
-The picker shows the exterior and any earlier openings. For a headless takeoff, list
-each opening's X Y pairs together. At the same scale as above, this 4 by 3 foot slab
-with two 1 square foot openings yields **10 ft² net**.
+On a desktop, run the following command. Click the four outside corners and press
+Enter, then do the same for the stairwell and the shaft. Each window shows the
+earlier outlines. Include one `--opening` per deduction.
 
 ```bash
-cad-analyze measure-area-pdf drawing.pdf --calibration plan.json --unit ft \
-  --vertex 5 5 --vertex 125 5 --vertex 125 95 --vertex 5 95 \
-  --opening 15 15 45 15 45 45 15 45 \
-  --opening 65 45 65 75 95 75 95 45
+cad-analyze measure-area-pdf slab.pdf --calibration slab-scale.json --unit ft --opening --opening
+```
+
+For an exact headless check, use the page coordinates below. The slab is 40 × 30 ft,
+the stairwell is 6 × 10 ft and the shaft is 4 × 5 ft. The result should be
+`1120 ft2 net (1200 ft2 gross, 80 ft2 deducted)`.
+
+```bash
+cad-analyze measure-area-pdf slab.pdf --calibration slab-scale.json --unit ft \
+  --vertex 100 120 --vertex 500 120 --vertex 500 420 --vertex 100 420 \
+  --opening 170 180 230 180 230 280 170 280 \
+  --opening 385 295 425 295 425 345 385 345
 ```
 
 Add `--json` to print a record of the gross area (`gross_area`), each opening's
