@@ -269,10 +269,12 @@ def build_parser() -> argparse.ArgumentParser:
     from .review_takeoff import add_review_takeoff_command
     from .sheet_label import add_sheet_label_command
 
-    example = sub.add_parser("example", help="Review the office drawing pair included with the CLI")
-    example.add_argument(
+    example = sub.add_parser("example", help="Try the included office DXFs or slab PDF")
+    exports = example.add_mutually_exclusive_group()
+    exports.add_argument(
         "--output", type=Path, help="Save both drawings and the report as a new ZIP"
     )
+    exports.add_argument("--pdf-sheet", type=Path, help="Save the dimensioned slab as a new PDF")
     example.set_defaults(handler=run_example)
 
     add_compare_takeoff_command(sub)

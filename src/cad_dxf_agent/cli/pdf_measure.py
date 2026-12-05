@@ -16,10 +16,11 @@ from ..core.pdf_measure import (
     open_pdf_page,
 )
 from ..core.sheet_manifest import save_sidecar
+from ..models.pdf_page import Point
 from .formatters import model_json
 
 
-def pick_pdf_points(page, frame, prompt: str, viewports=(), *, polygon=False):
+def pick_pdf_points(page, frame, prompt: str, viewports=(), *, polygon=False, outlines=()):
     try:
         import matplotlib.pyplot as plt
     except ImportError as exc:
@@ -33,6 +34,9 @@ def pick_pdf_points(page, frame, prompt: str, viewports=(), *, polygon=False):
         ax.imshow(image, origin="upper", extent=(0, frame.width, frame.height, 0))
         for x0, y0, x1, y1 in viewports:
             ax.plot([x0, x1, x1, x0, x0], [y0, y0, y1, y1, y0], color="tab:orange")
+        for ring in outlines:
+            xs, ys = zip(*ring, ring[0], strict=True)
+            ax.plot(xs, ys, color="tab:blue", linestyle="--")
         ax.set_title(prompt)
         ax.set_xlabel("Displayed PDF page units")
         cancelled = False
@@ -52,6 +56,44 @@ def pick_pdf_points(page, frame, prompt: str, viewports=(), *, polygon=False):
         return tuple(value for point in points for value in point)
     finally:
         plt.close(fig)
+
+
+def _area_result(args, page, frame, records, regions) -> str:
+    if args.vertex:
+        vertices = [(x, y) for x, y in args.vertex]
+    else:
+        coords = pick_pdf_points(
+            page,
+            frame,
+            "Click the boundary in order. Enter finishes, Esc cancels.",
+            regions,
+            polygon=True,
+        )
+        vertices = list(zip(coords[::2], coords[1::2], strict=True))
+    openings: list[list[Point]] = []
+    for number, coords in enumerate(args.opening or (), start=1):
+        if not coords:
+            coords = pick_pdf_points(
+                page,
+                frame,
+                f"Click opening {number} in order. Enter finishes, Esc cancels.",
+                regions,
+                polygon=True,
+                outlines=[vertices, *openings],
+            )
+        if len(coords) < 6 or len(coords) % 2:
+            raise ValueError(f"opening {number} needs at least three complete X Y pairs")
+        openings.append(list(zip(coords[::2], coords[1::2], strict=True)))
+    area = measure_area(frame, vertices, records, args.unit, openings=openings)
+    if args.json:
+        return model_json(area)
+    quantity = f"{area.physical_area:.8g} {area.unit}"
+    if area.openings:
+        return (
+            f"{quantity} net ({area.gross_area:.8g} {area.unit} gross, "
+            f"{area.deducted_area:.8g} {area.unit} deducted)"
+        )
+    return quantity
 
 
 def cmd_pdf_measure(args: Namespace) -> int:
@@ -83,21 +125,7 @@ def cmd_pdf_measure(args: Namespace) -> int:
                 if not regions:
                     raise ValueError("this page has no confirmed viewport")
                 if args.command == "measure-area-pdf":
-                    if args.vertex:
-                        vertices = [(x, y) for x, y in args.vertex]
-                    else:
-                        coords = pick_pdf_points(
-                            page,
-                            frame,
-                            "Click the boundary in order. Enter finishes, Esc cancels.",
-                            regions,
-                            polygon=True,
-                        )
-                        vertices = list(zip(coords[::2], coords[1::2], strict=True))
-                    area = measure_area(frame, vertices, records, args.unit)
-                    print(
-                        model_json(area) if args.json else f"{area.physical_area:.8g} {area.unit}"
-                    )
+                    print(_area_result(args, page, frame, records, regions))
                 else:
                     x0, y0, x1, y1 = args.line or pick_pdf_points(
                         page, frame, "Select the line to measure", regions
@@ -121,6 +149,14 @@ def add_pdf_measure_commands(sub):
     measure = sub.add_parser("measure-pdf", help="Measure a length inside a confirmed PDF viewport")
     area = sub.add_parser(
         "measure-area-pdf", help="Measure a traced polygon inside a confirmed PDF viewport"
+    )
+    area.add_argument(
+        "--opening",
+        nargs="*",
+        type=float,
+        action="append",
+        metavar="COORD",
+        help="Supply X Y pairs or leave empty to click an interior outline. Repeat per opening.",
     )
     area.add_argument(
         "--vertex",

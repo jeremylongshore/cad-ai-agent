@@ -14,6 +14,20 @@ from zipfile import ZipFile
 
 
 class InstalledExampleTest(unittest.TestCase):
+    def test_export_pdf_sheet_without_overwriting(self):
+        executable = "cad-analyze.exe" if os.name == "nt" else "cad-analyze"
+        cli = Path(sysconfig.get_path("scripts")) / executable
+        with tempfile.TemporaryDirectory() as directory:
+            sheet = Path(directory) / "slab example.pdf"
+            command = [str(cli), "example", "--pdf-sheet", sheet.name]
+            subprocess.run(command, cwd=directory, capture_output=True, check=True)
+            self.assertTrue(sheet.read_bytes().startswith(b"%PDF-"))
+            sheet.write_bytes(b"existing drawing")
+            self.assertEqual(
+                subprocess.run(command, cwd=directory, capture_output=True).returncode, 2
+            )
+            self.assertEqual(sheet.read_bytes(), b"existing drawing")
+
     def test_first_office_review(self):
         executable = "cad-analyze.exe" if os.name == "nt" else "cad-analyze"
         cli = Path(sysconfig.get_path("scripts")) / executable

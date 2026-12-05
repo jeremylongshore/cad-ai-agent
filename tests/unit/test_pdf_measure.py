@@ -5,9 +5,10 @@ import pdfplumber
 import pypdfium2 as pdfium
 import pytest
 from fpdf import FPDF
+from pydantic import ValidationError
 
 from cad_dxf_agent.cli.analyze import main
-from cad_dxf_agent.core.pdf_measure import CalibrationSet, open_pdf_page
+from cad_dxf_agent.core.pdf_measure import AreaMeasurement, CalibrationSet, open_pdf_page
 
 
 @pytest.fixture
@@ -213,7 +214,7 @@ def test_overlapping_references_agree_after_unit_conversion(plans, tmp_path, cap
     assert len(result["calibrations"]) == 2
 
 
-def trace(path, scales, vertices, unit="ft", page=1, evidence=True):
+def trace(path, scales, vertices, unit="ft", page=1, evidence=True, openings=()):
     args = [
         "measure-area-pdf",
         str(path),
@@ -226,6 +227,8 @@ def trace(path, scales, vertices, unit="ft", page=1, evidence=True):
     ]
     for x, y in vertices:
         args.extend(["--vertex", str(x), str(y)])
+    for coords in openings:
+        args.extend(["--opening", *map(str, coords)])
     return main([*args, "--json"] if evidence else args)
 
 
@@ -238,6 +241,8 @@ def test_concave_area_and_source_evidence(plans, tmp_path, capsys):
     assert trace(plans, scale, outline) == 0
     report = json.loads(capsys.readouterr().out)
     assert report["physical_area"] == pytest.approx(5)
+    assert report["gross_area"] == report["physical_area"]
+    assert report["deducted_area"] == 0 and report["openings"] == []
     assert report["unit"] == "ft2"
     assert report["vertices"] == [list(p) for p in outline]
     assert report["frame"]["source_sha256"] == hashlib.sha256(original).hexdigest()
@@ -246,6 +251,29 @@ def test_concave_area_and_source_evidence(plans, tmp_path, capsys):
     assert trace(plans, scale, [outline[0], *reversed(outline)], unit="m", evidence=False) == 0
     assert capsys.readouterr().out.strip() == "0.4645152 m2"
     assert plans.read_bytes() == original
+
+
+def test_read_archived_perimeter_only_measurement(plans, tmp_path):
+    scale = tmp_path / "scale.json"
+    assert calibrate(plans, scale, unit="ft") == 0
+    records = json.loads(scale.read_bytes())["viewports"]
+    archived = {
+        "frame": records[0]["frame"],
+        "vertices": [[10, 10], [70, 10], [70, 40], [10, 40]],
+        "physical_area": 2.0,
+        "unit": "ft2",
+        "calibrations": records,
+    }
+    recovered = AreaMeasurement.model_validate_json(json.dumps(archived))
+    expected = {**archived, "gross_area": 2.0, "deducted_area": 0.0, "openings": []}
+    assert json.loads(recovered.model_dump_json()) == expected
+    assert AreaMeasurement.model_validate_json(recovered.model_dump_json()) == recovered
+    for missing in ("gross_area", "deducted_area", "openings"):
+        partial = expected.copy()
+        del partial[missing]
+        with pytest.raises(ValidationError) as error:
+            AreaMeasurement.model_validate(partial)
+        assert error.value.errors()[0]["loc"] == (missing,)
 
 
 def test_area_checks_entire_filled_region_for_insets(plans, tmp_path, capsys):
@@ -259,6 +287,17 @@ def test_area_checks_entire_filled_region_for_insets(plans, tmp_path, capsys):
     )
     capsys.readouterr()
     assert trace(plans, both, [(0, 0), (100, 0), (100, 100), (0, 100)]) == 2
+    captured = capsys.readouterr()
+    assert "conflicting" in captured.err and not captured.out
+    assert (
+        trace(
+            plans,
+            both,
+            [(0, 0), (100, 0), (100, 100), (0, 100)],
+            openings=[(40, 40, 60, 40, 60, 60, 40, 60)],
+        )
+        == 2
+    )
     captured = capsys.readouterr()
     assert "conflicting" in captured.err and not captured.out
     # The same inset is wholly outside the filled part of this L.
@@ -296,3 +335,128 @@ def test_area_rejects_another_page_or_source_revision(plans, tmp_path, capsys):
     plans.write_bytes(plans.read_bytes() + b"\n")
     assert trace(plans, record, outline) == 2
     assert "different source revision" in capsys.readouterr().err
+
+
+SLAB = [(5, 5), (125, 5), (125, 95), (5, 95)]
+SHAFT = (15, 15, 45, 15, 45, 45, 15, 45)
+STAIRS = (65, 45, 65, 75, 95, 75, 95, 45, 65, 45)
+
+
+def test_example_takeoff_matches_the_printed_sheet(tmp_path, capsys):
+    sheet, scale = tmp_path / "slab.pdf", tmp_path / "scale.json"
+    assert main(["example", "--pdf-sheet", str(sheet)]) == 0
+    with pdfplumber.open(sheet) as pdf:
+        page = pdf.pages[0]
+        labels = page.extract_text()
+        assert all(label in labels for label in ("40 ft", "30 ft", "6 x 10 ft", "4 x 5 ft"))
+        assert [(r["x0"], r["top"], r["x1"], r["bottom"]) for r in page.rects] == [
+            (100, 120, 500, 420),
+            (170, 180, 230, 280),
+            (385, 295, 425, 345),
+        ]
+    assert calibrate(sheet, scale, (50, 80, 520, 440), (100, 94, 500, 94), 40, "ft") == 0
+    capsys.readouterr()
+    assert (
+        trace(
+            sheet,
+            scale,
+            [(100, 120), (500, 120), (500, 420), (100, 420)],
+            openings=[
+                (170, 180, 230, 180, 230, 280, 170, 280),
+                (385, 295, 425, 295, 425, 345, 385, 345),
+            ],
+        )
+        == 0
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert report["unit"] == "ft2" and report["gross_area"] == 1200
+    assert [item["physical_area"] for item in report["openings"]] == [60, 20]
+    assert report["deducted_area"] == 80 and report["physical_area"] == 1120
+    assert report["frame"]["source_sha256"] == hashlib.sha256(sheet.read_bytes()).hexdigest()
+
+
+def test_net_area_and_itemized_deductions(plans, tmp_path, capsys):
+    scale = tmp_path / "calibration.json"
+    original = plans.read_bytes()
+    assert calibrate(plans, scale, unit="ft") == 0
+    calibration = scale.read_bytes()
+    capsys.readouterr()
+    for unit, factor in [("ft", 1), ("m", 0.3048**2)]:
+        assert trace(plans, scale, SLAB, unit=unit, openings=[SHAFT, STAIRS]) == 0
+        result = json.loads(capsys.readouterr().out)
+        assert result["unit"] == f"{unit}2"
+        assert result["physical_area"] == pytest.approx(10 * factor)
+        assert result["gross_area"] == pytest.approx(12 * factor)
+        assert result["deducted_area"] == pytest.approx(2 * factor)
+        assert [o["physical_area"] for o in result["openings"]] == pytest.approx([factor, factor])
+        assert [o["vertices"] for o in result["openings"]] == [
+            [[15, 15], [45, 15], [45, 45], [15, 45]],
+            [[65, 45], [65, 75], [95, 75], [95, 45]],
+        ]
+        assert result["frame"]["source_sha256"] == hashlib.sha256(original).hexdigest()
+        assert result["calibrations"] == json.loads(calibration)["viewports"]
+    assert trace(plans, scale, SLAB, evidence=False, openings=[SHAFT, STAIRS]) == 0
+    assert capsys.readouterr().out.strip() == "10 ft2 net (12 ft2 gross, 2 ft2 deducted)"
+    assert plans.read_bytes() == original and scale.read_bytes() == calibration
+
+
+@pytest.mark.parametrize(
+    ("openings", "error"),
+    [
+        ([(15, 15, 45, 15, 45)], "complete X Y pairs"),
+        ([(15, 15, 45, 15, "nan", 45)], "displayed crop"),
+        ([(15, 15, 45, 45, 15, 45, 45, 15)], "non-self-intersecting"),
+        ([(5, 15, 25, 15, 25, 45, 5, 45)], "strictly inside"),
+        ([(2, 15, 25, 15, 25, 45)], "strictly inside"),
+        ([SHAFT, SHAFT], "1 and 2 overlap or touch"),
+        ([SHAFT, (20, 20, 30, 20, 30, 30)], "1 and 2 overlap or touch"),
+        ([SHAFT, (30, 30, 60, 30, 60, 60)], "1 and 2 overlap or touch"),
+        ([SHAFT, (45, 45, 60, 45, 60, 60)], "1 and 2 overlap or touch"),
+    ],
+)
+def test_invalid_opening_emits_no_quantity(plans, tmp_path, capsys, openings, error):
+    scale = tmp_path / "calibration.json"
+    assert calibrate(plans, scale) == 0
+    capsys.readouterr()
+    assert trace(plans, scale, SLAB, openings=openings) == 2
+    output = capsys.readouterr()
+    assert error in output.err and not output.out
+
+
+def test_opening_cannot_cut_across_a_concave_perimeter(plans, tmp_path, capsys):
+    scale = tmp_path / "calibration.json"
+    assert calibrate(plans, scale) == 0
+    capsys.readouterr()
+    exterior = [(0, 0), (100, 0), (100, 20), (20, 20), (20, 100), (0, 100)]
+    # All three vertices lie inside the L, but the diagonal crosses its recess.
+    assert trace(plans, scale, exterior, openings=[(5, 5, 90, 10, 10, 90)]) == 2
+    output = capsys.readouterr()
+    assert "strictly inside" in output.err and not output.out
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+def test_pick_two_openings_in_context(plans, tmp_path, capsys, monkeypatch, cancel):
+    scale = tmp_path / "calibration.json"
+    assert calibrate(plans, scale, unit="ft") == 0
+    capsys.readouterr()
+    prompts = []
+
+    def pick(page, frame, prompt, regions, *, polygon, outlines):
+        assert polygon and regions and outlines[0] == SLAB
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            assert len(outlines) == 1
+            return SHAFT
+        assert outlines[1] == list(zip(SHAFT[::2], SHAFT[1::2], strict=True))
+        if cancel:
+            raise ValueError("point selection cancelled")
+        return STAIRS
+
+    monkeypatch.setattr("cad_dxf_agent.cli.pdf_measure.pick_pdf_points", pick)
+    assert trace(plans, scale, SLAB, openings=[(), ()]) == (2 if cancel else 0)
+    output = capsys.readouterr()
+    assert len(prompts) == 2 and "opening 2" in prompts[-1]
+    if cancel:
+        assert "cancelled" in output.err and not output.out
+    else:
+        assert json.loads(output.out)["physical_area"] == pytest.approx(10)
