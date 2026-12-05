@@ -171,6 +171,8 @@ See the [project quickstart](README.md#quickstart) for installation and usage.
 
 ## Session handoff
 
+For packaging changes, build the wheel from its source archive and run `python scripts/verify_dist.py dist`. Verify the installed office example from outside the checkout. Source archives must exclude local Beads data, caches and environment settings while retaining the example configuration.
+
 1. Record outstanding work in Beads. Add the verification results and sweep findings to each completed module.
 2. Run the relevant tests, lint and build. Commit the module on its feature branch and push it with `git push -u origin HEAD`.
 3. Open or update the pull request. Explain the user-visible change, rationale, reproducible checks and any remaining limitations.
