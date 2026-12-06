@@ -24,7 +24,7 @@ findings with their evidence boundaries.
 Use Python 3.11 or 3.12 in an active virtual environment. The skill checks the help for the requested command before using an existing installation. Plugin 0.3.0 was tested with this exact package revision.
 
 ```bash
-python -m pip install "cad-dxf-agent @ git+https://github.com/jeremylongshore/cad-ai-agent.git@f44f87ad0a1dad4c6fd8a0b1e639b73ce5e3add8"
+python -m pip install "cad-dxf-agent @ git+https://github.com/jeremylongshore/cad-ai-agent.git@f2b9cf3db195d68a572a86f34888f27d175513e7"
 cad-analyze compare-takeoff --help
 cad-analyze review-takeoff --help
 ```
