@@ -1,6 +1,6 @@
 import { test, expect } from '@playwright/test';
 
-test('open the example office, recover from a failed open, and summarize the plan', async ({ page }) => {
+test('open the example office, recover from a failed open, and summarize the plan', { tag: '@seeded-workstation' }, async ({ page }) => {
   const library = page.waitForResponse(res => res.url().endsWith('/api/documents') && res.request().method() === 'GET');
   await page.goto('/');
   const original = await library;

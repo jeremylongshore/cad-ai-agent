@@ -280,7 +280,7 @@ test('reconnect remembers the drawing through an outage and clears a confirmed m
   expect(await page.evaluate(k => localStorage.getItem(k), key)).toBeNull();
 });
 
-test('library comparison keeps the active drawing and exports both forms of change evidence', async ({ page }) => {
+test('library comparison keeps the active drawing and exports both forms of change evidence', { tag: '@seeded-workstation' }, async ({ page }, testInfo) => {
   const issued = path.join(PROJECT_ROOT, 'tests', 'fixtures', 'revision', 'clean');
   const suffix = Date.now().toString(36);
   const docs = [];
@@ -302,6 +302,12 @@ test('library comparison keeps the active drawing and exports both forms of chan
     const [master, revision, copy] = docs.map(d => d.document);
     await page.getByRole('button', { name: master.filename, exact: true }).click();
     await expect.poll(() => page.evaluate(() => localStorage.getItem('intentcad_active_document_id'))).toBe(master.doc_id);
+    const reconnect = page.waitForResponse(res => res.url().endsWith('/api/session/reconnect'));
+    await page.reload();
+    const response = await reconnect;
+    expect(response.ok()).toBe(true);
+    expect((await response.json()).document_id).toBe(master.doc_id);
+    await expect(page.locator('.upload-bar-compact')).toContainText(master.filename);
     await page.getByTitle('Show file info').click();
     await page.getByRole('button', { name: 'Compare from library' }).click();
     const dialog = page.getByRole('dialog', { name: 'Compare documents from library' });
@@ -319,7 +325,9 @@ test('library comparison keeps the active drawing and exports both forms of chan
 
     const reportDownload = page.waitForEvent('download');
     await dialog.getByRole('button', { name: 'Download report' }).click();
-    const report = JSON.parse(fs.readFileSync(await (await reportDownload).path(), 'utf8'));
+    const reportPath = await (await reportDownload).path();
+    await testInfo.attach('comparison-report.json', { path: reportPath, contentType: 'application/json' });
+    const report = JSON.parse(fs.readFileSync(reportPath, 'utf8'));
     expect(report.sources.master.doc_id).toBe(master.doc_id);
     expect(report.sources.revision.filename).toBe(revision.filename);
     expect(report.profile).toBe('all');
@@ -329,7 +337,9 @@ test('library comparison keeps the active drawing and exports both forms of chan
     await dialog.getByRole('button', { name: 'Download DXF overlay' }).click();
     const overlay = await overlayDownload;
     expect(overlay.suggestedFilename()).toBe('comparison-overlay.dxf');
-    expect(fs.readFileSync(await overlay.path(), 'utf8')).toContain('AI_MOVED');
+    const overlayPath = await overlay.path();
+    await testInfo.attach('comparison-overlay.dxf', { path: overlayPath, contentType: 'application/dxf' });
+    expect(fs.readFileSync(overlayPath, 'utf8')).toContain('AI_MOVED');
     await dialog.getByRole('button', { name: 'Compare another pair' }).click();
     await dialog.getByRole('group', { name: 'Revision' }).getByRole('button', { name: copy.filename }).click();
     await dialog.getByRole('button', { name: 'Compare', exact: true }).click();

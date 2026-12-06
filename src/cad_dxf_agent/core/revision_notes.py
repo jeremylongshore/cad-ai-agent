@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import ezdxf
+from ezdxf import bbox
 from ezdxf.lldxf.const import DXF12
 from ezdxf.lldxf.encoding import encode
 
@@ -99,7 +100,7 @@ def insert_revision_note(
             changes, config, drawing_unit=drawing_unit_from_document(doc)
         )
 
-        x, y = config.anchor_point.x, config.anchor_point.y
+        x, y = _note_anchor(target, config)
         if doc.dxfversion <= DXF12:
             for line_number, line in enumerate(_r12_note_lines(note_text, doc.output_encoding)):
                 target.add_text(
@@ -128,6 +129,20 @@ def insert_revision_note(
             note_text,
         )
         return note_text
+
+
+def _note_anchor(
+    layout: ezdxf.layouts.BaseLayout, config: RevisionNoteConfig
+) -> tuple[float, float]:
+    if config.anchor_point is not None:
+        return config.anchor_point.x, config.anchor_point.y
+    if layout.is_modelspace:
+        note_layer = config.layer_name.casefold()
+        geometry = (entity for entity in layout if entity.dxf.layer.casefold() != note_layer)
+        bounds = bbox.extents(geometry, fast=True)
+        if bounds.has_data:
+            return bounds.extmin.x, bounds.extmin.y - 2 * config.text_height
+    return 0.0, -50.0
 
 
 def _r12_note_lines(text: str, encoding: str) -> Iterator[str]:

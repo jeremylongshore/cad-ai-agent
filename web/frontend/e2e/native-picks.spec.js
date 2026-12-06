@@ -107,7 +107,7 @@ function lineGeometry(text) {
   return lines;
 }
 
-test('retry and approval move only the picked wall in the downloaded native drawing', async ({ page }, testInfo) => {
+test('retry and approval move only the picked wall in the downloaded native drawing', { tag: '@seeded-workstation' }, async ({ page }, testInfo) => {
   const source = drawing('walls.dxf', 701234.5678, 4498765.4321);
   const original = lineGeometry(source.buffer.toString());
   await page.goto('/');
@@ -147,9 +147,31 @@ test('retry and approval move only the picked wall in the downloaded native draw
   }, {times: 1});
   await page.getByRole('button', {name:'Approve & Apply'}).click();
   const recovered = page.waitForResponse(res => res.url().endsWith('/api/v2/apply'));
+  const preview = page.waitForResponse(res => {
+    const url = new URL(res.url());
+    return url.pathname === '/api/render' && url.searchParams.get('type') === 'edited';
+  });
   await page.getByRole('button', {name:'Retry apply'}).click();
   expect(await (await recovered).json()).toEqual(savedReceipt);
   expect(approvals).toBe(1);
+  const png = await preview;
+  expect(png.ok()).toBe(true);
+  const image = await png.body();
+  await testInfo.attach('edited-survey.png', { body: image, contentType: 'image/png' });
+  const ink = await page.evaluate(async data => {
+    const bitmap = await createImageBitmap(await (await fetch(data)).blob());
+    const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+    context.drawImage(bitmap, 0, 0);
+    const pixels = context.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    let count = 0;
+    for (let i = 0; i < pixels.length; i += 4) {
+      if (pixels[i + 3] > 127 && pixels[i] < 200) count++;
+    }
+    bitmap.close();
+    return count;
+  }, 'data:image/png;base64,' + image.toString('base64'));
+  // The survey has seven visible lines. An origin-anchored note reduced it to four ink pixels.
+  expect(ink).toBeGreaterThan(100);
   const download = page.waitForEvent('download');
   await page.getByRole('button', {name:'Download Edited DXF'}).click();
   const path = testInfo.outputPath('approved.dxf');
