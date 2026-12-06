@@ -1,4 +1,4 @@
-# cad-dxf-agent v0.12.0
+# cad-dxf-agent v1.0.0
 
 Drawing Intelligence Platform for AEC professionals.
 
@@ -27,7 +27,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | Capability | Description |
 |------------|-------------|
 | **Edit** | Move, rotate, copy, scale, mirror, delete entities; add lines, polylines, circles, arcs, text, blocks |
-| **Compliance** | ADA/IBC/custom rule validation with findings and remediation guidance |
+| **Compliance** | Built-in ADA, IBC 2021 and residential rule screening with findings and remediation guidance |
 | **Health Report** | Drawing quality metrics — layer hygiene, entity stats, potential issues |
 | **Quantity Takeoff** | Automated extraction of counts, lengths, areas from drawing entities |
 | **Summary** | Plain-English structured narrative of drawing contents |
@@ -53,7 +53,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | Model space + paper space layouts | |
 | LINE, LWPOLYLINE, TEXT, MTEXT, INSERT, CIRCLE, ARC | Dimension regeneration |
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | Xrefs |
-| Compliance validation (ADA/IBC/custom) | Title block revision table |
+| Compliance screening (ADA, IBC 2021, residential) | Title block revision table |
 | Health reports + quality metrics | |
 | Automated quantity takeoff | |
 | Plain-English drawing summaries | |

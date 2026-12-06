@@ -84,6 +84,7 @@
 | 047 | REPT | [047-RL-REPT-release-v0.6.0.md](047-RL-REPT-release-v0.6.0.md) |
 | 054 | REPT | [054-RL-REPT-release-v0.7.0.md](054-RL-REPT-release-v0.7.0.md) |
 | 075 | REPT | [075-RL-REPT-release-v0.11.0.md](075-RL-REPT-release-v0.11.0.md) |
+| 078 | REPT | [078-RL-REPT-release-v0.12.0.md](078-RL-REPT-release-v0.12.0.md) |
 
 ### BL — Business & Legal
 | # | Type | File |
@@ -103,6 +104,7 @@
 | 033 | AACR | [033-AA-AACR-release-v0.5.0.md](033-AA-AACR-release-v0.5.0.md) |
 | 059 | AUDT | [059-AA-AUDT-appaudit-devops-playbook.md](059-AA-AUDT-appaudit-devops-playbook.md) |
 | 073 | AUDT | [073-AA-AUDT-appaudit-devops-playbook.md](073-AA-AUDT-appaudit-devops-playbook.md) |
+| 076 | AUDT | [076-AA-AUDT-appaudit-devops-playbook.md](076-AA-AUDT-appaudit-devops-playbook.md) |
 
 ## Chronological Listing
 
