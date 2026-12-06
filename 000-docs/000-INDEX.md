@@ -85,6 +85,7 @@
 | 054 | REPT | [054-RL-REPT-release-v0.7.0.md](054-RL-REPT-release-v0.7.0.md) |
 | 075 | REPT | [075-RL-REPT-release-v0.11.0.md](075-RL-REPT-release-v0.11.0.md) |
 | 078 | REPT | [078-RL-REPT-release-v0.12.0.md](078-RL-REPT-release-v0.12.0.md) |
+| 080 | REPT | [080-RL-REPT-release-v1.0.0.md](080-RL-REPT-release-v1.0.0.md) |
 
 ### BL — Business & Legal
 | # | Type | File |
@@ -180,6 +181,7 @@
 | 075 | RL | REPT | Release v0.11.0 report |
 | 076 | AA | AUDT | DevOps operator playbook (appaudit v0.12.0) |
 | 078 | RL | REPT | Release v0.12.0 report |
+| 080 | RL | REPT | CAD workstation v1.0.0 release and installation verification |
 
 ## Quick Reference
 
