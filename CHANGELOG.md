@@ -7,13 +7,41 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-06
+
+### Added
+
+- Run a private browser workstation with Docker Compose, a SQLite drawing library, loopback access and an offline office example. Saved library drawings survive container replacement.
+- Use `cad-analyze` for sheet inventories, sheet matching, import-loss reports, calibrated PDF distances and gross or net floor areas. The supplied slab demonstrates two opening deductions.
+- Compare signed DXF quantities in physical units, review changes by source handle and floor elevation, and export CSV, highlighted drawings or indexed PDF review sets. Curves, sloped runs and native block arrays retain their geometry.
+- Match and approve drawing revisions, record reviewer decisions and source hashes, and verify the delivered DXF against the bundle receipt. Open DXF or DWG drawings from the installed Windows editor.
+- Resolve drawing coordinate systems, preserve native elevations and transform drawing points to and from WGS84. Run the separately versioned CAD analysis plugin against a pinned CLI installation.
+
 ### Changed
 
-- Hardened the public `cad-dxf-agent` skill and plugin to version 0.2.0 with
-  consent-bound, commit-pinned installation; exact runtime output contracts;
-  read-only comparison scope; and explicit building-code screening limits.
-- Restricted `cad-analyze compliance --profile` to the three implemented
-  built-in profiles instead of advertising an unsupported custom profile.
+- Model-backed edits accept a configured chat endpoint or a custom planner. Explicit handle edits and drawing analysis work offline. Operators upgrading from 0.12 should follow the [model setup guide](https://github.com/jeremylongshore/cad-ai-agent/blob/v1.0.0/README.md#plan-edits-with-a-local-model).
+- Drawing review now reports incomplete imports, ambiguous matches and failed operations. The CLI exposes the built-in ADA, IBC 2021 and residential screening profiles. Check profile, units and supported drawing family before using findings.
+- Python distributions include these notes and first-party examples. Use the Git checkout for the full workstation, test fixtures and contributor tools.
+
+### Removed
+
+- Retired the project-operated hosted demo and its deploy jobs. Start the local workstation or configure your own authenticated hosting.
+- Removed the bundled Gemini/Vertex planner implementations, their provider names and the Gemini installation extras. Update existing provider configuration before enabling model-backed edits.
+
+### Fixed
+
+- Report a malformed legacy viewport as an unreadable drawing and exit with status 2.
+- Preserve the selected geometry, text, blocks and coordinate frames across edit approval, retries, undo and revision exports. New automatic revision notes on survey drawings stay near the geometry.
+- Recover saved library drawings and edit receipts after interrupted requests. Reject stale revisions and keep reviewed source drawings unchanged.
+- Preserve drawn PDF wall endpoints and viewport calibration, trace shared walls once per floor, and separate gross areas, deductions and net quantities.
+- Validate clean installations on Windows and Linux, installer file associations, artifact manifests and seeded browser workflows; retain diagnostic evidence for failures.
+
+### Security
+
+- Hardened session paths and deletion, bounded planner use, removed embedded Firebase configuration values and updated audited web and Python dependencies.
+- Removed the AGPL PDF dependency from default installation and excluded local credentials, application state and generated assets from Python packages.
+
+[All included commits and file changes](https://github.com/jeremylongshore/cad-ai-agent/compare/v0.12.0...v1.0.0)
 
 ## [0.12.0] - 2026-04-01
 

@@ -130,6 +130,12 @@ exclude = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/cad_dxf_agent"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"CHANGELOG.md" = "cad_dxf_agent/CHANGELOG.md"
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/pyproject.toml", "/README.md", "/CHANGELOG.md", "/LICENSE", "/.env.example"]
+
 [tool.ruff]
 target-version = "py311"
 src = ["src", "tests"]

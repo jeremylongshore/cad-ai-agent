@@ -41,7 +41,7 @@ RUN groupadd --system app && useradd --system --gid app --create-home --home-dir
 
 # ─── Python dependencies ─────────────────────────────────────────────
 # Single pip install layer for cacheability.
-COPY pyproject.toml README.md LICENSE ./
+COPY pyproject.toml README.md CHANGELOG.md LICENSE ./
 COPY web/backend/requirements.txt ./
 COPY src/ ./src/
 RUN pip install --no-cache-dir -r requirements.txt

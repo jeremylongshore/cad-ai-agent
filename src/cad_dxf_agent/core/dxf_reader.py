@@ -13,6 +13,7 @@ from ezdxf.lldxf.const import (
     POLYLINE_CURVE_FIT_VERTICES_ADDED,
     POLYLINE_SPLINE_FIT_VERTICES_ADDED,
     VTX_3D_POLYLINE_VERTEX,
+    DXFStructureError,
 )
 
 from ..models.cad_schema import (
@@ -91,7 +92,11 @@ def load_dxf(file_path: str | Path, *, crs: Any | None = None) -> DrawingContext
 
         span.set_attribute("cad.file.name", file_path.name)
 
-        doc = ezdxf.readfile(str(file_path))
+        try:
+            doc = ezdxf.readfile(str(file_path))
+        except AttributeError as exc:
+            # ezdxf can raise this when a legacy VIEWPORT is missing its MVIEW data.
+            raise DXFStructureError("Unable to decode DXF entity data") from exc
         resolved_crs = resolve_drawing_crs(doc, file_path, crs)
         drawing_unit = drawing_unit_from_document(doc)
         validate_crs_units(resolved_crs, drawing_unit)

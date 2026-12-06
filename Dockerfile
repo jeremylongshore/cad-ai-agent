@@ -7,7 +7,7 @@ ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONPATH=/app/src
 
 # Install Python deps (everything in one layer)
-COPY pyproject.toml README.md LICENSE ./
+COPY pyproject.toml README.md CHANGELOG.md LICENSE ./
 COPY web/backend/requirements*.txt ./
 COPY src/ ./src/
 ARG API_REQUIREMENTS=requirements.txt

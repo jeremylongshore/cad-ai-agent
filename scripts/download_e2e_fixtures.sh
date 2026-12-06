@@ -27,6 +27,23 @@ FILES=(
   "gds-api-cw750.dxf|gdsestimating/dxf-parser|samples/data/api-cw750-details.dxf"
 )
 
+validate_fixture() {
+  local path=$1
+  if [[ "${path##*/}" == "gds-blocks.dxf" ]]; then
+    # This exact upstream drawing is the malformed VIEWPORT regression case.
+    "$PYTHON" - "$path" <<'PYTHON'
+import hashlib
+import sys
+from pathlib import Path
+
+digest = hashlib.sha256(Path(sys.argv[1]).read_bytes()).hexdigest()
+sys.exit(digest != "53a5ed8bc6be044c5e97d4ff6a90597e68a9bd73b6de871006a0a9608f53f71a")
+PYTHON
+  else
+    "$PYTHON" -c 'import ezdxf, sys; ezdxf.readfile(sys.argv[1])' "$path"
+  fi
+}
+
 OK=0
 SKIP=0
 FAIL=0
@@ -35,37 +52,38 @@ for entry in "${FILES[@]}"; do
   IFS='|' read -r local_name repo path <<< "$entry"
   target="$DEST/$local_name"
 
+  cached=0
   if [[ -f "$target" ]]; then
-    echo "SKIP  $local_name (already present)"
-    SKIP=$((SKIP + 1))
-    continue
-  fi
-
-  url="https://raw.githubusercontent.com/$repo/main/$path"
-  echo -n "GET   $local_name ... "
-
-  # Try main branch, then master
-  if curl -fsSL -o "$target" "$url" 2>/dev/null; then
-    :
+    cached=1
   else
-    url="https://raw.githubusercontent.com/$repo/master/$path"
+    ref=main
+    if [[ "$local_name" == "gds-blocks.dxf" ]]; then
+      ref=30cdd1d24297e31b40cf32813e734a5331d3aef9
+    fi
+    url="https://raw.githubusercontent.com/$repo/$ref/$path"
+    echo -n "GET   $local_name ... "
     if ! curl -fsSL -o "$target" "$url" 2>/dev/null; then
-      echo "FAIL (not found on main or master)"
-      FAIL=$((FAIL + 1))
-      rm -f "$target"
-      continue
+      if [[ "$ref" != main ]] || ! curl -fsSL -o "$target" "https://raw.githubusercontent.com/$repo/master/$path" 2>/dev/null; then
+        echo "FAIL (could not download fixture)"
+        FAIL=$((FAIL + 1))
+        rm -f "$target"
+        continue
+      fi
     fi
   fi
 
-  # Validate with ezdxf
-  if "$PYTHON" -c "import ezdxf; ezdxf.readfile('$target')" 2>/dev/null; then
+  if ! validate_fixture "$target" 2>/dev/null; then
+    echo "FAIL ($local_name did not validate)"
+    FAIL=$((FAIL + 1))
+    if [[ "$cached" == 0 ]]; then rm -f "$target"; fi
+  elif [[ "$cached" == 1 ]]; then
+    echo "OK    $local_name (verified cache)"
+    SKIP=$((SKIP + 1))
+  else
     echo "OK"
     OK=$((OK + 1))
-  else
-    echo "FAIL (ezdxf cannot read)"
-    rm -f "$target"
-    FAIL=$((FAIL + 1))
   fi
+
 done
 
 echo ""
