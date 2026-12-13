@@ -3223,17 +3223,13 @@ async def revision_align(body: RevisionAlignRequest, user: dict = Depends(get_us
             )
 
         try:
-            from cad_dxf_agent.core.comparison.alignment import align_drawings
-            from cad_dxf_agent.core.comparison.geometry import extract_snapshots
+            from cad_dxf_agent.core.comparison.alignment import align_sources
             from cad_dxf_agent.models.comparison_schema import AlignmentConfig
 
             control_points = _parse_control_points(body.control_points)
-            config = AlignmentConfig(enabled=True, control_points=control_points)
+            config = AlignmentConfig(enabled=True, control_points=control_points, control_point_units="native")
 
-            master_snaps = extract_snapshots(session.original_path)
-            revision_snaps = extract_snapshots(session.revision_path)
-
-            result = align_drawings(master_snaps, revision_snaps, config)
+            result = align_sources(session.original_path, session.revision_path, config)
             reset_review(session)
             session.alignment_result = result
             session.alignment_control_points = control_points
@@ -3320,6 +3316,7 @@ async def revision_diff(body: RevisionDiffRequest, user: dict = Depends(get_user
             alignment_config = AlignmentConfig(
                 enabled=True,
                 control_points=session.alignment_control_points,
+                control_point_units="native",
             )
             loaded_profile = None
             if body.profile:

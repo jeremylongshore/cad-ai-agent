@@ -14,7 +14,9 @@ import logging
 import math
 from collections import defaultdict
 from collections.abc import Callable
+from pathlib import Path
 
+import ezdxf
 import numpy as np
 from ezdxf.math import Matrix44, Vec3, arc_angle_span_deg
 from ezdxf.math.transformtools import OCSTransform
@@ -30,7 +32,9 @@ from ...models.comparison_schema import (
     GeometrySnapshot,
 )
 from ...otel import get_tracer
+from ..units import conversion_factor, drawing_unit_from_document
 from .annotations import transform_annotations
+from .geometry import extract_snapshots
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
@@ -654,10 +658,29 @@ _LADDER_STEPS: list[tuple[str, _AlignFn]] = [
 ]
 
 
+def align_sources(
+    master_path: str | Path, revision_path: str | Path, config: AlignmentConfig
+) -> AlignmentResult:
+    """Preview the revision-to-master transform in master drawing units."""
+    master = ezdxf.readfile(master_path)
+    revision = ezdxf.readfile(revision_path)
+    scale = conversion_factor(
+        drawing_unit_from_document(revision), drawing_unit_from_document(master)
+    )
+    return align_drawings(
+        extract_snapshots(master_path, _document=master),
+        extract_snapshots(revision_path, _document=revision, unit_scale=scale),
+        config,
+        revision_point_scale=scale,
+    )
+
+
 def align_drawings(
     master_snaps: list[GeometrySnapshot],
     revision_snaps: list[GeometrySnapshot],
     config: AlignmentConfig,
+    *,
+    revision_point_scale: float = 1.0,
 ) -> AlignmentResult:
     """Run the alignment ladder: identity → anchor → feature → fail.
 
@@ -666,7 +689,8 @@ def align_drawings(
 
     Args:
         master_snaps: Canonical snapshots from master DXF.
-        revision_snaps: Canonical snapshots from revision DXF.
+        revision_snaps: Revision snapshots already expressed in master units.
+        revision_point_scale: Multiplier for native revision control points.
         config: Alignment configuration.
 
     Returns:
@@ -679,6 +703,14 @@ def align_drawings(
         # Manual control points take priority over the automatic ladder
         if config.control_points:
             logger.info("Alignment: using %d manual control points", len(config.control_points))
+            if config.control_point_units == "native" and revision_point_scale != 1.0:
+                pairs = [
+                    (master, (x * revision_point_scale, y * revision_point_scale))
+                    for master, (x, y) in config.control_points
+                ]
+                config = config.model_copy(
+                    update={"control_points": pairs, "control_point_units": "master"}
+                )
             manual_result = try_manual_alignment(master_snaps, revision_snaps, config)
             attempts.append(
                 AlignmentAttempt(

@@ -47,7 +47,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--confidence", type=float, default=0.3, help="Min confidence threshold (default: 0.3)"
     )
     p_align.add_argument(
-        "--max-residual", type=float, default=5.0, help="Max RMS residual (default: 5.0)"
+        "--max-residual",
+        type=float,
+        default=5.0,
+        help="Max RMS residual in master drawing units (default: 5.0)",
     )
     _add_control_points_arg(p_align)
 
@@ -113,7 +116,7 @@ def _add_control_points_arg(parser: argparse.ArgumentParser) -> None:
         "--control-points",
         nargs="*",
         metavar="MX,MY:RX,RY",
-        help='Manual alignment control point pairs, format: "mx,my:rx,ry"',
+        help='Manual control points in the native units of each drawing, format: "mx,my:rx,ry"',
     )
 
 

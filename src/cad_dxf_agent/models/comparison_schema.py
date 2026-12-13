@@ -130,11 +130,15 @@ class AlignmentConfig(BaseModel):
         default_factory=lambda: ["GRID*", "COLUMN*", "AXIS*"],
         description="Layer name glob patterns to search for anchor blocks",
     )
+    control_point_units: Literal["master", "native"] = Field(
+        default="master",
+        description="Units of revision control points. CLI and workstation picks use native units.",
+    )
     control_points: list[tuple[tuple[float, float], tuple[float, float]]] | None = Field(
         default=None,
         description=(
             "User-supplied control point pairs for manual alignment. "
-            "Each entry is (master_xy, revision_xy). "
+            "Each entry is (master_xy, revision_xy) using control_point_units. "
             "1 point = translation only, 2+ = rigid via Kabsch."
         ),
     )

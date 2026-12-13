@@ -19,7 +19,7 @@ from .canonical import QuantizationConfig, assign_stable_ids, sort_changes, sort
 from .changelog import ChangeLog, generate_changelog, generate_summary
 from .classifier import classify_changes
 from .diff_overlay import write_diff_overlay
-from .geometry import detect_titleblock_region, extract_snapshots, scale_snapshots
+from .geometry import detect_titleblock_region, extract_snapshots
 from .matcher import match_entities
 
 logger = logging.getLogger(__name__)
@@ -131,8 +131,8 @@ class ComparisonEngine:
                 _profile_warnings=profile_warnings,
                 _source="revision",
                 _document=revision_doc,
+                unit_scale=unit_scale,
             )
-            revision_snaps = scale_snapshots(revision_snaps, unit_scale)
 
             # Canonical model: assign stable IDs and sort deterministically
             if config.use_canonical:
@@ -148,7 +148,9 @@ class ComparisonEngine:
             if config.alignment.enabled:
                 span.set_attribute("cad.compare.alignment", True)
                 logger.info("Running alignment ladder")
-                alignment_result = align_drawings(master_snaps, revision_snaps, config.alignment)
+                alignment_result = align_drawings(
+                    master_snaps, revision_snaps, config.alignment, revision_point_scale=unit_scale
+                )
                 span.set_attribute("cad.align.method", alignment_result.method.value)
                 span.set_attribute("cad.align.confidence", alignment_result.confidence)
 
