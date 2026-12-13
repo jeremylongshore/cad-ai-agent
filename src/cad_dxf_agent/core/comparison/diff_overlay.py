@@ -8,7 +8,7 @@ from pathlib import Path
 import ezdxf
 from ezdxf import xref
 from ezdxf.document import Drawing
-from ezdxf.entities import DXFGraphic, Hatch, Insert, Polyline, Solid
+from ezdxf.entities import DXFGraphic, Ellipse, Hatch, Insert, Polyline, Solid
 from ezdxf.entities.boundary_paths import PolylinePath
 from ezdxf.math import Matrix44, Vec3, arc_angle_span_deg
 
@@ -348,7 +348,14 @@ def _draw_native_changes(master: Drawing, revision: Drawing, result: ComparisonR
             raise ValueError(
                 f"Unexpected entity type while importing revision handle {snap.handle}"
             )
-        if transform:
+        if transform and isinstance(clone, Ellipse):
+            # Our registration is a rotation, translation and uniform unit conversion.
+            # Retain the native parameter basis, signed ratio and zero-length intervals.
+            clone.dxf.center = matrix.transform(clone.dxf.center)
+            clone.dxf.major_axis = matrix.transform_direction(clone.dxf.major_axis)
+            clone.dxf.extrusion = matrix.transform_direction(clone.dxf.extrusion).normalize()
+            clone.post_transform(matrix)
+        elif transform:
             clone.transform(matrix)
             if (
                 clone.dxftype() == "ARC"

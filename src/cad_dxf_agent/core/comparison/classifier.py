@@ -213,8 +213,10 @@ def _ellipse_changes(a: GeometrySnapshot, b: GeometrySnapshot) -> dict[str, obje
         phase = 0.0
     elif left.isclose(-right, abs_tol=1e-6):
         phase = math.pi
-    elif old.get("ratio") == new.get("ratio") == 1.0 and math.isclose(
-        left.magnitude, right.magnitude, abs_tol=1e-6
+    elif (
+        old.get("ratio") == new.get("ratio")
+        and abs(old.get("ratio", 0)) == 1.0
+        and math.isclose(left.magnitude, right.magnitude, abs_tol=1e-6)
     ):
         # A circle can use any in-plane axis as its parameter origin.
         phase = math.atan2(old_normal.dot(right.cross(left)), right.dot(left))
@@ -273,6 +275,9 @@ def _geometry_changes(a: GeometrySnapshot, b: GeometrySnapshot) -> dict[str, obj
         if isinstance(left, (int, float)) and isinstance(right, (int, float)):
             if key in ("start_angle", "end_angle", "insert_rotation"):
                 if abs(math.remainder(left - right, 360.0)) <= 1e-6:
+                    continue
+            elif key == "ratio":
+                if math.isclose(left, right):
                     continue
             elif math.isclose(left, right, abs_tol=1e-6):
                 continue

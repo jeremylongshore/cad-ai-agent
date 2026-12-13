@@ -448,7 +448,8 @@ def _extract_one(
             attributes["ratio"] = entity.dxf.ratio
             major = entity.dxf.major_axis
             attributes["major_axis"] = (major.x, major.y, major.z)
-            attributes["extrusion"] = tuple(entity.dxf.extrusion)
+            normal = entity.dxf.extrusion
+            attributes["extrusion"] = tuple(normal if normal.is_null else normal.normalize())
             attributes["start_param"] = entity.dxf.start_param
             attributes["end_param"] = entity.dxf.end_param
 
