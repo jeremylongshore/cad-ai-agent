@@ -14,12 +14,6 @@ import QuantitySchedule from './QuantitySchedule';
  *   />
  */
 
-function truncateFilename(name, max = 30) {
-  if (!name || name.length <= max) return name;
-  const ext = name.includes('.') ? name.slice(name.lastIndexOf('.')) : '';
-  return name.slice(0, max - ext.length - 1) + '…' + ext;
-}
-
 export default function CompareFromLibrary({ documents, onCompare, onClose }) {
   const [masterDocId, setMasterDocId] = useState(null);
   const [revisionDocId, setRevisionDocId] = useState(null);
@@ -407,13 +401,13 @@ function DocumentSelector({ label, accent, documents, selectedId, disabledId, on
                 fontSize: 'var(--text-sm)',
                 color: isSelected ? accent : 'var(--text-primary)',
                 fontWeight: isSelected ? 500 : 400,
-                overflow: 'hidden',
-                textOverflow: 'ellipsis',
-                whiteSpace: 'nowrap',
+                minWidth: 0,
+                overflowWrap: 'anywhere',
+                textAlign: 'left',
               }}
                 title={doc.filename}
               >
-                {truncateFilename(doc.filename)}
+                {doc.filename}
               </span>
             </button>
           );
