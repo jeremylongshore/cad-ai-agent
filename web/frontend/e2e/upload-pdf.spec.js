@@ -344,6 +344,21 @@ test('review printed text on the original PDF and match the revised sheet', { ta
   await download('Save reviewed label', 'browser-sheet-number.json');
   const downloaded = info.outputPath('browser-sheet-number.json');
   expect(JSON.parse(await readFile(downloaded))).toEqual(expected);
+  await click('Undo point');
+  await click('Undo point');
+  await trace([[73, 47], [196, 60]]);
+  await panel.getByLabel('Label field').selectOption('sheet_title');
+  await page.route('**/api/pdf/label', route => route.fulfill({
+    status: 422, json: { detail: 'OCR found no text in this region; check the selection or transcribe the label manually' },
+  }), { times: 1 });
+  await click('Suggest text');
+  await expect(panel.getByRole('alert')).toContainText('transcribe the label manually');
+  await panel.getByLabel('Printed text').fill('Revised slab and openings');
+  await click('Confirm label');
+  await download('Save reviewed label', 'browser-sheet-title.json');
+  const title = info.outputPath('browser-sheet-title.json');
+  expect(JSON.parse(await readFile(title))).toEqual(JSON.parse(await readFile(path.join(FIXTURES, 'pdf_review/addendum-sheet-title.json'))));
+  await info.attach('confirmed title region', { body: await panel.screenshot(), contentType: 'image/png' });
   await click('Previous page');
   await expect(panel.getByRole('button', { name: 'Save reviewed label' })).toHaveCount(0);
   await page.goto('/');
@@ -352,7 +367,7 @@ test('review printed text on the original PDF and match the revised sheet', { ta
   await dialog.getByLabel('Before drawing').setInputFiles(path.join(slab, 'slab.pdf'));
   await dialog.getByLabel('After drawing').setInputFiles(path.join(slab, 'addendum.pdf'));
   await dialog.getByLabel('Before reviewed labels').setInputFiles(path.join(FIXTURES, 'pdf_review/issued-sheet-number.json'));
-  await dialog.getByLabel('After reviewed labels').setInputFiles(downloaded);
+  await dialog.getByLabel('After reviewed labels').setInputFiles([downloaded, title]);
   await dialog.getByRole('button', { name: 'Compare sheets' }).click();
   await expect(dialog.getByText('page:1 → page:2')).toBeVisible();
   await dialog.getByText('Match evidence').click();

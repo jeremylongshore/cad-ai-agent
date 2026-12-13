@@ -5,6 +5,7 @@
 .pdf-ruler__actions, .pdf-ruler__inputs { font-size:var(--text-sm); }
 .pdf-ruler__actions span { color:var(--text-secondary); }
 .pdf-ruler__inputs input { width:5.5rem; }
+.pdf-ruler__inputs input[type="text"] { width:min(22rem, 65vw); }
 .pdf-ruler__file { position:relative; cursor:pointer; text-decoration:underline; }
 .pdf-ruler__file:focus-within { outline:2px solid currentColor; }
 .pdf-ruler__file input { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer; }
