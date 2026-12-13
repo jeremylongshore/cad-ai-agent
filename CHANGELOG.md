@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Revision benchmark reports show weighted absolute percentage error for each unit, along with the reference magnitude and comparable quantity count. Missing quantities and zero reference totals are explicit.
+
 - Hand off a verified PDF quantity change as one ZIP from the CLI or workstation. The recipient can inspect both marked sheets and replay the spreadsheet offline from the included drawings and calibrations.
 
 - Compare PDF takeoffs across revisions in the workstation, inspect both original pages and export or reopen a verified quantity change with a source-linked CSV.

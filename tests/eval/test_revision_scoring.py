@@ -2,6 +2,7 @@ import json
 import subprocess
 import sys
 from copy import deepcopy
+from decimal import Decimal
 from pathlib import Path
 
 import ezdxf
@@ -164,6 +165,13 @@ def test_real_cli_and_separate_project_format_denominators(batch):
         assert report["status"] == ("failed" if wrong else "passed")
         assert report["corpus_status"] == "incomplete" and report["split"] == "tuning"
         overall = report["overall"]
+        metric = overall["quantity_error_by_unit"]["ft"]
+        assert metric["expected"] == 1 and metric["comparable"] == 1 - wrong
+        if wrong:
+            assert metric["weighted_absolute_percentage_error"] is None
+            assert metric["comparable_absolute_error"] is None
+        else:
+            assert Decimal(metric["weighted_absolute_percentage_error"]) == 0
         assert overall["counts"]["expected_tasks"] == 3
         assert overall["counts"]["exact_tasks"] == 3 - wrong
         assert overall["counts"]["high_impact_errors"] == wrong
@@ -183,6 +191,13 @@ def test_missing_high_impact_and_unsupported_remain_in_denominators(batch, capsy
     assert main(arguments(manifest, run)) == 1
     report = json.loads(capsys.readouterr().out)
     overall = report["overall"]
+    assert overall["quantity_error_by_unit"]["ft"] == {
+        "expected": 1,
+        "comparable": 0,
+        "reference_magnitude": "4",
+        "comparable_absolute_error": None,
+        "weighted_absolute_percentage_error": None,
+    }
     assert overall["missing_pairs"] == 1 and overall["elapsed_seconds"]["n"] == 1
     assert overall["counts"]["expected_tasks"] == 3 and overall["counts"]["answered_tasks"] == 1
     assert (
@@ -294,4 +309,66 @@ def test_exact_decimal_tolerance_in_source_unit(batch, capsys):
     run["manifest_sha256"] = digest(manifest)
     run["pairs"][0]["findings"][0]["quantity"]["delta"] = 4.03
     assert main(arguments(manifest, run)) == 0
-    assert json.loads(capsys.readouterr().out)["overall"]["rates"]["quantity_accuracy"] == 1
+    overall = json.loads(capsys.readouterr().out)["overall"]
+    assert overall["rates"]["quantity_accuracy"] == 1
+    assert Decimal(overall["quantity_error_by_unit"]["ft"]["comparable_absolute_error"]) == Decimal(
+        "0.01"
+    )
+
+
+def test_pooled_quantity_error_by_unit_and_partial_coverage(batch, capsys):
+    manifest, run = batch
+    frozen = json.loads(manifest.read_text())
+    reference_path = manifest.parent / "sheet-labels.json"
+    reference = json.loads(reference_path.read_text())
+    prototype = run["pairs"][1]["findings"][0]
+    observations = run["pairs"][1]["findings"]
+    for task, expected, actual, unit in (
+        ("removed", -96, -96.25, "ft"),
+        ("unchanged-length", 0, 1.5, "ft"),
+        ("unchanged-count", 0, 1, "ea"),
+        ("reversed", -10, 11, "m"),
+    ):
+        base = {**prototype, "task": task}
+        reference["tasks"].append(
+            {
+                **base,
+                "impact": "normal",
+                "outcome": "change" if expected else "unchanged",
+                "quantity": {"delta": expected, "unit": unit},
+            }
+        )
+        observations.append(
+            {**base, "outcome": "change", "quantity": {"delta": actual, "unit": unit}}
+        )
+    write_json(reference_path, reference)
+    frozen["projects"][1]["pairs"][0]["reconciled"]["sha256"] = digest(reference_path)
+    write_json(manifest, frozen)
+    run["manifest_sha256"] = digest(manifest)
+    run["pairs"][0]["findings"][0]["quantity"]["delta"] = 4.25
+    assert main(arguments(manifest, run)) == 1
+    report = json.loads(capsys.readouterr().out)
+    metrics = report["overall"]["quantity_error_by_unit"]
+    ft = metrics["ft"]
+    assert ft["expected"] == ft["comparable"] == 3
+    assert Decimal(ft["reference_magnitude"]) == 100
+    assert Decimal(ft["comparable_absolute_error"]) == 2
+    assert Decimal(ft["weighted_absolute_percentage_error"]) == 2
+    assert Decimal(metrics["m"]["weighted_absolute_percentage_error"]) == 210
+    assert metrics["ea"]["weighted_absolute_percentage_error"] is None
+    assert Decimal(metrics["ea"]["comparable_absolute_error"]) == 1
+    native = report["by_format"]["native-dxf -> native-dxf"]["quantity_error_by_unit"]
+    assert native == report["by_project"]["office"]["quantity_error_by_unit"]
+    assert native == report["pairs"][0]["quantity_error_by_unit"]
+    assert Decimal(native["ft"]["weighted_absolute_percentage_error"]) == Decimal("6.25")
+
+    omitted = next(
+        i for i, finding in enumerate(observations) if finding["task"] == "unchanged-length"
+    )
+    observations[omitted] = {"task": "unchanged-length", "outcome": "unsupported"}
+    assert main(arguments(manifest, run)) == 1
+    partial = json.loads(capsys.readouterr().out)["overall"]["quantity_error_by_unit"]
+    assert partial["ft"]["expected"] == 3 and partial["ft"]["comparable"] == 2
+    assert partial["ft"]["weighted_absolute_percentage_error"] is None
+    assert Decimal(partial["ft"]["comparable_absolute_error"]) == Decimal("0.5")
+    assert partial["m"] == metrics["m"]
