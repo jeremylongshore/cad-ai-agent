@@ -20,8 +20,15 @@
 .sheet-review__columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--space-3); margin-block: var(--space-3); }
 .sheet-review label { display: grid; gap: var(--space-1); }
 .sheet-review input, .sheet-review select { width: 100%; min-width: 0; }
-.pdf-change__table { width:100%; border-collapse:collapse; }
-.pdf-change__table caption { text-align:left; margin-bottom:var(--space-2); }
+.pdf-change__table { width:100%; table-layout:fixed; border-collapse:collapse; }
 .pdf-change__table th, .pdf-change__table td { text-align:left; vertical-align:top; padding:var(--space-2); border-bottom:1px solid var(--border-default); }
-.pdf-change__table td:nth-child(2) { white-space:nowrap; font-variant-numeric:tabular-nums; }
-.pdf-change__table code { overflow-wrap:anywhere; }
+.pdf-change__table th:first-child { width:5.5rem; white-space:nowrap; }
+.pdf-change__table th:nth-child(2) { width:36%; }
+.pdf-change__quantity { white-space:nowrap; font-variant-numeric:tabular-nums; }
+.pdf-change__table code { overflow-wrap:anywhere; white-space:normal; }
+@media (max-width:38rem) {
+  .pdf-change__table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); }
+  .pdf-change__table tbody, .pdf-change__table tr { display:block; }
+  .pdf-change__table tbody tr { border-top:1px solid var(--border-default); padding-block:var(--space-2); }
+  .pdf-change__table tbody th, .pdf-change__table td { display:block; width:auto; border:0; padding:var(--space-1) 0; }
+}

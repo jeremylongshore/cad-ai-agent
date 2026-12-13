@@ -52,7 +52,21 @@ test('compare verified slab quantities and reopen the signed difference on both 
   }
   await result.getByText('Recorded measurement').first().click();
   await expect(result.getByText('Opening 1 · 60 ft²')).toBeVisible();
+  for (const label of ['Revision', 'Before', 'After']) {
+    const lines = await result.getByText(label, { exact: true }).evaluate(element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getClientRects().length;
+    });
+    expect(lines).toBe(1);
+  }
   await info.attach('verified-slab-change', { body: await page.screenshot(), contentType: 'image/png' });
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(result.getByLabel('Verified quantity difference')).toBeInViewport();
+  expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+  await info.attach('verified-slab-change-mobile', { body: await page.screenshot(), contentType: 'image/png' });
+  await page.setViewportSize(viewport);
   const download = async (button, name, type) => {
     const event = page.waitForEvent('download');
     await click(button);

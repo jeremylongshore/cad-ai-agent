@@ -49,16 +49,16 @@ function ChangeResult({ result, files, onEdit }) {
   const sign = /^0(?:\.0+)?$/.test(delta) || delta.startsWith('-') ? '' : '+';
   return <section ref={section} tabIndex={-1} aria-label="Verified PDF quantity change">
     <h3>{change.scope}</h3>
+    <p><strong>Change </strong><output aria-label="Verified quantity difference">{sign}{delta} {unit}</output></p>
     <p role="status">Verified against both original PDFs and calibrations.</p>
-    <table className="pdf-change__table"><caption>Quantity change in {unit}</caption>
+    <table className="pdf-change__table" aria-label="Verified quantities and source sheets">
       <thead><tr><th>Revision</th><th>Quantity</th><th>Source sheet</th></tr></thead>
       <tbody>{sides.map(label => {
         const side = label.toLowerCase();
-        return <tr key={side}><th scope="row">{label}</th><td>{change[side + '_quantity']} {unit}<RecordedTrace trace={change[side]} /></td>
+        return <tr key={side}><th scope="row">{label}</th><td><span className="pdf-change__quantity">{change[side + '_quantity']} {unit}</span><RecordedTrace trace={change[side]} /></td>
           <td><SourceLink file={files[side]} frame={change[side].frame} /></td></tr>;
       })}</tbody>
     </table>
-    <p><strong>Change </strong><output aria-label="Verified quantity difference">{sign}{delta} {unit}</output></p>
     <button className="btn btn--ghost btn--sm" onClick={() => saveBlob(new Blob([result.change_json], { type: 'application/json' }), 'pdf-change.json')}>Save change JSON</button>
     <button className="btn btn--ghost btn--sm" onClick={() => saveBlob(new Blob([result.csv], { type: 'text/csv;charset=utf-8' }), 'pdf-change.csv')}>Save change CSV</button>
     <button className="btn btn--ghost btn--sm" onClick={onEdit}>Edit inputs</button>
