@@ -264,6 +264,7 @@ async def detect_zones(
             "total_area_unit": result.total_area_unit,
             "warnings": result.warnings,
             "zones": zones,
+            "unresolved_boundaries": [b.model_dump() for b in result.unresolved_boundaries],
         }
 
 

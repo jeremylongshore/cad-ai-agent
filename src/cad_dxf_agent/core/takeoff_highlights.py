@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 import ezdxf
 from ezdxf import bbox
 from ezdxf.document import Drawing
-from ezdxf.entities import DXFGraphic, Insert
+from ezdxf.entities import DXFGraphic, Insert, LWPolyline, Polyline
 from ezdxf.math import BoundingBox
 
 from .takeoff_comparison import (
@@ -100,6 +100,13 @@ def _source_figure(
             raise ValueError(f"{source.filename}: handle {handle} is unavailable in model space")
         entities.append(entity)
         bounds = bbox.extents([entity])
+        if not bounds.has_data and isinstance(entity, (LWPolyline, Polyline)):
+            # A collapsed polyline has native vertices even when it has no drawable segments.
+            bounds.extend(
+                entity.vertices_in_wcs()
+                if isinstance(entity, LWPolyline)
+                else entity.points_in_wcs()
+            )
         if bounds.has_data:
             extent.extend([bounds.extmin, bounds.extmax])
         if isinstance(entity, Insert):

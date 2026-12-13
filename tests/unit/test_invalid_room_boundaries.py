@@ -73,3 +73,30 @@ def test_bad_outline_retains_plane_and_source_while_other_rooms_remain_measurabl
     report = generate_takeoff(context, unit="ft")
     assert [i.quantity for i in report.items if i.category.value == "area"] == [100]
     assert report.warnings
+
+
+@pytest.mark.parametrize("classic", [False, True])
+def test_collapsed_closed_outline_can_be_reviewed_at_its_world_location(tmp_path, classic):
+    from cad_dxf_agent.core.takeoff_highlights import render_row_previews
+    from cad_dxf_agent.core.takeoff_review import QuantityReview
+
+    doc = ezdxf.new(units=ezdxf.units.FT)
+    attrs = {"extrusion": (0, 0, -1)}
+    if classic:
+        entity = doc.modelspace().add_polyline2d(
+            [(3, 4)], close=True, dxfattribs={**attrs, "elevation": (0, 0, 7)}
+        )
+    else:
+        entity = doc.modelspace().add_lwpolyline(
+            [(3, 4)], close=True, dxfattribs={**attrs, "elevation": 7}
+        )
+    path = tmp_path / "collapsed.dxf"
+    doc.saveas(path)
+    first = SEEDS / "issued.dxf"
+    schedule = compare_takeoff(first, path, unit="ft")
+    area = next(r for r in schedule.rows if r.category.value == "area")
+    assert area.after is None and area.status == "review"
+    review = QuantityReview(schedule=schedule, schedule_sha256=schedule_digest(schedule))
+    _, revised = render_row_previews(review, area, first, path)
+    assert revised.handles == [entity.dxf.handle]
+    assert "X [-3, -3]   Y [4, 4]   Z [-7, -7]" in revised.location

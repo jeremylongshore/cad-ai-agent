@@ -228,6 +228,22 @@ class TestV1Zones:
         assert sorted(zone["area"] for zone in data["zones"]) == [73912, 89928]
         assert data["total_area"] is None and "overlap" in data["warnings"][0]
 
+    def test_invalid_room_returns_native_source_evidence(self, client):
+        drawing = Path(__file__).parents[1] / "fixtures/revision/invalid_room/revised.dxf"
+        response = _upload(client, "/api/v1/zones", drawing)
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total_area"] is None and data["zone_count"] == 0
+        assert data["unresolved_boundaries"] == [
+            {
+                "handle": "30",
+                "entity_type": "LWPOLYLINE",
+                "layout": "Model",
+                "elevation": 0,
+                "reason": "Self-intersecting outline",
+            }
+        ]
+
     def test_inspect_layout_areas_and_evidence(self, client, tmp_path):
         doc = ezdxf.new(units=2)
         room = doc.modelspace().add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True)

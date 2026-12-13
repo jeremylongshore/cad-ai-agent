@@ -266,9 +266,9 @@ def _extract_closed_polylines(
             continue
 
         vertices = entity_points(entity)
-        if len(vertices) < 2:
-            continue
         is_closed = entity_is_closed(entity)
+        if not vertices or (len(vertices) == 1 and (not is_closed or unresolved is None)):
+            continue
         if not is_closed and not _points_close(vertices[0], vertices[-1], tolerance):
             continue
 
