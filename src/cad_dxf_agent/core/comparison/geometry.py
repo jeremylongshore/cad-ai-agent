@@ -396,6 +396,7 @@ def _extract_one(
             points = [_point(insert)]
             text_content = entity.dxf.text
             text_geometry = _extract_text_geometry(entity)
+            text_geometry.height = entity.dxf.height
 
         elif isinstance(entity, MText) and dxf_type == "MTEXT":
             attributes["annotation"] = capture_annotation(entity)
@@ -403,6 +404,7 @@ def _extract_one(
             points = [_point(insert)]
             text_content = cast(str, entity.all_columns_plain_text())
             text_geometry = _extract_mtext_geometry(entity)
+            text_geometry.height = text_geometry.char_height = entity.dxf.char_height
 
         elif dxf_type == "INSERT":
             insert = entity.dxf.insert

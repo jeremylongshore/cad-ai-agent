@@ -244,6 +244,7 @@ def _describe_modified(change: EntityChange) -> str:
             "polyline_plane",
             "arc_plane",
             "circle_plane",
+            "text_height",
             "text_rotation",
             "insert_rotation",
             "ratio",

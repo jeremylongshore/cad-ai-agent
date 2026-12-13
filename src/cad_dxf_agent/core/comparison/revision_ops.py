@@ -13,6 +13,7 @@ from ...models.comparison_schema import (
     RevisionOp,
     RevisionOpType,
 )
+from .annotations import mtext_columns
 from .appearance import describe_appearance
 from .block_definitions import block_review_note
 from .block_references import array_description
@@ -245,9 +246,38 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
             )
         )
 
+    if "text_height" in mods:
+        height = mods["text_height"]
+        snap = change.master_snapshot
+        field = "char_height" if snap.entity_type.value == "MTEXT" else "height"
+        ops.append(
+            RevisionOp(
+                op_id=_make_id(),
+                op_type=RevisionOpType.MODIFY_ATTRIBUTES,
+                change_index=change_index,
+                target_handle=snap.handle,
+                target_layer=snap.layer,
+                forward={field: height["to"]},
+                reverse={field: height["from"]},
+                confidence=change.confidence,
+                match_method=change.match_method,
+                description=(
+                    f"Change {snap.entity_type.value} base height on {snap.layer} "
+                    f"from {height['from']:g} to {height['to']:g} drawing units"
+                ),
+            )
+        )
+
     # Text modification
     if "text_content" in mods:
         mod = mods["text_content"]
+        forward, reverse = {"new_text": mod["to"]}, {"new_text": mod["from"]}
+        for payload, snap in (
+            (forward, change.revision_snapshot),
+            (reverse, change.master_snapshot),
+        ):
+            if snap.entity_type.value == "MTEXT" and (record := snap.attributes.get("annotation")):
+                payload["mtext_columns"] = mtext_columns(record)
         ops.append(
             RevisionOp(
                 op_id=_make_id(),
@@ -255,8 +285,8 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
                 change_index=change_index,
                 target_handle=change.master_snapshot.handle,
                 target_layer=change.master_snapshot.layer,
-                forward={"new_text": mod["to"]},
-                reverse={"new_text": mod["from"]},
+                forward=forward,
+                reverse=reverse,
                 confidence=change.confidence,
                 match_method=change.match_method,
                 description=f"Change text from {mod['from']!r} to {mod['to']!r}",

@@ -143,8 +143,12 @@ def _classify_pair(
             m_snap.points, r_snap.points, displacement, config.tolerance
         )
     )
-    translate = (is_insert or moved_with_appearance) and not points_match
-    if translate or is_insert:
+    annotation = m_snap.entity_type == r_snap.entity_type and m_snap.entity_type in (
+        EntityType.TEXT,
+        EntityType.MTEXT,
+    )
+    translate = (is_insert or annotation or moved_with_appearance) and not points_match
+    if translate or is_insert or annotation:
         modifications.pop("changed_point_indices", None)
     return EntityChange(
         category=ChangeCategory.MODIFIED,
@@ -277,6 +281,13 @@ def _geometry_changes(a: GeometrySnapshot, b: GeometrySnapshot) -> dict[str, obj
     if a.entity_type == EntityType.ELLIPSE and b.entity_type == EntityType.ELLIPSE:
         changes.update(_ellipse_changes(a, b))
     if a.text_geometry and b.text_geometry:
+        old_height, new_height = a.text_geometry.height, b.text_geometry.height
+        if (
+            old_height is not None
+            and new_height is not None
+            and not math.isclose(old_height, new_height, rel_tol=1e-12)
+        ):
+            changes["text_height"] = {"from": old_height, "to": new_height}
         left_angle, right_angle = a.text_geometry.rotation, b.text_geometry.rotation
         if abs(math.remainder(left_angle - right_angle, 360.0)) > 0.01:
             changes["text_rotation"] = {"from": left_angle, "to": right_angle}
@@ -317,12 +328,6 @@ def _describe_modifications(
             "from": m_snap.text_content,
             "to": r_snap.text_content,
         }
-
-    # Report height changes on modified annotations.
-    m_tg = m_snap.text_geometry
-    r_tg = r_snap.text_geometry
-    if m_tg and r_tg and m_tg.height != r_tg.height:
-        mods["text_height"] = {"from": m_tg.height, "to": r_tg.height}
 
     if m_snap.matching_block_name != r_snap.matching_block_name:
         mods["block_name"] = {

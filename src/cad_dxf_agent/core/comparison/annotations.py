@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+import re
 from typing import Any
 
 from ezdxf.entities import Attrib, MText, Text, Textstyle
@@ -124,3 +126,25 @@ def transform_annotations(attributes: dict, matrix: Matrix44) -> None:
             {**label, "annotation": _transformed_annotation(label["annotation"], matrix)}
             for label in attributes["block_labels"]
         ]
+
+
+# Consume escaped backslashes so literal text such as "\\H2;" is preserved.
+_INLINE_HEIGHT = re.compile(r"\\\\|\\H([+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?);")
+
+
+def mtext_columns(record: dict) -> list[str]:
+    """Native wording and inline formatting in the registered drawing units."""
+    contents = [
+        record["content"],
+        *(c["content"] for c in record.get("columns", {}).get("linked", [])),
+    ]
+    if "matrix" in record:
+        scale = Matrix44(record["matrix"]).transform_direction((0, 0, 1)).magnitude
+        if not math.isclose(scale, 1, rel_tol=1e-12):
+
+            def scale_absolute_height(match: re.Match[str]) -> str:
+                value = match.group(1)
+                return match[0] if value is None else rf"\H{float(value) * scale:.15g};"
+
+            return [_INLINE_HEIGHT.sub(scale_absolute_height, content) for content in contents]
+    return contents
