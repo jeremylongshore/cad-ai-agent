@@ -17,6 +17,7 @@ import math
 import re
 from collections.abc import Callable
 from functools import partial
+from typing import NamedTuple
 
 from shapely.geometry import Polygon
 
@@ -40,7 +41,14 @@ from cad_dxf_agent.models.zone_schema import DetectedZone, ZoneDetectionResult
 
 logger = logging.getLogger(__name__)
 
-_Corridors = list[tuple[DetectedZone, tuple[float, float] | None]]
+
+class _CorridorSides(NamedTuple):
+    width: float
+    length: float
+    roundoff: float = 0.0
+
+
+_Corridors = list[tuple[DetectedZone, _CorridorSides | None]]
 
 # --- Block name patterns for door/window detection ---
 _DOOR_PATTERNS = re.compile(
@@ -317,8 +325,8 @@ def _check_hallway_widths(
                 )
             )
             continue
-        min_dim = sides[0] * (scale or 1.0)
-        if _below(min_dim, thresholds.min_hallway_width, scale):
+        min_dim = sides.width * (scale or 1.0)
+        if _below(min_dim, thresholds.min_hallway_width, scale, sides.roundoff * (scale or 1.0)):
             findings.append(
                 ComplianceFinding(
                     rule_id="CORRIDOR-WIDTH-001",
@@ -608,8 +616,10 @@ def _check_dead_end_corridors(
     for zone, sides in corridors:
         if sides is None:
             continue  # The width check records the shared outline review.
-        max_dim = sides[1] * (scale or 1.0)
-        if _below(thresholds.max_dead_end_corridor_length, max_dim, scale):
+        max_dim = sides.length * (scale or 1.0)
+        if _below(
+            thresholds.max_dead_end_corridor_length, max_dim, scale, sides.roundoff * (scale or 1.0)
+        ):
             findings.append(
                 ComplianceFinding(
                     rule_id="CORRIDOR-LENGTH-001",
@@ -636,10 +646,10 @@ def _check_dead_end_corridors(
 # --- Helper functions ---
 
 
-def _below(value: float, threshold: float, scale: float | None) -> bool:
+def _below(value: float, threshold: float, scale: float | None, roundoff: float = 0.0) -> bool:
     """Treat unit conversion roundoff at a physical threshold as equality."""
     return value < threshold and (
-        scale is None or not math.isclose(value, threshold, rel_tol=1e-12)
+        scale is None or not math.isclose(value, threshold, rel_tol=1e-12, abs_tol=roundoff)
     )
 
 
@@ -707,7 +717,9 @@ def _profile_corridors(
         is_corridor = zone.inferred_type in ("hallway", "corridor")
         if scale is None:
             if is_corridor:
-                corridors.append((zone, (_zone_min_dimension(zone), _zone_max_dimension(zone))))
+                corridors.append(
+                    (zone, _CorridorSides(_zone_min_dimension(zone), _zone_max_dimension(zone)))
+                )
         elif is_corridor or zone.classification_basis == "area_sq_ft":
             sides = _source_rectangle(zone, sources, tolerance)
             # Explicit room labels outrank proportions. Preserve the versioned
@@ -715,7 +727,12 @@ def _profile_corridors(
             if (
                 not is_corridor
                 and sides
-                and _below(HALLWAY_ASPECT_RATIO * sides[0], sides[1], scale)
+                and _below(
+                    HALLWAY_ASPECT_RATIO * sides.width,
+                    sides.length,
+                    scale,
+                    (1 + HALLWAY_ASPECT_RATIO) * sides.roundoff,
+                )
             ):
                 zone = zone.model_copy(
                     update={"inferred_type": "hallway", "classification_basis": "aspect_ratio"}
@@ -729,7 +746,7 @@ def _profile_corridors(
 
 def _source_rectangle(
     zone: DetectedZone, sources: dict[str, EntityRef], tolerance: float
-) -> tuple[float, float] | None:
+) -> _CorridorSides | None:
     """Recover a rectangular model outline before comparing it to a physical threshold."""
     if zone.holes or len(zone.boundary) < 4:
         return None
@@ -769,7 +786,7 @@ def _source_rectangle(
     return _rectangular_sides(boundary)
 
 
-def _rectangular_sides(boundary: list[tuple[float, float]]) -> tuple[float, float] | None:
+def _rectangular_sides(boundary: list[tuple[float, float]]) -> _CorridorSides | None:
     """Verify every segment follows a side of the same rectangle in local axes."""
     ox, oy = boundary[0]
     points = [(x - ox, y - oy) for x, y in boundary]
@@ -788,7 +805,14 @@ def _rectangular_sides(boundary: list[tuple[float, float]]) -> tuple[float, floa
         return None
     # Each whole segment must lie on the same box side. A bounding rectangle
     # or nearly equal area alone can hide an interior notch or cut corner.
-    eps = width * 1e-10
+    # Subtracting the local origin cannot restore precision already lost when
+    # the world coordinates were stored. A short reference edge also magnifies
+    # angular error over the length of the outline.
+    ulp = max(math.ulp(v) for point in boundary for v in point)
+    roundoff = 8 * max(ulp, math.ulp(length)) * max(1.0, length / distance)
+    if roundoff > width * 1e-8:
+        return None  # The source cannot resolve the outline to eight significant digits.
+    eps = max(width * 1e-12, roundoff)
     for (x1, y1), (x2, y2) in zip(local, local[1:] + local[:1], strict=True):
         on_vertical = min(max(x1, x2) - left, right - min(x1, x2)) <= eps
         on_horizontal = min(max(y1, y2) - bottom, top - min(y1, y2)) <= eps
@@ -796,7 +820,7 @@ def _rectangular_sides(boundary: list[tuple[float, float]]) -> tuple[float, floa
             return None
     if not Polygon(points).is_valid:
         return None
-    return width, length
+    return _CorridorSides(width, length, roundoff)
 
 
 def _zone_min_dimension(zone: DetectedZone) -> float:

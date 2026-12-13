@@ -411,7 +411,8 @@ declarations require review.
 For straight rectangular corridors, the profile measures the short and long sides
 of a closed polyline or a matching loop of native LINE walls, at any rotation.
 Bent, tapered, curved or holed outlines and walls that close only after snapping
-require manual width and path review. Check furnishings and other obstructions
+require manual width and path review. The same applies when the precision of the
+stored coordinates cannot resolve the corridor outline. Check furnishings and other obstructions
 on the source plan to establish the clear width.
 
 The egress screen looks for nearby door or window insertion points on the same floor. A passing screen still requires project-specific

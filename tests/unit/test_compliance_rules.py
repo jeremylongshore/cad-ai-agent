@@ -1291,3 +1291,24 @@ def test_wall_grid_cannot_change_threshold_decision(tmp_path, gap, width, severi
     else:
         assert finding.measured_value == pytest.approx(width)
         assert report.review_reason is None
+
+
+@pytest.mark.parametrize(("width", "severity"), [(44.0, "pass"), (43.998, "violation")])
+def test_threshold_at_survey_origin_survives_rotation(width, severity):
+    import math
+
+    from cad_dxf_agent.core.compliance_rules import check_compliance
+
+    for degrees in range(0, 90, 3):
+        angle = math.radians(degrees)
+        boundary = [
+            Point2D(
+                x=10_000_000 + x * math.cos(angle) - y * math.sin(angle),
+                y=-10_000_000 + x * math.sin(angle) + y * math.cos(angle),
+            )
+            for x, y in [(0, 0), (240, 0), (240, width), (0, width)]
+        ]
+        zone = _make_zone(inferred_type="corridor", boundary=boundary)
+        report = check_compliance(_make_context(), "ibc-2021", zones=_make_zones_result([zone]))
+        [finding] = [f for f in report.findings if f.rule_id.startswith("CORRIDOR")]
+        assert finding.severity == severity and finding.measured_value == pytest.approx(width)
