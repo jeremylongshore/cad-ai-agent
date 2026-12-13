@@ -22,6 +22,8 @@ For routed PDF lengths, verify each leg and the total through `measure-path-pdf`
 For traced PDF areas, test a concave outline and a differently scaled inset entirely inside a deducted opening. Through `cad-analyze measure-area-pdf`, reconcile the gross area, individual deductions and net area in square feet and square metres. Verify the source page and calibration in the JSON and check that touching openings produce no quantity.
 For the installed PDF example, export the slab outside the checkout and reconcile the two printed opening dimensions to 1,120 ft² net. [Worked example](README.md#try-the-included-slab-plan)
 
+For a quantity handoff, extract the review packet into a fresh directory, verify both included DXFs and reconcile the reviewed spreadsheet with the indexed PDF.
+
 For quantity PDF exports, check the page references in the change index against both source pages. Include an unchanged row with a decision, a pending change and a schedule with no changes. Verify both source hashes in the exported document.
 
 For symbol takeoff changes, compare the drawing summary, browser estimate and signed schedule
