@@ -173,7 +173,10 @@ def test_elliptical_rail_comparison_replays_current_and_historical_schedules(tmp
     for entity in cached.entities:
         entity.attributes.pop("start_param")
         entity.attributes.pop("end_param")
-    assert generate_takeoff(cached, unit="ft").items == []
+    (incomplete,) = generate_takeoff(cached, unit="ft").items
+    assert incomplete.quantity is None
+    assert incomplete.measured_items == []
+    assert [path.handle for path in incomplete.unmeasured_paths] == [handles[1]]
 
 
 @pytest.mark.parametrize(

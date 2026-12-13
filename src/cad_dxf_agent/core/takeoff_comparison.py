@@ -12,7 +12,12 @@ from typing import Literal
 from pydantic import BaseModel
 
 from ..models.cad_schema import EntityType
-from ..models.takeoff_schema import TakeoffCategory, TakeoffReportItem
+from ..models.takeoff_schema import (
+    IncompleteLinearTakeoff,
+    TakeoffCategory,
+    TakeoffReportItem,
+    UnmeasuredPath,
+)
 from .dxf_reader import load_dxf
 from .pdf_classifier import pdf_takeoff_review
 from .sheet_manifest import drawing_snapshot
@@ -59,12 +64,6 @@ class QuantityDelta(BaseModel):
     status: DeltaStatus
     before_items: list[TakeoffReportItem]
     after_items: list[TakeoffReportItem]
-
-
-class UnmeasuredPath(BaseModel):
-    handle: str
-    entity_type: EntityType
-    layer: str
 
 
 class IncompleteLinearDelta(QuantityDelta):
@@ -129,18 +128,16 @@ def _measure(
         unsupported_types_in_file=ctx.unsupported_entity_types,
         room_warnings=zones.warnings,
     )
-    missing: dict[str, list[UnmeasuredPath]] = defaultdict(list)
-    if version >= 7:
-        for e in model_entities:
-            if e.entity_type == EntityType.SPLINE or (
-                e.entity_type == EntityType.POLYLINE
-                and e.attributes.get("polyline_is_path")
-                and not is_measured_path(e, linear_types, spatial_lengths=spatial_lengths)
-            ):
-                missing[e.layer.casefold()].append(
-                    UnmeasuredPath(handle=e.handle, entity_type=e.entity_type, layer=e.layer)
-                )
-    return source, report.items, missing
+    measured = []
+    missing = {}
+    for item in report.items:
+        if isinstance(item, IncompleteLinearTakeoff):
+            measured.extend(item.measured_items)
+            if version >= 7:
+                missing[item.source_layer.casefold()] = item.unmeasured_paths
+        else:
+            measured.append(item)
+    return source, measured, missing
 
 
 def _scope(item: TakeoffReportItem) -> str:

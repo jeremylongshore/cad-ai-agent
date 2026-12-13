@@ -346,6 +346,8 @@ as material quantities. Bulged segments in both 2D polyline formats contribute t
 room boundaries include their circular-segment areas. The boundary displayed for a
 curved room samples the arcs at intervals of up to two degrees. [DXF polyline bulges](https://ezdxf.readthedocs.io/en/stable/dxfentities/lwpolyline.html#bulge-value)
 
+A layer containing an unmeasured spline or fitted polyline has an unavailable linear total. The CSV leaves its quantity blank and names the unmeasured types in **Notes**. In JSON, `measured_items` lists the portions the tool could measure, while `unmeasured_paths` gives the handles that need review. Other layers keep their totals. Without `--unit`, the same rule applies across the layouts included in the native report.
+
 A DXF block array can represent several fixtures with one source handle. A two-row,
 three-column array with nonzero spacing counts as six fixtures. Repeated rows or
 columns with zero spacing count once along that axis. Selecting the handle in the

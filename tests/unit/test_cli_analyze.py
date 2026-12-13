@@ -165,3 +165,55 @@ class TestAnalyzeErrors:
         with pytest.raises(SystemExit) as exc:
             build_parser().parse_args(["--version"])
         assert exc.value.code == 0
+
+
+def test_standalone_incomplete_linear_layers_keep_handles_and_export_blank(tmp_path, capsys):
+    doc = ezdxf.new(units=ezdxf.units.FT)
+    for name in ("Rail", "Curved", "Control"):
+        doc.layers.add(name)
+    model = doc.modelspace()
+    measured = [
+        model.add_line((i, 1), (i + 1, 1), dxfattribs={"layer": "Rail"}).dxf.handle
+        for i in range(24)
+    ]
+    fit = [(0, 0), (1, 2), (3, 1), (4, 0)]
+    spline = model.add_spline(fit, dxfattribs={"layer": "RAIL"})
+    only = model.add_spline(fit, dxfattribs={"layer": "Curved"})
+    model.add_line((0, 5), (9, 5), dxfattribs={"layer": "Control"})
+    paper = doc.layout().add_spline(fit, dxfattribs={"layer": "Control"})
+    path = str(tmp_path / "partial.dxf")
+    doc.saveas(path)
+
+    code, raw = _run(["takeoff", path, "--unit", "ft", "--json"])
+    assert code == 0
+    result = json.loads(raw)
+    rows = {r["source_layer"].casefold(): r for r in result["items"] if r["category"] == "linear"}
+    assert set(rows) == {"rail", "curved", "control"}
+    assert rows["control"]["quantity"] == 9
+    for key, handle in (("rail", spline.dxf.handle), ("curved", only.dxf.handle)):
+        assert rows[key]["quantity"] is None and rows[key]["unit"] == "ft"
+        assert [p["handle"] for p in rows[key]["unmeasured_paths"]] == [handle]
+    (portion,) = rows["rail"]["measured_items"]
+    assert portion["quantity"] == 24 and portion["entity_handles"] == measured
+    assert rows["curved"]["measured_items"] == []
+    code, raw = _run(["takeoff", path, "--unit", "ft", "--csv"])
+    table = {
+        r["Layer"].casefold(): r
+        for r in csv.DictReader(io.StringIO(raw))
+        if r["Category"] == "linear"
+    }
+    assert code == 0 and table["control"]["Quantity"] == "9.00"
+    for key in ("rail", "curved"):
+        assert table[key]["Quantity"] == "" and "1 SPLINE" in table[key]["Notes"]
+    assert "Length unavailable" in capsys.readouterr().err
+    code, raw = _run(["takeoff", path, "--unit", "ft"])
+    assert code == 0 and "Length unavailable" in raw
+    assert "RAIL: Length unavailable" in capsys.readouterr().err
+    code, raw = _run(["takeoff", path, "--json"])
+    native = next(
+        r
+        for r in json.loads(raw)["items"]
+        if r["category"] == "linear" and r["source_layer"] == "Control"
+    )
+    assert code == 0 and native["quantity"] is None
+    assert native["unmeasured_paths"][0]["handle"] == paper.dxf.handle

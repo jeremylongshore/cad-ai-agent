@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Standalone takeoff shows an unavailable total when a layer contains unmeasured paths. CSV leaves the quantity blank, and JSON preserves the measured portions and the handles that need review.
 - Signed quantity comparisons now flag incomplete linear totals by source layer. Version 7 keeps an unmeasured spline or fitted polyline from appearing as a removal or zero change, and includes its source handle in the review.
 
 ## [1.0.0] - 2026-12-06
