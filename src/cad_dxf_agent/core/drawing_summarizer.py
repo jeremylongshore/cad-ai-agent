@@ -14,8 +14,9 @@ from pydantic import BaseModel, Field
 
 from cad_dxf_agent.core.family_detector import detect_document_family
 from cad_dxf_agent.core.primitive_extractors import classify_layers, extract_symbols
+from cad_dxf_agent.core.units import zone_area_unit
 from cad_dxf_agent.core.zone_detector import detect_zones
-from cad_dxf_agent.models.cad_schema import DrawingContext, DrawingUnit, EntityType
+from cad_dxf_agent.models.cad_schema import DrawingContext, EntityType
 from cad_dxf_agent.models.zone_schema import ZoneDetectionResult
 
 
@@ -80,7 +81,7 @@ def summarize_drawing(
                 area=round(zone.area, 1),
                 zone_id=zone.zone_id,
                 space=zone.space,
-                area_unit=_area_unit(context, zone.space),
+                area_unit=zone_area_unit(context, zone.space),
             )
         )
 
@@ -90,7 +91,7 @@ def summarize_drawing(
         warnings.append(
             "PDF room areas use page coordinates. Calibrate the viewport for physical measurements."
         )
-    if len({room.space.casefold() for room in rooms}) > 1:
+    if total_area is not None and len({room.space.casefold() for room in rooms}) > 1:
         total_area = None
         warnings.append("Rooms span multiple layouts. Review areas within each layout separately.")
 
@@ -126,16 +127,6 @@ def summarize_drawing(
         layer_breakdown=layer_breakdown,
         plain_description=plain_description,
     )
-
-
-def _area_unit(context: DrawingContext, space: str) -> str:
-    if space.casefold() != "model":
-        return "square layout units"
-    if context.metadata.get("pdf_import_scope"):
-        return "square page units"
-    if context.drawing_unit == DrawingUnit.UNITLESS:
-        return "square drawing units"
-    return "square " + context.drawing_unit.name.lower().replace("_", " ")
 
 
 def _extract_key_features(
@@ -280,6 +271,8 @@ def _build_description(
 
         room_list = ", ".join(f"{r.name} ({r.area:g} {r.area_unit})" for r in rooms[:5])
         sentences.append(f"Spaces: {room_list}.")
+    elif total_area is None:
+        sentences.append("Room detection is incomplete. Review the floor-area total.")
     else:
         sentences.append("No enclosed spaces detected.")
 

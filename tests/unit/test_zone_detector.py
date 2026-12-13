@@ -276,6 +276,8 @@ class TestLineSegmentCycles:
         result = detect_zones(load_dxf(path))
         assert result.zone_count == 1
         assert result.warnings and "Model" in result.warnings[0]
+        assert result.total_area is None and result.total_area_unit is None
+        assert result.zones[0].area == 100
 
 
 # ---------------------------------------------------------------------------

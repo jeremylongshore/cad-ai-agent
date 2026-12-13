@@ -26,7 +26,7 @@ from cad_dxf_agent.models.zone_schema import DetectedZone, ZoneDetectionResult
 
 from .entity_geometry import entity_is_closed, entity_points
 from .polyline_geometry import polyline_area, polyline_boundary, polyline_length
-from .units import conversion_factor
+from .units import conversion_factor, zone_area_unit
 
 # Intersecting detail strokes can produce quadratically many faces during noding.
 _MAX_WALL_CROSSINGS = 20_000
@@ -49,6 +49,7 @@ def detect_zones(
     context: DrawingContext,
     *,
     tolerance: float = 0.5,
+    layout: str | None = None,
     replay_legacy_schedule: bool = False,
     separate_elevations: bool = True,
     legacy_room_evidence: bool = False,
@@ -57,6 +58,7 @@ def detect_zones(
 
     Args:
         context: Drawing context with entities.
+        layout: Restrict detection to one named model or paper layout.
         tolerance: Distance threshold for point matching (default 0.5 units).
         replay_legacy_schedule: Reproduce the room and warning rules of v1/v2 evidence.
         legacy_room_evidence: Use declared layers and replay v1–7 nearest-label and size rules.
@@ -65,8 +67,27 @@ def detect_zones(
     Returns:
         ZoneDetectionResult with detected zones, total area, and confidence.
     """
+    if not math.isfinite(tolerance) or tolerance <= 0:
+        raise ValueError("Room boundary tolerance must be positive and finite")
+    if layout is not None:
+        names = (
+            {info.name for info in context.layouts}
+            | {e.space for e in context.entities}
+            | {"Model"}
+        )
+        selected = next((name for name in names if name.casefold() == layout.casefold()), None)
+        if selected is None:
+            raise ValueError(
+                f"Unknown layout {layout!r}. Available layouts: {', '.join(sorted(names))}"
+            )
+        layout = selected
+        context = context.model_copy(
+            update={"entities": [e for e in context.entities if e.space == layout]}
+        )
     if not context.entities:
-        return ZoneDetectionResult()
+        return ZoneDetectionResult(
+            total_area_unit=zone_area_unit(context, layout) if layout else None
+        )
 
     legacy_room_evidence = legacy_room_evidence or replay_legacy_schedule
     layer_cls = classify_layers(context, include_entity_layers=not legacy_room_evidence)
@@ -104,13 +125,22 @@ def detect_zones(
     else:
         _assign_room_types(context, zones)
 
-    total_area = None if ambiguous else sum(z.area for z in zones)
+    spaces = {zone.space for zone in zones}
+    if len(spaces) > 1:
+        warnings.append("Rooms span multiple layouts. Review areas within each layout separately.")
+    for zone in zones:
+        zone.area_unit = zone_area_unit(context, zone.space)
+    total_area = None if warnings else sum(z.area for z in zones)
+    total_space = layout or next(iter(spaces), None)
     confidence = min(1.0, len(zones) * 0.2) if zones else 0.0
 
     return ZoneDetectionResult(
         warnings=warnings,
         zones=zones,
         total_area=total_area,
+        total_area_unit=zone_area_unit(context, total_space)
+        if total_area is not None and total_space
+        else None,
         zone_count=len(zones),
         confidence=confidence,
     )

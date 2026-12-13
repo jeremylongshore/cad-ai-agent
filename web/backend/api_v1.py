@@ -221,7 +221,10 @@ async def health_check(file: UploadFile = File(...)):
 
 
 @router.post("/zones")
-async def detect_zones(file: UploadFile = File(...)):
+async def detect_zones(
+    file: UploadFile = File(...),
+    layout: str | None = Query(None, description="Inspect one model or paper layout by name"),
+):
     """Detect enclosed zones/rooms in a DXF file.
 
     Returns detected zones with area, perimeter, centroid, and
@@ -229,15 +232,23 @@ async def detect_zones(file: UploadFile = File(...)):
     """
     with otel_span("api.v1.zones"):
         context = _load_context(file)
-        result = run_zones(context)
+        try:
+            result = run_zones(context, layout=layout)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
         zones = []
         for z in result.zones:
             zone_data: dict = {
                 "zone_id": z.zone_id,
                 "area": z.area,
+                "area_unit": z.area_unit,
+                "space": z.space,
+                "source_handles": z.source_handles,
+                "label_handles": z.label_handles,
+                "classification_basis": z.classification_basis,
                 "perimeter": z.perimeter,
-                "centroid": {"x": z.centroid.x, "y": z.centroid.y},
+                "centroid": {"x": z.centroid.x, "y": z.centroid.y, "z": z.centroid.z},
                 "boundary_points": len(z.boundary),
                 "inferred_type": z.inferred_type,
                 "confidence": z.confidence,
@@ -247,6 +258,7 @@ async def detect_zones(file: UploadFile = File(...)):
         return {
             "zone_count": result.zone_count,
             "total_area": result.total_area,
+            "total_area_unit": result.total_area_unit,
             "warnings": result.warnings,
             "zones": zones,
         }

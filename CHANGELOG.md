@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Room detection withholds combined floor area when rooms span layouts or dense wall geometry was skipped. Select a layout through `cad-analyze zones --layout` or the zones API to inspect its rooms, units and source handles.
 - The optional license-key Gemini proxy now forwards CAD tool calls through the Google Gen AI SDK. Its existing HTTP routes and nested tool arguments continue to work.
 - Room labels now apply only to the enclosure containing their text anchor, and room-size estimates use consistent physical units. Version 8 recognizes walls on implicit DXF layers and identifies label evidence and conflicting labels. Earlier schedules retain their original verification rules.
 - Standalone takeoff shows an unavailable total when a layer contains unmeasured paths. CSV leaves the quantity blank, and JSON preserves the measured portions and the handles that need review.

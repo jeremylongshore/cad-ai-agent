@@ -8,7 +8,7 @@ from pathlib import Path
 import ezdxf
 from ezdxf.document import Drawing
 
-from ..models.cad_schema import DrawingUnit
+from ..models.cad_schema import DrawingContext, DrawingUnit
 
 # Inches represented by one source drawing unit. Survey units use the exact
 # US survey-foot definition (1200 / 3937 metres).
@@ -78,3 +78,13 @@ def inches_to_drawing_units(unit: DrawingUnit) -> float:
     if unit == DrawingUnit.UNITLESS:
         return 1.0
     return 1.0 / _INCHES_PER_UNIT[unit]
+
+
+def zone_area_unit(context: DrawingContext, space: str) -> str:
+    if space.casefold() != "model":
+        return "square layout units"
+    if context.metadata.get("pdf_import_scope"):
+        return "square page units"
+    if context.drawing_unit == DrawingUnit.UNITLESS:
+        return "square drawing units"
+    return "square " + context.drawing_unit.name.lower().replace("_", " ")

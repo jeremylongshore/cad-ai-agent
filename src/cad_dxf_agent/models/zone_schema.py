@@ -39,6 +39,7 @@ class DetectedZone(BaseModel):
     holes: list[list[Point2D]] = Field(default_factory=list)
     space: str = "Model"
     area: float
+    area_unit: str | None = None
     perimeter: float
     centroid: Point2D
     inferred_type: str | None = None
@@ -60,6 +61,7 @@ class ZoneDetectionResult(BaseModel):
     total_area: float | None = Field(
         default=0.0, description="Combined area, or None when the total requires review."
     )
+    total_area_unit: str | None = None
     zone_count: int = 0
     confidence: float = 0.0
     method: str = "polyline_and_line_tracing"

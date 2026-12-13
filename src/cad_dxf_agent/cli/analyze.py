@@ -123,7 +123,11 @@ def cmd_rfi(args: Namespace) -> int:
 
 def cmd_zones(args: Namespace) -> int:
     ctx = _load_context(args.dxf)
-    report = detect_zones(ctx, tolerance=args.tolerance)
+    try:
+        report = detect_zones(ctx, tolerance=args.tolerance, layout=args.layout)
+    except ValueError as exc:
+        print(f"cad-analyze: {exc}", file=sys.stderr)
+        return 2
     if not args.json:
         for warning in report.warnings:
             print(warning, file=sys.stderr)
@@ -239,6 +243,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
 
     p_zones = _add("zones", cmd_zones, "Closed-loop room/zone detection with area calc")
+    p_zones.add_argument("--layout", help="Inspect one model or paper layout by name")
     p_zones.add_argument(
         "--tolerance", type=float, default=0.5, help="Loop-closing tolerance (default: 0.5)"
     )
