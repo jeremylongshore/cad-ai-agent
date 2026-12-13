@@ -24,15 +24,22 @@ def quantity_label(report: Measurement) -> str:
     return value
 
 
+_PAPER_SIZE = (11.0, 8.5)
+_DRAWING_AXES = (0.05, 0.13, 0.9, 0.73)
+
+
 def _detail_bounds(points: list[Point], frame: PageFrame) -> Rectangle:
     xs, ys = zip(*points, strict=True)
     pad = max(2.0, 0.12 * max(max(xs) - min(xs), max(ys) - min(ys)))
-    return (
-        max(0, min(xs) - pad),
-        max(0, min(ys) - pad),
-        min(frame.width, max(xs) + pad),
-        min(frame.height, max(ys) + pad),
-    )
+    left, right = max(0, min(xs) - pad), min(frame.width, max(xs) + pad)
+    top, bottom = max(0, min(ys) - pad), min(frame.height, max(ys) + pad)
+    # Expand the short side into unused paper space without shrinking the trace.
+    aspect = (_PAPER_SIZE[0] * _DRAWING_AXES[2]) / (_PAPER_SIZE[1] * _DRAWING_AXES[3])
+    width = min(frame.width, max(right - left, (bottom - top) * aspect))
+    height = min(frame.height, max(bottom - top, (right - left) / aspect))
+    left = min(max(0.0, (left + right - width) / 2), frame.width - width)
+    top = min(max(0.0, (top + bottom - height) / 2), frame.height - height)
+    return left, top, min(frame.width, left + width), min(frame.height, top + height)
 
 
 def _draw_page(pdf, page, report, trace, bounds, source_name, title):
@@ -49,10 +56,10 @@ def _draw_page(pdf, page, report, trace, bounds, source_name, title):
     dy = frame.height / math.ceil(frame.height * scale)
     x = math.ceil(lft * scale) * dx
     y = math.ceil(top * scale) * dy
-    fig = Figure(figsize=(11, 8.5))
+    fig = Figure(figsize=_PAPER_SIZE)
     fig.text(0.05, 0.95, title, size=18, weight="bold")
     fig.text(0.05, 0.902, quantity_label(report), size=13)
-    ax = fig.add_axes((0.05, 0.13, 0.9, 0.73))
+    ax = fig.add_axes(_DRAWING_AXES)
     ax.imshow(image, origin="upper", extent=(x, x + image.width * dx, y + image.height * dy, y))
     for record in report.calibrations:
         ax.plot(*zip(*record.reference, strict=True), "o--", color="#1474aa", lw=1, ms=3)
