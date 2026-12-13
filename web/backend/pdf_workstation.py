@@ -4,16 +4,18 @@ from contextlib import closing
 from pathlib import Path
 from typing import BinaryIO
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from cad_dxf_agent.core.pdf_measure import (
+    AreaMeasurement,
     CalibrationSet,
     Unit,
+    measure_area,
     measure_length,
     open_pdf_page,
     parse_evidence_json,
 )
-from cad_dxf_agent.models.pdf_page import PageFrame, Segment
+from cad_dxf_agent.models.pdf_page import PageFrame, Point, Segment
 
 
 class PdfCalibrationRequest(BaseModel):
@@ -24,6 +26,12 @@ class PdfCalibrationRequest(BaseModel):
 
 class PdfLengthRequest(PdfCalibrationRequest):
     line: Segment
+    unit: Unit
+
+
+class PdfAreaRequest(PdfCalibrationRequest):
+    vertices: list[Point]
+    openings: list[list[Point]] = Field(default_factory=list)
     unit: Unit
 
 
@@ -61,3 +69,14 @@ def review_calibration(source: Path, request: PdfCalibrationRequest) -> Calibrat
 def measure_source_length(source: Path, request: PdfLengthRequest):
     calibration = review_calibration(source, request)
     return measure_length(request.frame, request.line, calibration.viewports, request.unit)
+
+
+def measure_source_area(source: Path, request: PdfAreaRequest) -> AreaMeasurement:
+    calibration = review_calibration(source, request)
+    return measure_area(
+        request.frame,
+        request.vertices,
+        calibration.viewports,
+        request.unit,
+        openings=request.openings,
+    )

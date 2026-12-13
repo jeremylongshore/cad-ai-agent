@@ -107,3 +107,61 @@ test('calibrate a revised PDF sheet and hand off a verified length', { tag: '@se
   await info.attach('pdf-browser-errors', { body: JSON.stringify(errors), contentType: 'application/json' });
   expect(errors).toEqual([]);
 });
+
+test('trace a slab and correct opening deductions on the original PDF', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/');
+  const slab = path.resolve(FIXTURES, '../../src/cad_dxf_agent/examples/slab/slab.pdf');
+  await page.getByTestId('file-upload-input').setInputFiles(slab);
+  const panel = page.getByLabel('PDF source', { exact: true });
+  const click = name => panel.getByRole('button', { name, exact: true }).click();
+  const trace = async coords => {
+    for (const [x, y] of coords) {
+      await panel.getByLabel('Page X').fill(String(x));
+      await panel.getByLabel('Page Y').fill(String(y));
+      await click('Add point');
+    }
+  };
+  const download = async (button, name) => {
+    const event = page.waitForEvent('download');
+    await click(button);
+    const dest = info.outputPath(name);
+    await (await event).saveAs(dest);
+    await info.attach(name, { path: dest, contentType: 'application/json' });
+  };
+  await expect(panel.getByRole('button', { name: 'Measure area' })).toBeDisabled();
+  await click('Calibrate viewport');
+  await trace([[50, 80], [520, 440], [100, 94], [500, 94]]);
+  await panel.getByLabel('Known distance').fill('40');
+  await click('Confirm scale');
+  await download('Save calibration', 'pdf-area-calibration.json');
+  await click('Measure area');
+  await trace([[100, 120], [500, 120], [500, 420], [100, 420]]);
+  await click('Calculate area');
+  await expect(panel.getByText('1200 ft² net')).toBeVisible();
+
+  await click('Edit outlines');
+  await click('Add opening');
+  await trace([[170, 180], [230, 180], [230, 280], [100, 280]]);
+  await click('Calculate area');
+  await expect(panel.getByRole('alert')).toContainText('strictly inside');
+  await expect(panel.getByRole('button', { name: 'Save measurement' })).toHaveCount(0);
+  await click('Undo point');
+  await trace([[170, 280]]);
+  await click('Add opening');
+  await trace([[385, 295], [425, 295], [425, 345], [385, 345]]);
+  await click('Add opening');
+  await click('Remove opening');
+  await panel.getByLabel('Outline', { exact: true }).selectOption('0');
+  await expect(panel.getByLabel('Picked PDF coordinates')).toContainText('(100, 420)');
+  await click('Calculate area');
+  for (const label of ['1120 ft² net', '1200 ft² gross', '80 ft² deducted', 'Opening 1 · 60 ft²', 'Opening 2 · 20 ft²']) {
+    await expect(panel.getByText(label, { exact: true })).toBeVisible();
+  }
+  await expect(panel.locator('svg polygon')).toHaveCount(3);
+  await download('Save measurement', 'pdf-area-measurement.json');
+  await info.attach('measured-slab-openings', { body: await page.screenshot(), contentType: 'image/png' });
+  await info.attach('pdf-area-browser-errors', { body: JSON.stringify(errors), contentType: 'application/json' });
+  expect(errors).toEqual([]);
+});

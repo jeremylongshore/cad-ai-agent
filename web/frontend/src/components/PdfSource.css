@@ -17,3 +17,9 @@
 .pdf-ruler__reference { stroke:#2167a0; stroke-width:2; vector-effect:non-scaling-stroke; }
 .pdf-ruler__scales summary { cursor:pointer; }
 .pdf-ruler__scales ul { max-height:7rem; overflow:auto; padding-inline-start:1.25rem; }
+
+.pdf-ruler__outline { fill:#2167a019; stroke:#2167a0; stroke-width:2; vector-effect:non-scaling-stroke; }
+.pdf-ruler__outline.is-opening { fill:#bd3c1222; stroke:#a53919; stroke-dasharray:6 3; }
+.pdf-ruler__outline.is-active { stroke-width:3; }
+.pdf-ruler__area-result { display:flex; align-items:baseline; flex-wrap:wrap; gap:var(--space-2); }
+.pdf-ruler__area-result ul { margin:0; padding-inline-start:1.25rem; }

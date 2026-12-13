@@ -90,8 +90,10 @@ from .auth import (  # noqa: E402
 from .revision_bundle import discard_bundle, open_archive, reset_review, seal_archive  # noqa: E402
 from .sheet_matching import compare_sources  # noqa: E402
 from .pdf_workstation import (  # noqa: E402
+    PdfAreaRequest,
     PdfCalibrationRequest,
     PdfLengthRequest,
+    measure_source_area,
     measure_source_length,
     render_page,
     review_calibration,
@@ -2945,6 +2947,15 @@ async def pdf_length(body: PdfLengthRequest, user: dict = Depends(get_user)):
     source = _session_pdf(body.session_id, user["uid"])
     try:
         return measure_source_length(source, body)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/pdf/area")
+async def pdf_area(body: PdfAreaRequest, user: dict = Depends(get_user)):
+    source = _session_pdf(body.session_id, user["uid"])
+    try:
+        return measure_source_area(source, body)
     except (ValueError, OSError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

@@ -308,6 +308,14 @@ cad-analyze review-pdf-measurement downloaded-length.json --source original.pdf 
 
 For a worked check, export the bundled slab with `cad-analyze example --pdf-addendum addendum.pdf`, upload it, and select page 2. The viewport from (80, 80) to (320, 300) contains the 40 ft reference from (100, 94) to (300, 94). Measuring from (100, 120) to (100, 280) gives **32 ft**.
 
+For a floor or slab, choose **Measure area** and trace its outside corners in order. The last corner connects to the first automatically. Choose **Add opening** for each stairwell, shaft or other deduction and trace its corners. Use **Outline** to revisit a boundary and **Undo point** to correct its last pick. **Calculate area** shows gross area, each opening, total deductions and net area. **Edit outlines** lets you revise a completed trace.
+
+On the [included issued slab](src/cad_dxf_agent/examples/slab/slab.pdf), the 40 × 30 ft perimeter gives 1,200 ft² gross. The 6 × 10 ft stairwell and 4 × 5 ft shaft deduct 80 ft², leaving **1,120 ft² net**. The worked CLI example above gives the exact coordinates. Use **Save measurement** and **Save calibration** to download both files, then verify the area from the original sheet:
+
+```bash
+cad-analyze review-pdf-measurement downloaded-area.json --source slab.pdf --calibration downloaded-calibration.json
+```
+
 ### Compare a PDF quantity across revisions
 
 Select the same scope on the issued and revised plans and save one measurement for each. Compare two linear quantities (straight or routed) or two net areas. The command checks both original PDFs, the selected pages and the full calibration files. The reviewer chooses the corresponding scope on each drawing.
