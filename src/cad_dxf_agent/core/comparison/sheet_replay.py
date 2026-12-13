@@ -12,7 +12,7 @@ from ..pdf_measure import read_evidence_json
 from ..sheet_manifest import (
     DrawingManifest,
     LayoutSheet,
-    ManifestSourceChanged,
+    ManifestSourceChangedError,
     PageSheet,
     build_manifest,
 )
@@ -35,7 +35,7 @@ def _original(source: Path, saved: DrawingManifest, side: str) -> DrawingManifes
             reviewed_labels=labels,
             expected_sha256=saved.source_sha256,
         )
-    except ManifestSourceChanged as exc:
+    except ManifestSourceChangedError as exc:
         raise ValueError(f"Saved report does not match the {side} drawing.") from exc
     # Filenames are display metadata. Never resolve a path recorded in a report.
     return manifest.model_copy(update={"filename": saved.filename})

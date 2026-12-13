@@ -73,7 +73,7 @@ class ManifestError(ValueError):
     """The input could not be inventoried reliably."""
 
 
-class ManifestSourceChanged(ManifestError):
+class ManifestSourceChangedError(ManifestError):
     """The snapshot is not the source recorded in the supplied manifest."""
 
 
@@ -297,7 +297,7 @@ def build_manifest(
     revision = revision.strip() if revision else None
     with drawing_snapshot(source) as (snapshot, source_hash):
         if expected_sha256 is not None and source_hash != expected_sha256:
-            raise ManifestSourceChanged("Source drawing hash differs from the recorded hash.")
+            raise ManifestSourceChangedError("Source drawing hash differs from the recorded hash.")
         if (label_files or reviewed_labels) and suffix != ".pdf":
             raise ManifestError("reviewed page labels require a PDF")
         labels = [ReviewedLabel.model_validate_json(path.read_bytes()) for path in label_files]
