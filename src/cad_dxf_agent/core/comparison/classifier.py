@@ -136,14 +136,22 @@ def _classify_pair(
     # An INSERT has one insertion point. Moving it translates the linked ATTRIBs
     # as well, and can be approved independently of a grid or rotation change.
     is_insert = m_snap.entity_type == r_snap.entity_type == EntityType.INSERT
-    if is_insert:
+    moved_with_appearance = (
+        "appearance" in modifications
+        and modifications.keys() <= {"appearance", "changed_point_indices"}
+        and _shape_matches_after_translation(
+            m_snap.points, r_snap.points, displacement, config.tolerance
+        )
+    )
+    translate = (is_insert or moved_with_appearance) and not points_match
+    if translate or is_insert:
         modifications.pop("changed_point_indices", None)
     return EntityChange(
         category=ChangeCategory.MODIFIED,
         master_snapshot=m_snap,
         revision_snapshot=r_snap,
         modifications=modifications,
-        displacement=displacement if is_insert and not points_match else None,
+        displacement=displacement if translate else None,
     )
 
 
@@ -236,6 +244,10 @@ def _ellipse_changes(a: GeometrySnapshot, b: GeometrySnapshot) -> dict[str, obje
 
 def _geometry_changes(a: GeometrySnapshot, b: GeometrySnapshot) -> dict[str, object]:
     changes: dict[str, object] = {}
+    before = a.attributes.get("appearance")
+    after = b.attributes.get("appearance")
+    if before is not None and after is not None and before != after:
+        changes["appearance"] = {"from": before, "to": after}
     if a.entity_type == b.entity_type == EntityType.INSERT:
         grid = array_change(a.attributes, b.attributes)
         if grid:
