@@ -10,7 +10,8 @@ Routes:
     POST /api/v1/zones       → ZoneDetectionResult (rooms, areas)
     POST /api/v1/entities    → Filtered entity search
     POST /api/v1/compliance  → ComplianceReport (findings, code refs, score)
-    POST /api/v1/takeoff     → TakeoffReport (item counts, measurements)
+    POST /api/v1/takeoff     → Candidate counts
+    POST /api/v1/takeoff/measure → Measured quantities and incomplete layer evidence
     POST /api/v1/summary     → Plain-English drawing summary
     POST /api/v1/rfi         → RFI report (missing items, ambiguities)
 """
@@ -30,8 +31,10 @@ from cad_dxf_agent.core.design_ops import TakeoffGenerator
 from cad_dxf_agent.core.drawing_summarizer import summarize_drawing
 from cad_dxf_agent.core.dxf_reader import load_dxf
 from cad_dxf_agent.core.rfi_generator import generate_rfi
+from cad_dxf_agent.core.takeoff_engine import generate_takeoff
 from cad_dxf_agent.core.zone_detector import detect_zones as run_zones
 from cad_dxf_agent.models.compliance_schema import BUILTIN_PROFILES
+from cad_dxf_agent.models.takeoff_schema import TakeoffReport
 from cad_dxf_agent.otel import span as otel_span
 
 logger = logging.getLogger(__name__)
@@ -371,6 +374,21 @@ async def takeoff(file: UploadFile = File(...)):
         result = generator.generate(context, prompt="full takeoff")
 
         return result.model_dump()
+
+
+@router.post("/takeoff/measure")
+def measured_takeoff(
+    file: UploadFile = File(...),
+    unit: str | None = Query(None, description="Model-space output unit: mm, cm, m, in, ft or yd"),
+    join_mm: float | None = Query(None, gt=0, allow_inf_nan=False),
+) -> TakeoffReport:
+    """Measure drawing quantities. Omit unit for the native all-layout report."""
+    with otel_span("api.v1.takeoff.measure"):
+        context = _load_context(file)
+        try:
+            return generate_takeoff(context, unit=unit, join_mm=join_mm)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from None
 
 
 # ---------------------------------------------------------------------------

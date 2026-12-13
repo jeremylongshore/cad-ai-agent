@@ -575,3 +575,24 @@ def test_browser_reports_actual_array_quantities_for_whole_drawing_handles_and_a
         {"coordinate_space": "viewport", "bounds": bounds},
     ]:
         assert estimate([invalid])["response_type"] == "needs_clarification"
+
+
+def test_measured_takeoff_uses_model_units_and_exposes_fit_only_evidence(client, tmp_path):
+    import ezdxf
+
+    doc = ezdxf.new(units=2)
+    model = doc.modelspace()
+    path = tmp_path / "pipes.dxf"
+    spline = model.add_open_spline([(0, 0, 0), (3, 0, 4), (3, 0, 16)], degree=1)
+    fit = model.add_spline([(0, 0), (4, 5), (6, 5), (10, 1)], dxfattribs={"layer": "RAIL"})
+    doc.layout().add_line((0, 0), (100, 0))
+    doc.saveas(path)
+    response = _upload(client, "/api/v1/takeoff/measure?unit=in", path)
+    assert response.status_code == 200
+    linear = {i["source_layer"]: i for i in response.json()["items"] if i["category"] == "linear"}
+    assert linear["0"]["quantity"] == 204 and linear["0"]["entity_handles"] == [spline.dxf.handle]
+    assert (
+        linear["RAIL"]["quantity"] is None
+        and linear["RAIL"]["unmeasured_paths"][0]["handle"] == fit.dxf.handle
+    )
+    assert _upload(client, "/api/v1/takeoff/measure?unit=unknown", path).status_code == 422
