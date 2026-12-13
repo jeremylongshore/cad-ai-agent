@@ -21,6 +21,7 @@ def zones_from_stage_context(context: dict[str, Any]) -> ZoneDetectionResult | N
         return ZoneDetectionResult(
             zones=zones,
             total_area=context.get("total_area", 0.0),
+            total_area_unit=context.get("total_area_unit"),
             zone_count=context.get("zone_count", len(zones)),
             confidence=context.get("zone_confidence", 0.0),
             warnings=context.get("zone_warnings", []),
@@ -56,7 +57,9 @@ class DetectZonesHandler:
         zone_dicts = [z.model_dump() for z in result.zones]
 
         # Build human-readable summary
-        if result.zone_count == 0:
+        if result.total_area is None and result.zone_count == 0:
+            summary = "Room detection is incomplete. Review the floor-area total."
+        elif result.zone_count == 0:
             summary = "No enclosed zones detected in the drawing."
         elif result.total_area is None:
             summary = (
@@ -64,7 +67,9 @@ class DetectZonesHandler:
             )
         elif result.zone_count == 1:
             z = result.zones[0]
-            summary = f"1 zone detected: {z.inferred_type or 'unknown'} ({z.area:.1f} sq units)"
+            summary = (
+                f"1 zone detected: {z.inferred_type or 'unknown'} ({z.area:.1f} {z.area_unit})"
+            )
         else:
             type_counts: dict[str, int] = {}
             for z in result.zones:
@@ -73,7 +78,7 @@ class DetectZonesHandler:
             type_desc = ", ".join(f"{v} {k}" for k, v in type_counts.items())
             summary = (
                 f"{result.zone_count} zones detected ({type_desc}), "
-                f"total area: {result.total_area:.1f} sq units, "
+                f"total area: {result.total_area:.1f} {result.total_area_unit}, "
                 f"method: {result.method}"
             )
 
@@ -81,6 +86,7 @@ class DetectZonesHandler:
             "zones": zone_dicts,
             "zone_count": result.zone_count,
             "total_area": result.total_area,
+            "total_area_unit": result.total_area_unit,
             "zone_confidence": result.confidence,
             "zone_method": result.method,
             "zone_warnings": result.warnings,

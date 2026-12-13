@@ -431,6 +431,14 @@ decide which geometry belongs in the estimate.
 
 For example, `cad-analyze takeoff tests/fixtures/dxf_zoo/sourced/jscad-polylines.dxf --unit mm --json` reports 2,259.88 mm of drawn path. Handles `6F` and `79` enclose 73,912 and 89,928 mm². One contour sits inside the other, so the combined floor area requires review.
 
+To inspect rooms on one layout, run `cad-analyze zones plan.dxf --layout Model --json`
+or substitute a paper-layout name such as `--layout "Detail A"`. The HTTP equivalent
+is `POST /api/v1/zones?layout=Model` with the DXF in the `file` multipart field.
+Each room lists its layout, native area unit, elevation and source handles.
+When rooms span layouts or a dense wall plane was skipped, the full drawing's
+`total_area` is null. Individual measured rooms remain available. Paper-layout
+areas use layout coordinates. Use model-space quantities for a physical estimate.
+
 Quantities reconcile to the two takeoff reports at their published two-decimal
 precision. Use the same output unit and `--join-mm 0.5` in each standalone takeoff to
 reproduce the default room tolerance. If room detection skips geometry, the affected

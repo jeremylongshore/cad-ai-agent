@@ -114,8 +114,14 @@ def test_shared_walls_and_other_layouts_do_not_create_overlaps(tmp_path):
     doc.modelspace().add_lwpolyline([(x + 4, y) for x, y in square], close=True)
     doc.layout().add_polyline2d(square, close=True)
     doc.saveas(path)
-    zones = detect_zones(load_dxf(path))
-    assert zones.zone_count == 3 and zones.total_area == 48 and not zones.warnings
+    context = load_dxf(path)
+    zones = detect_zones(context)
+    assert zones.zone_count == 3 and zones.total_area is None
+    assert len(zones.warnings) == 1 and "multiple layouts" in zones.warnings[0]
+    model = detect_zones(context, layout="Model")
+    assert model.total_area == 32 and not model.warnings
+    paper = detect_zones(context, layout=doc.layout().name)
+    assert paper.total_area == 16 and not paper.warnings
     schedule = compare_takeoff(path, path, unit="mm")
     area = next(row for row in schedule.rows if row.category.value == "area")
     assert area.before == area.after == 32 and area.status == "unchanged"

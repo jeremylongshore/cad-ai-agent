@@ -9,6 +9,8 @@ Implement on a feature branch. Explain the user-visible change, rationale and ve
 in the commit and PR. Run repo-sweep after each module, record its findings in Beads, and
 verify the pushed branch. Use [the Claude guide](CLAUDE.md) for architecture and test commands and [the Gemini guide](GEMINI.md) for review priorities.
 
+For zone totals, exercise a model room and a paper detail together and separately through the CLI and HTTP layout selector. Check a dense skipped plane beside a measured room, then compare an empty layout with an unknown name.
+
 For room classification, compare adjacent rooms in feet and millimeters. Verify the label handle, holes, shared walls and floors, then replay an archived version 7 schedule against its original pair.
 
 For physical quantities, verify the drawing units or the reviewed PDF viewport calibration.

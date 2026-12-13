@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import ezdxf
 import pytest
 from fastapi.testclient import TestClient
 
@@ -226,6 +227,32 @@ class TestV1Zones:
         data = response.json()
         assert sorted(zone["area"] for zone in data["zones"]) == [73912, 89928]
         assert data["total_area"] is None and "overlap" in data["warnings"][0]
+
+    def test_inspect_layout_areas_and_evidence(self, client, tmp_path):
+        doc = ezdxf.new(units=2)
+        room = doc.modelspace().add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True)
+        label = doc.modelspace().add_text("OFFICE", dxfattribs={"insert": (5, 5)})
+        doc.layouts.new("Detail A").add_lwpolyline([(0, 0), (3, 0), (3, 4), (0, 4)], close=True)
+        doc.layouts.new("Unused")
+        path = tmp_path / "details.dxf"
+        doc.saveas(path)
+
+        both = _upload(client, "/api/v1/zones", path).json()
+        assert both["total_area"] is None and both["total_area_unit"] is None
+        assert len(both["zones"]) == 2 and "multiple layouts" in both["warnings"][0]
+        model = _upload(client, "/api/v1/zones?layout=model", path).json()
+        assert (model["total_area"], model["total_area_unit"]) == (100, "square feet")
+        [office] = model["zones"]
+        assert office["space"] == "Model" and office["centroid"]["z"] == 0
+        assert office["source_handles"] == [room.dxf.handle]
+        assert office["classification_basis"] == "label" and office["label_handles"] == [
+            label.dxf.handle
+        ]
+        paper = _upload(client, "/api/v1/zones?layout=detail%20a", path).json()
+        assert (paper["total_area"], paper["total_area_unit"]) == (12, "square layout units")
+        empty = _upload(client, "/api/v1/zones?layout=Unused", path).json()
+        assert empty["total_area"] == 0 and empty["warnings"] == []
+        assert _upload(client, "/api/v1/zones?layout=absent", path).status_code == 422
 
     def test_zones_empty_drawing(self, client, tmp_path):
         dxf = create_empty_dxf(tmp_path)
