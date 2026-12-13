@@ -379,7 +379,7 @@ test('library comparison keeps the active drawing and exports both forms of chan
     const drawing = sources.getByRole('region', { name: 'After drawing view' });
     await expect.poll(() => drawing.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
     await sources.getByRole('button', { name: 'Fit drawing' }).click();
-    await expect.poll(() => drawing.evaluate(el => el.scrollWidth === el.clientWidth)).toBe(true);
+    await expect.poll(() => drawing.evaluate(el => el.scrollWidth === el.clientWidth && el.scrollHeight === el.clientHeight)).toBe(true);
     await sources.screenshot({ path: testInfo.outputPath('source-inspection.png') });
     await testInfo.attach('source-inspection.png', { path: testInfo.outputPath('source-inspection.png'), contentType: 'image/png' });
     await sources.getByRole('button', { name: 'Hide source drawings' }).click();

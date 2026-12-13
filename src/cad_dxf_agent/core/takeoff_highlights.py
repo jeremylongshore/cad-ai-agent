@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
@@ -25,7 +27,14 @@ if TYPE_CHECKING:
 
 # Both output formats use Matplotlib's process-wide rc settings.
 _RENDER_LOCK = Lock()
-_RENDER_SETTINGS = {"text.parse_math": False, "text.usetex": False}
+
+
+@contextmanager
+def _render_context() -> Iterator[None]:
+    from matplotlib import rc_context
+
+    with _RENDER_LOCK, rc_context({"text.parse_math": False, "text.usetex": False}):
+        yield
 
 
 @dataclass(frozen=True)
@@ -210,7 +219,6 @@ def render_row_previews(
     review: QuantityReview, row: QuantityDelta, first: Path, second: Path
 ) -> tuple[SourcePreview, SourcePreview]:
     """Draw a selected row from the same private DXFs used to verify its schedule."""
-    from matplotlib import rc_context
 
     def preview(path: Path, source: QuantitySource, *, before: bool) -> SourcePreview:
         page, location, handles = _source_figure(
@@ -221,7 +229,7 @@ def render_row_previews(
             return SourcePreview(output.getvalue(), location, handles)
 
     action = review.latest().get(row.row_id)
-    with _RENDER_LOCK, rc_context(_RENDER_SETTINGS):
+    with _render_context():
         return (
             preview(first, review.schedule.before, before=True),
             preview(second, review.schedule.after, before=False),
@@ -327,7 +335,6 @@ def render_source_highlights(
 ) -> None:
     """Render into a private staging file using snapshots from verified_source_drawings."""
     try:
-        from matplotlib import rc_context
         from matplotlib.backends.backend_pdf import PdfPages
     except ImportError as exc:
         raise ValueError(
@@ -340,7 +347,7 @@ def render_source_highlights(
         if row_id is not None
         else [r for r in schedule.rows if r.status != "unchanged" or r.row_id in latest]
     )
-    with _RENDER_LOCK, rc_context(_RENDER_SETTINGS), PdfPages(staging) as pdf:
+    with _render_context(), PdfPages(staging) as pdf:
         if row_id is None:
             _draw_index(pdf, review, rows, latest)
         if rows:
