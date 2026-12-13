@@ -96,7 +96,10 @@ class TestTakeoffExport:
         items = {item["category"]: item for item in report["items"]}
         assert (items["linear"]["quantity"], items["linear"]["unit"]) == (40, "ft")
         assert (items["area"]["quantity"], items["area"]["unit"]) == (100, "sq_ft")
-        assert items["area"]["notes"] == "Perimeter: 40.0 ft, floor elevation 5 ft"
+        assert items["area"]["name"].startswith("Room (")
+        assert items["area"]["notes"] == (
+            "Perimeter: 40.0 ft, floor elevation 5 ft, type basis: area_sq_ft"
+        )
         assert (items["symbol"]["quantity"], items["symbol"]["unit"]) == (1, "ea")
 
         code, output = _run([*args, "--csv"])
