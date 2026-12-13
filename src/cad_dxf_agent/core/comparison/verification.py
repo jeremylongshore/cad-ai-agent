@@ -1,4 +1,4 @@
-"""Verify reviewed annotation base heights on the bytes staged for delivery."""
+"""Verify approved annotation fields on the bytes staged for delivery."""
 
 from __future__ import annotations
 
@@ -6,54 +6,99 @@ import math
 from pathlib import Path
 
 import ezdxf
+from ezdxf.entities import MText
 
 from ...models.comparison_schema import ApplyResult, RevisionOp, RevisionOpType
 
 
-def verify_text_heights(path: Path, ops: list[RevisionOp], applied: ApplyResult) -> dict | None:
+def verify_annotations(path: Path, ops: list[RevisionOp], applied: ApplyResult) -> dict[str, dict]:
+    """Reopen once and return a receipt for each kind of successful annotation edit."""
     by_id = {op.op_id: op for op in ops}
-    checks = {}
+    checks: dict[tuple[str, str], dict] = {}
     for attempt in applied.applied:
-        if not attempt.success or attempt.op_type != RevisionOpType.MODIFY_ATTRIBUTES:
+        if not attempt.success or attempt.op_type not in (
+            RevisionOpType.MODIFY_TEXT,
+            RevisionOpType.MODIFY_ATTRIBUTES,
+        ):
             continue
         op = by_id[attempt.op_id]
-        for field, kind in (("height", "TEXT"), ("char_height", "MTEXT")):
-            if op.forward.keys() == {field} and op.reverse.keys() == {field}:
-                checks[op.target_handle, field] = {
-                    "op_id": op.op_id,
-                    "handle": op.target_handle,
-                    "entity_type": kind,
-                    "field": field,
-                    "expected": op.forward[field],
-                }
-    if not checks:
-        return None
-    rows = list(checks.values())
+        if op.op_type == RevisionOpType.MODIFY_TEXT and "mtext_columns" in op.forward:
+            field, kind = "mtext_columns", "MTEXT"
+        elif (
+            op.op_type == RevisionOpType.MODIFY_ATTRIBUTES
+            and op.forward.keys() == op.reverse.keys()
+        ):
+            if op.forward.keys() == {"char_height"}:
+                field, kind = "char_height", "MTEXT"
+            elif op.forward.keys() == {"height"}:
+                field, kind = "height", "TEXT"
+            else:
+                continue
+        else:
+            continue
+        checks[op.target_handle, field] = {
+            "op_id": op.op_id,
+            "handle": op.target_handle,
+            "entity_type": kind,
+            "field": field,
+            "expected": op.forward[field],
+        }
+
+    reports: dict[str, dict] = {}
+    for row in checks.values():
+        key = (
+            "mtext_content_verification"
+            if row["field"] == "mtext_columns"
+            else "text_height_verification"
+        )
+        reports.setdefault(key, {"status": "verified", "checks": []})["checks"].append(row)
+    if not reports:
+        return reports
     try:
         saved = ezdxf.readfile(path)
+        owner = saved.modelspace().layout_key
     except (OSError, ezdxf.DXFError, UnicodeError) as exc:
-        return {"status": "failed", "checks": rows, "error": f"Cannot reopen staged DXF: {exc}"}
-    errors = []
-    owner = saved.modelspace().layout_key
-    for row in rows:
-        entity = saved.entitydb.get(row["handle"])
-        actual = None
-        if (
-            entity is not None
-            and entity.dxftype() == row["entity_type"]
-            and entity.dxf.owner == owner
-        ):
-            actual = getattr(entity.dxf, row["field"])
-        row["actual"] = actual
-        if actual is None or not math.isclose(actual, row["expected"], rel_tol=1e-12):
-            errors.append(
-                f"{row['entity_type']} {row['handle']} {row['field']} "
-                f"expected {row['expected']}, reopened as {actual}"
+        for report in reports.values():
+            report.update(status="failed", error=f"Cannot reopen staged DXF: {exc}")
+        return reports
+
+    for report in reports.values():
+        errors = []
+        for row in report["checks"]:
+            entity = saved.entitydb.get(row["handle"])
+            actual = None
+            if (
+                entity is not None
+                and entity.dxf.owner == owner
+                and entity.dxftype() == row["entity_type"]
+            ):
+                if isinstance(entity, MText) and row["field"] == "mtext_columns":
+                    actual = (
+                        [entity.text, *(c.text for c in entity.columns.linked_columns)]
+                        if entity.columns
+                        else [entity.text]
+                    )
+                else:
+                    actual = getattr(entity.dxf, row["field"])
+            row["actual"] = actual
+            if row["field"] == "mtext_columns":
+                if actual != row["expected"]:
+                    errors.append(
+                        f"MTEXT {row['handle']} reopened with different native column content"
+                    )
+            elif not isinstance(actual, (float, int)) or not math.isclose(
+                actual, row["expected"], rel_tol=1e-12
+            ):
+                errors.append(
+                    f"{row['entity_type']} {row['handle']} {row['field']} "
+                    f"expected {row['expected']}, reopened as {actual}"
+                )
+        if errors:
+            report.update(
+                status="failed", error="Saved annotation verification failed: " + ", ".join(errors)
             )
-    if errors:
-        return {
-            "status": "failed",
-            "checks": rows,
-            "error": "Saved height verification failed: " + ", ".join(errors),
-        }
-    return {"status": "verified", "checks": rows}
+    return reports
+
+
+def verification_error(reports: dict[str, dict]) -> str:
+    return ". ".join(r["error"] for r in reports.values() if r["status"] == "failed")

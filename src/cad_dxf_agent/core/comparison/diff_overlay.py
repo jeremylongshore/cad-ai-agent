@@ -24,6 +24,7 @@ from ...otel import get_tracer
 from ..comparison_sources import source_hash, source_hashes
 from ..save_as import staged_save
 from ..units import conversion_factor, drawing_unit_from_document
+from .annotations import mtext_columns
 from .circular import circular_properties
 from .polyline import native_polyline
 
@@ -167,8 +168,9 @@ def _draw_snapshot(
                 },
             )
         else:
+            record = snap.attributes.get("annotation")
             msp.add_mtext(
-                text,
+                "".join(mtext_columns(record)) if record else text,
                 dxfattribs={
                     "layer": layer,
                     "insert": _xyz(snap.points[0]),

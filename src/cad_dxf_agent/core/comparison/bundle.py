@@ -23,7 +23,7 @@ from ..comparison_sources import source_hashes
 from ..plan_converter import drawing_digest
 from ..save_as import staged_artifacts
 from .engine import ComparisonEngine, ComparisonOutputs
-from .verification import verify_text_heights
+from .verification import verification_error, verify_annotations
 
 logger = logging.getLogger(__name__)
 
@@ -127,17 +127,16 @@ def export_bundle(
             try:
                 staged_drawing = staging / drawing_path.name
                 updated_doc.saveas(str(staged_drawing))
-                verification = verify_text_heights(staged_drawing, ops, apply_result)
-                if verification:
-                    metadata["text_height_verification"] = verification
-                if verification and verification["status"] == "failed":
+                verification = verify_annotations(staged_drawing, ops, apply_result)
+                metadata.update(verification)
+                if error := verification_error(verification):
                     staged_drawing.unlink()
                     drawing_path = updated_path = None
                     receipt = apply_result.model_copy(deep=True)
                     for attempt in receipt.applied:
                         if attempt.success:
                             attempt.success = False
-                            attempt.error = f"Drawing withheld. {verification['error']}"
+                            attempt.error = f"Drawing withheld. {error}"
                     metadata.update(
                         apply_outcome="failed",
                         partial_drawing=None,

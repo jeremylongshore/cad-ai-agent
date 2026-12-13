@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import math
 import re
+from itertools import zip_longest
 from typing import Any
 
 from ezdxf.entities import Attrib, MText, Text, Textstyle
+from ezdxf.entities.mtext import ColumnType
 from ezdxf.math import Matrix44, Vec3
 
 # Copy rendering values only. Handles and ownership belong to the target drawing.
@@ -129,7 +131,7 @@ def transform_annotations(attributes: dict, matrix: Matrix44) -> None:
 
 
 # Consume escaped backslashes so literal text such as "\\H2;" is preserved.
-_INLINE_HEIGHT = re.compile(r"\\\\|\\H([+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?);")
+_HEIGHT_COMMAND = re.compile(r"\\\\|\\H([+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)(x?);")
 
 
 def mtext_columns(record: dict) -> list[str]:
@@ -144,7 +146,104 @@ def mtext_columns(record: dict) -> list[str]:
 
             def scale_absolute_height(match: re.Match[str]) -> str:
                 value = match.group(1)
-                return match[0] if value is None else rf"\H{float(value) * scale:.15g};"
+                return match[0] if value is None or match[2] else rf"\H{float(value) * scale:.15g};"
 
-            return [_INLINE_HEIGHT.sub(scale_absolute_height, content) for content in contents]
+            return [_HEIGHT_COMMAND.sub(scale_absolute_height, content) for content in contents]
     return contents
+
+
+_COLUMN_BREAK = re.compile(r"\\\\|\\N")
+
+
+def _split_columns(contents: list[str]) -> list[str]:
+    """Expose explicit column breaks in R2018 as well as pre-R2018 linked boundaries."""
+    columns = []
+    for text in contents:
+        start = 0
+        for token in _COLUMN_BREAK.finditer(text):
+            if token[0] == r"\N":
+                columns.append(text[start : token.end()])
+                start = token.end()
+        if start < len(text) or not start:
+            columns.append(text[start:])
+    return columns
+
+
+def mtext_format_key(record: dict) -> list[str]:
+    def normalize_height(token: re.Match[str]) -> str:
+        if token[1] is None:
+            return token[0]
+        return rf"\H{float(token[1]):.12g}{token[2]};"
+
+    return [
+        _HEIGHT_COMMAND.sub(normalize_height, text)
+        for text in _split_columns(mtext_columns(record))
+    ]
+
+
+_FORMAT_COMMAND = re.compile(r"\\\\|\\([HhCcFfWwTtQqAaSp])[^;\\{}]*;|\\([LlOoKk])")
+_FORMAT_NAMES = {
+    "H": "height",
+    "C": "color",
+    "F": "font",
+    "W": "width",
+    "T": "tracking",
+    "Q": "oblique angle",
+    "A": "alignment",
+    "S": "stacking",
+    "P": "paragraph format",
+    "L": "underline",
+    "O": "overline",
+    "K": "strike-through",
+}
+
+
+def _format_commands(text: str) -> dict[str, list[str]]:
+    commands: dict[str, list[str]] = {}
+    for match in _FORMAT_COMMAND.finditer(text):
+        code = match[1] or match[2]
+        if code:
+            commands.setdefault(_FORMAT_NAMES[code.upper()], []).append(match[0])
+    return commands
+
+
+def describe_mtext_format(before: list[str], after: list[str]) -> str:
+    """Show the first differing native run per column, even in long notes."""
+    edits = []
+    for i, (old, new) in enumerate(zip_longest(before, after), start=1):
+        if old == new:
+            continue
+        if old is None or new is None:
+            edits.append(f"column {i} {'removed' if new is None else 'added'}")
+            continue
+        index = next(
+            (k for k, (a, b) in enumerate(zip(old, new, strict=False)) if a != b),
+            min(len(old), len(new)),
+        )
+        start, end = max(0, index - 20), index + 32
+        original, revised = _format_commands(old), _format_commands(new)
+        changed = sorted(
+            k for k in original.keys() | revised.keys() if original.get(k) != revised.get(k)
+        )
+        properties = ", ".join(changed) or "formatting scope"
+        edits.append(f"column {i} ({properties}) from {old[start:end]!r} to {new[start:end]!r}")
+    return "Change MTEXT inline formatting in " + ", ".join(edits)
+
+
+def mtext_edit_payload(record: dict, target: dict) -> dict:
+    """Express a wording or formatting approval in the target's native column storage."""
+    contents = mtext_columns(record)
+    layout = record.get("columns", {})
+    target_layout = target.get("columns", {})
+    target_parts = 1 + len(target_layout.get("linked", []))
+    if len(contents) != target_parts and layout.get("column_type") == ColumnType.STATIC:
+        joined = "".join(contents)
+        parts = _split_columns([joined])
+        if len(contents) == 1 and len(parts) == target_parts:
+            contents = parts
+        elif target_parts == 1 and parts == contents:
+            contents = [joined]
+    return {
+        "mtext_columns": contents,
+        "mtext_layout": [layout.get("column_type"), layout.get("count")],
+    }
