@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Sequence
 from contextlib import closing, contextmanager
@@ -55,6 +56,18 @@ class ViewportCalibration(BaseModel):
         return factor
 
 
+def read_evidence_json(path: Path):
+    def unique_fields(pairs):
+        fields = {}
+        for name, value in pairs:
+            if name in fields:
+                raise ValueError(f"duplicate field {name!r} in {path.name}")
+            fields[name] = value
+        return fields
+
+    return json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
+
+
 class CalibrationSet(BaseModel):
     model_config = ConfigDict(extra="forbid")
     schema_version: Literal[1]
@@ -62,13 +75,14 @@ class CalibrationSet(BaseModel):
 
     @classmethod
     def read(cls, path: Path, frame: PageFrame) -> CalibrationSet:
-        result = cls.model_validate_json(path.read_bytes())
+        result = cls.model_validate(read_evidence_json(path))
         if any(v.frame.source_sha256 != frame.source_sha256 for v in result.viewports):
             raise ValueError("calibration belongs to a different source revision")
         return result
 
 
 class LengthMeasurement(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     frame: PageFrame
     line: Segment
     physical_length: PositiveLength
@@ -77,6 +91,7 @@ class LengthMeasurement(BaseModel):
 
 
 class PathMeasurement(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     frame: PageFrame
     vertices: list[Point]
     segment_lengths: list[PositiveLength]
@@ -86,6 +101,7 @@ class PathMeasurement(BaseModel):
 
 
 class TracedArea(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     vertices: list[Point]
     physical_area: Annotated[float, Field(gt=0, allow_inf_nan=False)]
 

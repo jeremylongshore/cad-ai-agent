@@ -567,3 +567,165 @@ def test_connected_path_picker_shows_ordered_legs_and_undo(monkeypatch):
     assert done == [True]
     assert [x for x, _ in picked] == pytest.approx([10, 10, 50])
     assert [y for _, y in picked] == pytest.approx([10, 40, 40])
+
+
+def review_pdf(report, source, scales, output=None):
+    args = [
+        "review-pdf-measurement",
+        str(report),
+        "--source",
+        str(source),
+        "--calibration",
+        str(scales),
+    ]
+    if output is not None:
+        args.extend(["--pdf", str(output)])
+    return main(args)
+
+
+@pytest.mark.parametrize("kind", ["straight", "route", "area", "legacy"])
+def test_review_recomputes_saved_measurement(plans, tmp_path, capsys, kind):
+    scales, report = tmp_path / "scale.json", tmp_path / "report.json"
+    assert calibrate(plans, scales) == 0
+    capsys.readouterr()
+    if kind == "straight":
+        assert measure(plans, scales) == 0
+    elif kind == "route":
+        assert route(plans, scales, [(10, 20), (30, 50), (80, 50)]) == 0
+    else:
+        assert (
+            trace(
+                plans,
+                scales,
+                [(10, 10), (90, 10), (90, 90), (10, 90)],
+                openings=[(20, 20, 40, 20, 40, 40)] if kind == "area" else [],
+            )
+            == 0
+        )
+    data = json.loads(capsys.readouterr().out)
+    if kind == "legacy":
+        for field in ("openings", "gross_area", "deducted_area"):
+            del data[field]
+    report.write_text(json.dumps(data))
+    assert review_pdf(report, plans, scales) == 0
+    assert "Verified" in capsys.readouterr().out
+    if kind == "route":
+        data["segment_lengths"].reverse()
+    elif kind == "area":
+        data["openings"][0]["physical_area"] *= 2
+    elif kind == "legacy":
+        data["physical_area"] *= 2
+    else:
+        data["physical_length"] *= 2
+    report.write_text(json.dumps(data))
+    out = tmp_path / "invalid.pdf"
+    assert review_pdf(report, plans, scales, out) == 2
+    assert "differs" in capsys.readouterr().err
+    assert not out.exists()
+
+
+def test_review_requires_independent_calibration_and_exact_source(plans, tmp_path, capsys):
+    scales, report, inset = (tmp_path / f"{name}.json" for name in ("scale", "report", "inset"))
+    assert calibrate(plans, scales) == 0
+    assert (
+        calibrate(
+            plans, inset, (45, 40, 65, 80), (45, 50, 55, 50), 40, "mm", ("--extend", str(scales))
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert measure(plans, scales) == 0
+    report.write_text(capsys.readouterr().out)
+    assert review_pdf(report, plans, inset) == 2
+    assert "conflicting" in capsys.readouterr().err
+    original = report.read_text()
+    report.write_text(original.replace('"unit":', '"unit":"ft","unit":', 1))
+    assert review_pdf(report, plans, scales) == 2
+    assert "duplicate field" in capsys.readouterr().err
+    data = json.loads(original)
+    data["vertices"] = data["line"]
+    report.write_text(json.dumps(data))
+    assert review_pdf(report, plans, scales) == 2
+    assert "Extra inputs" in capsys.readouterr().err
+    del data["vertices"]
+    data["calibrations"] = []
+    report.write_text(json.dumps(data))
+    assert review_pdf(report, plans, scales) == 2
+    assert "calibrations differs" in capsys.readouterr().err
+    report.write_text(original)
+    plans.write_bytes(plans.read_bytes() + b"\n")
+    assert review_pdf(report, plans, scales) == 2
+    assert "source revision" in capsys.readouterr().err
+
+
+def test_review_pdf_never_overwrites_sources_or_racing_destination(
+    plans, tmp_path, capsys, monkeypatch
+):
+    from cad_dxf_agent.core import pdf_measure_highlights as highlights
+
+    scales, report = tmp_path / "scale.json", tmp_path / "report.json"
+    assert calibrate(plans, scales) == 0
+    capsys.readouterr()
+    assert measure(plans, scales) == 0
+    report.write_text(capsys.readouterr().out)
+    original = plans.read_bytes()
+    assert review_pdf(report, plans, scales, plans) == 2
+    assert "already exists" in capsys.readouterr().err
+    assert plans.read_bytes() == original
+    out = tmp_path / "racing.pdf"
+
+    def racing_draw(pdf, *args):
+        from matplotlib.figure import Figure
+
+        pdf.savefig(Figure())
+        out.write_bytes(b"existing review")
+
+    monkeypatch.setattr(highlights, "_draw_page", racing_draw)
+    assert review_pdf(report, plans, scales, out) == 2
+    assert out.read_bytes() == b"existing review"
+    error = capsys.readouterr()
+    assert not error.out
+    assert "exists" in error.err.lower()
+
+
+def test_review_marks_rotated_crop_on_sheet_and_detail(tmp_path, capsys):
+    import numpy as np
+
+    pdf = FPDF(unit="pt", format=(200, 300), orientation="L")
+    pdf.add_page()
+    pdf.set_draw_color(0, 175, 0)
+    pdf.set_line_width(8)
+    pdf.line(10, 70, 100, 70)
+    original, source = tmp_path / "plan.pdf", tmp_path / "rotated.pdf"
+    pdf.output(original)
+    with pdfium.PdfDocument(original) as doc:
+        p = doc[0]
+        p.set_cropbox(5, 95, 145, 195)
+        p.set_rotation(90)
+        p.close()
+        doc.save(source)
+    scales, report, out = tmp_path / "scale.json", tmp_path / "report.json", tmp_path / "output.pdf"
+    assert calibrate(source, scales, (0, 0, 100, 140), (75, 5, 75, 65)) == 0
+    capsys.readouterr()
+    assert measure(source, scales, (35, 5, 35, 95)) == 0
+    report.write_text(capsys.readouterr().out)
+    assert review_pdf(report, source, scales, out) == 0
+    with pdfium.PdfDocument(out) as doc:
+        assert len(doc) == 2
+        green_widths = []
+        for number in range(2):
+            page = doc[number]
+            bitmap = page.render(scale=2)
+            pixels = np.asarray(bitmap.to_pil().convert("RGB"))
+            r, g, b = pixels.transpose(2, 0, 1)
+            green = (g > 110) & (r < 50) & (b < 50)
+            red = (r > 145) & (g < 80) & (b < 105)
+            rows = np.where(green.any(axis=1))[0]
+            mid = rows[len(rows) // 2]
+            band, mark = np.where(green[mid])[0], np.where(red[mid])[0]
+            assert band.min() < mark.min() <= mark.max() < band.max()
+            assert abs(band.mean() - mark.mean()) < 2
+            green_widths.append(band.max() - band.min())
+            bitmap.close()
+            page.close()
+        assert green_widths[1] > green_widths[0]
