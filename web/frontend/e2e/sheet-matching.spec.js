@@ -13,6 +13,8 @@ test('review ambiguous sheets across two original PDF sets', { tag: '@seeded-wor
   const initial = await listing;
   const ids = body => body.documents.map(d => d.doc_id).sort();
   const initialIds = ids(await initial.json());
+  const token = await initial.request().headerValue('authorization');
+  const headers = token ? { Authorization: token } : {};
   await page.getByRole('button', { name: 'Match sheet sets' }).click();
   const dialog = page.getByRole('dialog', { name: 'Match sheet sets' });
   const submit = async name => {
@@ -38,18 +40,26 @@ test('review ambiguous sheets across two original PDF sets', { tag: '@seeded-wor
     const response = await submit('Confirm pair');
     expect(response.status()).toBe(200);
     await expect(dialog.getByText('page:2 → page:4')).toBeVisible();
-    return response;
   };
   await confirm();
   expect((await submit('Undo pair')).status()).toBe(200);
   await expect(dialog.getByText('page:2 → page:4')).toHaveCount(0);
-  const finalResponse = await confirm();
+  await confirm();
   const download = page.waitForEvent('download');
   await dialog.getByRole('button', { name: 'Download sheet report' }).click();
   const reportPath = info.outputPath('sheet-matches.json');
   await (await download).saveAs(reportPath);
   const downloaded = await readFile(reportPath);
-  expect(downloaded.equals(await finalResponse.body())).toBe(true);
+  const replay = await page.request.post('/api/sheet-matches', {
+    headers,
+    multipart: {
+      before: { name: 'issued.pdf', mimeType: 'application/pdf', buffer: await readFile(before) },
+      after: { name: 'revised.pdf', mimeType: 'application/pdf', buffer: await readFile(after) },
+      pairs: JSON.stringify([['page:2', 'page:4']]),
+    },
+  });
+  expect(replay.status()).toBe(200);
+  expect(downloaded.equals(await replay.body())).toBe(true);
   const report = JSON.parse(downloaded.toString('utf8'));
   expect(report.matches.map(p => [p.before, p.after, p.method])).toEqual([
     ['page:2', 'page:4', 'reviewer'], ['page:1', 'page:3', 'automatic'],
@@ -64,8 +74,7 @@ test('review ambiguous sheets across two original PDF sets', { tag: '@seeded-wor
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Match sheet sets' })).toBeFocused();
-  const token = await initial.request().headerValue('authorization');
-  const finalList = await page.request.get(initial.url(), { headers: token ? { Authorization: token } : {} });
+  const finalList = await page.request.get(initial.url(), { headers });
   expect(ids(await finalList.json())).toEqual(initialIds);
   expect(logs).toEqual([]);
 });
