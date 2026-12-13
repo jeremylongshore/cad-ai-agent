@@ -23,6 +23,12 @@ test('compare verified slab quantities and reopen the signed difference on both 
   const dialog = page.getByRole('dialog', { name: 'Compare PDF quantities' });
   const put = (label, file) => dialog.getByLabel(label, { exact: true }).setInputFiles(file);
   const click = name => dialog.getByRole('button', { name, exact: true }).click();
+  const submit = async (name, status) => {
+    const completed = page.waitForResponse(response =>
+      response.url().endsWith('/api/pdf/changes') && response.request().method() === 'POST');
+    await click(name);
+    expect((await completed).status()).toBe(status);
+  };
   const originals = async () => {
     await put('Before PDF', path.join(slab, 'slab.pdf'));
     await put('After PDF', path.join(slab, 'addendum.pdf'));
@@ -33,7 +39,7 @@ test('compare verified slab quantities and reopen the signed difference on both 
   await put('Before measurement', path.join(records, 'issued-area.json'));
   await put('After measurement', path.join(records, 'area.json'));
   await dialog.getByLabel('Scope measured on both drawings').fill('Level 01 slab');
-  await click('Calculate change');
+  await submit('Calculate change', 200);
   const result = dialog.getByRole('region', { name: 'Verified PDF quantity change' });
   await expect(result.getByLabel('Verified quantity difference')).toHaveText('+60.00 ft²');
   for (const [filename, number, total] of [['slab.pdf', 1, '1120.00 ft²'], ['addendum.pdf', 2, '1180.00 ft²']]) {
@@ -82,13 +88,13 @@ test('compare verified slab quantities and reopen the signed difference on both 
   await dialog.getByLabel('Comparison mode').selectOption('reopen');
   await originals();
   await put('Saved change JSON', saved);
-  await click('Verify saved change');
+  await submit('Verify saved change', 200);
   await expect(result.getByLabel('Verified quantity difference')).toHaveText('+60.00 ft²');
   await click('Edit inputs');
   const altered = JSON.parse(await readFile(saved, 'utf8'));
   altered.delta = '600.00';
   await put('Saved change JSON', { name: 'changed.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(altered)) });
-  await click('Verify saved change');
+  await submit('Verify saved change', 422);
   await expect(dialog.getByRole('alert')).toContainText('differs');
   await expect(dialog.getByRole('button', { name: 'Save change CSV' })).toHaveCount(0);
   await click('Close');
