@@ -21,6 +21,7 @@ from ...models.comparison_schema import (
 from ...otel import get_tracer
 from ..dxf_reader import _elevation, _extract_mtext_geometry, _extract_text_geometry, _point
 from .annotations import capture_annotation, transform_annotations
+from .appearance import appearance_reader
 from .block_references import block_instance_properties
 
 logger = logging.getLogger(__name__)
@@ -70,6 +71,7 @@ def extract_snapshots(
 
         snapshots: list[GeometrySnapshot] = []
 
+        read_appearance = appearance_reader(doc, unit_scale)
         for entity in msp:
             dxf_type = entity.dxftype()
 
@@ -85,6 +87,7 @@ def extract_snapshots(
 
             snap = _extract_one(entity, dxf_type)
             if snap is not None:
+                snap.attributes["appearance"] = read_appearance(entity)
                 snapshots.append(snap)
 
         # Detect xrefs and dynamic blocks in INSERT entities

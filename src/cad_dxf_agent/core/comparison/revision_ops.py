@@ -13,6 +13,7 @@ from ...models.comparison_schema import (
     RevisionOp,
     RevisionOpType,
 )
+from .appearance import describe_appearance
 from .block_definitions import block_review_note
 from .block_references import array_description
 
@@ -127,6 +128,8 @@ def _ops_for_added(change: EntityChange, change_index: int) -> list[RevisionOp]:
     assert change.revision_snapshot is not None
     snap = change.revision_snapshot
     description = f"Add {snap.entity_type} on {snap.layer}"
+    if appearance := snap.attributes.get("appearance"):
+        description += ". " + describe_appearance({}, appearance)
     if record := snap.attributes.get("block_definition"):
         description += f". {block_review_note(snap.block_name or '', record)}"
     return [
@@ -167,6 +170,24 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
     assert change.revision_snapshot is not None
     mods = change.modifications or {}
     ops: list[RevisionOp] = []
+
+    if "appearance" in mods:
+        appearance = mods["appearance"]
+        ops.append(
+            RevisionOp(
+                op_id=_make_id(),
+                op_type=RevisionOpType.MODIFY_ATTRIBUTES,
+                change_index=change_index,
+                target_handle=change.master_snapshot.handle,
+                target_layer=change.master_snapshot.layer,
+                forward={"appearance": appearance["to"]},
+                reverse={"appearance": appearance["from"]},
+                confidence=change.confidence,
+                match_method=change.match_method,
+                description="Change appearance: "
+                + describe_appearance(appearance["from"], appearance["to"]),
+            )
+        )
 
     if "block_definition" in mods:
         master, revised = change.master_snapshot, change.revision_snapshot

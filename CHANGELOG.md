@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Preserve DXF entity color, lineweight, transparency and linetype overrides in approved additions. Review appearance-only changes independently and report incompatible layer or dash definitions before issuing a drawing.
+
 - Deliver added and edited native DXF ellipses in R2000 and newer drawings. Partial ellipses preserve their reviewed axes and swept endpoints after alignment and unit conversion.
 
 - Apply approved native DXF arcs and preserve their plane, swept endpoints and signed thickness in the delivered drawing and overlay. Reordered concentric arcs and equivalent rotated, mixed-unit revisions retain their matches.

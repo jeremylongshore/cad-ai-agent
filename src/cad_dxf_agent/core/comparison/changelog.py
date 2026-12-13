@@ -14,6 +14,7 @@ from ...models.comparison_schema import (
     EntityChange,
 )
 from ...otel import get_tracer
+from .appearance import describe_appearance
 from .block_references import array_description
 
 # Diff summary warning thresholds
@@ -216,6 +217,9 @@ def _describe_modified(change: EntityChange) -> str:
     c = snap.centroid
     parts = [f"{snap.entity_type.value} on layer {snap.layer} modified at ({c.x:.1f}, {c.y:.1f})"]
     if change.modifications:
+        if "appearance" in change.modifications:
+            edit = change.modifications["appearance"]
+            parts.append(describe_appearance(edit["from"], edit["to"]))
         if "block_array" in change.modifications:
             grid = change.modifications["block_array"]
             parts.append(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 from collections import defaultdict
 
@@ -137,6 +138,8 @@ def _fingerprint(snap: GeometrySnapshot) -> str:
         snap.matching_block_name or "",
         attrib_str,
     ]
+    if appearance := snap.attributes.get("appearance"):
+        parts.append(json.dumps(appearance, sort_keys=True))
     if snap.entity_type.value == "ELLIPSE" and {"major_axis", "ratio"} <= snap.attributes.keys():
         parts.append(str(ellipse_fingerprint(snap.attributes)))
     if snap.entity_type.value in ("ARC", "CIRCLE"):

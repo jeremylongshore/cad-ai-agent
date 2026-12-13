@@ -28,6 +28,7 @@ from ...models.comparison_schema import (
     RevisionOpType,
 )
 from .annotations import COLUMN_FIELDS, MTEXT_FIELDS, STYLE_FIELDS, TEXT_FIELDS, style_data
+from .appearance import prepare_appearance, set_appearance
 from .approval import approval_error
 from .block_definitions import remember_import
 from .block_references import INSTANCE_FIELDS
@@ -158,7 +159,11 @@ class RevisionApplier:
             if op.op_type == RevisionOpType.MODIFY_ATTRIBUTES:
                 if isinstance(entity, MText) and "text" in op.forward:
                     rollback.callback(setattr, entity, "text", entity.text)
-                if isinstance(entity, Polyline) and {"layer", "linetype"}.intersection(op.forward):
+                if isinstance(entity, Polyline) and {
+                    "layer",
+                    "linetype",
+                    "appearance",
+                }.intersection(op.forward):
                     # Native setters propagate these attributes to the linked vertices.
                     for vertex in entity.vertices:
                         rollback.callback(setattr, vertex, "dxf", vertex.dxf.copy(vertex))
@@ -210,6 +215,24 @@ class RevisionApplier:
         )
 
     def _apply_add(self, op: RevisionOp) -> AppliedRevisionOp:
+        snapshot = op.forward.get("snapshot", {})
+        appearance = snapshot.get("attributes", {}).get("appearance")
+        with ExitStack() as rollback:
+            props = None
+            if appearance is not None:
+                layer = snapshot.get("layer", op.target_layer)
+                props = prepare_appearance(self.doc, layer, appearance, rollback)
+            result = self._add_entity(op)
+            if result.success:
+                if props is not None:
+                    assert result.entity_handle is not None
+                    entity = self._find_entity(result.entity_handle)
+                    rollback.callback(self.msp.delete_entity, entity)
+                    set_appearance(entity, props)
+                rollback.pop_all()
+            return result
+
+    def _add_entity(self, op: RevisionOp) -> AppliedRevisionOp:
         snapshot = op.forward.get("snapshot", {})
         entity_type = snapshot.get("entity_type", "")
         layer = snapshot.get("layer", op.target_layer)
@@ -391,6 +414,23 @@ class RevisionApplier:
                 op_type=op.op_type,
                 success=False,
                 error=f"Entity {op.target_handle} not found",
+            )
+
+        if "appearance" in op.forward:
+            if op.forward.keys() != {"appearance"}:
+                raise ValueError("Appearance requires a separate review operation.")
+            with ExitStack() as rollback:
+                props = prepare_appearance(
+                    self.doc, entity.dxf.layer, op.forward["appearance"], rollback
+                )
+                set_appearance(entity, props)
+                rollback.pop_all()
+            return AppliedRevisionOp(
+                op_id=op.op_id,
+                op_type=op.op_type,
+                entity_handle=op.target_handle,
+                description=op.description,
+                success=True,
             )
 
         if entity.dxftype() in ("ARC", "CIRCLE"):
