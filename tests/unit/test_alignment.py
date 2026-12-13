@@ -714,6 +714,37 @@ class TestManualAlignment:
         assert abs(result.translation[0] - (-5.0)) < 0.1
         assert abs(result.translation[1] - (-3.0)) < 0.1
 
+    @pytest.mark.parametrize("reverse", [False, True])
+    @pytest.mark.parametrize("side", ["original", "revision"])
+    def test_conflicting_control_pairs(self, side, reverse):
+        points = [((0, 0), (5, 0)), ((10, 0), (5, 0))]
+        if side == "original":
+            points = [(b, a) for a, b in points]
+        if reverse:
+            points.reverse()
+        config = AlignmentConfig(enabled=True, control_points=points)
+        with pytest.raises(ValueError, match=f"Control pairs 1 and 2 reuse the same {side}"):
+            align_drawings([], [], config)
+
+    @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+    def test_nonfinite_control_pair(self, value):
+        config = AlignmentConfig(enabled=True, control_points=[((1, 0), (value, 0))])
+        with pytest.raises(ValueError, match="Control pair 1 needs finite coordinates"):
+            try_manual_alignment([], [], config)
+
+    @pytest.mark.parametrize("count", [1, 2, 3])
+    def test_repeated_pairs_have_no_extra_weight(self, count):
+        pairs = [((0, 0), (5, 0)), ((20, 1), (5, 20)), ((0, 15), (-10, 0))][:count]
+        original = [_make_snap(*a) for a, _ in pairs]
+        revised = [_make_snap(*b) for _, b in pairs]
+
+        def solve(controls):
+            return align_drawings(original, revised, AlignmentConfig(control_points=controls))
+
+        expected = solve(pairs)
+        assert expected.diagnostics.match_count == count
+        assert solve([pairs[0], *pairs, pairs[-1]]) == expected
+
     def test_manual_with_offset_pair(self, tmp_path):
         """Offset DXF pair + correct control points → high confidence."""
         master_path, rev_path = make_offset_pair(tmp_path, dx=5.0, dy=3.0)

@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Manual DXF alignment rejects contradictory and non-finite control points, counts repeated pairs once, and lets workstation reviewers undo a bad pair while keeping the prior comparison.
+
 - Mixed-unit DXF alignment now converts native revision control points and geometry to master units consistently in the CLI, workstation preview and comparison. Profile exclusion regions use the same units on both sources.
 
 - Re-exporting the office example or the same reviewed DXF or PDF quantities now produces an identical ZIP on the same software stack. A recipient can compare the whole delivery by SHA-256.

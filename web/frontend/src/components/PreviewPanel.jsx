@@ -218,13 +218,12 @@ export default function PreviewPanel({
     setCurrentPairSide('master');
   }, [pickingMode]);
 
-  const handleRealign = useCallback(() => {
+  const handleRealign = useCallback(async () => {
     if (!onRealign) return;
     const pairs = controlPoints
       .filter((p) => p.master && p.revision)
       .map((p) => `${p.master.x},${p.master.y}:${p.revision.x},${p.revision.y}`);
-    if (pairs.length > 0) {
-      onRealign(pairs);
+    if (pairs.length && await onRealign(pairs)) {
       setPickingMode(false);
     }
   }, [controlPoints, onRealign]);
@@ -373,10 +372,14 @@ export default function PreviewPanel({
             {pickingMode && (
               <div className="compare-float-bar compare-float-bar--instruction">
                 Click matching points: {currentPairSide === 'master' ? 'Original' : 'Revision'} ({completePairs}/4 pairs)
-                <button className="btn btn--sm btn--primary" onClick={handleRealign} disabled={completePairs === 0 || loading}>
+                <button className="btn btn--sm btn--primary" onClick={handleRealign} disabled={completePairs === 0 || currentPairSide !== 'master' || loading}>
                   Re-align
                 </button>
-                <button className="btn btn--sm btn--ghost" onClick={() => { setPickingMode(false); setControlPoints([]); }}>
+                <button className="btn btn--sm btn--ghost" disabled={!controlPoints.length || loading} onClick={() => {
+                  setControlPoints(prev => prev.slice(0, -1));
+                  setCurrentPairSide('master');
+                }}>Undo last pair</button>
+                <button className="btn btn--sm btn--ghost" disabled={loading} onClick={() => { setPickingMode(false); setControlPoints([]); }}>
                   Cancel
                 </button>
               </div>
@@ -392,7 +395,7 @@ export default function PreviewPanel({
                   <DxfViewerComponent
                     ref={compareOriginalRef}
                     dxfUrl={dxfUrls.original}
-                    pickingMode={pickingMode && currentPairSide === 'master'}
+                    pickingMode={pickingMode && !loading && controlPoints.length < 4 && currentPairSide === 'master'}
                     controlSide="master"
                     controlPoints={pickingMode ? controlPoints : null}
                     onPointClick={handleMasterPointClick}
@@ -405,7 +408,7 @@ export default function PreviewPanel({
                   <DxfViewerComponent
                     ref={compareChangesRef}
                     dxfUrl={pickingMode ? dxfUrls.revision : dxfUrls.comparison}
-                    pickingMode={pickingMode && currentPairSide === 'revision'}
+                    pickingMode={pickingMode && !loading && currentPairSide === 'revision'}
                     controlSide="revision"
                     controlPoints={pickingMode ? controlPoints : null}
                     onPointClick={handleRevisionPointClick}

@@ -535,7 +535,7 @@ export function useSession() {
   }, [sessionId]);
 
   const handleRealign = useCallback(async (controlPointStrings) => {
-    if (!sessionId) return;
+    if (!sessionId) return false;
     setLoading(true);
     setError(null);
     try {
@@ -546,7 +546,7 @@ export function useSession() {
       setWizardStep(2);
       setAlignmentResult(alignData);
       setMessages((prev) => [...prev,
-        msg('system', `Re-aligned with ${controlPointStrings.length} control point(s): ${alignData.method} (${(alignData.confidence * 100).toFixed(0)}% confidence)`),
+        msg('system', `Re-aligned with ${alignData.diagnostics.match_count} distinct control point(s): ${alignData.method} (${(alignData.confidence * 100).toFixed(0)}% confidence)`),
       ]);
 
       // Re-run diff with new alignment
@@ -566,9 +566,11 @@ export function useSession() {
       } catch (dxfErr) {
         console.warn('[cad] Comparison DXF re-fetch failed:', dxfErr.message);
       }
+      return true;
     } catch (err) {
       setError(err.message);
       setMessages((prev) => [...prev, msg('error', `Re-alignment failed: ${err.message}`)]);
+      return false;
     } finally {
       setLoading(false);
     }
