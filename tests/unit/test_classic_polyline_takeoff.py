@@ -180,6 +180,7 @@ def test_spatial_run_handles_and_projected_schedule_replay(tmp_path):
     )
     items = generate_takeoff(legacy, unit="ft").items
     assert {i.source_layer: i.quantity for i in items if i.category.value == "linear"} == {
+        "0": None,
         "GRADE": 5,
         "RISER": 10,
         "CONDUIT": 30,

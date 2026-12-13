@@ -25,9 +25,12 @@ from cad_dxf_agent.models.cad_schema import (
     Point2D,
 )
 from cad_dxf_agent.models.takeoff_schema import (
+    IncompleteLinearTakeoff,
     TakeoffCategory,
+    TakeoffItem,
     TakeoffReport,
     TakeoffReportItem,
+    UnmeasuredPath,
 )
 from cad_dxf_agent.models.zone_schema import ZoneDetectionResult
 
@@ -116,7 +119,7 @@ def generate_takeoff(
             replay_legacy_schedule=EntityType.POLYLINE not in linear_types,
         )
 
-    items: list[TakeoffReportItem] = []
+    items: list[TakeoffItem] = []
 
     # 1. Block/symbol counts
     items.extend(_count_symbols(context))
@@ -141,7 +144,14 @@ def generate_takeoff(
 
     return TakeoffReport(
         items=items,
-        warnings=zones.warnings,
+        warnings=[
+            *zones.warnings,
+            *(
+                f"{i.source_layer}: {i.notes}"
+                for i in items
+                if isinstance(i, IncompleteLinearTakeoff)
+            ),
+        ],
         total_items=len(items),
         zone_count=zones.zone_count,
         entity_count=context.entity_count,
@@ -212,14 +222,29 @@ def _measure_linear(
     full_evidence: bool = False,
     linear_types: frozenset[EntityType] = PATH_TYPES,
     spatial_lengths: bool = True,
-) -> list[TakeoffReportItem]:
-    """Measure drawn path length per layer."""
-    items: list[TakeoffReportItem] = []
+) -> list[TakeoffItem]:
+    """Measure each layer, retaining incomplete scopes and their source geometry."""
+    items: list[TakeoffItem] = []
+    missing: dict[str, list[UnmeasuredPath]] = {}
+    partial: dict[str, list[TakeoffReportItem]] = {}
     layer_lengths: dict[str, float] = {}
     layer_handles: dict[str, list[str]] = {}
 
     for entity in context.entities:
         if not is_measured_path(entity, linear_types, spatial_lengths=spatial_lengths):
+            if (
+                entity.entity_type == EntityType.SPLINE
+                or (
+                    entity.entity_type == EntityType.POLYLINE
+                    and entity.attributes.get("polyline_is_path")
+                )
+                or (entity.entity_type == EntityType.ELLIPSE and entity.entity_type in linear_types)
+            ):
+                missing.setdefault(entity.layer.casefold(), []).append(
+                    UnmeasuredPath(
+                        handle=entity.handle, entity_type=entity.entity_type, layer=entity.layer
+                    )
+                )
             continue
         length = _entity_length(entity, spatial_lengths=spatial_lengths)
         if not math.isfinite(length):
@@ -232,18 +257,40 @@ def _measure_linear(
 
     for layer, total_length in sorted(layer_lengths.items()):
         handles = layer_handles.get(layer, [])
+        key = layer.casefold()
+        item = TakeoffReportItem(
+            name=f"Linear on '{layer}'",
+            category=TakeoffCategory.LINEAR,
+            quantity=round(total_length * factor, 2),
+            unit=unit or "drawing_units",
+            source_layer=layer,
+            entity_handles=handles if full_evidence or key in missing else handles[:20],
+            notes=f"{len(handles)} segment(s)",
+        )
+        if key in missing:
+            partial.setdefault(key, []).append(item)
+        else:
+            items.append(item)
+
+    for key, paths in sorted(missing.items()):
+        layer = paths[0].layer
+        measured = partial.get(key, [])
+        kinds = ", ".join(
+            f"{count} {kind}"
+            for kind, count in sorted(Counter(p.entity_type.value for p in paths).items())
+        )
         items.append(
-            TakeoffReportItem(
+            IncompleteLinearTakeoff(
                 name=f"Linear on '{layer}'",
-                category=TakeoffCategory.LINEAR,
-                quantity=round(total_length * factor, 2),
                 unit=unit or "drawing_units",
                 source_layer=layer,
-                entity_handles=handles if full_evidence else handles[:20],
-                notes=f"{len(handles)} segment(s)",
+                entity_handles=[h for item in measured for h in item.entity_handles]
+                + [p.handle for p in paths],
+                measured_items=measured,
+                unmeasured_paths=paths,
+                notes=f"Length unavailable. Unmeasured paths: {kinds}.",
             )
         )
-
     return items
 
 
