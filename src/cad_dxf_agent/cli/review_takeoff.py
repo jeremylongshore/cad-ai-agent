@@ -142,8 +142,13 @@ def _run(args: argparse.Namespace) -> int:
             raise ValueError("Reviewer, note and minutes require a decision")
         if args.verify:
             with verified_source_drawings(review, args.before, args.after):
+                incomplete = sum(row.status == "review" for row in review.schedule.rows)
+                count = len(review.schedule.rows)
+                summary = f"all {count} measured rows"
+                if incomplete:
+                    summary = f"{count} schedule rows, {incomplete} with unavailable quantities"
                 print(
-                    f"Verified both DXFs and all {len(review.schedule.rows)} measured rows "
+                    f"Verified both DXFs and {summary} "
                     f"(measurement version {review.schedule.version}).",
                     file=sys.stderr,
                 )

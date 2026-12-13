@@ -32,7 +32,7 @@ def test_nested_sourced_contours_have_individual_areas_and_no_net_total(capsys):
     (linear,) = [item for item in report["items"] if item["category"] == "linear"]
     assert linear["entity_handles"] == ["6F", "79"] and linear["quantity"] == 2259.88
     schedule = compare_takeoff(path, other, unit="mm")
-    assert schedule.version == 6 and schedule.before.unmeasured_model_entities == {}
+    assert schedule.version == 7 and schedule.before.unmeasured_model_entities == {}
     area = next(r for r in schedule.rows if r.category.value == "area")
     assert area.before is None and area.delta is None and area.status == "review"
     assert len(area.before_items) == 2
@@ -90,13 +90,20 @@ def test_mixed_classic_modes_count_only_supported_model_paths(tmp_path, capsys):
     assert report["before"]["unmeasured_model_entities"] == {"POLYLINE": 3}
     assert report["before"]["excluded_paper_entities"] == 1
     (row,) = report["rows"]
-    assert row["before"] == row["after"] == round(10 * math.pi + 12 + 5, 2)
+    assert row["before"] is row["after"] is row["delta"] is None
+    assert row["before_items"][0]["quantity"] == round(10 * math.pi + 12 + 5, 2)
+    assert row["after_items"] == row["before_items"]
+    assert (
+        row["before_unmeasured_paths"]
+        == row["after_unmeasured_paths"]
+        == [{"entity_type": "POLYLINE", "handle": fitted.dxf.handle, "layer": "0"}]
+    )
     assert row["before_items"][0]["entity_handles"] == [
         arc.dxf.handle,
         tilted.dxf.handle,
         spatial.dxf.handle,
     ]
-    assert row["status"] == "unchanged"
+    assert row["status"] == "review"
 
 
 def test_shared_walls_and_other_layouts_do_not_create_overlaps(tmp_path):
@@ -179,15 +186,19 @@ def test_spatial_run_handles_and_projected_schedule_replay(tmp_path):
     }
 
     current = compare_takeoff(*paths, unit="ft")
-    assert current.version == 6
+    assert current.version == 7
     assert current.before.unmeasured_model_entities == {"POLYLINE": 2}
     assert current.after.excluded_paper_entities == 1
     assert {r.scope: (r.before, r.after, r.delta) for r in current.rows} == {
+        "0": (None, None, None),
         "GRADE": (3, 5, 2),
         "RISER": (8, 10, 2),
         "CONDUIT": (17, 30, 13),
     }
     for row in current.rows:
+        if row.scope == "0":
+            assert row.status == "review"
+            continue
         assert row.before_items[0].entity_handles == [handles[0][row.scope]]
         assert row.after_items[0].entity_handles == [handles[1][row.scope]]
     for version in (1, 2, 3):

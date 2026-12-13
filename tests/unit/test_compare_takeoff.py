@@ -71,7 +71,7 @@ def test_signed_schedule_reconciles_mixed_units_and_evidence(tmp_path, capsys):
         assert source["excluded_paper_entities"] == 1
         assert source["unmeasured_model_entities"] == {"TEXT": 1}
     rows = {r["scope"]: r for r in data["rows"]}
-    assert data["version"] == 6
+    assert data["version"] == 7
     assert rows["0"]["before"] == rows["0"]["after"] == 1.57
     assert rows["WALLS"]["delta"] == 4 and rows["WALLS"]["before"] == 70
     assert rows["Detected room area"]["delta"] == pytest.approx(20, abs=0.04)
@@ -271,3 +271,47 @@ def test_legacy_stream_keeps_json_and_explains_unrepresentable_csv(tmp_path, mon
             assert rc == 0 and json.loads(text)["rows"][0]["scope"] == "隔壁"
         else:
             assert rc == 0 and " -> " in text and r"\u9694\u58c1" in text
+
+
+def test_unmeasured_model_paths_abstain_per_side_and_layer(tmp_path, capsys):
+    before, after = tmp_path / "issued.dxf", tmp_path / "revised.dxf"
+    for path in (before, after):
+        doc = ezdxf.new(units=ezdxf.units.FT)
+        model = doc.modelspace()
+        for layer in ("Rail", "Mixed", "New", "Control"):
+            doc.layers.add(layer)
+        model.add_line((0, 0), (6, 0), dxfattribs={"layer": "Mixed"})
+        model.add_line((0, 10), (8 if path == before else 9, 10), dxfattribs={"layer": "Control"})
+        if path == before:
+            model.add_line((0, 20), (10, 20), dxfattribs={"layer": "Rail"})
+        else:
+            handles = {}
+            for layer in ("RAIL", "Mixed", "New"):
+                curve = model.add_spline(
+                    [(0, 20), (3, 24), (8, 24), (10, 20)], dxfattribs={"layer": layer}
+                )
+                handles[layer.casefold()] = curve.dxf.handle
+            doc.layout().add_spline(
+                [(0, 0), (3, 4), (8, 4), (10, 0)], dxfattribs={"layer": "Control"}
+            )
+            model.add_text("Confirm", dxfattribs={"layer": "Control"})
+        doc.saveas(path)
+    for left, right, missing, complete in (
+        (before, after, "after", "before"),
+        (after, before, "before", "after"),
+    ):
+        data = json.loads(_call(capsys, left, right, "--unit", "ft", "--json").out)
+        rows = {r["scope"].casefold(): r for r in data["rows"]}
+        assert set(rows) == {"rail", "mixed", "new", "control"}
+        for name, amount in (("rail", 10), ("mixed", 6), ("new", 0)):
+            row = rows[name]
+            assert row["status"] == "review" and row["unit"] == "ft"
+            assert row[missing] is None and row["delta"] is None and row[complete] == amount
+            assert row[f"{complete}_unmeasured_paths"] == []
+            (path_evidence,) = row[f"{missing}_unmeasured_paths"]
+            assert (
+                path_evidence["entity_type"] == "SPLINE"
+                and path_evidence["handle"] == handles[name]
+            )
+        assert rows["mixed"][f"{missing}_items"][0]["quantity"] == 6
+        assert rows["control"]["delta"] == (1 if missing == "after" else -1)

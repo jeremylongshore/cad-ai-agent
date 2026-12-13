@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Include full and partial native DXF ellipses in linear takeoffs and quantity comparisons. Version 6 schedules measure the swept length in the curve’s own plane and retain the contributing handles. Saved versions 1–5 verify using their original measurement rules.
 - Match a reviewed PDF sheet title to an explicit DXF `SHEET_TITLE` attribute, even when a sheet was renumbered. The sheet inventory displays native titles and the matcher flags duplicate or conflicting titles for review.
 
+### Fixed
+
+- Signed quantity comparisons now flag incomplete linear totals by source layer. Version 7 keeps an unmeasured spline or fitted polyline from appearing as a removal or zero change, and includes its source handle in the review.
+
 ## [1.0.0] - 2026-12-06
 
 ### Added

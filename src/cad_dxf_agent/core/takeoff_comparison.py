@@ -19,7 +19,7 @@ from .sheet_manifest import drawing_snapshot
 from .takeoff_engine import PATH_TYPES, generate_takeoff, is_measured_path, takeoff_zone_tolerance
 from .zone_detector import detect_zones
 
-MeasurementVersion = Literal[1, 2, 3, 4, 5, 6]
+MeasurementVersion = Literal[1, 2, 3, 4, 5, 6, 7]
 
 # Freeze the entities measured by each published schedule format for source verification.
 _V1_PATHS = frozenset({EntityType.LINE, EntityType.LWPOLYLINE})
@@ -31,6 +31,7 @@ _VERSION_PATHS: dict[MeasurementVersion, frozenset[EntityType]] = {
     4: _V3_PATHS,
     5: _V3_PATHS,
     6: PATH_TYPES,
+    7: PATH_TYPES,
 }
 
 DeltaStatus = Literal["added", "removed", "changed", "unchanged", "review"]
@@ -60,6 +61,18 @@ class QuantityDelta(BaseModel):
     after_items: list[TakeoffReportItem]
 
 
+class UnmeasuredPath(BaseModel):
+    handle: str
+    entity_type: EntityType
+    layer: str
+
+
+class IncompleteLinearDelta(QuantityDelta):
+    # Separate variant so historical schedule digests retain their original fields.
+    before_unmeasured_paths: list[UnmeasuredPath]
+    after_unmeasured_paths: list[UnmeasuredPath]
+
+
 class TakeoffComparison(BaseModel):
     # Schedules without an explicit version used the original line/polyline rules.
     version: MeasurementVersion = 1
@@ -67,12 +80,12 @@ class TakeoffComparison(BaseModel):
     join_mm: float
     before: QuantitySource
     after: QuantitySource
-    rows: list[QuantityDelta]
+    rows: list[IncompleteLinearDelta | QuantityDelta]
 
 
 def _measure(
     path: Path, unit: str, join_mm: float, version: MeasurementVersion
-) -> tuple[QuantitySource, list[TakeoffReportItem]]:
+) -> tuple[QuantitySource, list[TakeoffReportItem], dict[str, list[UnmeasuredPath]]]:
     linear_types = _VERSION_PATHS[version]
     spatial_lengths = version >= 4
     if path.suffix.lower() != ".dxf":
@@ -116,7 +129,18 @@ def _measure(
         unsupported_types_in_file=ctx.unsupported_entity_types,
         room_warnings=zones.warnings,
     )
-    return source, report.items
+    missing: dict[str, list[UnmeasuredPath]] = defaultdict(list)
+    if version >= 7:
+        for e in model_entities:
+            if e.entity_type == EntityType.SPLINE or (
+                e.entity_type == EntityType.POLYLINE
+                and e.attributes.get("polyline_is_path")
+                and not is_measured_path(e, linear_types, spatial_lengths=spatial_lengths)
+            ):
+                missing[e.layer.casefold()].append(
+                    UnmeasuredPath(handle=e.handle, entity_type=e.entity_type, layer=e.layer)
+                )
+    return source, report.items, missing
 
 
 def _scope(item: TakeoffReportItem) -> str:
@@ -142,23 +166,37 @@ def _sum(items: list[TakeoffReportItem]) -> Decimal:
 
 
 def compare_takeoff(
-    before: Path, after: Path, *, unit: str, join_mm: float = 0.5, version: MeasurementVersion = 6
+    before: Path, after: Path, *, unit: str, join_mm: float = 0.5, version: MeasurementVersion = 7
 ) -> TakeoffComparison:
-    first, before_items = _measure(before, unit, join_mm, version)
-    second, after_items = _measure(after, unit, join_mm, version)
+    first, before_items, before_missing = _measure(before, unit, join_mm, version)
+    second, after_items, after_missing = _measure(after, unit, join_mm, version)
     old, new = _group(before_items), _group(after_items)
     keys = old.keys() | new.keys()
+    keys.update(
+        (TakeoffCategory.LINEAR, layer) for layer in before_missing.keys() | after_missing.keys()
+    )
     if first.room_warnings or second.room_warnings:
         keys.add((TakeoffCategory.AREA, "detected room area"))
-    rows = []
+    rows: list[IncompleteLinearDelta | QuantityDelta] = []
     for category, key in sorted(keys):
         left, right = old.get((category, key), []), new.get((category, key), [])
+        missing_left = before_missing.get(key, []) if category == TakeoffCategory.LINEAR else []
+        missing_right = after_missing.get(key, []) if category == TakeoffCategory.LINEAR else []
         example = right or left
         scope = _scope(example[0]) if example else "Detected room area"
         quantity_unit = example[0].unit if example else f"sq_{unit}"
-        old_value = None if category == TakeoffCategory.AREA and first.room_warnings else _sum(left)
+        if missing_right or missing_left:
+            scope = (missing_right or missing_left)[0].layer
+            quantity_unit = unit
+        old_value = (
+            None
+            if missing_left or category == TakeoffCategory.AREA and first.room_warnings
+            else _sum(left)
+        )
         new_value = (
-            None if category == TakeoffCategory.AREA and second.room_warnings else _sum(right)
+            None
+            if missing_right or category == TakeoffCategory.AREA and second.room_warnings
+            else _sum(right)
         )
         diff = None if old_value is None or new_value is None else new_value - old_value
         status: DeltaStatus
@@ -173,20 +211,25 @@ def compare_takeoff(
         identity = json.dumps(
             ["takeoff-v1", "Model", category.value, key], ensure_ascii=False
         ).encode()
-        rows.append(
-            QuantityDelta(
-                row_id=hashlib.sha256(identity).hexdigest(),
-                category=category,
-                scope=scope,
-                unit=quantity_unit,
-                before=float(old_value) if old_value is not None else None,
-                after=float(new_value) if new_value is not None else None,
-                delta=float(diff) if diff is not None else None,
-                status=status,
-                before_items=left,
-                after_items=right,
-            )
+        row = QuantityDelta(
+            row_id=hashlib.sha256(identity).hexdigest(),
+            category=category,
+            scope=scope,
+            unit=quantity_unit,
+            before=float(old_value) if old_value is not None else None,
+            after=float(new_value) if new_value is not None else None,
+            delta=float(diff) if diff is not None else None,
+            status=status,
+            before_items=left,
+            after_items=right,
         )
+        if missing_left or missing_right:
+            row = IncompleteLinearDelta(
+                **row.model_dump(),
+                before_unmeasured_paths=missing_left,
+                after_unmeasured_paths=missing_right,
+            )
+        rows.append(row)
     return TakeoffComparison(
         version=version, unit=unit, join_mm=join_mm, before=first, after=second, rows=rows
     )

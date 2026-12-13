@@ -143,13 +143,13 @@ def test_elliptical_rail_comparison_replays_current_and_historical_schedules(tmp
     assert current.before.excluded_paper_entities == current.after.excluded_paper_entities == 1
     assert row.before_items[0].entity_handles == [handles[0]]
     assert row.after_items[0].entity_handles == [handles[1]]
-    for version in (1, 2, 3, 4, 5, 6):
+    for version in (1, 2, 3, 4, 5, 6, 7):
         schedule = compare_takeoff(*paths, unit="ft", version=version)
         if version < 6:
             assert not schedule.rows
             assert schedule.before.unmeasured_model_entities == {"ELLIPSE": 1}
         else:
-            assert schedule == current and schedule.before.unmeasured_model_entities == {}
+            assert schedule.rows == current.rows and schedule.before.unmeasured_model_entities == {}
         saved = tmp_path / f"schedule-{version}.json"
         saved.write_text(schedule.model_dump_json())
         assert (

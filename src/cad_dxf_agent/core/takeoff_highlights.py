@@ -13,7 +13,7 @@ from ezdxf.document import Drawing
 from ezdxf.entities import DXFGraphic, Insert
 from ezdxf.math import BoundingBox
 
-from .takeoff_comparison import QuantityDelta, QuantitySource
+from .takeoff_comparison import IncompleteLinearDelta, QuantityDelta, QuantitySource
 from .takeoff_review import QuantityReview, ReviewAction, reviewed_amounts, verified_source_drawings
 
 
@@ -41,6 +41,10 @@ def _draw_source(
     model = doc.modelspace()
     items = row.before_items if before else row.after_items
     handles = list(dict.fromkeys(h for item in items for h in item.entity_handles))
+    missing = []
+    if isinstance(row, IncompleteLinearDelta):
+        missing = row.before_unmeasured_paths if before else row.after_unmeasured_paths
+        handles.extend(path.handle for path in missing)
     entities = []
     markers = []
     extent = BoundingBox()
@@ -83,7 +87,8 @@ def _draw_source(
         f"{source.layout} space   ·   {row.category.value}   ·   {len(handles)} handles",
         size=10,
     )
-    page.text(0.94, 0.835, "Contributors in red  ·  Context in gray", size=9, ha="right")
+    legend = "Source paths in red" if missing else "Contributors in red"
+    page.text(0.94, 0.835, f"{legend}  ·  Context in gray", size=9, ha="right")
     ax = page.add_axes((0.1, 0.286, 0.83, 0.50))
     backend = MatplotlibBackend(ax, adjust_figure=False)
     ctx = RenderContext(doc)
@@ -167,6 +172,12 @@ def _draw_source(
             "Room detection is incomplete on this side. See the schedule warnings.",
             size=9,
         )
+    elif missing:
+        kinds = ", ".join(sorted({path.entity_type.value for path in missing}))
+        warning = f"Length unavailable. Unmeasured {kinds} handles: {len(missing)}."
+        if action and action.note:
+            warning += f" {action.note}"
+        page.text(0.07, 0.122, shorten(warning, width=110), size=9)
     elif action and action.note:
         page.text(0.07, 0.122, shorten(action.note, width=110), size=9)
     if source.unmeasured_model_entities or source.unsupported_types_in_file:
