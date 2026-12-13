@@ -64,3 +64,32 @@ def test_sheet_match_requires_identity_outside_workstation(unauth_client, monkey
     monkeypatch.delenv("CAD_WEB_DEV_MODE", raising=False)
     files = {"before": ("issued.pdf", b""), "after": ("revised.pdf", b"")}
     assert unauth_client.post("/api/sheet-matches", files=files).status_code == 401
+
+
+def test_reopen_sheet_report_with_renamed_sources_and_reject_changed_evidence(client):
+    revision = FIXTURES / "sheet_sets" / "revised.pdf"
+    files = {
+        "before": (PDF.name, PDF.read_bytes()),
+        "after": (revision.name, revision.read_bytes()),
+    }
+    endpoint = "/api/sheet-matches"
+    first = client.post(endpoint, files=files, data={"pairs": '[["page:2","page:4"]]'})
+    assert first.status_code == 200
+    saved = {
+        **files,
+        "saved_report": ("../../saved.json", first.content),
+        "before": ("renamed.pdf", PDF.read_bytes()),
+    }
+    restored = client.post(endpoint, files=saved)
+    assert restored.content == first.content
+    cleared = client.post(endpoint, files=saved, data={"pairs": "[]"})
+    assert [entry["method"] for entry in cleared.json()["matches"]] == ["automatic"]
+    invalid = first.json()
+    invalid["unresolved_after"].clear()
+    response = client.post(
+        endpoint,
+        files={**saved, "saved_report": ("edit.json", json.dumps(invalid))},
+        data={"pairs": "[]"},
+    )
+    assert response.status_code == 422
+    assert "does not reproduce" in response.json()["detail"]

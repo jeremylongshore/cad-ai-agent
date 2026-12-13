@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Reopen a saved sheet correspondence report with its two original drawings in the workstation or with `match-sheets --resume`. Reviewed pairs and printed PDF labels survive handoff.
+
 - Match PDF pages and DXF layouts across revisions in the workstation, resolve ambiguous pairs and download their source manifests and evidence.
 
 - Inspect the highlighted before and after source drawings for a quantity row in the workstation, including model-space coordinates, handles and a full-size view.

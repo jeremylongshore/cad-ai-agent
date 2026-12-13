@@ -78,3 +78,63 @@ test('review ambiguous sheets across two original PDF sets', { tag: '@seeded-wor
   expect(ids(await finalList.json())).toEqual(initialIds);
   expect(logs).toEqual([]);
 });
+
+test('hand off a saved sheet review and reopen it against the originals', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const list = page.waitForResponse(r => r.url().endsWith('/api/documents') && r.request().method() === 'GET');
+  await page.goto('/');
+  const token = await (await list).request().headerValue('authorization');
+  const headers = token ? { Authorization: token } : {};
+  const before = path.join(seeds, 'issued.pdf');
+  const after = path.join(seeds, 'revised.pdf');
+  const originals = {
+    before: { name: 'issued.pdf', mimeType: 'application/pdf', buffer: await readFile(before) },
+    after: { name: 'revised.pdf', mimeType: 'application/pdf', buffer: await readFile(after) },
+  };
+  const issued = await page.request.post('/api/sheet-matches', {
+    headers, multipart: { ...originals, pairs: JSON.stringify([['page:2', 'page:4']]) },
+  });
+  expect(issued.status()).toBe(200);
+  const saved = await issued.body();
+  const savedFile = { name: 'handoff.json', mimeType: 'application/json', buffer: saved };
+  const open = page.getByRole('button', { name: 'Match sheet sets' });
+  const dialog = page.getByRole('dialog', { name: 'Match sheet sets' });
+  async function submit(name) {
+    const result = page.waitForResponse(r => r.url().endsWith('/api/sheet-matches'));
+    await dialog.getByRole('button', { name }).click();
+    return (await result).status();
+  }
+  async function download(name) {
+    const wait = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download sheet report' }).click();
+    const target = info.outputPath(name);
+    await (await wait).saveAs(target);
+    await info.attach(name, { path: target, contentType: 'application/json' });
+    return target;
+  }
+  await open.click();
+  await dialog.getByLabel('Before drawing').setInputFiles(before);
+  await dialog.getByLabel('After drawing').setInputFiles(before);
+  await dialog.getByLabel('Saved sheet report').setInputFiles(savedFile);
+  expect(await submit('Verify and reopen report')).toBe(422);
+  await expect(dialog.getByRole('alert')).toContainText('does not match the after drawing');
+  await expect(dialog.getByRole('button', { name: 'Download sheet report' })).toHaveCount(0);
+  await dialog.getByLabel('After drawing').setInputFiles({ ...originals.after, name: 'renamed.pdf' });
+  expect(await submit('Verify and reopen report')).toBe(200);
+  await expect(dialog.getByText('page:2 → page:4')).toBeVisible();
+  const restored = await download('restored.json');
+  expect((await readFile(restored)).equals(saved)).toBe(true);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await open.click();
+  await dialog.getByLabel('Before drawing').setInputFiles(before);
+  await dialog.getByLabel('After drawing').setInputFiles(after);
+  await dialog.getByLabel('Saved sheet report').setInputFiles(restored);
+  expect(await submit('Verify and reopen report')).toBe(200);
+  expect(await submit('Undo pair')).toBe(200);
+  await expect(dialog.getByText('page:2 → page:4')).toHaveCount(0);
+  await expect(dialog.getByText('page:1 → page:3')).toBeVisible();
+  const updated = await download('reopened-after-undo.json');
+  const automatic = await page.request.post('/api/sheet-matches', { headers, multipart: originals });
+  expect(automatic.status()).toBe(200);
+  expect((await readFile(updated)).equals(await automatic.body())).toBe(true);
+  await info.attach('reopened review', { body: await page.screenshot(), contentType: 'image/png' });
+});

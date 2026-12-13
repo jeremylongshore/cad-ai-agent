@@ -73,6 +73,10 @@ class ManifestError(ValueError):
     """The input could not be inventoried reliably."""
 
 
+class ManifestSourceChanged(ManifestError):
+    """The snapshot is not the source recorded in the supplied manifest."""
+
+
 def _drawing_fingerprint(doc: ezdxf.document.Drawing, path: Path) -> str | None:
     raw = doc.header.get("$FINGERPRINTGUID", "")
     if not isinstance(raw, str) or not raw.isascii():
@@ -280,16 +284,24 @@ def drawing_snapshot(source: Path) -> Iterator[tuple[Path, str]]:
 
 
 def build_manifest(
-    source: Path, revision: str | None = None, *, label_files: tuple[Path, ...] = ()
+    source: Path,
+    revision: str | None = None,
+    *,
+    label_files: tuple[Path, ...] = (),
+    reviewed_labels: tuple[ReviewedLabel, ...] = (),
+    expected_sha256: str | None = None,
 ) -> DrawingManifest:
     suffix = source.suffix.lower()
     if suffix not in {".dxf", ".pdf"}:
         raise ManifestError("expected a DXF or PDF file")
     revision = revision.strip() if revision else None
     with drawing_snapshot(source) as (snapshot, source_hash):
-        if label_files and suffix != ".pdf":
+        if expected_sha256 is not None and source_hash != expected_sha256:
+            raise ManifestSourceChanged("Source drawing hash differs from the recorded hash.")
+        if (label_files or reviewed_labels) and suffix != ".pdf":
             raise ManifestError("reviewed page labels require a PDF")
         labels = [ReviewedLabel.model_validate_json(path.read_bytes()) for path in label_files]
+        labels.extend(reviewed_labels)
         if any(label.frame.source_sha256 != source_hash for label in labels):
             raise ManifestError("reviewed label belongs to a different source revision")
         # Parsers raise different exceptions for malformed binaries and unavailable renderers.
