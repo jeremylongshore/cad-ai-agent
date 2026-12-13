@@ -18,10 +18,42 @@ function UnitSelect({ value, onChange, label, disabled }) {
   </select></label>;
 }
 
+function ringName(index) {
+  return index === 0 ? 'Perimeter' : `Opening ${index}`;
+}
+
+function areaLabel(value, unit) {
+  return `${Number(value.toPrecision(8))} ${unit.replace(/2$/, '²')}`;
+}
+
+function AreaOutlines({ rings, active }) {
+  return rings.map((ring, index) => {
+    const coords = ring.map(point => point.join(',')).join(' ');
+    const className = 'pdf-ruler__outline' + (index ? ' is-opening' : '') + (index === active ? ' is-active' : '');
+    return ring.length >= 3
+      ? <polygon key={index} className={className} points={coords} />
+      : <polyline key={index} className={className} points={coords} />;
+  });
+}
+
+function AreaResult({ result }) {
+  return <div className="pdf-ruler__area-result">
+    <strong role="status">{areaLabel(result.physical_area, result.unit)} net</strong>
+    <span>{areaLabel(result.gross_area, result.unit)} gross</span>
+    <span>{areaLabel(result.deducted_area, result.unit)} deducted</span>
+    {!!result.openings.length && <ul aria-label="Opening deductions">{result.openings.map((opening, index) =>
+      <li key={index}>{ringName(index + 1)} · {areaLabel(opening.physical_area, result.unit)}</li>)}</ul>}
+  </div>;
+}
+
 function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration }) {
   const [mode, setMode] = useState(null);
   const [actualSize, setActualSize] = useState(false);
-  const [points, setPoints] = useState([]);
+  const [fixedPoints, setFixedPoints] = useState([]);
+  const [rings, setRings] = useState([[]]);
+  const [ringIndex, setRingIndex] = useState(0);
+  const areaMode = mode === 'area';
+  const points = areaMode ? rings[ringIndex] : fixedPoints;
   const [reference, setReference] = useState('');
   const [unit, setUnit] = useState('ft');
   const [xy, setXY] = useState(['', '']);
@@ -38,17 +70,32 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration })
   const viewWidth = swapped ? height : width;
   const viewHeight = swapped ? width : height;
   const steps = instructions[mode] || [];
-  const picking = !busy && points.length < steps.length;
+  const picking = !busy && (areaMode || points.length < steps.length);
+  const ready = areaMode ? rings.every(ring => ring.length >= 3) : points.length === steps.length;
   const scales = calibration?.viewports.filter(record => record.frame.page === page) || [];
   const basename = `pdf-${frame.source_sha256.slice(0, 12)}`;
 
   function start(next) {
     setMode(next);
-    setPoints([]);
+    setFixedPoints([]);
+    setRings([[]]);
+    setRingIndex(0);
     setResult(null);
     setError('');
     setXY(['', '']);
     if (next === 'scale') setReference('');
+  }
+  function setPoints(next) {
+    if (areaMode) {
+      setRings(rings.map((ring, index) => index === ringIndex ? next : ring));
+    } else {
+      setFixedPoints(next);
+    }
+  }
+  function selectRing(index) {
+    setRingIndex(index);
+    setXY(['', '']);
+    setError('');
   }
   function addPoint(x, y) {
     if (!picking) return;
@@ -78,7 +125,7 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration })
         setCalibration(value);
         start(null);
       } else {
-        setResult(value); setMode(null); setPoints([]);
+        setResult(value); setMode(null); setFixedPoints([]);
       }
     } catch (err) {
       if (live.current) setError(err.message);
@@ -87,6 +134,11 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration })
     }
   }
   function confirm() {
+    if (areaMode) {
+      return submit('area', () => ({
+        calibration_json: JSON.stringify(calibration), vertices: rings[0], openings: rings.slice(1), unit,
+      }));
+    }
     if (mode === 'length') {
       return submit('length', () => ({ calibration_json: JSON.stringify(calibration), line: points, unit }));
     }
@@ -99,6 +151,7 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration })
   }
   const viewport = mode === 'scale' && points.length >= 2 ? points.slice(0,2) : null;
   const line = mode === 'scale' ? points.slice(2) : result?.line || points;
+  const areaRings = areaMode ? rings : result?.vertices && [result.vertices, ...result.openings.map(opening => opening.vertices)];
   return <>
     <div className="pdf-ruler__actions">
       <button className="btn btn--ghost btn--sm" aria-pressed={actualSize} onClick={() => setActualSize(!actualSize)}>
@@ -106,6 +159,7 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration })
       </button>
       <button className="btn btn--ghost btn--sm" disabled={busy || !!mode} onClick={() => start('scale')}>Calibrate viewport</button>
       <button className="btn btn--ghost btn--sm" disabled={busy || !!mode || !scales.length} onClick={() => start('length')}>Measure length</button>
+      <button className="btn btn--ghost btn--sm" disabled={busy || !!mode || !scales.length} onClick={() => start('area')}>Measure area</button>
       <label className="pdf-ruler__file">Open calibration
         <input type="file" accept=".json,application/json" disabled={busy || !!mode} onChange={event => {
           const file = event.target.files[0]; event.target.value = '';
@@ -122,8 +176,19 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration })
       </details> : <span>Page has no calibrated viewport</span>}
     </div>
     {mode && <div className="pdf-ruler__inputs">
+      {areaMode && <>
+        <label>Outline <select value={ringIndex} disabled={busy} onChange={event => selectRing(Number(event.target.value))}>
+          {rings.map((ring, index) => <option key={index} value={index}>{ringName(index)} · {ring.length} points</option>)}
+        </select></label>
+        <button className="btn btn--ghost btn--sm" disabled={busy || !ready} onClick={() => {
+          setRings([...rings, []]); selectRing(rings.length);
+        }}>Add opening</button>
+        {ringIndex > 0 && <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => {
+          setRings(rings.filter((_, index) => index !== ringIndex)); selectRing(ringIndex - 1);
+        }}>Remove opening</button>}
+      </>}
       {picking && <form onSubmit={event => { event.preventDefault(); addPoint(Number(xy[0]), Number(xy[1])); }}>
-        <span role="status">{steps[points.length]}</span>
+        <span role="status">{areaMode ? `Select successive corners of the ${ringName(ringIndex).toLowerCase()}. The outline closes automatically.` : steps[points.length]}</span>
         {['X','Y'].map((axis, i) => <label key={axis}>Page {axis} <input type="number" required step="any" min="0" max={i ? height : width} value={xy[i]}
           onChange={e => setXY(xy.map((v,j) => j === i ? e.target.value : v))} /></label>)}
         <button className="btn btn--ghost btn--sm">Add point</button>
@@ -131,15 +196,18 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration })
       {points.length > 0 && <output aria-label="Picked PDF coordinates">{points.map(([x,y]) => `(${Number(x.toFixed(2))}, ${Number(y.toFixed(2))})`).join(' · ')}</output>}
       {points.length > 0 && <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => { setPoints(points.slice(0,-1)); setError(''); }}>Undo point</button>}
       {mode === 'scale' && <label>Known distance <input type="number" min="0" step="any" value={reference} disabled={busy} onChange={e => setReference(e.target.value)} /></label>}
-      <UnitSelect label={mode === 'scale' ? 'Reference unit' : 'Length unit'} value={unit} onChange={setUnit} disabled={busy} />
-      <button className="btn btn--primary btn--sm" disabled={busy || points.length !== steps.length || (mode === 'scale' && !(Number(reference) > 0))} onClick={confirm}>
-        {mode === 'scale' ? 'Confirm scale' : 'Calculate length'}
+      <UnitSelect label={mode === 'scale' ? 'Reference unit' : areaMode ? 'Area unit' : 'Length unit'} value={unit} onChange={setUnit} disabled={busy} />
+      <button className="btn btn--primary btn--sm" disabled={busy || !ready || (mode === 'scale' && !(Number(reference) > 0))} onClick={confirm}>
+        {mode === 'scale' ? 'Confirm scale' : areaMode ? 'Calculate area' : 'Calculate length'}
       </button>
       <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => start(null)}>Cancel</button>
     </div>}
     {error && <p role="alert">{error}</p>}
-    {result && <div className="pdf-ruler__actions"><strong role="status">{Number(result.physical_length.toPrecision(8))} {result.unit}</strong>
-      <button className="btn btn--ghost btn--sm" onClick={() => saveEvidence(result, basename + '-page-' + page + '-length.json')}>Save measurement</button></div>}
+    {result && <div className="pdf-ruler__actions">{areaRings ? <AreaResult result={result} /> : <strong role="status">{Number(result.physical_length.toPrecision(8))} {result.unit}</strong>}
+      {areaRings && <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => {
+        setMode('area'); setResult(null); selectRing(0);
+      }}>Edit outlines</button>}
+      <button className="btn btn--ghost btn--sm" onClick={() => saveEvidence(result, basename + '-page-' + page + (areaRings ? '-area.json' : '-length.json'))}>Save measurement</button></div>}
     <div className="pdf-ruler__canvas" role="region" aria-label="PDF drawing view" tabIndex={actualSize ? 0 : undefined}>
     <svg style={actualSize ? { width: Math.ceil(viewWidth * renderScale), height: Math.ceil(viewHeight * renderScale) } : undefined} className={'pdf-ruler__sheet' + (picking ? ' is-picking' : '')} viewBox={`0 0 ${viewWidth} ${viewHeight}`}
       role="img" aria-label={`Original PDF page ${page} drawing preview`} onClick={pick}>
@@ -148,7 +216,8 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration })
         {scales.map((r,i) => <rect key={i} className="pdf-ruler__viewport" x={r.viewport[0]} y={r.viewport[1]} width={r.viewport[2]-r.viewport[0]} height={r.viewport[3]-r.viewport[1]} />)}
         {scales.map((r,i) => <line key={i} className="pdf-ruler__reference" x1={r.reference[0][0]} y1={r.reference[0][1]} x2={r.reference[1][0]} y2={r.reference[1][1]} />)}
         {viewport && <rect className="pdf-ruler__viewport" x={Math.min(viewport[0][0],viewport[1][0])} y={Math.min(viewport[0][1],viewport[1][1])} width={Math.abs(viewport[0][0]-viewport[1][0])} height={Math.abs(viewport[0][1]-viewport[1][1])} />}
-        {line.length === 2 && <line className="pdf-ruler__line" x1={line[0][0]} y1={line[0][1]} x2={line[1][0]} y2={line[1][1]} />}
+        {areaRings && <AreaOutlines rings={areaRings} active={areaMode ? ringIndex : null} />}
+        {!areaRings && line.length === 2 && <line className="pdf-ruler__line" x1={line[0][0]} y1={line[0][1]} x2={line[1][0]} y2={line[1][1]} />}
         {(result?.line || points).map(([x,y],i) => <circle key={i} cx={x} cy={y} r={Math.max(width,height)/170} className="pdf-ruler__point" />)}
       </g>
     </svg>

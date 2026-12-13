@@ -71,22 +71,30 @@ jobs:
               subprocess.run(["cad-analyze", "review-takeoff", "review.json", "--verify",
                               "--before", "before.dxf", "--after", "after.dxf"], cwd=work, check=True)
           ' < "${packets[0]}" 2>&1 | tee "$RUNNER_TEMP/workstation-evidence/quantity-verification.log"
-      - name: Replay the browser PDF length with the installed CLI
+      - name: Replay the browser PDF measurements with the installed CLI
         shell: bash
         run: |
           set -euo pipefail
-          mapfile -t lengths < <(find web/frontend/test-results -type f -name pdf-ruler-length.json)
-          test "${#lengths[@]}" -eq 1
-          tar -cf - -C "$(dirname "${lengths[0]}")" pdf-ruler-length.json pdf-ruler-calibration.json |
-            docker compose exec -T api sh -ec '
-              work=$(mktemp -d)
-              trap "rm -rf -- \"$work\"" EXIT
-              cd "$work"
-              tar -xf - pdf-ruler-length.json pdf-ruler-calibration.json
-              cad-analyze example --pdf-addendum addendum.pdf
-              cad-analyze review-pdf-measurement pdf-ruler-length.json --source addendum.pdf --calibration pdf-ruler-calibration.json
-            ' | tee "$RUNNER_TEMP/workstation-evidence/pdf-length-verification.log"
-          grep -F 'Verified 32 ft on page 2' "$RUNNER_TEMP/workstation-evidence/pdf-length-verification.log"
+          replay_pdf() {
+            local measurement=$1 calibration=$2 example=$3 expected=$4 logfile=$5
+            local -a downloads
+            mapfile -t downloads < <(find web/frontend/test-results -type f -name "$measurement")
+            test "${#downloads[@]}" -eq 1
+            tar -cf - -C "$(dirname "${downloads[0]}")" "$measurement" "$calibration" |
+              docker compose exec -T api sh -ec '
+                work=$(mktemp -d)
+                trap "rm -rf -- \"$work\"" EXIT
+                cd "$work"
+                tar -xf - "$1" "$2"
+                cad-analyze example "$3" source.pdf
+                cad-analyze review-pdf-measurement "$1" --source source.pdf --calibration "$2"
+              ' sh "$measurement" "$calibration" "$example" | tee "$RUNNER_TEMP/workstation-evidence/$logfile"
+            grep -F "$expected" "$RUNNER_TEMP/workstation-evidence/$logfile"
+          }
+          replay_pdf pdf-ruler-length.json pdf-ruler-calibration.json --pdf-addendum \
+            'Verified 32 ft on page 2' pdf-length-verification.log
+          replay_pdf pdf-area-measurement.json pdf-area-calibration.json --pdf-sheet \
+            'Verified 1120 ft2 net (1200 gross, 80 deducted) on page 1' pdf-area-verification.log
       - name: Reopen a library DXF after replacing both containers
         run: |
           base=http://127.0.0.1:3000

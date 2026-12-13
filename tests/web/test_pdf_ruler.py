@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from cad_dxf_agent.core.pdf_measure import LengthMeasurement, verified_measurement
+from cad_dxf_agent.core.pdf_measure import AreaMeasurement, LengthMeasurement, verified_measurement
 
 SLAB = Path(__file__).parents[2] / "src/cad_dxf_agent/examples/slab/addendum.pdf"
 
@@ -126,3 +126,81 @@ def test_unavailable_pdf_inputs_yield_no_length(client, drawing, auth_user, case
     result = client.post("/api/pdf/length", json={**body, "line": line, "unit": "ft"})
     assert result.status_code == (404 if case == "other_user" else 422)
     assert "physical_length" not in result.json()
+
+
+def test_pdf_area_uses_issued_source_scale_and_openings(client, tmp_path):
+    source = SLAB.with_name("slab.pdf")
+    response = client.post(
+        "/api/upload", files={"file": (source.name, source.read_bytes(), "application/pdf")}
+    )
+    drawing = response.json()
+    frame = drawing["file_info"]["pdf_first_frame"]
+    calibration = {
+        "schema_version": 1,
+        "viewports": [
+            {
+                "frame": frame,
+                "viewport": [50, 80, 520, 440],
+                "reference": [[100, 94], [500, 94]],
+                "distance": 40,
+                "unit": "ft",
+            }
+        ],
+    }
+    body = {
+        "session_id": drawing["session_id"],
+        "frame": frame,
+        "calibration_json": json.dumps(calibration),
+        "unit": "ft",
+        "vertices": [[100, 120], [500, 120], [500, 420], [100, 420]],
+    }
+    gross = client.post("/api/pdf/area", json=body)
+    assert gross.status_code == 200 and gross.json()["physical_area"] == 1200
+    body["openings"] = [
+        [[170, 180], [230, 180], [230, 280], [170, 280]],
+        [[385, 295], [425, 295], [425, 345], [385, 345]],
+    ]
+    response = client.post("/api/pdf/area", json=body)
+    assert response.status_code == 200
+    area = AreaMeasurement.model_validate(response.json())
+    assert (area.physical_area, area.gross_area, area.deducted_area, area.unit) == (
+        1120,
+        1200,
+        80,
+        "ft2",
+    )
+    assert [opening.physical_area for opening in area.openings] == [60, 20]
+    path = tmp_path / "scale.json"
+    path.write_text(body["calibration_json"])
+    with verified_measurement(area, source, path) as (replayed, _):
+        assert replayed == area
+
+
+@pytest.mark.parametrize("case", ["bowtie", "touch", "overlap", "conflict", "source", "owner"])
+def test_invalid_pdf_area_returns_no_quantity(client, drawing, auth_user, case):
+    body = request_for(client, drawing)
+    ring = [[100, 120], [300, 120], [300, 280], [100, 280]]
+    opening = [[150, 145], [180, 145], [180, 180], [150, 180]]
+    openings = [opening]
+    calibration = json.loads(body["calibration_json"])
+    record = calibration["viewports"][0]
+    if case == "bowtie":
+        ring[1], ring[2] = ring[2], ring[1]
+    elif case == "touch":
+        opening[0][0] = 100
+    elif case == "overlap":
+        openings.append(opening)
+    elif case == "conflict":
+        inset = deepcopy(record)
+        inset.update(viewport=[190, 190, 230, 230], reference=[[195, 200], [215, 200]], distance=30)
+        calibration["viewports"].append(inset)
+    elif case == "source":
+        record["frame"]["source_sha256"] = "0" * 64
+    else:
+        auth_user["uid"] = "other-workspace"
+    body.update(
+        vertices=ring, openings=openings, unit="ft", calibration_json=json.dumps(calibration)
+    )
+    result = client.post("/api/pdf/area", json=body)
+    assert result.status_code == (404 if case == "owner" else 422)
+    assert "physical_area" not in result.json()
