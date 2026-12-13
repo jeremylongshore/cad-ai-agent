@@ -43,7 +43,7 @@ cad-analyze health tests/fixtures/revision/clean/master.dxf --json
 For a drawing review, use `cad-analyze manifest` to identify the source sheet.
 Pair the original and revised pages or layouts with `cad-analyze match-sheets` before comparing them. [Sheet matching](README.md#match-sheets-across-drawing-revisions)
 
-The browser's **PDF page 1** view uses PDFium to show the source. **Imported geometry**
+The browser's **Source PDF** view uses PDFium to show the selected original page. Calibrate a viewport and replay exported browser lengths with `review-pdf-measurement`. **Imported geometry**
 shows the working DXF. Check `cad-analyze inspect-import` for omitted paths. Check model
 units before exporting a DXF takeoff. Use `cad-analyze compare-takeoff` to review signed quantity changes in a common physical unit. Use `cad-analyze review-takeoff` to record a decision or export a row as before/after PDF highlights with the original DXFs. For PDF lengths, use a reviewer-confirmed viewport
 and known dimension. [PDF measurement](README.md#measure-a-length-on-a-scaled-pdf-detail)

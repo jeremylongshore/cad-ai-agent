@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { fetchProfiles } from '../lib/api';
+import PdfSource from './PdfSource';
 import DxfViewerComponent from './DxfViewerComponent';
 
 const TABS = [
@@ -32,6 +33,8 @@ function RotateBar({ rotation, onRotate }) {
 
 export default function PreviewPanel({
   previewUrls,
+  sessionId,
+  fileInfo,
   isPdf,
   dxfUrls,
   operations,
@@ -70,7 +73,7 @@ export default function PreviewPanel({
 }) {
   const [activeTab, setActiveTab] = useState('original');
   const tabs = isPdf ? [
-    { key: 'original', label: 'PDF page 1' },
+    { key: 'original', label: 'Source PDF' },
     { key: 'geometry', label: 'Imported geometry' },
     ...TABS.slice(1),
   ] : TABS;
@@ -317,7 +320,8 @@ export default function PreviewPanel({
       </div>
 
       {activeTab !== 'comparison' && <RotateBar rotation={rotation} onRotate={handleRotate} />}
-      <div className="preview__image-wrap" role="tabpanel" aria-label={`${activeTab} preview`}>
+      {isPdf && <PdfSource sessionId={sessionId} fileInfo={fileInfo} firstUrl={previewUrls.original} rotation={rotation} hidden={activeTab !== 'original'} />}
+      <div hidden={isPdf && activeTab === 'original'} className="preview__image-wrap" role="tabpanel" aria-label={`${activeTab} preview`}>
         {activeTab === 'comparison' && dxfUrls?.original && dxfUrls?.comparison ? (
           <div className="compare-split-wrap">
             {/* Sub-tab bar: Split | Original | Revised */}
@@ -445,7 +449,7 @@ export default function PreviewPanel({
         ) : previewUrls[activeTab] ? (
           <img
             src={previewUrls[activeTab]}
-            alt={isPdf && activeTab === 'original' ? 'Original PDF page 1 drawing preview' : `${activeTab} drawing preview`}
+            alt={`${activeTab} drawing preview`}
             loading="lazy"
             style={{ transform: `rotate(${rotation}deg)`, transition: 'transform 0.3s', maxWidth: '100%' }}
           />
