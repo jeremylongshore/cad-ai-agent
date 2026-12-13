@@ -40,6 +40,8 @@ SQLite library when `CAD_LOCAL_LIBRARY_DIR` is set. Both local browser setups wo
 
 For model-backed edit proposals, configure the desktop or API server with the [chat endpoint settings](README.md#plan-edits-with-a-local-model). Review the proposed operations against the drawing before applying. For viewer selections, check the proposed handles and reopen the downloaded DXF to verify that only the approved geometry changed. After a browser edit, verify the next preview and download against the active revision. For a dropped Apply response, retry with the same plan ID and verify the returned apply ID, downloaded SHA-256 and single undo step. Use Undo and Redo to check the restored geometry.
 
+For the optional Gemini HTTP proxy, install `proxy/requirements.txt` into a separate environment and run `python -m unittest discover -s proxy -p test_contract.py`. This exercises the running proxy and a loopback Vertex fixture, including nested CAD tool messages, authorization, rate limiting and recovery after a failed upstream call.
+
 For chat budget changes, inspect the requested output limit on a retry and validation correction. Check both browser planning routes report exhaustion, clear the pending edit, and accept another edit. [Model settings](README.md#plan-edits-with-a-local-model)
 
 For revision overlay changes, reopen the exported DXF and inspect the change layers. Verify both endpoints of a sloped line, a moved entity’s displacement in world coordinates, and block references with same-name definitions in the two drawings.
