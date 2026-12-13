@@ -368,7 +368,11 @@ test('review printed text on the original PDF and match the revised sheet', { ta
   await dialog.getByLabel('After drawing').setInputFiles(path.join(slab, 'addendum.pdf'));
   await dialog.getByLabel('Before reviewed labels').setInputFiles(path.join(FIXTURES, 'pdf_review/issued-sheet-number.json'));
   await dialog.getByLabel('After reviewed labels').setInputFiles([downloaded, title]);
+  const matching = page.waitForResponse(r => r.url().endsWith('/api/sheet-matches'));
   await dialog.getByRole('button', { name: 'Compare sheets' }).click();
+  const matched = await matching;
+  expect(matched.status()).toBe(200);
+  expect((await matched.json()).matches[0]).toMatchObject({ before: 'page:1', after: 'page:2', method: 'automatic' });
   await expect(dialog.getByText('page:1 → page:2')).toBeVisible();
   await dialog.getByText('Match evidence').click();
   await expect(dialog.locator('details[open]')).toContainText('sheet_number:s-101');
