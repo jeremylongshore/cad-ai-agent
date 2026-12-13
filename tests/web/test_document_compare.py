@@ -332,3 +332,66 @@ def test_library_reviews_reopen_append_and_reject_changed_evidence(client, _use_
             ).status_code
             == 422
         )
+
+
+@pytest.mark.web
+def test_library_source_views_locate_added_symbol_and_check_evidence(
+    client, _use_inmemory_doc_store, monkeypatch
+):
+    import base64
+    import builtins
+    from io import BytesIO
+
+    from PIL import Image
+
+    root = Path(__file__).parents[1] / "fixtures" / "revision" / "clean"
+    store = _use_inmemory_doc_store
+    user = "test-user-123"
+    master = store.save_document(user, "issued.dxf", (root / "master.dxf").read_bytes())
+    revision = store.save_document(user, "addendum.dxf", (root / "revision.dxf").read_bytes())
+    body = {"master_doc_id": master.doc_id, "revision_doc_id": revision.doc_id, "unit": "ft"}
+    route = "/api/documents/quantities"
+    review = client.post(route, json=body).json()
+    row = next(item for item in review["schedule"]["rows"] if item["scope"] == "OUTLET")
+    evidence = {**body, "row_id": row["row_id"], "schedule_sha256": review["schedule_sha256"]}
+    route += "/source-views"
+    response = client.post(route, json=evidence)
+    assert response.status_code == 200, response.text
+    views = response.json()
+    assert (
+        views["row_id"] == row["row_id"] and views["schedule_sha256"] == review["schedule_sha256"]
+    )
+    assert (
+        views["before"]["handles"] == []
+        and "No contributing geometry" in views["before"]["location"]
+    )
+    assert views["after"]["handles"] == ["5E"] and "X [44.2, 45.8]" in views["after"]["location"]
+    assert "Y [14.2, 15.8]" in views["after"]["location"]
+    for side in ("before", "after"):
+        with Image.open(
+            BytesIO(base64.b64decode(views[side]["png_base64"], validate=True))
+        ) as image:
+            assert image.format == "PNG" and image.width > 1200
+            colors = image.convert("RGB").getcolors(image.width * image.height)
+            red = sum(count for count, (r, g, b) in colors if r > 100 and g < r / 2 and b < r / 2)
+            assert (red > 0) == (side == "after")
+    assert client.post(route, json={**evidence, "row_id": "0" * 64}).status_code == 422
+    assert client.post(route, json={**evidence, "unit": "m"}).status_code == 409
+    foreign = store.save_document("someone-else", "sheet.dxf", (root / "master.dxf").read_bytes())
+    assert client.post(route, json={**evidence, "master_doc_id": foreign.doc_id}).status_code == 404
+    review["schedule"]["rows"][0]["after"] = 98765
+    assert (
+        client.post(route, json={**evidence, "review_json": json.dumps(review)}).status_code == 422
+    )
+
+    original_import = builtins.__import__
+
+    def without_draw(name, *args, **kwargs):
+        if name == "matplotlib":
+            raise ImportError(name)
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", without_draw)
+    unavailable = client.post(route, json=evidence)
+    assert unavailable.status_code == 503
+    assert "cad-dxf-agent[draw]" in unavailable.json()["detail"]

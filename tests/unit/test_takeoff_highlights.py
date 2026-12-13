@@ -341,7 +341,7 @@ def test_empty_packet_checks_sources_and_keeps_existing_files(tmp_path, capsys):
 
 
 def test_packet_render_failure_does_not_publish_partial_file(inputs, tmp_path, monkeypatch):
-    from cad_dxf_agent.core import takeoff_highlights
+    from matplotlib.backends.backend_pdf import PdfPages
 
     schedule, before, after = inputs
     output = tmp_path / "partial.pdf"
@@ -349,12 +349,12 @@ def test_packet_render_failure_does_not_publish_partial_file(inputs, tmp_path, m
 
     def fail_after_first_page(pdf, *args, **kwargs):
         calls.append(pdf.get_pagecount())
-        if len(calls) == 2:
+        if pdf.get_pagecount() == 2:
             raise ValueError("cannot draw second source")
         original(pdf, *args, **kwargs)
 
-    original = takeoff_highlights._draw_source
-    monkeypatch.setattr(takeoff_highlights, "_draw_source", fail_after_first_page)
+    original = PdfPages.savefig
+    monkeypatch.setattr(PdfPages, "savefig", fail_after_first_page)
     assert (
         main(
             [
@@ -370,7 +370,7 @@ def test_packet_render_failure_does_not_publish_partial_file(inputs, tmp_path, m
         )
         == 2
     )
-    assert calls == [1, 2] and not output.exists()
+    assert calls == [0, 1, 2] and not output.exists()
 
 
 def test_incomplete_rail_highlights_the_unmeasured_spline(tmp_path, capsys):

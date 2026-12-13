@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 const decisions = { accepted: 'Accept measured quantities', corrected: 'Correct quantities', rfi: 'Request information', reopened: 'Reopen row' };
 
-export default function QuantityDecision({ row, history, reviewer, setReviewer, busy, onRecord, onClose }) {
+export default function QuantityDecision({ row, history, reviewer, setReviewer, busy, onRecord, onClose, children }) {
   const measured = row.delta !== null && row.status !== 'review';
   const [decision, setDecision] = useState(measured ? 'accepted' : 'rfi');
   const last = history.at(-1);
@@ -27,6 +27,7 @@ export default function QuantityDecision({ row, history, reviewer, setReviewer, 
     <form onSubmit={submit} className="quantity-decision" aria-label="Row decision">
       <h4 ref={heading} tabIndex={-1}>Review {row.scope} · {row.category}</h4>
       <p>Measured {row.before ?? 'Unavailable'} → {row.after ?? 'Unavailable'} {row.unit}</p>
+      {children}
       {history.length > 0 && (
         <details><summary>Decision history ({history.length})</summary>
           <ol>{history.map((action, index) => (

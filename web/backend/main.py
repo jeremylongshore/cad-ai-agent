@@ -25,6 +25,7 @@ Routes:
     DELETE /api/documents/{id}        — Delete document
     POST /api/documents/{id}/load     — Load document into session (deduplicates)
     POST /api/documents/quantities    — Measure two original library DXFs
+    POST /api/documents/quantities/source-views — Inspect both original locations for a quantity row
     POST /api/documents/quantities/packet — Download a verified quantity review
     POST /api/documents/compare       — Compare two library documents
     GET  /api/sessions/active         — List active sessions with document bindings
@@ -34,6 +35,7 @@ Routes:
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import logging
 import os
@@ -320,6 +322,23 @@ class LibraryQuantitiesRequest(LibraryPair):
 class LibraryReviewSource(LibraryQuantitiesRequest):
     schedule_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     review_json: str | None = None
+
+
+class LibrarySourceViewsRequest(LibraryReviewSource):
+    row_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class QuantitySourceView(BaseModel):
+    png_base64: str
+    location: str
+    handles: list[str]
+
+
+class QuantitySourceViews(BaseModel):
+    row_id: str
+    schedule_sha256: str
+    before: QuantitySourceView
+    after: QuantitySourceView
 
 
 class LibraryDecisionRequest(LibraryReviewSource):
@@ -1200,6 +1219,35 @@ def review_library_quantities(body: LibraryDecisionRequest, user: dict = Depends
             return review.record(body.action)
         except ValidationError as exc:
             raise HTTPException(422, exc.errors(include_input=False)[0]["msg"]) from exc
+
+
+@app.post("/api/documents/quantities/source-views")
+def library_quantity_source_views(
+    body: LibrarySourceViewsRequest, user: dict = Depends(get_user)
+) -> QuantitySourceViews:
+    """Locate one quantity row on the verified before and after model-space drawings."""
+    from cad_dxf_agent.core.takeoff_highlights import HighlightRendererUnavailableError, SourcePreview, render_row_previews
+
+    def encode(view: SourcePreview) -> QuantitySourceView:
+        return QuantitySourceView(
+            png_base64=base64.b64encode(view.png).decode("ascii"),
+            location=view.location,
+            handles=view.handles,
+        )
+
+    with TemporaryDirectory(prefix="cad-quantity-views-") as directory:
+        work = Path(directory)
+        review = _bound_library_review(body, user["uid"], work)
+        try:
+            row = review.find_row(body.row_id)
+            before, after = render_row_previews(review, row, work / "before.dxf", work / "after.dxf")
+        except HighlightRendererUnavailableError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return QuantitySourceViews(
+            row_id=row.row_id, schedule_sha256=review.schedule_sha256, before=encode(before), after=encode(after)
+        )
 
 
 @app.post(

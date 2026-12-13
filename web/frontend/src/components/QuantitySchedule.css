@@ -41,3 +41,17 @@
 .quantity-decision :is(input, select, textarea) { min-width: 0; padding: var(--space-2); }
 .quantity-decision__wide { grid-column: 1 / -1; }
 .quantity-schedule__file input { max-width: 100%; }
+
+.quantity-sources { min-width: 0; }
+.quantity-sources__controls, .quantity-sources figcaption {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  align-items: center;
+  padding-block: var(--space-2);
+}
+.quantity-sources figure { margin: 0; min-width: 0; }
+.quantity-sources figcaption { flex-direction: column; align-items: flex-start; }
+.quantity-sources__drawing { overflow: auto; max-height: 65vh; border: 1px solid var(--border-default); }
+.quantity-sources__drawing img { display: block; width: auto; height: auto; max-width: 100%; max-height: 62vh; margin-inline: auto; }
+.quantity-sources__drawing .quantity-sources__actual { max-width: none; max-height: none; }
