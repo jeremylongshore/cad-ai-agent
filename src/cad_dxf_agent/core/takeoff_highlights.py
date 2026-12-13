@@ -272,6 +272,21 @@ def export_highlight_pdf(
     review: QuantityReview, before: Path, after: Path, output: Path, *, row_id: str | None = None
 ) -> None:
     """Export a selected row, or an index and two source pages per changed/reviewed row."""
+    if output.exists():
+        raise FileExistsError(f"Output already exists: {output}")
+    with (
+        verified_source_drawings(review, before, after) as (first, second),
+        TemporaryDirectory(dir=output.parent) as directory,
+    ):
+        staging = Path(directory) / "highlight.pdf"
+        render_source_highlights(review, first, second, staging, row_id=row_id)
+        os.link(staging, output)
+
+
+def render_source_highlights(
+    review: QuantityReview, first: Path, second: Path, staging: Path, *, row_id: str | None = None
+) -> None:
+    """Render into a private staging file using snapshots from verified_source_drawings."""
     try:
         from matplotlib import rc_context
         from matplotlib.backends.backend_pdf import PdfPages
@@ -279,8 +294,6 @@ def export_highlight_pdf(
         raise ValueError(
             "PDF highlights require the draw extra. Install cad-dxf-agent[draw]."
         ) from exc
-    if output.exists():
-        raise FileExistsError(f"Output already exists: {output}")
     schedule = review.schedule
     latest = review.latest()
     rows = (
@@ -288,29 +301,23 @@ def export_highlight_pdf(
         if row_id is not None
         else [r for r in schedule.rows if r.status != "unchanged" or r.row_id in latest]
     )
-    with (
-        verified_source_drawings(review, before, after) as (first, second),
-        TemporaryDirectory(dir=output.parent) as directory,
-    ):
-        staging = Path(directory) / "highlight.pdf"
-        with rc_context({"text.parse_math": False, "text.usetex": False}), PdfPages(staging) as pdf:
-            if row_id is None:
-                _draw_index(pdf, review, rows, latest)
-            if rows:
-                sources = (
-                    (ezdxf.readfile(first), schedule.before, True),
-                    (ezdxf.readfile(second), schedule.after, False),
-                )
-                for row in rows:
-                    for doc, source, is_before in sources:
-                        _draw_source(
-                            pdf,
-                            doc,
-                            source,
-                            row,
-                            schedule.version,
-                            latest.get(row.row_id),
-                            before=is_before,
-                            page_number=pdf.get_pagecount() + 1 if row_id is None else None,
-                        )
-        os.link(staging, output)
+    with rc_context({"text.parse_math": False, "text.usetex": False}), PdfPages(staging) as pdf:
+        if row_id is None:
+            _draw_index(pdf, review, rows, latest)
+        if rows:
+            sources = (
+                (ezdxf.readfile(first), schedule.before, True),
+                (ezdxf.readfile(second), schedule.after, False),
+            )
+            for row in rows:
+                for doc, source, is_before in sources:
+                    _draw_source(
+                        pdf,
+                        doc,
+                        source,
+                        row,
+                        schedule.version,
+                        latest.get(row.row_id),
+                        before=is_before,
+                        page_number=pdf.get_pagecount() + 1 if row_id is None else None,
+                    )

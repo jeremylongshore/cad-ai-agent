@@ -470,6 +470,27 @@ cad-analyze review-takeoff review-2.json --before before.dxf --after after.dxf -
 
 The index lists each added, removed, changed or unresolved quantity, plus any unchanged row with a recorded review decision. Look up the row by scope or ID prefix and turn to its numbered before/after pages. The index shows the change type, latest decision and both deltas. The saved review JSON carries the full decision history and unabridged notes. An unchanged schedule with no decisions produces a verified one-page summary. Both exports require the original drawing pair and a new output filename.
 
+#### Send a quantity review to another estimator
+
+To hand off a saved review with the source drawings, install the `draw` extra
+and run this command with a new ZIP filename.
+
+```bash
+cad-analyze review-takeoff review-2.json --before issued.dxf --after addendum.dxf --packet bid-review.zip
+```
+
+The ZIP includes complete copies of both DXFs. The recipient can open
+`quantities.csv` for all rows, use the row IDs in `changes.pdf` to locate
+highlighted changes, and read `review.json` for the recorded decisions, notes,
+original filenames and entity handles. Pending quantities and RFIs stay visible.
+The exporter checks both drawings and reproduces the saved measurement version
+before publishing the packet. After extracting it, the recipient can repeat the
+check offline, even when both original drawings had the same filename.
+
+```bash
+cad-analyze review-takeoff review.json --verify --before before.dxf --after after.dxf
+```
+
 ### Run All Quality Checks
 
 ```bash
