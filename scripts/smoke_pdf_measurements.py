@@ -1,6 +1,7 @@
 """Save and reopen measurements of the bundled slab using the installed console script."""
 
 import argparse
+import csv
 import hashlib
 import json
 import os
@@ -97,6 +98,120 @@ def rehearse(directory: Path) -> None:
             assert "Verified " + summary in run(*review)
         run(*args, expected=2)
         assert path.read_bytes() == saved
+
+    # The second issue moves the plan to page two at half the previous plot scale.
+    revised, revised_scale = "addendum.pdf", "addendum-scale.json"
+    run("example", "--pdf-addendum", revised)
+    run(
+        "calibrate-pdf",
+        revised,
+        "--page",
+        "2",
+        "--viewport",
+        "80",
+        "80",
+        "320",
+        "300",
+        "--reference",
+        "100",
+        "94",
+        "300",
+        "94",
+        "--distance",
+        "12192",
+        "--unit",
+        "mm",
+        "--output",
+        revised_scale,
+    )
+    run(
+        "measure-area-pdf",
+        revised,
+        "--page",
+        "2",
+        "--calibration",
+        revised_scale,
+        "--unit",
+        "m",
+        "--vertex",
+        "100",
+        "120",
+        "--vertex",
+        "300",
+        "120",
+        "--vertex",
+        "300",
+        "280",
+        "--vertex",
+        "100",
+        "280",
+        "--opening",
+        "125",
+        "140",
+        "165",
+        "140",
+        "165",
+        "190",
+        "125",
+        "190",
+        "--opening",
+        "240",
+        "220",
+        "260",
+        "220",
+        "260",
+        "245",
+        "240",
+        "245",
+        "--output",
+        "revised-area.json",
+    )
+    sources = (
+        "--before-source",
+        sheet,
+        "--before-calibration",
+        scale,
+        "--after-source",
+        revised,
+        "--after-calibration",
+        revised_scale,
+    )
+    compare = (
+        "compare-pdf-measurements",
+        "measure-area-pdf 測定.json",
+        "revised-area.json",
+        "--scope",
+        "Level 01 slab",
+        "--unit",
+        "ft",
+        *sources,
+    )
+    assert run(*compare, "--output", "change.json") == "1120.00 -> 1180.00 ft2 (change +60.00 ft2)"
+    change = json.loads((directory / "change.json").read_bytes())
+    assert change["after"]["unit"] == "m2" and change["before"]["unit"] == "ft2"
+    assert [len(change[side]["openings"]) for side in ("before", "after")] == [2, 2]
+    assert [change[side]["frame"]["page"] for side in ("before", "after")] == [1, 2]
+    review_change = ("review-pdf-change", "change.json", *sources)
+    assert run(*review_change, "--output", "change.csv").startswith(
+        "Verified 1120.00 -> 1180.00 ft2"
+    )
+    with (directory / "change.csv").open(encoding="utf8", newline="") as stream:
+        [row] = list(csv.DictReader(stream))
+    assert [row[key] for key in ("Scope", "Delta", "Before page", "After page")] == [
+        "Level 01 slab",
+        "60.00",
+        "1",
+        "2",
+    ]
+    for role, filename in (("Before", sheet), ("After", revised)):
+        assert (
+            row[f"{role} SHA-256"]
+            == hashlib.sha256((directory / filename).read_bytes()).hexdigest()
+        )
+    run(*compare, "--output", "change.json", expected=2)
+    wrong = (*sources[:-1], scale)
+    run("review-pdf-change", "change.json", *wrong, "--output", "unverified.csv", expected=2)
+    assert not (directory / "unverified.csv").exists()
 
     run(
         "measure-pdf",

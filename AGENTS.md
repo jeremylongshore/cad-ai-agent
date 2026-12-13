@@ -30,6 +30,8 @@ Save PDF evidence with the measurement command’s `--output` option. Exercise t
 For routed PDF lengths, verify each leg and the total through `measure-path-pdf`. Exercise undo and cancellation in the picker and a leg crossing a conflicting inset between vertices.
 
 For traced PDF areas, test a concave outline and a differently scaled inset entirely inside a deducted opening. Through `cad-analyze measure-area-pdf`, reconcile the gross area, individual deductions and net area in square feet and square metres. Verify the source page and calibration in the JSON and check that touching openings produce no quantity.
+For PDF quantity changes, compare the issued slab on page 1 with the addendum on page 2. Use separate calibrations and measurement units. Reopen the JSON using both original PDFs and check the +60 ft² delta, openings, source filenames, page numbers and hashes in the handoff.
+
 For the installed PDF example, export the slab outside the checkout and reconcile the two printed opening dimensions to 1,120 ft² net. [Worked example](README.md#try-the-included-slab-plan)
 
 For sheet-review changes, verify an exported report against both originals with `match-sheets --resume`. Reopen the same report in the workstation, test a wrong revision, undo a restored pair and compare the download with the CLI output.

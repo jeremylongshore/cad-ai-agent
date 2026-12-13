@@ -206,7 +206,10 @@ def cmd_pdf_measure(args: Namespace) -> int:
 
 
 def add_pdf_measure_commands(sub):
+    from .pdf_change import add_pdf_change_commands
     from .review_pdf import cmd_review_pdf
+
+    add_pdf_change_commands(sub)
 
     review = sub.add_parser("review-pdf-measurement", help="Verify a saved PDF length or area")
     review.add_argument("report", type=Path, help="JSON from a PDF measurement command")

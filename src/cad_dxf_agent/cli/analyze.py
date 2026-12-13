@@ -282,6 +282,11 @@ def build_parser() -> argparse.ArgumentParser:
     exports.add_argument(
         "--output", type=Path, help="Save both drawings and the report as a new ZIP"
     )
+    exports.add_argument(
+        "--pdf-addendum",
+        type=Path,
+        help="Save the revised slab plan and drawing index as a new PDF",
+    )
     exports.add_argument("--pdf-sheet", type=Path, help="Save the dimensioned slab as a new PDF")
     example.set_defaults(handler=run_example)
 
