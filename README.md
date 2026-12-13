@@ -197,7 +197,7 @@ cad-analyze example --pdf-sheet route-sheet.pdf
 cad-analyze calibrate-pdf route-sheet.pdf --unit ft --distance 40 --output route-scale.json \
   --viewport 50 80 520 440 --reference 100 94 500 94
 cad-analyze measure-path-pdf route-sheet.pdf --calibration route-scale.json --unit ft \
-  --vertex 100 120 --vertex 500 120 --vertex 500 420 --json
+  --vertex 100 120 --vertex 500 120 --vertex 500 420 --json > route.json
 ```
 
 The result has segment lengths `[40, 30]` and a total of `70 ft`. The JSON records the vertices in order, each segment length in the requested unit, the total, the page and source hash, and the calibration evidence. A confirmed viewport must cover the whole run. A leg touching a conflicting scale sends the measurement back for review.
@@ -260,6 +260,23 @@ The record includes the source hash, page, exterior vertices and calibration ref
 Trace each opening strictly inside the exterior, with space between openings. Include
 edge recesses in the exterior trace. The entire gross footprint, including openings,
 must lie within a confirmed viewport and use one scale.
+
+### Review a saved PDF measurement
+
+Send the measurement JSON, the original PDF and the full calibration JSON together.
+To verify the 70 ft route from the example above, run the following command.
+
+```bash
+cad-analyze review-pdf-measurement route.json --source route-sheet.pdf --calibration route-scale.json --pdf route-review.pdf
+```
+
+The first page shows the trace and its scale reference on the drawing. The second
+zooms in on the trace. Area reviews also mark each deducted opening. Use the marked
+copy to check the selected geometry and reference against the printed drawing.
+Verification checks the source revision, replays the trace and compares the quantities
+and intersecting calibrations with the saved report. It also accepts older exterior-only
+area reports. Omit `--pdf` to verify with the `convert` extra alone. Exporting a marked
+copy requires the `draw` extra and a new output filename. Both modes work headlessly.
 
 ### Geospatial coordinates
 
