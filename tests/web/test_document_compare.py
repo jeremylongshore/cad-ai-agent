@@ -218,3 +218,63 @@ class TestCompareLibraryDocuments:
             json={"master_doc_id": "some-master"},
         )
         assert resp.status_code == 422
+
+
+@pytest.mark.web
+def test_library_quantity_packet_matches_originals_and_cli(
+    client, tmp_path, _use_inmemory_doc_store
+):
+    from zipfile import ZipFile
+
+    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+    from cad_dxf_agent.core.takeoff_review import load_review, verified_source_drawings
+
+    fixtures = Path(__file__).parents[1] / "fixtures" / "revision" / "clean"
+    before, after = fixtures / "master.dxf", fixtures / "revision.dxf"
+    store = _use_inmemory_doc_store
+    master = store.save_document("test-user-123", "issued A.dxf", before.read_bytes())
+    revision = store.save_document("test-user-123", "issued B.dxf", after.read_bytes())
+    body = {"master_doc_id": master.doc_id, "revision_doc_id": revision.doc_id, "unit": "ft"}
+    route = "/api/documents/quantities"
+    response = client.post(route, json=body)
+    assert response.status_code == 200, response.text
+    preview = response.json()
+    schedule = compare_takeoff(before, after, unit="ft")
+    schedule.before.filename, schedule.after.filename = master.filename, revision.filename
+    assert preview["schedule"] == schedule.model_dump(mode="json")
+    assert not preview["actions"]
+    packet_body = {**body, "schedule_sha256": preview["schedule_sha256"]}
+    assert client.post(route + "/packet", json={**packet_body, "unit": "m"}).status_code == 409
+    packet = client.post(route + "/packet", json=packet_body)
+    assert packet.status_code == 200 and packet.headers["content-type"] == "application/zip"
+    archive = tmp_path / "packet.zip"
+    archive.write_bytes(packet.content)
+    with ZipFile(archive) as zipped:
+        assert zipped.testzip() is None
+        assert zipped.read("before.dxf") == before.read_bytes()
+        assert zipped.read("after.dxf") == after.read_bytes()
+        assert zipped.read("changes.pdf").startswith(b"%PDF")
+        assert b"Measured delta" in zipped.read("quantities.csv")
+        zipped.extractall(tmp_path)
+    review = load_review(tmp_path / "review.json")
+    assert review.model_dump(mode="json") == preview
+    with verified_source_drawings(review, tmp_path / "before.dxf", tmp_path / "after.dxf"):
+        pass
+
+
+@pytest.mark.web
+def test_library_quantity_request_checks_sources(client, sample_dxf_bytes, _use_inmemory_doc_store):
+    store = _use_inmemory_doc_store
+    own = store.save_document("test-user-123", "original.dxf", sample_dxf_bytes)
+    other = store.save_document("someone-else", "other.dxf", sample_dxf_bytes)
+    route = "/api/documents/quantities"
+    body = {"master_doc_id": own.doc_id, "revision_doc_id": other.doc_id, "unit": "ft"}
+    assert client.post(route, json=body).status_code == 404
+    assert (
+        client.post(route + "/packet", json={**body, "schedule_sha256": "0" * 64}).status_code
+        == 404
+    )
+    assert client.post(route + "/packet", json=body).status_code == 422
+    pdf = store.save_document("test-user-123", "sheet.pdf", b"%PDF")
+    assert client.post(route, json={**body, "master_doc_id": pdf.doc_id}).status_code == 422
+    assert client.post(route, json={**body, "unit": "acres"}).status_code == 422

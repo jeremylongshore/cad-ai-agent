@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Measure a quantity schedule from two saved library DXFs in the browser and download the original drawings, measured spreadsheet, PDF highlights and portable estimator review together.
 - Measure control-defined 3D DXF splines, including rational curves, in layer totals and version 9 revision schedules. The measured takeoff is also available at `POST /api/v1/takeoff/measure`.
 - Package a verified DXF quantity review with `review-takeoff --packet`. The ZIP includes both source drawings, the decision history, the full spreadsheet and indexed PDF highlights.
 - Save a PDF length, route or area directly to a new UTF-8 evidence file with `--output`. The terminal still shows the quantity, and an existing report is preserved.

@@ -1,0 +1,21 @@
+.quantity-schedule {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.quantity-schedule h3, .quantity-schedule p { margin: 0; }
+.quantity-schedule summary { cursor: pointer; }
+.quantity-schedule details p, .quantity-schedule details div { margin-block: var(--space-1); }
+.quantity-schedule__scroll { overflow-x: auto; }
+.quantity-schedule table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+.quantity-schedule caption { text-align: left; padding-block: var(--space-2); }
+.quantity-schedule td, .quantity-schedule th {
+  text-align: left;
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--border-default);
+  vertical-align: top;
+}
+.quantity-schedule tbody th { font-weight: normal; min-width: 10rem; }
+.quantity-schedule footer, .quantity-schedule nav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }

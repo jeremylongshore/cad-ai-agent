@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
-import { compareLibraryDocuments, fetchProfiles, saveBlob } from '../lib/api';
+import { compareLibraryDocuments, measureLibraryPair, fetchProfiles, saveBlob } from '../lib/api';
+
+import QuantitySchedule from './QuantitySchedule';
 
 /**
  * CompareFromLibrary — modal to pick two library documents and kick off a comparison.
@@ -26,6 +28,9 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
   const [comparing, setComparing] = useState(false);
   const [error, setError] = useState(null);
 
+  const [mode, setMode] = useState('geometry');
+  const [unit, setUnit] = useState('ft');
+  const [review, setReview] = useState(null);
   const [report, setReport] = useState(null);
 
   // Fetch available comparison profiles
@@ -51,6 +56,10 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
     setError(null);
     setComparing(true);
     try {
+      if (mode === 'quantities') {
+        setReview(await measureLibraryPair(masterDocId, revisionDocId, unit));
+        return;
+      }
       const { data } = await onCompare(masterDocId, revisionDocId, selectedProfile || null);
       setReport({ ...data, changelog: JSON.parse(data.changelog) });
     } catch (err) {
@@ -58,7 +67,7 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
     } finally {
       setComparing(false);
     }
-  }, [masterDocId, revisionDocId, selectedProfile, onCompare]);
+  }, [masterDocId, revisionDocId, selectedProfile, mode, unit, onCompare]);
 
   const canCompare = masterDocId && revisionDocId && masterDocId !== revisionDocId;
 
@@ -88,7 +97,7 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
         borderRadius: 'var(--radius-lg)',
         padding: 'var(--space-5)',
         width: '100%',
-        maxWidth: 480,
+        maxWidth: review ? 760 : 480,
         boxShadow: 'var(--shadow-xl)',
         display: 'flex',
         flexDirection: 'column',
@@ -121,7 +130,10 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
           </button>
         </div>
 
-        {report ? (
+        {review ? (
+          <QuantitySchedule review={review} masterId={masterDocId} revisionId={revisionDocId}
+            onBack={() => setReview(null)} />
+        ) : report ? (
           <LibraryComparisonResult report={report} onBack={() => setReport(null)} />
         ) : (
           <fieldset disabled={comparing} style={{ display: 'grid', gap: 'var(--space-4)', border: 0, margin: 0, padding: 0, minWidth: 0 }}>
@@ -150,8 +162,21 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
               onSelect={setRevisionDocId}
             />
 
-            {/* Profile selector (optional) */}
-            {profiles.length > 0 && (
+            <label className="input-group">Comparison type
+              <select className="input-group__field" value={mode}
+                onChange={e => { setMode(e.target.value); setError(null); }}>
+                <option value="geometry">Geometry changes</option>
+                <option value="quantities">Quantity schedule</option>
+              </select>
+            </label>
+            {mode === 'quantities' && (
+              <label className="input-group">Measurement unit
+                <select className="input-group__field" value={unit} onChange={e => setUnit(e.target.value)}>
+                  {['mm', 'cm', 'm', 'in', 'ft', 'yd'].map(value => <option key={value}>{value}</option>)}
+                </select>
+              </label>
+            )}
+            {mode === 'geometry' && profiles.length > 0 && (
               <div className="input-group">
                 <label className="input-group__label" htmlFor="compare-profile">
                   Comparison profile (optional)
@@ -206,7 +231,7 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
               >
                 {comparing ? (
                   <><span className="spinner" style={{ width: 12, height: 12 }} aria-hidden="true" /> Comparing...</>
-                ) : 'Compare'}
+                ) : mode === 'quantities' ? 'Measure quantities' : 'Compare'}
               </button>
             </div>
           </fieldset>

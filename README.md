@@ -620,6 +620,12 @@ Select the proposed operations you want, then choose **Review Selected** to insp
 
 To review two saved drawings, open **Documents** (use **Info** if the sidebar is collapsed), choose **Compare from library**, and select the master and revision. The comparison uses the originally uploaded DXFs. Each change lists the affected layer and native handles. Download the JSON report for both source filenames and hashes, or the DXF overlay to inspect changes in your CAD editor. Closing the dialog returns you to your active drawing.
 
+For a quantity handoff, select **Quantity schedule**, choose the measurement unit, and click **Measure quantities**. Expand a scope to see its DXF handles or expand a source filename to see excluded geometry. An unavailable measurement needs estimator review. **Download review packet** saves both original DXFs, the measured spreadsheet, indexed PDF highlights, and a portable review with all decisions pending. Extract the ZIP and run the following command in that folder to reproduce the schedule. Use `cad-analyze review-takeoff --help` to record approvals, corrections or RFIs.
+
+```bash
+cad-analyze review-takeoff review.json --verify --before before.dxf --after after.dxf
+```
+
 Click along a line, polyline, circle or arc in the DXF viewer to select its outline. Other entity types use their insertion point where available. Zoom in to narrow the selection radius. At a crossing, choose the intended handle from the list of layers and layouts. With a selection active, enter `Move selected by (10, 0)` to move those entities ten drawing units along X, or `Delete selected` to propose their removal. Check the source handles in the preview. Choose **Clear** beside the selection tags before requesting an edit elsewhere. To refine an alignment, open **Compare**, upload the revision, and choose **Refine**. Click corresponding points on **Original** and **Revision**, then choose **Re-align**. Each marker uses its source drawing’s native coordinates.
 
 If a library drawing fails to open, the error identifies an unreadable DXF or unavailable saved data. You can continue in the drawing already open. Retry once the library is available. For a damaged drawing, restore a backup in a separate volume and verify the working revision there.

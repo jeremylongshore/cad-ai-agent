@@ -51,7 +51,7 @@ async function request(path, options = {}) {
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    const libraryRequest = path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
+    const libraryRequest = path.startsWith('/api/documents/quantities') || path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
     const bundleUnavailable = path.startsWith('/api/revision/download?') && typeof body.detail === 'string' && body.detail.startsWith('No bundle available');
     const missingSession = !bundleUnavailable && !libraryRequest && (res.status === 404 || /not found/i.test(body.detail || ''));
     const error = new Error(missingSession
@@ -330,6 +330,20 @@ export async function compareLibraryDocuments(masterDocId, revisionDocId, profil
     body: JSON.stringify({ master_doc_id: masterDocId, revision_doc_id: revisionDocId, profile }),
   });
   return output === 'overlay' ? res.blob() : res.json();
+}
+
+export async function measureLibraryPair(masterDocId, revisionDocId, unit, scheduleHash) {
+  const packet = Boolean(scheduleHash);
+  const res = await request('/api/documents/quantities' + (packet ? '/packet' : ''), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      master_doc_id: masterDocId, revision_doc_id: revisionDocId, unit,
+      ...(packet && { schedule_sha256: scheduleHash }),
+    }),
+    _timeout: UPLOAD_TIMEOUT_MS,
+  });
+  return packet ? res.blob() : res.json();
 }
 
 // --- Profile + Workspace (EPIC-CAD-30) ---

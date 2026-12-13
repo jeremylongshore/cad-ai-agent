@@ -24,6 +24,8 @@ Routes:
     GET  /api/documents/{id}          — Get document metadata
     DELETE /api/documents/{id}        — Delete document
     POST /api/documents/{id}/load     — Load document into session (deduplicates)
+    POST /api/documents/quantities    — Measure two original library DXFs
+    POST /api/documents/quantities/packet — Download a verified quantity review
     POST /api/documents/compare       — Compare two library documents
     GET  /api/sessions/active         — List active sessions with document bindings
     POST /api/session/reconnect       — Reconnect to or recreate session for a document
@@ -46,6 +48,8 @@ from tempfile import TemporaryDirectory, mkdtemp
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
+    from cad_dxf_agent.core.document_store import DocumentStore
+    from cad_dxf_agent.models.document_schema import UserDocument
     from cad_dxf_agent.models.cad_schema import DrawingContext, EntityRef
     from cad_dxf_agent.models.objective_schema import ObjectiveClassification
     from cad_dxf_agent.models.ops_schema import ChangeSet
@@ -66,6 +70,7 @@ from cad_dxf_agent.core.comparison_sources import (  # noqa: E402
 )
 from cad_dxf_agent.core.document_store import DocumentListUnavailableError  # noqa: E402
 from cad_dxf_agent.core.edit_history import EditHistory  # noqa: E402
+from cad_dxf_agent.core.takeoff_review import QuantityReview  # noqa: E402
 from cad_dxf_agent.otel import span as otel_span  # noqa: E402
 from cad_dxf_agent.settings import settings as cad_settings  # noqa: E402
 
@@ -299,10 +304,21 @@ class ReconnectRequest(BaseModel):
     session_id: str | None = None
 
 
-class CompareLibraryRequest(BaseModel):
+class LibraryPair(BaseModel):
     master_doc_id: str
     revision_doc_id: str
+
+
+class CompareLibraryRequest(LibraryPair):
     profile: str | None = None
+
+
+class LibraryQuantitiesRequest(LibraryPair):
+    unit: Literal["mm", "cm", "m", "in", "ft", "yd"]
+
+
+class LibraryPacketRequest(LibraryQuantitiesRequest):
+    schedule_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
 # ---------------------------------------------------------------------------
@@ -1110,6 +1126,79 @@ async def reconnect_session(body: ReconnectRequest, user: dict = Depends(get_use
     }
 
 
+def _library_original(store: DocumentStore, uid: str, doc_id: str, role: str) -> tuple[UserDocument, bytes]:
+    document = store.get_document(uid, doc_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail=f"{role} document not found")
+    data = store.get_file_data(uid, doc_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail=f"{role} document file not found")
+    return document, data
+
+
+def _library_quantity_review(body: LibraryQuantitiesRequest, uid: str, work: Path) -> QuantityReview:
+    from ezdxf.lldxf.const import DXFError
+
+    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+    from cad_dxf_agent.core.takeoff_review import schedule_digest
+
+    store = _get_document_store()
+    names = []
+    for role, doc_id, local in (
+        ("Master", body.master_doc_id, "before.dxf"),
+        ("Revision", body.revision_doc_id, "after.dxf"),
+    ):
+        doc, data = _library_original(store, uid, doc_id, role)
+        if Path(doc.filename).suffix.lower() != ".dxf":
+            raise HTTPException(422, f"{role} must be an original DXF for quantity measurement")
+        (work / local).write_bytes(data)
+        names.append(doc.filename)
+
+    try:
+        schedule = compare_takeoff(work / "before.dxf", work / "after.dxf", unit=body.unit)
+    except (ValueError, DXFError) as exc:
+        raise HTTPException(422, str(exc)) from exc
+    schedule.before.filename, schedule.after.filename = names
+    return QuantityReview(schedule=schedule, schedule_sha256=schedule_digest(schedule))
+
+
+@app.post("/api/documents/quantities")
+def library_quantities(body: LibraryQuantitiesRequest, user: dict = Depends(get_user)) -> QuantityReview:
+    """Measure two owned library originals in a common physical unit."""
+    with TemporaryDirectory(prefix="cad-quantities-") as directory:
+        return _library_quantity_review(body, user["uid"], Path(directory))
+
+
+@app.post(
+    "/api/documents/quantities/packet",
+    response_class=FileResponse,
+    responses={200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}},
+)
+def library_quantity_packet(body: LibraryPacketRequest, user: dict = Depends(get_user)):
+    """Export the displayed schedule and its verified original drawings for offline review."""
+    from starlette.background import BackgroundTask
+
+    from cad_dxf_agent.cli.takeoff_exports import export_review_packet
+
+    directory = TemporaryDirectory(prefix="cad-quantity-packet-")
+    work = Path(directory.name)
+    try:
+        review = _library_quantity_review(body, user["uid"], work)
+        if review.schedule_sha256 != body.schedule_sha256:
+            raise HTTPException(409, "The quantity schedule changed. Measure the pair again.")
+        packet = work / "quantity-review.zip"
+        export_review_packet(review, work / "before.dxf", work / "after.dxf", packet)
+        return FileResponse(
+            packet,
+            media_type="application/zip",
+            filename=packet.name,
+            background=BackgroundTask(directory.cleanup),
+        )
+    except Exception:
+        directory.cleanup()
+        raise
+
+
 @app.post(
     "/api/documents/compare",
     responses={200: {"content": {"application/dxf": {"schema": {"type": "string", "format": "binary"}}}}},
@@ -1125,22 +1214,8 @@ def compare_library_documents(
     Request output=overlay with the same pair and profile for an annotated DXF.
     """
     store = _get_document_store()
-
-    master_doc = store.get_document(user["uid"], body.master_doc_id)
-    if master_doc is None:
-        raise HTTPException(status_code=404, detail="Master document not found")
-
-    revision_doc = store.get_document(user["uid"], body.revision_doc_id)
-    if revision_doc is None:
-        raise HTTPException(status_code=404, detail="Revision document not found")
-
-    master_data = store.get_file_data(user["uid"], body.master_doc_id)
-    if master_data is None:
-        raise HTTPException(status_code=404, detail="Master document file not found")
-
-    revision_data = store.get_file_data(user["uid"], body.revision_doc_id)
-    if revision_data is None:
-        raise HTTPException(status_code=404, detail="Revision document file not found")
+    master_doc, master_data = _library_original(store, user["uid"], body.master_doc_id, "Master")
+    revision_doc, revision_data = _library_original(store, user["uid"], body.revision_doc_id, "Revision")
 
     from cad_dxf_agent.core.comparison.engine import ComparisonEngine
     from cad_dxf_agent.core.profiles import load_profile

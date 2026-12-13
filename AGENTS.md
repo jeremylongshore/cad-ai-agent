@@ -190,6 +190,8 @@ See the [project quickstart](README.md#quickstart) for installation and usage.
 
 ## Session handoff
 
+For library comparison changes, run the seeded workstation comparison in Playwright and verify the downloaded quantity packet against both included DXFs with `cad-analyze review-takeoff review.json --verify --before before.dxf --after after.dxf`.
+
 For packaging changes, build the wheel from its source archive and run `python scripts/verify_dist.py dist`. Verify the installed office example from outside the checkout. Source archives must exclude local Beads data, caches and environment settings while retaining the example configuration.
 
 1. Record outstanding work in Beads. Add the verification results and sweep findings to each completed module.
