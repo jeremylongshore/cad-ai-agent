@@ -19,7 +19,12 @@ from ezdxf.document import Drawing
 from ezdxf.entities import DXFGraphic, Insert
 from ezdxf.math import BoundingBox
 
-from .takeoff_comparison import IncompleteLinearDelta, QuantityDelta, QuantitySource
+from .takeoff_comparison import (
+    IncompleteLinearDelta,
+    QuantityDelta,
+    QuantitySource,
+    RoomReviewSource,
+)
 from .takeoff_review import QuantityReview, ReviewAction, reviewed_amounts, verified_source_drawings
 
 if TYPE_CHECKING:
@@ -80,6 +85,12 @@ def _source_figure(
     if isinstance(row, IncompleteLinearDelta):
         missing = row.before_unmeasured_paths if before else row.after_unmeasured_paths
         handles.extend(path.handle for path in missing)
+    invalid_rooms = (
+        source.unresolved_boundaries
+        if row.category.value == "area" and isinstance(source, RoomReviewSource)
+        else []
+    )
+    handles.extend(boundary.handle for boundary in invalid_rooms)
     entities = []
     markers = []
     extent = BoundingBox()
@@ -122,7 +133,7 @@ def _source_figure(
         f"{source.layout} space   ·   {row.category.value}   ·   {len(handles)} handles",
         size=10,
     )
-    legend = "Source paths in red" if missing else "Contributors in red"
+    legend = "Source paths in red" if missing or invalid_rooms else "Contributors in red"
     page.text(0.94, 0.835, f"{legend}  ·  Context in gray", size=9, ha="right")
     ax = page.add_axes((0.1, 0.286, 0.83, 0.50))
     backend = MatplotlibBackend(ax, adjust_figure=False)

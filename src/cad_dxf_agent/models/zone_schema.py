@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from .cad_schema import Point2D
+from .cad_schema import EntityType, Point2D
 
 
 def _deterministic_zone_id(boundary: list[Point2D], source_handles: list[str]) -> str:
@@ -54,6 +54,16 @@ class DetectedZone(BaseModel):
             self.zone_id = _deterministic_zone_id(self.boundary, self.source_handles)
 
 
+class UnresolvedRoomBoundary(BaseModel):
+    """A candidate floor outline that cannot support a measured area."""
+
+    handle: str
+    entity_type: EntityType
+    layout: str
+    elevation: float
+    reason: str
+
+
 class ZoneDetectionResult(BaseModel):
     """Aggregate result of zone detection across the drawing."""
 
@@ -65,4 +75,5 @@ class ZoneDetectionResult(BaseModel):
     zone_count: int = 0
     confidence: float = 0.0
     method: str = "polyline_and_line_tracing"
+    unresolved_boundaries: list[UnresolvedRoomBoundary] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)

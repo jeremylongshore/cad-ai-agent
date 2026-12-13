@@ -455,7 +455,12 @@ cad-analyze compare-takeoff before.dxf after.dxf --unit ft --output evidence.jso
 Both drawings need known DXF units. They may use different units. The report compares
 model-space drawn lengths by layer, direct block placements by block name,
 and detected room area by floor elevation. A positive delta means the revision gained quantity.
-Version 10 keeps gains and losses on different floors in separate rows. The row scope displays
+Version 11 flags self-crossing and degenerate room outlines. Expand the area row in the workstation
+to find the DXF handle, layout, native world elevation and reason. Inspect the source drawing
+and record a question or a corrected area. The source path still contributes its measurable length.
+Saved versions 1–10 verify under their original measurement rules.
+
+Version 10 introduced area rows that keep gains and losses on different floors in separate rows. The row scope displays
 the world Z elevation in the requested length unit. JSON also records `floor_elevation_mm`.
 Sum the area rows for the building total. If room coverage is uncertain on either drawing, the
 schedule shows a single area row for review and withholds the delta. Versions 1–9 replay with
@@ -472,7 +477,7 @@ Use `--output quantities.csv` or `--output evidence.json` to save a new UTF-8 fi
 
 CSV includes unchanged rows, numeric signed deltas, stable row IDs and both source hashes.
 JSON also records excluded entity types, individual takeoff items, source handles and room
-IDs. New schedules use measurement version 9, which includes control-defined native splines. Version 7 added incomplete linear totals. If a layer contains an unresolved spline or an unmeasurable 2D or 3D polyline, its linear total on that side and its signed delta are unavailable. The JSON gives the unmeasured handles and any measured contributors. The source highlight PDF shows both. Other layers retain their measured totals. Version 6 introduced elliptical paths. Saved versions 1–8 verify under their original rules. LINE and ordinary 3D POLYLINE runs use their XYZ endpoints. For example, a pipe with 3 feet of horizontal run and 4 feet of rise measures 5 feet. A vertical riser contributes its full height. A closed 3D polyline includes the segment back to its first vertex. The highlight PDF marks a vertical run at its plan location and gives the selected elevation range.
+IDs. Version 9 introduced measurements for control-defined native splines. Version 7 added incomplete linear totals. If a layer contains an unresolved spline or an unmeasurable 2D or 3D polyline, its linear total on that side and its signed delta are unavailable. The JSON gives the unmeasured handles and any measured contributors. The source highlight PDF shows both. Other layers retain their measured totals. Version 6 introduced elliptical paths. Saved versions 1–8 verify under their original rules. LINE and ordinary 3D POLYLINE runs use their XYZ endpoints. For example, a pipe with 3 feet of horizontal run and 4 feet of rise measures 5 feet. A vertical riser contributes its full height. A closed 3D polyline includes the segment back to its first vertex. The highlight PDF marks a vertical run at its plan location and gives the selected elevation range.
 
 Version 8 checks the layers referenced by entities as well as the DXF layer table, so
 wall geometry on an implicit layer can enclose a measured room. It associates a recognized room label with its DXF text anchor strictly inside one

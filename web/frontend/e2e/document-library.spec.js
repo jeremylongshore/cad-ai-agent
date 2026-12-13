@@ -517,13 +517,13 @@ test('retry a failed listing and preserve the last visible drawing on refresh', 
   await expect(retry).toHaveCount(0);
 });
 
-test('review offsetting room-area changes on different floors', { tag: '@seeded-workstation' }, async ({ page }, info) => {
-  const seeds = path.join(PROJECT_ROOT, 'tests/fixtures/revision/floor_changes');
+async function withQuantityPair(page, fixture, run) {
+  const seeds = path.join(PROJECT_ROOT, 'tests/fixtures/revision', fixture);
   const docs = [];
   try {
     await page.goto('/');
     for (const role of ['issued', 'revised']) {
-      const filename = `floor-${role}-${Date.now()}.dxf`;
+      const filename = `${fixture}-${role}-${Date.now()}.dxf`;
       const upload = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/api/documents'));
       const input = page.waitForEvent('filechooser');
       await page.getByRole('button', { name: 'Upload DXF to library' }).click();
@@ -541,6 +541,17 @@ test('review offsetting room-area changes on different floors', { tag: '@seeded-
     await dialog.getByLabel('Comparison type').selectOption('quantities');
     await dialog.getByLabel('Measurement unit').selectOption('ft');
     await dialog.getByRole('button', { name: 'Measure quantities' }).click();
+    await run(dialog, seeds);
+  } finally {
+    for (const { document, url, auth } of docs) {
+      const res = await page.request.delete(`${url}/${document.doc_id}`, { headers: { Authorization: auth } });
+      expect(res.ok()).toBe(true);
+    }
+  }
+}
+
+test('review offsetting room-area changes on different floors', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  await withQuantityPair(page, 'floor_changes', async (dialog, seeds) => {
     const ground = dialog.getByRole('row').filter({ hasText: 'Room area at elevation 0 ft' });
     const upper = dialog.getByRole('row').filter({ hasText: 'Room area at elevation 12 ft' });
     await expect(ground.getByRole('cell', { name: '+20', exact: true })).toBeVisible();
@@ -565,10 +576,40 @@ test('review offsetting room-area changes on different floors', { tag: '@seeded-
     for (const [entry, seed] of [['before.dxf', 'issued.dxf'], ['after.dxf', 'revised.dxf']]) {
       expect(execFileSync('unzip', ['-p', target, entry]).equals(fs.readFileSync(path.join(seeds, seed)))).toBe(true);
     }
-  } finally {
-    for (const { document, url, auth } of docs) {
-      const res = await page.request.delete(`${url}/${document.doc_id}`, { headers: { Authorization: auth } });
-      expect(res.ok()).toBe(true);
+  });
+});
+
+test('review an invalid room outline at its source', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  await withQuantityPair(page, 'invalid_room', async (dialog, seeds) => {
+    const area = dialog.getByRole('row').filter({ hasText: 'Detected room area' });
+    await expect(area.getByRole('cell', { name: 'Unavailable', exact: true })).toHaveCount(2);
+    await area.locator('summary').click();
+    await expect(area.getByText(/LWPOLYLINE 30 · Self-intersecting outline/)).toBeVisible();
+    await area.getByRole('button', { name: /Review Detected room area/ }).click();
+    const form = dialog.getByRole('form', { name: 'Row decision' });
+    await expect(form.locator('option[value="accepted"]')).toBeDisabled();
+    await form.getByRole('button', { name: 'Inspect source drawings' }).click();
+    await form.getByRole('button', { name: 'After', exact: true }).click();
+    await expect(form.getByText(/Selected X \[0, 10\]/)).toBeVisible();
+    await form.locator('figcaption summary').click();
+    await expect(form.locator('figcaption details')).toContainText('30');
+    await info.attach('invalid-room-source', { body: await page.screenshot(), contentType: 'image/png' });
+    await form.getByLabel('Reviewer', { exact: true }).fill('Seeded room reviewer');
+    await form.getByLabel('Question', { exact: true }).fill('Please confirm the revised room boundary at handle 30.');
+    await form.getByRole('button', { name: 'Record decision' }).click();
+    await expect(area.getByRole('button')).toHaveText('rfi');
+    const download = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download review packet' }).click();
+    const target = info.outputPath('invalid-room-packet.zip');
+    await (await download).saveAs(target);
+    await info.attach('invalid-room-packet.zip', { path: target, contentType: 'application/zip' });
+    const review = JSON.parse(execFileSync('unzip', ['-p', target, 'review.json'], { encoding: 'utf8' }));
+    const row = review.schedule.rows.find(r => r.category === 'area');
+    expect([row.before, row.after, row.delta, row.status]).toEqual([100, null, null, 'review']);
+    expect(review.schedule.after.unresolved_boundaries[0].handle).toBe('30');
+    expect(review.actions.map(a => [a.row_id, a.decision])).toEqual([[row.row_id, 'rfi']]);
+    for (const [entry, seed] of [['before.dxf', 'issued.dxf'], ['after.dxf', 'revised.dxf']]) {
+      expect(execFileSync('unzip', ['-p', target, entry]).equals(fs.readFileSync(path.join(seeds, seed)))).toBe(true);
     }
-  }
+  });
 });
