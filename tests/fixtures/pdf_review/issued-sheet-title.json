@@ -1,0 +1,19 @@
+{
+  "frame": {
+    "source_sha256": "8d012481dd14f6984a44379aec1ee3587c87807baf491cd3f279187e5965e343",
+    "page": 1,
+    "coordinate_frame": "displayed PDF crop, top-left origin",
+    "width": 720.0,
+    "height": 540.0
+  },
+  "region": [
+    34.0,
+    26.0,
+    359.0,
+    54.0
+  ],
+  "field": "sheet_title",
+  "schema_version": 1,
+  "status": "reviewed",
+  "text": "Slab plan with two openings"
+}

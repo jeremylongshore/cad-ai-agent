@@ -116,7 +116,7 @@ both source manifests, SHA-256 hashes, accepted pairs and outstanding sheets. Th
 temporary uploads and works with an empty library. To continue a previous review, select both
 originals and the **Saved sheet report**, then choose **Verify and reopen report**. The workstation
 checks the source hashes and reproduces the sheet evidence before restoring the reviewer pairs.
-Renamed copies of the same drawings work. The report keeps the originally recorded filenames. To apply reviewed PDF label sidecars, use the CLI.
+Renamed copies of the same drawings work. The report keeps the originally recorded filenames. To start a comparison with reviewed sheet numbers or titles, select the PDF on each side, then choose its **Before reviewed labels** or **After reviewed labels** JSON files. You can select multiple files together. Create them with [read-label](#read-a-printed-sheet-number-or-title) after checking the printed text. A saved report already contains its reviewed labels. Replacing a drawing clears the labels for that side.
 
 Run `cad-analyze match-sheets before.pdf after.pdf` to see which pages correspond
 after a set is reordered. For two native DXFs, a shared drawing fingerprint and
