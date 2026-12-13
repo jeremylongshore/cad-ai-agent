@@ -406,9 +406,15 @@ violation and exit 2 indicates review is needed when there are no violations.
 
 Use the returned handles and zone IDs to inspect the geometry. Door-width findings
 use declared numeric model-unit widths on the door instance. Missing or conflicting
-declarations require review. Corridor dimensions use the detected outline’s
-axis-aligned bounding box. The egress screen looks for nearby door or window
-insertion points on the same floor. A passing screen still requires project-specific
+declarations require review.
+
+For straight rectangular corridors, the profile measures the short and long sides
+of a closed polyline or a matching loop of native LINE walls, at any rotation.
+Bent, tapered, curved or holed outlines and walls that close only after snapping
+require manual width and path review. Check furnishings and other obstructions
+on the source plan to establish the clear width.
+
+The egress screen looks for nearby door or window insertion points on the same floor. A passing screen still requires project-specific
 review of clear openings, travel paths and applicable code requirements.
 
 ### Compare quantities across two DXF revisions

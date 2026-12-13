@@ -16,12 +16,16 @@ import logging
 import math
 import re
 from collections.abc import Callable
+from functools import partial
 
+from shapely.geometry import Polygon
+
+from cad_dxf_agent.core.entity_geometry import entity_is_closed, entity_points
 from cad_dxf_agent.core.family_detector import detect_document_family
 from cad_dxf_agent.core.takeoff_engine import DEFAULT_JOIN_MM, takeoff_zone_tolerance
 from cad_dxf_agent.core.units import conversion_factor
-from cad_dxf_agent.core.zone_detector import detect_zones
-from cad_dxf_agent.models.cad_schema import DrawingContext, DrawingUnit, EntityType
+from cad_dxf_agent.core.zone_detector import HALLWAY_ASPECT_RATIO, detect_zones, snap_zone_point
+from cad_dxf_agent.models.cad_schema import DrawingContext, DrawingUnit, EntityRef, EntityType
 from cad_dxf_agent.models.compliance_schema import (
     BUILTIN_PROFILES,
     ComplianceCategory,
@@ -36,10 +40,7 @@ from cad_dxf_agent.models.zone_schema import DetectedZone, ZoneDetectionResult
 
 logger = logging.getLogger(__name__)
 
-_CheckFn = Callable[
-    [DrawingContext, ZoneDetectionResult, float | None, ComplianceThresholds],
-    list[ComplianceFinding],
-]
+_Corridors = list[tuple[DetectedZone, tuple[float, float] | None]]
 
 # --- Block name patterns for door/window detection ---
 _DOOR_PATTERNS = re.compile(
@@ -123,22 +124,35 @@ def check_compliance(
         scale = conversion_factor(context.drawing_unit, DrawingUnit.INCHES)
         if zones is not None and any(z.space != "Model" for z in zones.zones):
             zones = None  # Recompute warnings and measurements within the selected space.
+    tolerance = takeoff_zone_tolerance(context, DEFAULT_JOIN_MM if scale is not None else None)
     if zones is None:
-        tolerance = takeoff_zone_tolerance(context, DEFAULT_JOIN_MM if scale is not None else None)
         zones = detect_zones(context, tolerance=tolerance)
 
+    zones, corridors = _profile_corridors(context, zones, scale, tolerance)
     findings: list[ComplianceFinding] = []
     checks_run: list[str] = []
-
-    enabled = set(prof.enabled_categories)
     thresholds = prof.thresholds
-
-    # Run each check if its category is enabled
-    for check_fn, category, check_name in _ALL_CHECKS:
-        if category in enabled:
-            checks_run.append(check_name)
-            results = check_fn(context, zones, scale, thresholds)
-            findings.extend(results)
+    args = (context, zones, scale, thresholds)
+    checks: list[tuple[ComplianceCategory, str, Callable[[], list[ComplianceFinding]]]] = [
+        (ComplianceCategory.DOOR, "door_widths", partial(_check_door_widths, *args)),
+        (ComplianceCategory.DOOR, "door_count", partial(_check_door_count, *args)),
+        (
+            ComplianceCategory.CORRIDOR,
+            "hallway_widths",
+            partial(_check_hallway_widths, corridors, scale, thresholds),
+        ),
+        (
+            ComplianceCategory.CORRIDOR,
+            "dead_end_corridors",
+            partial(_check_dead_end_corridors, corridors, scale, thresholds),
+        ),
+        (ComplianceCategory.ROOM_SIZE, "room_areas", partial(_check_room_areas, *args)),
+        (ComplianceCategory.EGRESS, "egress", partial(_check_egress, *args)),
+    ]
+    for category, name, check in checks:
+        if category in prof.enabled_categories:
+            checks_run.append(name)
+            findings.extend(check())
 
     violation_count = sum(1 for f in findings if f.severity == ComplianceSeverity.VIOLATION)
     warning_count = sum(1 for f in findings if f.severity == ComplianceSeverity.WARNING)
@@ -152,6 +166,8 @@ def check_compliance(
             reasons = list(zones.warnings)
             if any(f.rule_id == "DOOR-WIDTH-REVIEW" for f in findings):
                 reasons.append("Review doors with missing or conflicting width declarations.")
+            if any(f.rule_id == "CORRIDOR-SHAPE-REVIEW" for f in findings):
+                reasons.append("Review clear widths and travel paths on the flagged corridors.")
             review_reason = " ".join(reasons) or None
     return ComplianceReport(
         profile_name=prof.name,
@@ -276,29 +292,39 @@ def _check_door_widths(
 
 
 def _check_hallway_widths(
-    context: DrawingContext,
-    zones: ZoneDetectionResult,
+    corridors: _Corridors,
     scale: float | None,
     thresholds: ComplianceThresholds,
 ) -> list[ComplianceFinding]:
     """Check hallway/corridor zones against minimum width requirements.
 
-    Uses zone detection to find hallway-classified zones and checks
-    their minimum bounding-box dimension as a width proxy.
+    Physical profiles screen the short side of a straight rectangular outline.
     """
     findings: list[ComplianceFinding] = []
 
-    hallways = [z for z in zones.zones if z.inferred_type in ("hallway", "corridor")]
-
-    for zone in hallways:
-        min_dim = _zone_min_dimension(zone) * (scale or 1.0)
+    for zone, sides in corridors:
+        if sides is None:
+            findings.append(
+                ComplianceFinding(
+                    rule_id="CORRIDOR-SHAPE-REVIEW",
+                    category=ComplianceCategory.CORRIDOR,
+                    severity=ComplianceSeverity.WARNING,
+                    title="Corridor outline requires review",
+                    description="Check clear widths and travel paths against the source geometry. "
+                    "The boundary could not be verified as a single rectangle.",
+                    zone_id=zone.zone_id,
+                    entity_handles=zone.source_handles,
+                )
+            )
+            continue
+        min_dim = sides[0] * (scale or 1.0)
         if _below(min_dim, thresholds.min_hallway_width, scale):
             findings.append(
                 ComplianceFinding(
                     rule_id="CORRIDOR-WIDTH-001",
                     category=ComplianceCategory.CORRIDOR,
                     severity=ComplianceSeverity.VIOLATION,
-                    title="Corridor width below minimum",
+                    title="Corridor outline width below minimum",
                     description=(
                         f"Corridor (zone {zone.zone_id[:8]}) has width "
                         f"{min_dim:.1f} but minimum is "
@@ -318,7 +344,7 @@ def _check_hallway_widths(
                     rule_id="CORRIDOR-WIDTH-001",
                     category=ComplianceCategory.CORRIDOR,
                     severity=ComplianceSeverity.PASS,
-                    title="Corridor width meets minimum",
+                    title="Corridor outline width meets minimum",
                     description=(
                         f"Corridor (zone {zone.zone_id[:8]}) width "
                         f"{min_dim:.1f} meets minimum "
@@ -569,31 +595,30 @@ def _check_door_count(
 
 
 def _check_dead_end_corridors(
-    context: DrawingContext,
-    zones: ZoneDetectionResult,
+    corridors: _Corridors,
     scale: float | None,
     thresholds: ComplianceThresholds,
 ) -> list[ComplianceFinding]:
     """Check corridor zones for excessive length (dead-end risk).
 
-    Uses the max bounding-box dimension as a length proxy.
+    Physical profiles screen the long side of a straight rectangular outline.
     """
     findings: list[ComplianceFinding] = []
 
-    hallways = [z for z in zones.zones if z.inferred_type in ("hallway", "corridor")]
-
-    for zone in hallways:
-        max_dim = _zone_max_dimension(zone) * (scale or 1.0)
+    for zone, sides in corridors:
+        if sides is None:
+            continue  # The width check records the shared outline review.
+        max_dim = sides[1] * (scale or 1.0)
         if _below(thresholds.max_dead_end_corridor_length, max_dim, scale):
             findings.append(
                 ComplianceFinding(
                     rule_id="CORRIDOR-LENGTH-001",
                     category=ComplianceCategory.CORRIDOR,
                     severity=ComplianceSeverity.WARNING,
-                    title="Corridor may exceed dead-end limit",
+                    title="Corridor outline length exceeds screening threshold",
                     description=(
                         f"Corridor (zone {zone.zone_id[:8]}) has length "
-                        f"{max_dim:.1f} which exceeds dead-end limit of "
+                        f"{max_dim:.1f} which exceeds the profile screening length of "
                         f"{thresholds.max_dead_end_corridor_length:.1f}"
                     ),
                     code_reference="IBC 1020.4",
@@ -606,19 +631,6 @@ def _check_dead_end_corridors(
             )
 
     return findings
-
-
-# --- Check registry ---
-
-# Check registry: list of (function, category, name) tuples
-_ALL_CHECKS: list[tuple[_CheckFn, ComplianceCategory, str]] = [
-    (_check_door_widths, ComplianceCategory.DOOR, "door_widths"),
-    (_check_door_count, ComplianceCategory.DOOR, "door_count"),
-    (_check_hallway_widths, ComplianceCategory.CORRIDOR, "hallway_widths"),
-    (_check_dead_end_corridors, ComplianceCategory.CORRIDOR, "dead_end_corridors"),
-    (_check_room_areas, ComplianceCategory.ROOM_SIZE, "room_areas"),
-    (_check_egress, ComplianceCategory.EGRESS, "egress"),
-]
 
 
 # --- Helper functions ---
@@ -683,6 +695,108 @@ def _extract_dimension_from_attributes(
             pass
 
     return None
+
+
+def _profile_corridors(
+    context: DrawingContext, zones: ZoneDetectionResult, scale: float | None, tolerance: float
+) -> tuple[ZoneDetectionResult, _Corridors]:
+    screened = []
+    corridors: _Corridors = []
+    sources = {e.handle: e for e in context.entities} if scale is not None else {}
+    for zone in zones.zones:
+        is_corridor = zone.inferred_type in ("hallway", "corridor")
+        if scale is None:
+            if is_corridor:
+                corridors.append((zone, (_zone_min_dimension(zone), _zone_max_dimension(zone))))
+        elif is_corridor or zone.classification_basis == "area_sq_ft":
+            sides = _source_rectangle(zone, sources, tolerance)
+            # Explicit room labels outrank proportions. Preserve the versioned
+            # zone evidence used by takeoff when refining an unlabeled room.
+            if (
+                not is_corridor
+                and sides
+                and _below(HALLWAY_ASPECT_RATIO * sides[0], sides[1], scale)
+            ):
+                zone = zone.model_copy(
+                    update={"inferred_type": "hallway", "classification_basis": "aspect_ratio"}
+                )
+                is_corridor = True
+            if is_corridor:
+                corridors.append((zone, sides))
+        screened.append(zone)
+    return zones.model_copy(update={"zones": screened}), corridors
+
+
+def _source_rectangle(
+    zone: DetectedZone, sources: dict[str, EntityRef], tolerance: float
+) -> tuple[float, float] | None:
+    """Recover a rectangular model outline before comparing it to a physical threshold."""
+    if zone.holes or len(zone.boundary) < 4:
+        return None
+    boundary = [(p.x, p.y) for p in zone.boundary]
+    entities = [sources[h] for h in zone.source_handles if h in sources]
+    for e in entities:
+        if e.entity_type in (EntityType.LWPOLYLINE, EntityType.POLYLINE):
+            points = entity_points(e)
+            if any(e.attributes.get("bulges", ())) or (
+                not entity_is_closed(e) and (not points or points[0] != points[-1])
+            ):
+                return None
+    if any(e.entity_type == EntityType.LINE for e in entities):
+        # The room detector snaps LINE walls for topology. A snapped vertex
+        # can move across the threshold. Require a matching loop of native walls.
+        if len(entities) != len(zone.source_handles):
+            return None
+        native: dict[tuple[float, float], tuple[float, float]] = {}
+        source_edges = set()
+        for entity in entities:
+            points = entity_points(entity)
+            if entity.entity_type != EntityType.LINE or len(points) != 2:
+                return None
+            edge = []
+            for point in points:
+                key = snap_zone_point(point.x, point.y, tolerance)
+                position = (point.x, point.y)
+                if native.setdefault(key, position) != position:
+                    return None  # Distinct native endpoints meet only on the join grid.
+                edge.append(key)
+            source_edges.add(frozenset(edge))
+        ring = [snap_zone_point(x, y, tolerance) for x, y in boundary]
+        ring_edges = {frozenset((a, b)) for a, b in zip(ring, ring[1:] + ring[:1], strict=True)}
+        if source_edges != ring_edges:
+            return None
+        boundary = [native[key] for key in ring]
+    return _rectangular_sides(boundary)
+
+
+def _rectangular_sides(boundary: list[tuple[float, float]]) -> tuple[float, float] | None:
+    """Verify every segment follows a side of the same rectangle in local axes."""
+    ox, oy = boundary[0]
+    points = [(x - ox, y - oy) for x, y in boundary]
+    # Use the longest edge for a stable local axis even on subdivided walls.
+    edges = list(zip(points, points[1:] + points[:1], strict=True))
+    a, b = max(edges, key=lambda edge: math.dist(*edge))
+    distance = math.dist(a, b)
+    if not distance or not math.isfinite(distance):
+        return None
+    dx, dy = (b[0] - a[0]) / distance, (b[1] - a[1]) / distance
+    local = [(x * dx + y * dy, y * dx - x * dy) for x, y in points]
+    xs, ys = zip(*local, strict=True)
+    left, right, bottom, top = min(xs), max(xs), min(ys), max(ys)
+    width, length = sorted((right - left, top - bottom))
+    if width <= 0 or not math.isfinite(length):
+        return None
+    # Each whole segment must lie on the same box side. A bounding rectangle
+    # or nearly equal area alone can hide an interior notch or cut corner.
+    eps = width * 1e-10
+    for (x1, y1), (x2, y2) in zip(local, local[1:] + local[:1], strict=True):
+        on_vertical = min(max(x1, x2) - left, right - min(x1, x2)) <= eps
+        on_horizontal = min(max(y1, y2) - bottom, top - min(y1, y2)) <= eps
+        if not (on_vertical or on_horizontal):
+            return None
+    if not Polygon(points).is_valid:
+        return None
+    return width, length
 
 
 def _zone_min_dimension(zone: DetectedZone) -> float:

@@ -42,7 +42,7 @@ _AREA_LARGE_ROOM_MAX = 600
 _LABEL_SEARCH_RADIUS = 100  # Max distance to search for nearby text labels
 
 # --- Aspect ratio ---
-_HALLWAY_ASPECT_RATIO = 4.0  # Zones with aspect ratio above this are hallways
+HALLWAY_ASPECT_RATIO = 4.0  # Zones with aspect ratio above this are hallways
 
 
 def detect_zones(
@@ -317,7 +317,7 @@ def _extract_line_cycles(
         elevation = (points[0].z or 0.0) if separate_elevations else None
         if separate_elevations and elevation != (points[1].z or 0.0):
             continue
-        start, end = (_snap_point(p.x, p.y, tolerance) for p in points[:2])
+        start, end = (snap_zone_point(p.x, p.y, tolerance) for p in points[:2])
         if start != end:
             by_plane[entity.space, elevation].append((LineString([start, end]), entity.handle))
 
@@ -394,7 +394,7 @@ def _classify_zone(
 
     # Aspect ratio check for hallways/corridors
     aspect = _aspect_ratio(zone.boundary)
-    if aspect > _HALLWAY_ASPECT_RATIO:
+    if aspect > HALLWAY_ASPECT_RATIO:
         return "hallway"
 
     # Area-based classification
@@ -470,7 +470,7 @@ def _assign_room_types(context: DrawingContext, zones: list[DetectedZone]) -> No
             if names := occupied.get(i):
                 room.inferred_type = next(iter(names)) if len(names) == 1 else "unknown"
                 room.classification_basis = "label" if len(names) == 1 else "conflicting_labels"
-            elif _aspect_ratio(room.boundary) > _HALLWAY_ASPECT_RATIO:
+            elif _aspect_ratio(room.boundary) > HALLWAY_ASPECT_RATIO:
                 room.inferred_type, room.classification_basis = "hallway", "aspect_ratio"
             elif to_feet is not None and room.space == "Model":
                 room.inferred_type = _size_class(room.area * to_feet**2, converted=True)
@@ -559,7 +559,7 @@ def _point_distance(a: Point2D, b: Point2D) -> float:
     return math.hypot(dx, dy)
 
 
-def _snap_point(x: float, y: float, tolerance: float) -> tuple[float, float]:
+def snap_zone_point(x: float, y: float, tolerance: float) -> tuple[float, float]:
     """Snap coordinates to a grid defined by tolerance for consistent hashing."""
     factor = 1.0 / tolerance
     return (round(x * factor) / factor, round(y * factor) / factor)
