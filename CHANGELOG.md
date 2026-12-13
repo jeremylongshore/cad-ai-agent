@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Save a PDF length, route or area directly to a new UTF-8 evidence file with `--output`. The terminal still shows the quantity, and an existing report is preserved.
 - Verify a saved PDF length, route or area against its original drawing and calibration with `cad-analyze review-pdf-measurement`. Export a marked sheet and enlarged detail for visual review.
 - Trace a routed length through bends on a calibrated PDF with `cad-analyze measure-path-pdf`. Click the route or supply ordered vertices to export the total, individual segment lengths and source calibration.
 - Include full and partial native DXF ellipses in linear takeoffs and quantity comparisons. Version 6 schedules measure the swept length in the curve’s own plane and retain the contributing handles. Saved versions 1–5 verify using their original measurement rules.

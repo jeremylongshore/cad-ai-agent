@@ -729,3 +729,64 @@ def test_review_marks_rotated_crop_on_sheet_and_detail(tmp_path, capsys):
             bitmap.close()
             page.close()
         assert green_widths[1] > green_widths[0]
+
+
+def test_measurement_output_matches_stdout_and_preserves_inputs(plans, tmp_path, capsys):
+    scale = tmp_path / "scale.json"
+    assert calibrate(plans, scale) == 0
+    capsys.readouterr()
+    args = [
+        "measure-pdf",
+        str(plans),
+        "--unit",
+        "in",
+        "--calibration",
+        str(scale),
+        "--line",
+        "10",
+        "70",
+        "100",
+        "70",
+        "--json",
+        "--output",
+    ]
+    dest = tmp_path / "測定.json"
+    assert main([*args, str(dest)]) == 0
+    report = json.loads(dest.read_text(encoding="utf-8"))
+    assert json.loads(capsys.readouterr().out) == report
+    assert report["physical_length"] == 3
+    for occupied in (scale, plans, dest):
+        original = occupied.read_bytes()
+        assert main([*args, str(occupied)]) == 2
+        error = capsys.readouterr()
+        assert not error.out and error.err
+        assert occupied.read_bytes() == original
+
+
+def test_measurement_picker_cancel_keeps_output_absent(plans, tmp_path, capsys, monkeypatch):
+    scale, dest = tmp_path / "scale.json", tmp_path / "route.json"
+    assert calibrate(plans, scale) == 0
+    capsys.readouterr()
+
+    def cancel(*args, **kwargs):
+        raise ValueError("point selection cancelled")
+
+    monkeypatch.setattr("cad_dxf_agent.cli.pdf_measure.pick_pdf_points", cancel)
+    assert (
+        main(
+            [
+                "measure-path-pdf",
+                str(plans),
+                "--unit",
+                "in",
+                "--calibration",
+                str(scale),
+                "--output",
+                str(dest),
+            ]
+        )
+        == 2
+    )
+    error = capsys.readouterr()
+    assert not error.out and "cancelled" in error.err
+    assert not dest.exists()

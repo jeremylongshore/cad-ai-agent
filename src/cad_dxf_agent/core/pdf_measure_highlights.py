@@ -9,9 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..models.pdf_page import PageFrame, Point, Rectangle
-from .pdf_measure import AreaMeasurement, LengthMeasurement, PathMeasurement
-
-Measurement = LengthMeasurement | PathMeasurement | AreaMeasurement
+from .pdf_measure import AreaMeasurement, LengthMeasurement, Measurement, PathMeasurement
 
 
 def quantity_label(report: Measurement) -> str:

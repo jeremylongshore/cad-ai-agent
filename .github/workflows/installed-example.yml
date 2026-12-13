@@ -45,3 +45,15 @@ jobs:
           python -m pip install "${wheels[0]}[gui,draw,convert]"
           cd "$RUNNER_TEMP"
           python -I "$GITHUB_WORKSPACE/scripts/smoke_desktop_drawing.py"
+      - name: Save and review PDF measurements from the installed wheel
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          python -I "$GITHUB_WORKSPACE/scripts/smoke_pdf_measurements.py" pdf-measurement-trial
+      - name: Retain the seeded PDF measurements and command results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pdf-measurements-${{ matrix.os }}
+          path: ${{ runner.temp }}/pdf-measurement-trial/
+          if-no-files-found: warn
