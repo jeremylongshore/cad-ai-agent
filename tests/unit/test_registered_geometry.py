@@ -119,3 +119,78 @@ def test_equivalent_arc_bearings_and_real_sweep_changes(tmp_path):
     changed = engine.compare(paths[2], paths[3])
     assert changed.summary["modified"] == 1
     assert changed.changes[0].modifications["end_angle"] == {"from": 0, "to": 360}
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_mixed_units_preview_comparison_and_overlay(tmp_path, reverse):
+    from cad_dxf_agent.core.comparison.alignment import align_sources
+
+    def original(x, y):
+        return (x, y)
+
+    def rotated_mm(x, y):
+        return ((2 - y) * 25.4, (3 + x) * 25.4)
+
+    paths = []
+    for name, unit, native in [("issued", 1, original), ("revision", 4, rotated_mm)]:
+        path = tmp_path / f"{name}.dxf"
+        doc = ezdxf.new()
+        doc.units = unit
+        for a, b in [((0, 0), (10, 0)), ((10, 0), (10, 4)), ((10, 4), (0, 4))]:
+            doc.modelspace().add_line(native(*a), native(*b))
+        # A genuinely new mark must be placed in master coordinates in the overlay.
+        if name == ("issued" if reverse else "revision"):
+            doc.modelspace().add_circle(native(50, 60), 25.4 if unit == 4 else 1)
+        doc.saveas(path)
+        paths.append(path)
+    anchors = [(original(x, y), rotated_mm(x, y)) for x, y in [(0, 0), (10, 0)]]
+    if reverse:
+        paths.reverse()
+        anchors = [(b, a) for a, b in anchors]
+    originals = [path.read_bytes() for path in paths]
+    config = AlignmentConfig(enabled=True, control_points=anchors, control_point_units="native")
+    preview = align_sources(*paths, config)
+    assert preview.rotation_deg == pytest.approx(90 if reverse else -90)
+    assert preview.translation == pytest.approx((50.8, 76.2) if reverse else (-3, 2))
+    assert preview.diagnostics.rms_residual == pytest.approx(0, abs=1e-9)
+    engine = ComparisonEngine()
+    result = engine.compare(*paths, ComparisonConfig(alignment=config))
+    assert result.alignment_result == preview
+    assert config.control_points == anchors
+    assert result.summary["unchanged"] == 3 and result.summary["added"] == result.total_changes == 1
+    outputs = engine.generate_outputs(*paths, result, tmp_path / "review")
+    marks = (
+        ezdxf.readfile(outputs.diff_overlay_path).modelspace().query('CIRCLE[layer=="AI_ADDED"]')
+    )
+    assert len(marks) == 1
+    center = rotated_mm(50, 60) if reverse else original(50, 60)
+    assert tuple(marks[0].dxf.center) == pytest.approx((*center, 0))
+    assert marks[0].dxf.radius == pytest.approx(25.4 if reverse else 1)
+    assert [path.read_bytes() for path in paths] == originals
+
+
+def test_mixed_units_automatic_alignment_and_physical_exclusion(tmp_path):
+    from cad_dxf_agent.core.comparison.alignment import align_sources
+    from cad_dxf_agent.models.comparison_schema import BBoxRegion, ComparisonProfile
+
+    paths = []
+    for unit, scale in [(1, 1), (4, 25.4)]:
+        doc = ezdxf.new()
+        doc.units = unit
+        for x, y in [(2, 9), (83, 14), (60, 120), (100, 90), (30, 5)]:
+            doc.modelspace().add_line((x * scale, y * scale), ((x + 6) * scale, y * scale))
+        paths.append(tmp_path / f"{unit}.dxf")
+        doc.saveas(paths[-1])
+    config = AlignmentConfig(enabled=True)
+    preview = align_sources(*paths, config)
+    assert preview.method == "identity" and preview.confidence > 0.9
+    region = BBoxRegion(min_x=1, min_y=7, max_x=9, max_y=11)
+    result = ComparisonEngine().compare(
+        *paths,
+        ComparisonConfig(alignment=config, profile=ComparisonProfile(exclude_regions=[region])),
+    )
+    assert result.summary["unchanged"] == 4 and result.total_changes == 0
+    doc.units = 0
+    doc.saveas(paths[-1])
+    with pytest.raises(ValueError, match="set .*INSUNITS"):
+        align_sources(*paths, config)

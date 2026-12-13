@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
+import path from 'node:path';
 import { test, expect } from '@playwright/test';
 
 // Symmetric extents keep the first LINE's native anchor at the fitted canvas center.
@@ -70,6 +71,54 @@ test('alignment uses the two native source drawings for manual control points', 
     expect(Math.abs(values[i] - native)).toBeLessThan(1);
   }
   expect(values.some(v => Number(v.toFixed(2)) !== v)).toBeTruthy();
+});
+
+test('align inch and millimetre source drawings with native picks', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const seeds = path.resolve(import.meta.dirname, '../../../tests/fixtures/revision/mixed_units_alignment');
+  await page.goto('/');
+  await page.getByTestId('file-upload-input').setInputFiles(path.join(seeds, 'issued-inches.dxf'));
+  await page.getByRole('tab', { name: 'Compare' }).click();
+  await page.locator('input[type=file][accept=".dxf,.dwg"]').setInputFiles(path.join(seeds, 'revised-mm.dxf'));
+  await page.getByRole('button', { name: 'Refine' }).click();
+  const panes = page.locator('.compare-split__pane');
+  await expect(panes.locator('canvas')).toHaveCount(2);
+  await expect(panes.locator('.dxf-viewer__overlay')).toHaveCount(0);
+  await panes.nth(0).locator('canvas').click();
+  await expect(panes.nth(1)).toContainText('click corresponding point');
+  await panes.nth(1).locator('canvas').click();
+  const response = endpoint => page.waitForResponse(r =>
+    r.request().method() === 'POST' && r.url().endsWith('/api/revision/' + endpoint));
+  const aligned = response('align'), diffed = response('diff');
+  await page.getByRole('button', { name: 'Re-align' }).click();
+  const preview = await aligned;
+  expect(preview.status()).toBe(200);
+  const picked = await preview.json();
+  expect(picked.method).toBe('manual');
+  expect(picked.translation[0]).toBeCloseTo(-2, 1);
+  expect(picked.translation[1]).toBeCloseTo(0, 1);
+  const diff = await (await diffed).json();
+  expect(diff.summary.unchanged).toBe(3);
+  expect(diff.total_changes).toBe(0);
+
+  // Replay two exact surveyed endpoints against the same authenticated browser session.
+  const request = preview.request();
+  const headers = { Authorization: await request.headerValue('authorization') };
+  const session_id = request.postDataJSON().session_id;
+  const exact = await page.request.post('/api/revision/align', { headers, data: {
+    session_id, control_points: ['0,0:50.8,0', '10,0:304.8,0'],
+  } });
+  expect(exact.status()).toBe(200);
+  const result = await exact.json();
+  expect(result.translation[0]).toBeCloseTo(-2, 10);
+  expect(result.diagnostics.rms_residual).toBeCloseTo(0, 10);
+  const compared = await page.request.post('/api/revision/diff', { headers, data: { session_id } });
+  expect(compared.status()).toBe(200);
+  const verified = await compared.json();
+  expect(verified.summary.unchanged).toBe(3);
+  expect(verified.ops).toEqual([]);
+  const evidence = info.outputPath('mixed-unit-alignment.json');
+  await writeFile(evidence, JSON.stringify({ picked, exact: result, summary: verified.summary }, null, 2));
+  await info.attach('mixed-unit-alignment.json', { path: evidence, contentType: 'application/json' });
 });
 
 test('a wall can be picked along its length and overlapping handles can be chosen', async ({ page }) => {

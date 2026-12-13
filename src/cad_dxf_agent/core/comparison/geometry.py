@@ -36,12 +36,15 @@ def extract_snapshots(
     _profile_warnings: list[str] | None = None,
     _source: str = "",
     _document: ezdxf.document.Drawing | None = None,
+    *,
+    unit_scale: float = 1.0,
 ) -> list[GeometrySnapshot]:
     """Extract GeometrySnapshot objects from all model-space entities in a DXF.
 
     Args:
         dxf_path: Path to the DXF file.
         config: Optional comparison config for layer/type filtering.
+        unit_scale: Convert native coordinates to comparison units before spatial filtering.
         _profile_warnings: If provided, profile warnings are appended to this list.
         _source: Label (e.g. "master") prepended to profile warnings.
 
@@ -89,6 +92,7 @@ def extract_snapshots(
         if _profile_warnings is not None:
             _profile_warnings.extend(xref_warnings)
 
+        snapshots = scale_snapshots(snapshots, unit_scale)
         if config.profile:
             pre_profile_count = len(snapshots)
             snapshots = apply_profile(snapshots, config.profile)

@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Mixed-unit DXF alignment now converts native revision control points and geometry to master units consistently in the CLI, workstation preview and comparison. Profile exclusion regions use the same units on both sources.
+
 - Re-exporting the office example or the same reviewed DXF or PDF quantities now produces an identical ZIP on the same software stack. A recipient can compare the whole delivery by SHA-256.
 
 - The quickstart links to the released Windows installer, Python wheel and tagged browser source. It identifies the v1.0.0 operator guide and the archived v0.11.0 Firebase playbook.

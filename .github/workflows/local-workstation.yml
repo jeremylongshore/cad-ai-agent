@@ -57,6 +57,23 @@ jobs:
           npx playwright install --with-deps chromium
           TARGET=workstation npx playwright test --grep @seeded-workstation --fail-on-flaky-tests \
             2>&1 | tee "$RUNNER_TEMP/workstation-evidence/playwright.log"
+      - name: Reconcile native-unit alignment with the installed CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          seeds=tests/fixtures/revision/mixed_units_alignment
+          for name in issued-inches revised-mm; do
+            docker compose cp "$seeds/$name.dxf" "api:/tmp/$name.dxf"
+          done
+          output="$RUNNER_TEMP/workstation-evidence"
+          args=(/tmp/issued-inches.dxf /tmp/revised-mm.dxf --control-points 0,0:50.8,0 10,0:304.8,0)
+          docker compose exec -T api cad-revision --json align "${args[@]}" > "$output/native-align.json"
+          docker compose exec -T api cad-revision --json diff "${args[@]}" > "$output/native-diff.json"
+          mapfile -t reports < <(find web/frontend/test-results -name mixed-unit-alignment.json -type f)
+          test "${#reports[@]}" -eq 1
+          jq -e --slurpfile align "$output/native-align.json" --slurpfile diff "$output/native-diff.json" '
+            .exact.translation == $align[0].translation and .summary == $diff[0].summary
+            and .summary.unchanged == 3 and $diff[0].total_changes == 0' "${reports[0]}"
       - name: Verify the sheet number created on the original PDF
         shell: bash
         run: |

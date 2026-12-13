@@ -751,7 +751,7 @@ For a quantity handoff, select **Quantity schedule**, choose the measurement uni
 cad-analyze review-takeoff review.json --verify --before before.dxf --after after.dxf
 ```
 
-Click along a line, polyline, circle or arc in the DXF viewer to select its outline. Other entity types use their insertion point where available. Zoom in to narrow the selection radius. At a crossing, choose the intended handle from the list of layers and layouts. With a selection active, enter `Move selected by (10, 0)` to move those entities ten drawing units along X, or `Delete selected` to propose their removal. Check the source handles in the preview. Choose **Clear** beside the selection tags before requesting an edit elsewhere. To refine an alignment, open **Compare**, upload the revision, and choose **Refine**. Click corresponding points on **Original** and **Revision**, then choose **Re-align**. Each marker uses its source drawing’s native coordinates.
+Click along a line, polyline, circle or arc in the DXF viewer to select its outline. Other entity types use their insertion point where available. Zoom in to narrow the selection radius. At a crossing, choose the intended handle from the list of layers and layouts. With a selection active, enter `Move selected by (10, 0)` to move those entities ten drawing units along X, or `Delete selected` to propose their removal. Check the source handles in the preview. Choose **Clear** beside the selection tags before requesting an edit elsewhere. To refine an alignment, open **Compare**, upload the revision, and choose **Refine**. Click corresponding points on **Original** and **Revision**, then choose **Re-align**. Each marker uses its source drawing’s native coordinates. Translation and RMS residual are reported in master drawing units.
 
 If a library drawing fails to open, the error identifies an unreadable DXF or unavailable saved data. You can continue in the drawing already open. Retry once the library is available. For a damaged drawing, restore a backup in a separate volume and verify the working revision there.
 
@@ -1036,7 +1036,7 @@ The web revision workflow is a 5-step wizard in the **Compare** tab:
 
 ### Troubleshooting
 
-- **Units mismatch** — Master in inches, revision in mm → low alignment confidence. Convert both files to matching units first.
+- **Different drawing units** — The comparator reads both DXF `$INSUNITS` headers and converts revision geometry and control points into master units. For example, to pair master X = 10 inches with revision X = 304.8 millimetres at Y = 0, enter `10,0:304.8,0`. If one drawing is unitless, set its actual units before comparison. If both are unitless, alignment uses raw coordinates. Python callers supplying native revision coordinates can set `AlignmentConfig(control_point_units="native", ...)`. The default for existing Python configurations is master-unit anchors.
 - **Partial revisions** — Revision contains only a subset of the drawing → alignment may fail. Use manual control points (`--control-points` in CLI, or the manual alignment UI in the web app).
 - **Xrefs and dynamic blocks** — Not yet supported. These are detected and skipped with a warning message.
 

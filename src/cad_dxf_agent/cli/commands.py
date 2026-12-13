@@ -9,13 +9,12 @@ from typing import Any
 
 import ezdxf
 
-from ..core.comparison.alignment import align_drawings
+from ..core.comparison.alignment import align_sources
 from ..core.comparison.applier import RevisionApplier
 from ..core.comparison.approval import approve_all_pending, build_initial_approvals
 from ..core.comparison.bundle import export_bundle
 from ..core.comparison.changelog import generate_changelog
 from ..core.comparison.engine import ComparisonEngine
-from ..core.comparison.geometry import extract_snapshots
 from ..core.comparison.revision_ops import comparison_result_to_ops
 from ..core.comparison_sources import source_hashes
 from ..core.profiles import load_profile
@@ -80,7 +79,9 @@ def cmd_diff(args: Namespace) -> int:
     master_path, revision_path = _validate_inputs(args.master, args.revision)
 
     control_points = _parse_control_points(getattr(args, "control_points", None))
-    alignment = AlignmentConfig(enabled=bool(control_points), control_points=control_points)
+    alignment = AlignmentConfig(
+        enabled=bool(control_points), control_points=control_points, control_point_units="native"
+    )
     result = _compare_with_profile(
         master_path,
         revision_path,
@@ -114,12 +115,11 @@ def cmd_align(args: Namespace) -> int:
         enabled=True,
         confidence_threshold=args.confidence,
         max_residual=args.max_residual,
+        control_point_units="native",
         control_points=control_points,
     )
 
-    master_snaps = extract_snapshots(master_path)
-    revision_snaps = extract_snapshots(revision_path)
-    alignment = align_drawings(master_snaps, revision_snaps, config)
+    alignment = align_sources(master_path, revision_path, config)
 
     if getattr(args, "json", False):
         print(formatters.format_alignment_json(alignment))
