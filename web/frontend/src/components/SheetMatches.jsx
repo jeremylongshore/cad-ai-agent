@@ -54,7 +54,8 @@ function ReviewDialog({ onClose }) {
   const dialog = useRef(null);
   const [before, setBefore] = useState(null);
   const [after, setAfter] = useState(null);
-  const [report, setReport] = useState(null);
+  const [result, setResult] = useState(null);
+  const report = result?.report;
   const [left, setLeft] = useState('');
   const [right, setRight] = useState('');
   const [busy, setBusy] = useState(false);
@@ -73,7 +74,7 @@ function ReviewDialog({ onClose }) {
 
   function reset(setFile, file) {
     setFile(file);
-    setReport(null);
+    setResult(null);
     setLeft('');
     setRight('');
     setError('');
@@ -83,7 +84,7 @@ function ReviewDialog({ onClose }) {
     setBusy(true);
     setError('');
     try {
-      setReport(await matchSheetSets(before, after, decisions));
+      setResult(await matchSheetSets(before, after, decisions));
       setLeft('');
       setRight('');
     } catch (err) {
@@ -126,9 +127,7 @@ function ReviewDialog({ onClose }) {
         </div>
         <button className="btn btn--secondary" disabled={!left || !right} onClick={() => compare([...pairs, [left, right]])}>Confirm pair</button>
       </fieldset>
-      <button className="btn btn--primary" disabled={busy} onClick={() => saveBlob(
-        new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' }), 'sheet-matches.json'
-      )}>Download sheet report</button>
+      <button className="btn btn--primary" disabled={busy} onClick={() => saveBlob(result.file, 'sheet-matches.json')}>Download sheet report</button>
     </>}
   </dialog>;
 }

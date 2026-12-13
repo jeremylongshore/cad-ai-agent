@@ -420,5 +420,7 @@ export async function matchSheetSets(before, after, pairs) {
   body.append('before', before);
   body.append('after', after);
   body.append('pairs', JSON.stringify(pairs));
-  return (await request('/api/sheet-matches', { method: 'POST', body, _timeout: UPLOAD_TIMEOUT_MS })).json();
+  const response = await request('/api/sheet-matches', { method: 'POST', body, _timeout: UPLOAD_TIMEOUT_MS });
+  const file = await response.blob();
+  return { file, report: JSON.parse(await file.text()) };
 }

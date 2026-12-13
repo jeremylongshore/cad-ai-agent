@@ -18,16 +18,16 @@ test('review ambiguous sheets across two original PDF sets', { tag: '@seeded-wor
   const submit = async name => {
     const result = page.waitForResponse(r => r.url().endsWith('/api/sheet-matches'));
     await dialog.getByRole('button', { name }).click();
-    return (await result).status();
+    return result;
   };
   const before = path.join(seeds, 'issued.pdf');
   const after = path.join(seeds, 'revised.pdf');
   await dialog.getByLabel('Before drawing').setInputFiles(before);
   await dialog.getByLabel('After drawing').setInputFiles({ name: 'broken.pdf', mimeType: 'application/pdf', buffer: Buffer.from('broken') });
-  expect(await submit('Compare sheets')).toBe(422);
+  expect((await submit('Compare sheets')).status()).toBe(422);
   await expect(dialog.getByRole('alert')).toContainText('Could not read');
   await dialog.getByLabel('After drawing').setInputFiles(after);
-  expect(await submit('Compare sheets')).toBe(200);
+  expect((await submit('Compare sheets')).status()).toBe(200);
   await expect(dialog.getByText('page:1 → page:3')).toBeVisible();
   await expect(dialog.getByText('Candidates: page:1, page:4', { exact: false }).first()).toBeVisible();
   await dialog.getByText('Match evidence').click();
@@ -35,18 +35,22 @@ test('review ambiguous sheets across two original PDF sets', { tag: '@seeded-wor
   const confirm = async () => {
     await dialog.getByLabel('Before sheet', { exact: true }).selectOption('page:2');
     await dialog.getByLabel('After sheet', { exact: true }).selectOption('page:4');
-    expect(await submit('Confirm pair')).toBe(200);
+    const response = await submit('Confirm pair');
+    expect(response.status()).toBe(200);
     await expect(dialog.getByText('page:2 → page:4')).toBeVisible();
+    return response;
   };
   await confirm();
-  expect(await submit('Undo pair')).toBe(200);
+  expect((await submit('Undo pair')).status()).toBe(200);
   await expect(dialog.getByText('page:2 → page:4')).toHaveCount(0);
-  await confirm();
+  const finalResponse = await confirm();
   const download = page.waitForEvent('download');
   await dialog.getByRole('button', { name: 'Download sheet report' }).click();
   const reportPath = info.outputPath('sheet-matches.json');
   await (await download).saveAs(reportPath);
-  const report = JSON.parse(await readFile(reportPath, 'utf8'));
+  const downloaded = await readFile(reportPath);
+  expect(downloaded.equals(await finalResponse.body())).toBe(true);
+  const report = JSON.parse(downloaded.toString('utf8'));
   expect(report.matches.map(p => [p.before, p.after, p.method])).toEqual([
     ['page:2', 'page:4', 'reviewer'], ['page:1', 'page:3', 'automatic'],
   ]);
