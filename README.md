@@ -10,13 +10,25 @@ Upload a DXF or vector PDF—or a DWG when the optional ODA File Converter is in
 
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/U5S225PTME)
 
-[Analyze your first drawing](#analyze-your-first-drawing) · [Run the browser locally](#run-the-browser-app-locally) · [Measure a PDF](#measure-a-length-on-a-scaled-pdf-detail) · [Export a takeoff](#export-a-quantity-takeoff)
+For the **Windows desktop**, download and run the installer, launch the editor, and choose **Open File…** to open a DXF. For the **command line**, use the released Python wheel to compare two example drawings. [Windows installer and checksums](https://github.com/jeremylongshore/cad-ai-agent/releases/tag/v1.0.0) · [CLI quickstart](#analyze-your-first-drawing)
+
+This README on `main` also covers features added since v1.0.0. For instructions that match your installed release, use the [v1.0.0 guide](https://github.com/jeremylongshore/cad-ai-agent/blob/v1.0.0/README.md). See the [unreleased changes](CHANGELOG.md#unreleased) for newer workflows.
 
 ## Try the browser with an example plan
 
-From the repository root, run `docker compose up --build` and open **http://localhost:3000**. Choose **Open example office plan**, then type **Summarize this drawing** in the chat. The example opens a temporary copy of a 30 × 20 ft office with two outlets. The summary reports six entities and 600 square feet. To work on your own drawing, choose **New File** and upload it.
+With Git and Docker Compose installed, start the v1.0.0 browser workstation in a terminal:
+
+```bash
+git clone --branch v1.0.0 --depth 1 https://github.com/jeremylongshore/cad-ai-agent.git
+cd cad-ai-agent
+docker compose up --build
+```
+
+Open **http://localhost:3000**. Choose **Open example office plan**, then type **Summarize this drawing** in the chat. The example opens a temporary copy of a 30 × 20 ft office with two outlets. The summary reports six entities and 600 square feet. To work on your own drawing, choose **New File** and upload it.
 
 This single-user setup runs on your computer with a local SQLite document library. First launch needs internet access to build the containers. The walkthrough needs no domain, Firebase account or model API key. For personal access to a workstation on another computer, use an [SSH tunnel](#use-your-workstation-over-ssh). For multiple users, see the [team hosting instructions](#host-the-browser-app-for-a-team).
+
+[Browser setup and storage](#run-the-browser-app-locally) · [Measure a PDF](#measure-a-length-on-a-scaled-pdf-detail) · [Export a takeoff](#export-a-quantity-takeoff)
 
 ## What Is This?
 
@@ -384,7 +396,7 @@ longitude_latitude = drawing_to_wgs84(Point2D(x=500000, y=3600000), context.crs)
 ```
 
 For full details see:
-- [Full Application Audit (v0.9.0)](https://gist.github.com/jeremylongshore/0303189683f9547c79e1fc1fc68be711) — complete feature documentation, architecture, and DevOps playbook
+- [v1.0.0 workstation overview and operator guide](https://gist.github.com/jeremylongshore/0303189683f9547c79e1fc1fc68be711#file-0-cad-dxf-agent-one-pager-and-operator-audit-md). The second file in the Gist archives the v0.11.0 Firebase deployment.
 - [000-docs/ index](000-docs/000-INDEX.md) — complete documentation inventory (60+ docs)
 - [V1 Blueprint](000-docs/007-AT-ARCH-v1-blueprint.md) — engineering architecture and module map
 - [ADR: LLM Plans, Not DXF Edits](000-docs/005-AT-ADEC-llm-plans-not-dxf.md) — core architectural decision
@@ -393,18 +405,16 @@ For full details see:
 
 ### Analyze your first drawing
 
-Install from the public repository with Git and Python 3.11 or 3.12. The CLI runs on your computer and analyzes DXF files offline. It requires no domain, account, or model API key.
+With Python 3.11 or 3.12, download the [v1.0.0 wheel](https://github.com/jeremylongshore/cad-ai-agent/releases/download/v1.0.0/cad_dxf_agent-1.0.0-py3-none-any.whl) into an empty directory and open a terminal there. The first install downloads Python dependencies. The installed CLI analyzes DXF files offline without a domain, account, or model API key.
 
 ```bash
-git clone https://github.com/jeremylongshore/cad-ai-agent.git
-cd cad-ai-agent
 python3 -m venv .venv
 source .venv/bin/activate
-python -m pip install .
+python -m pip install ./cad_dxf_agent-1.0.0-py3-none-any.whl
 cad-analyze example --output office.zip
 ```
 
-The installed CLI compares two bundled office plans. Look for **PARTITIONS +20.00 ft** and **OUTLET +1.00 ea**. Extract `office.zip` to open the DXFs in a CAD viewer or follow its README to review the quantity schedule. You can run `cad-analyze example` from any directory. An analyst who received a wheel can install it with `python -m pip install /path/to/package.whl` and run the same command.
+The installed CLI compares two bundled office plans. Look for **PARTITIONS +20.00 ft** and **OUTLET +1.00 ea**. Extract `office.zip` to open the DXFs in a CAD viewer or follow its README to review the quantity schedule. You can run `cad-analyze example` from any directory. To use features listed under Unreleased, clone the repository’s `main` branch and run `python -m pip install .` from its root in a virtual environment.
 
 On Windows PowerShell, create the environment with `py -m venv .venv` and activate it with `.\.venv\Scripts\Activate.ps1`. Run `cad-analyze health your-drawing.dxf --json` to analyze your own drawing. Use `cad-analyze summary` for a description, `cad-analyze takeoff` for quantities, or `cad-revision diff` to compare two DXFs.
 

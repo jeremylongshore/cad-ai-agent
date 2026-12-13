@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The quickstart links to the released Windows installer, Python wheel and tagged browser source. It identifies the v1.0.0 operator guide and the archived v0.11.0 Firebase playbook.
+
 - Use verified native wall coordinates for room quantities. Version 13 eliminates false area changes caused by rounding an already closed wall network to the join grid.
 
 - Preserve room area when a revised DXF splits its walls across straight open polylines and lines. Version 12 comparisons retain the contributing handles and replay earlier schedules under their original measurement rules.
