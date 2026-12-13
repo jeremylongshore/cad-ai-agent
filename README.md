@@ -454,7 +454,16 @@ cad-analyze compare-takeoff before.dxf after.dxf --unit ft --output evidence.jso
 
 Both drawings need known DXF units. They may use different units. The report compares
 model-space drawn lengths by layer, direct block placements by block name,
-and total detected room area. A positive delta means the revision gained quantity.
+and detected room area by floor elevation. A positive delta means the revision gained quantity.
+Version 10 keeps gains and losses on different floors in separate rows. The row scope displays
+the world Z elevation in the requested length unit. JSON also records `floor_elevation_mm`.
+Sum the area rows for the building total. If room coverage is uncertain on either drawing, the
+schedule shows a single area row for review and withholds the delta. Versions 1–9 replay with
+their original building-wide area scope.
+
+The matcher uses a common vertical datum and physical elevations in millimeters to 12 significant
+digits. If distinct elevations in one drawing round to the same key, the area requires review.
+A change of vertical datum can appear as removed and added levels.
 Block arrays count distinct placements; nested block contents are outside the count.
 Renaming a layer or block produces separate removed and added scopes for review.
 Moving a text label leaves these quantities unchanged.

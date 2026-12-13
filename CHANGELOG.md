@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Signed takeoff now separates room area by model-space elevation. A gain on one floor and an equal loss on another remain visible in the workstation, spreadsheet and reviewed packet. Earlier schedules retain their original area totals.
+
 - Keep quantities, units and measurement statuses on one line in the browser review table, including on narrow screens.
 
 - Rotating a straight corridor now preserves its measured width and length in built-in profiles. Bent outlines, interior rings, and wall loops that close only after snapping are flagged for review.

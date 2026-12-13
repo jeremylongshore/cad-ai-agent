@@ -82,7 +82,7 @@ class InstalledExampleTest(unittest.TestCase):
             self.assertEqual(
                 rows,
                 {
-                    "Detected room area": (600, 600, 0, "sq_ft"),
+                    "Room area at elevation 0 ft": (600, 600, 0, "sq_ft"),
                     "EXTERIOR": (100, 100, 0, "ft"),
                     "PARTITIONS": (0, 20, 20, "ft"),
                     "OUTLET": (2, 3, 1, "ea"),
