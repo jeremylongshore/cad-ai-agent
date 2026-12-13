@@ -34,6 +34,8 @@ For the installed PDF example, export the slab outside the checkout and reconcil
 
 For sheet-review changes, verify an exported report against both originals with `match-sheets --resume`. Reopen the same report in the workstation, test a wrong revision, undo a restored pair and compare the download with the CLI output.
 
+For invalid room boundaries, test zero and nonzero signed-area crossings, confirm the source handle in the exported review, and replay a version 10 schedule.
+
 For floor-area changes, verify offsetting gains and losses on separate elevations in feet and millimeters. Check the row handles, the sum across floors, and a saved version 9 schedule against both originals.
 
 For quantity source views, check a real highlighted handle on each original and an added symbol with no before-side evidence. Exercise zoom and a render retry while a draft correction is open.

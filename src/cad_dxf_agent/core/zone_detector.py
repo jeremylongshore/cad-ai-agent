@@ -22,7 +22,11 @@ from shapely.ops import polygonize, unary_union
 
 from cad_dxf_agent.core.primitive_extractors import LayerClassification, classify_layers
 from cad_dxf_agent.models.cad_schema import DrawingContext, DrawingUnit, EntityType, Point2D
-from cad_dxf_agent.models.zone_schema import DetectedZone, ZoneDetectionResult
+from cad_dxf_agent.models.zone_schema import (
+    DetectedZone,
+    UnresolvedRoomBoundary,
+    ZoneDetectionResult,
+)
 
 from .entity_geometry import entity_is_closed, entity_points
 from .polyline_geometry import polyline_area, polyline_boundary, polyline_length
@@ -53,6 +57,7 @@ def detect_zones(
     replay_legacy_schedule: bool = False,
     separate_elevations: bool = True,
     legacy_room_evidence: bool = False,
+    validate_room_boundaries: bool = True,
 ) -> ZoneDetectionResult:
     """Detect enclosed zones/rooms from drawing geometry.
 
@@ -62,6 +67,7 @@ def detect_zones(
         tolerance: Distance threshold for point matching (default 0.5 units).
         replay_legacy_schedule: Reproduce the room and warning rules of v1/v2 evidence.
         legacy_room_evidence: Use declared layers and replay v1–7 nearest-label and size rules.
+        validate_room_boundaries: Exclude invalid outlines and retain their source evidence (v11).
         separate_elevations: Find floor boundaries and labels in their horizontal world plane (v5).
 
     Returns:
@@ -100,13 +106,23 @@ def detect_zones(
     zones: list[DetectedZone] = []
 
     # Strategy 1: closed planar polyline boundaries
+    unresolved: list[UnresolvedRoomBoundary] = []
     polyline_zones = _extract_closed_polylines(
-        context, structural_layers, tolerance, not replay_legacy_schedule, separate_elevations
+        context,
+        structural_layers,
+        tolerance,
+        not replay_legacy_schedule,
+        separate_elevations,
+        unresolved if validate_room_boundaries else None,
     )
     zones.extend(polyline_zones)
 
     # Strategy 2: connected LINE tracing
-    warnings: list[str] = []
+    warnings = [
+        f"{item.layout}: invalid {item.entity_type.value} room boundary {item.handle} at elevation "
+        f"{item.elevation:g} ({item.reason}). Check the source outline before using room area."
+        for item in unresolved
+    ]
     line_zones = _extract_line_cycles(
         context, structural_layers, tolerance, warnings, separate_elevations
     )
@@ -136,6 +152,7 @@ def detect_zones(
 
     return ZoneDetectionResult(
         warnings=warnings,
+        unresolved_boundaries=unresolved,
         zones=zones,
         total_area=total_area,
         total_area_unit=zone_area_unit(context, total_space)
@@ -232,6 +249,7 @@ def _extract_closed_polylines(
     tolerance: float,
     include_classic_polylines: bool,
     separate_elevations: bool,
+    unresolved: list[UnresolvedRoomBoundary] | None,
 ) -> list[DetectedZone]:
     """Find planar closed boundaries eligible for floor-area detection."""
     zones = []
@@ -248,9 +266,9 @@ def _extract_closed_polylines(
             continue
 
         vertices = entity_points(entity)
-        if len(vertices) < 2:
-            continue
         is_closed = entity_is_closed(entity)
+        if not vertices or (len(vertices) == 1 and (not is_closed or unresolved is None)):
+            continue
         if not is_closed and not _points_close(vertices[0], vertices[-1], tolerance):
             continue
 
@@ -271,12 +289,27 @@ def _extract_closed_polylines(
                 )
         else:
             working = vertices
-            if _points_close(working[0], working[-1], tolerance):
+            join = 0.0 if is_closed and unresolved is not None else tolerance
+            if _points_close(working[0], working[-1], join):
                 working = working[:-1]
-            if len(working) < 3:
-                continue
             area = _shoelace_area(working)
             perimeter = _polygon_perimeter(working)
+        if unresolved is not None and (is_closed or len(working) >= 3):
+            shape = ShapelyPolygon([(p.x, p.y) for p in working]) if len(working) >= 3 else None
+            if shape is None or not shape.is_valid or area <= 0:
+                reason = "Degenerate outline"
+                if shape is not None and shape.convex_hull.area > 0:
+                    reason = "Self-intersecting outline"
+                unresolved.append(
+                    UnresolvedRoomBoundary(
+                        handle=entity.handle,
+                        entity_type=entity.entity_type,
+                        layout=entity.space,
+                        elevation=vertices[0].z or 0.0,
+                        reason=reason,
+                    )
+                )
+                continue
         if area <= 0 or len(working) < 3:
             continue
         centroid = _polygon_centroid(working)

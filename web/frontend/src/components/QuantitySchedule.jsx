@@ -21,11 +21,14 @@ function SourceDetails({ source }) {
   );
 }
 
-function Handles({ label, items, missing = [] }) {
+function Handles({ label, items, missing = [], boundaries = [] }) {
   const handles = [...new Set(items.flatMap(item => item.entity_handles))];
   return (
     <div>
       {label} handles · {handles.join(', ') || 'None'}
+      {boundaries.map(boundary => <div key={boundary.handle}>
+        {boundary.entity_type} {boundary.handle} · {boundary.reason} · {boundary.layout}, elevation {boundary.elevation}
+      </div>)}
       {missing.length > 0 && <div>Unmeasured paths · {missing.map(path => path.handle).join(', ')}</div>}
     </div>
   );
@@ -86,8 +89,8 @@ export default function QuantitySchedule({ serialized, onReview, masterId, revis
               <tr key={row.row_id}>
                 <th scope="row"><details>
                   <summary>{row.scope} · {row.category}</summary>
-                  <Handles label="Before" items={row.before_items} missing={row.before_unmeasured_paths} />
-                  <Handles label="After" items={row.after_items} missing={row.after_unmeasured_paths} />
+                  <Handles label="Before" items={row.before_items} missing={row.before_unmeasured_paths} boundaries={row.category === 'area' ? schedule.before.unresolved_boundaries : undefined} />
+                  <Handles label="After" items={row.after_items} missing={row.after_unmeasured_paths} boundaries={row.category === 'area' ? schedule.after.unresolved_boundaries : undefined} />
                 </details></th>
                 <td>{row.unit}</td><td>{row.before ?? 'Unavailable'}</td><td>{row.after ?? 'Unavailable'}</td>
                 <td>{row.delta > 0 ? '+' : ''}{row.delta ?? 'Unavailable'}</td><td>{row.status}</td>

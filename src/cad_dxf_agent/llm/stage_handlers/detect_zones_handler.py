@@ -24,6 +24,7 @@ def zones_from_stage_context(context: dict[str, Any]) -> ZoneDetectionResult | N
             total_area_unit=context.get("total_area_unit"),
             zone_count=context.get("zone_count", len(zones)),
             confidence=context.get("zone_confidence", 0.0),
+            unresolved_boundaries=context.get("unresolved_boundaries", []),
             warnings=context.get("zone_warnings", []),
         )
     return None if zones is None else ZoneDetectionResult.model_validate(zones)
@@ -90,5 +91,6 @@ class DetectZonesHandler:
             "zone_confidence": result.confidence,
             "zone_method": result.method,
             "zone_warnings": result.warnings,
+            "unresolved_boundaries": [item.model_dump() for item in result.unresolved_boundaries],
             "summary": summary,
         }
