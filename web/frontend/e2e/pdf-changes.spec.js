@@ -96,7 +96,9 @@ test('compare verified slab quantities and reopen the signed difference on both 
   await click('Download review packet');
   await expect(result.getByRole('alert')).toContainText('Try again');
   await expect(result.getByLabel('Verified quantity difference')).toHaveText('+60.00 ft²');
-  await download('Download review packet', 'pdf-change.zip', 'application/zip');
+  const packet = await download('Download review packet', 'pdf-change.zip', 'application/zip');
+  const repeated = await download('Download review packet', 'repeated-pdf-change.zip', 'application/zip');
+  expect((await readFile(packet)).equals(await readFile(repeated))).toBe(true);
   await expect(result.getByRole('alert')).toHaveCount(0);
   await click('Edit inputs');
   const altered = JSON.parse(await readFile(saved, 'utf8'));

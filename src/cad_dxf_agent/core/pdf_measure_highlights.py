@@ -100,7 +100,10 @@ def export_review(page, report: Measurement, source_name: str, output: Path) -> 
         trace = [*trace, trace[0]]
     with TemporaryDirectory(dir=output.parent) as temp:
         staged = Path(temp) / "review.pdf"
-        with rc_context({"text.parse_math": False, "text.usetex": False}), PdfPages(staged) as pdf:
+        with (
+            rc_context({"text.parse_math": False, "text.usetex": False}),
+            PdfPages(staged, metadata={"CreationDate": None}) as pdf,
+        ):
             _draw_page(
                 pdf,
                 page,

@@ -369,6 +369,8 @@ The issued slab has 1,120 ft² net. The revised plan has 1,280 ft² gross and 10
 
 Choose **Download review packet** in the verified browser result, or pass `--output change.zip` to either CLI command. The ZIP contains both original PDFs, both full calibrations, the comparison JSON and CSV, and a marked sheet and enlarged trace detail for each revision. Each marked PDF shows the original measurement units. The spreadsheet uses the common comparison unit. Packet export requires the CLI’s `draw` and `convert` extras when installed separately.
 
+With the same software, rendering settings, input files and review data, repeated PDF and DXF quantity packet exports have the same SHA-256. Use the ZIP checksum to check a repeat delivery. To verify what was measured, replay the evidence inside.
+
 Extract the ZIP and open `before/marked.pdf` and `after/marked.pdf` to inspect the traces. From the extracted folder, the command in `README.txt` verifies both traces and writes a new CSV you can compare with `change.csv`. You can also choose **Reopen a saved change** in the workstation and select the extracted JSON, drawings, and calibration files.
 
 ```bash

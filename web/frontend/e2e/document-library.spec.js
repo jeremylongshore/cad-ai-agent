@@ -419,6 +419,11 @@ test('library comparison keeps the active drawing and exports both forms of chan
     expect(packet.suggestedFilename()).toBe('quantity-review.zip');
     const packetPath = testInfo.outputPath('quantity-review.zip');
     await packet.saveAs(packetPath);
+    const nextDownload = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download review packet' }).click();
+    const repeated = testInfo.outputPath('repeated-quantity-review.zip');
+    await (await nextDownload).saveAs(repeated);
+    expect(fs.readFileSync(repeated).equals(fs.readFileSync(packetPath))).toBe(true);
     await testInfo.attach('quantity-review.zip', { path: packetPath, contentType: 'application/zip' });
     const review = JSON.parse(execFileSync('unzip', ['-p', packetPath, 'review.json'], { encoding: 'utf8' }));
     expect(review.schedule.before.filename).toBe(master.filename);

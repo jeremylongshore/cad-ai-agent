@@ -46,7 +46,9 @@ def packet(project, target, *args):
     )
 
 
-def test_portable_packet_replays_historical_schedule_and_decisions(project, tmp_path, capsys):
+def test_portable_packet_replays_historical_schedule_and_decisions(
+    project, tmp_path, capsys, monkeypatch
+):
     saved, before, after = project
     review = load_review(saved)
     row = next(r for r in review.schedule.rows if r.scope == "RUN")
@@ -67,7 +69,12 @@ def test_portable_packet_replays_historical_schedule_and_decisions(project, tmp_
         review = review.record(action)
     saved.write_text(review.model_dump_json(), encoding="utf-8")
     out = tmp_path / "handoff.zip"
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "946684800")
     assert packet(project, out) == 0
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "1609459200")
+    repeat = tmp_path / "second delivery.zip"
+    assert packet(project, repeat) == 0
+    assert repeat.read_bytes() == out.read_bytes()
     capsys.readouterr()
     recipient = tmp_path / "recipient"
     with ZipFile(out) as archive:
@@ -109,6 +116,11 @@ def test_portable_packet_replays_historical_schedule_and_decisions(project, tmp_
     rows = {r["Row ID"]: r for r in csv.DictReader(io.StringIO(output.out))}
     assert rows[row.row_id]["Reviewed delta"] == "13.0"
     assert rows[row.row_id]["Reviewer"] == "Ríos"
+    reopened = review.record(ReviewAction(row_id=row.row_id, reviewer="Lee", decision="reopened"))
+    saved.write_text(reopened.model_dump_json(), encoding="utf-8")
+    changed = tmp_path / "reopened.zip"
+    assert packet(project, changed) == 0
+    assert changed.read_bytes() != out.read_bytes()
 
 
 def test_packet_uses_same_snapshots_to_render_and_archive(project, tmp_path, monkeypatch):

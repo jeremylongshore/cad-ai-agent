@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import csv
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TextIO
-from zipfile import ZIP_DEFLATED, ZipFile
 
 from ..core.takeoff_review import QuantityReview, reviewed_amounts, verified_source_drawings
 from .formatters import spreadsheet_text
+from .packet import publish_packet
 
 
 def write_review_csv(review: QuantityReview, stream: TextIO) -> None:
@@ -100,12 +99,14 @@ def export_review_packet(review: QuantityReview, before: Path, after: Path, outp
         quantities = root / "quantities.csv"
         with quantities.open("w", encoding="utf-8", newline="") as stream:
             write_review_csv(review, stream)
-        staged = root / "packet.zip"
-        with ZipFile(staged, "x", compression=ZIP_DEFLATED) as archive:
-            archive.write(first, "before.dxf")
-            archive.write(second, "after.dxf")
-            archive.write(quantities, quantities.name)
-            archive.write(pdf, pdf.name)
-            archive.writestr("review.json", review.model_dump_json(indent=2) + "\n")
-            archive.writestr("README.txt", _PACKET_GUIDE)
-        os.link(staged, output)
+        publish_packet(
+            output,
+            {
+                "before.dxf": first,
+                "after.dxf": second,
+                quantities.name: quantities,
+                pdf.name: pdf,
+                "review.json": (review.model_dump_json(indent=2) + "\n").encode(),
+                "README.txt": _PACKET_GUIDE.encode(),
+            },
+        )

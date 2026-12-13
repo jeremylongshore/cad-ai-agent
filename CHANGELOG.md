@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Re-exporting the office example or the same reviewed DXF or PDF quantities now produces an identical ZIP on the same software stack. A recipient can compare the whole delivery by SHA-256.
+
 - The quickstart links to the released Windows installer, Python wheel and tagged browser source. It identifies the v1.0.0 operator guide and the archived v0.11.0 Firebase playbook.
 
 - Use verified native wall coordinates for room quantities. Version 13 eliminates false area changes caused by rounding an already closed wall network to the join grid.

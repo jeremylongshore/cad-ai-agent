@@ -44,9 +44,16 @@ class InstalledExampleTest(unittest.TestCase):
             bundle = cwd / "office sample.zip"
             self.assertIn("OUTLET: +1.00 ea", run("example", "--output", bundle.name).stdout)
             original = bundle.read_bytes()
+            repeat = cwd / "repeated.zip"
+            run("example", "--output", repeat.name)
+            self.assertEqual(repeat.read_bytes(), original)
             self.assertEqual(run("example", "--output", bundle.name, check=False).returncode, 2)
             self.assertEqual(bundle.read_bytes(), original)
             with ZipFile(bundle) as zipped:
+                self.assertEqual(zipped.namelist(), sorted(zipped.namelist()))
+                self.assertTrue(
+                    all(entry.date_time == (1980, 1, 1, 0, 0, 0) for entry in zipped.infolist())
+                )
                 self.assertEqual(
                     set(zipped.namelist()),
                     {"issued.dxf", "addendum.dxf", "schedule.json", "README.md", "LICENSE"},
