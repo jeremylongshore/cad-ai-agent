@@ -186,6 +186,22 @@ The default PDF importer preserves the drawn endpoints of straight walls, includ
 diagonals on rotated pages. Regenerate older PDF conversions before relying on their
 wall junctions or DXF units header.
 
+### Measure a routed length on a PDF
+
+Use `measure-path-pdf` for pipe, conduit or cable runs drawn as connected straight segments. Calibrate the detail first, then click the start, each bend and the end in order. Right-click to undo a point, press Enter to finish, or Esc to cancel. The preview connects the selected points. A return to the starting point counts only if you select it again.
+
+For a point-and-click trace, run `cad-analyze measure-path-pdf drawing.pdf --calibration plan.json --unit ft`. To try it headlessly with the included slab plan, trace its 40 ft top edge and 30 ft right edge in a new directory.
+
+```bash
+cad-analyze example --pdf-sheet route-sheet.pdf
+cad-analyze calibrate-pdf route-sheet.pdf --unit ft --distance 40 --output route-scale.json \
+  --viewport 50 80 520 440 --reference 100 94 500 94
+cad-analyze measure-path-pdf route-sheet.pdf --calibration route-scale.json --unit ft \
+  --vertex 100 120 --vertex 500 120 --vertex 500 420 --json
+```
+
+The result has segment lengths `[40, 30]` and a total of `70 ft`. The JSON records the vertices in order, each segment length in the requested unit, the total, the page and source hash, and the calibration evidence. A confirmed viewport must cover the whole run. A leg touching a conflicting scale sends the measurement back for review.
+
 ### Measure an area on a scaled PDF detail
 
 After calibrating the detail, trace the perimeter of a room or slab. Click each corner
