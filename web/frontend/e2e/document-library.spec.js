@@ -10,6 +10,7 @@
 import { test, expect } from '@playwright/test';
 import path from 'path';
 import fs from 'fs';
+import { execFileSync } from 'node:child_process';
 
 const PROJECT_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
 const DXF_ZOO = path.join(PROJECT_ROOT, 'tests', 'fixtures', 'dxf_zoo');
@@ -341,6 +342,32 @@ test('library comparison keeps the active drawing and exports both forms of chan
     await testInfo.attach('comparison-overlay.dxf', { path: overlayPath, contentType: 'application/dxf' });
     expect(fs.readFileSync(overlayPath, 'utf8')).toContain('AI_MOVED');
     await dialog.getByRole('button', { name: 'Compare another pair' }).click();
+    await dialog.getByLabel('Comparison type').selectOption('quantities');
+    await dialog.getByLabel('Measurement unit').selectOption('ft');
+    await dialog.getByRole('button', { name: 'Measure quantities' }).click();
+    const row = dialog.getByRole('row').filter({ hasText: 'STRUCTURAL · linear' });
+    await expect(row.getByRole('cell', { name: '+32.8', exact: true })).toBeVisible();
+    await row.locator('summary').click();
+    await expect(row).toContainText('Before handles · 59, 5A, 5B');
+    const packetDownload = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download review packet' }).click();
+    const packet = await packetDownload;
+    expect(packet.suggestedFilename()).toBe('quantity-review.zip');
+    const packetPath = testInfo.outputPath('quantity-review.zip');
+    await packet.saveAs(packetPath);
+    await testInfo.attach('quantity-review.zip', { path: packetPath, contentType: 'application/zip' });
+    const review = JSON.parse(execFileSync('unzip', ['-p', packetPath, 'review.json'], { encoding: 'utf8' }));
+    expect(review.schedule.before.filename).toBe(master.filename);
+    expect(review.schedule.after.filename).toBe(revision.filename);
+    expect(review.actions).toEqual([]);
+    expect(review.schedule.rows.find(r => r.scope === 'STRUCTURAL' && r.category === 'linear').delta).toBe(32.8);
+    for (const [entry, fixture] of [['before.dxf', 'master.dxf'], ['after.dxf', 'revision.dxf']]) {
+      expect(execFileSync('unzip', ['-p', packetPath, entry]).equals(fs.readFileSync(path.join(issued, fixture)))).toBe(true);
+    }
+    await page.screenshot({ path: testInfo.outputPath('quantity-schedule.png') });
+    await testInfo.attach('quantity-schedule.png', { path: testInfo.outputPath('quantity-schedule.png'), contentType: 'image/png' });
+    await dialog.getByRole('button', { name: 'Compare another pair' }).click();
+    await dialog.getByLabel('Comparison type').selectOption('geometry');
     await dialog.getByRole('group', { name: 'Revision' }).getByRole('button', { name: copy.filename }).click();
     await dialog.getByRole('button', { name: 'Compare', exact: true }).click();
     await expect(dialog.getByRole('heading', { name: '0 changes' })).toBeVisible();
