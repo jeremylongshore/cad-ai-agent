@@ -93,12 +93,14 @@ from .pdf_workstation import (  # noqa: E402
     PdfAreaRequest,
     PdfCalibrationRequest,
     PdfLengthRequest,
+    PdfReviewRequest,
     PdfTraceRequest,
     measure_source_area,
     measure_source_length,
     measure_source_path,
     render_page,
     review_calibration,
+    reviewed_source_measurement,
 )
 from .session import Session, SessionManager  # noqa: E402
 
@@ -2903,7 +2905,7 @@ async def get_dxf_file(
     )
 
 
-def _session_pdf(session_id: str, uid: str) -> Path:
+def _session_pdf(session_id: str, uid: str) -> tuple[Path, str]:
     try:
         session = session_mgr.get(session_id, uid)
     except (KeyError, PermissionError) as exc:
@@ -2911,14 +2913,15 @@ def _session_pdf(session_id: str, uid: str) -> Path:
     source = session.original_path.parent / "upload.pdf"
     if not source.is_file():
         raise HTTPException(status_code=409, detail="This session has no original PDF.")
-    return source
+    filename = Path(str(session.file_info.get("filename") or source.name).replace("\\", "/")).name
+    return source, filename
 
 
 @app.get("/api/pdf/page")
 async def pdf_source_page(
     session_id: str, page: int = Query(..., ge=1), user: dict = Depends(get_user)
 ):
-    source = _session_pdf(session_id, user["uid"])
+    source, _ = _session_pdf(session_id, user["uid"])
     try:
         with BytesIO() as png:
             frame, count = render_page(source, page, png)
@@ -2937,7 +2940,7 @@ async def pdf_source_page(
 
 @app.post("/api/pdf/calibration")
 async def pdf_calibration(body: PdfCalibrationRequest, user: dict = Depends(get_user)):
-    source = _session_pdf(body.session_id, user["uid"])
+    source, _ = _session_pdf(body.session_id, user["uid"])
     try:
         return review_calibration(source, body)
     except (ValueError, OSError) as exc:
@@ -2946,7 +2949,7 @@ async def pdf_calibration(body: PdfCalibrationRequest, user: dict = Depends(get_
 
 @app.post("/api/pdf/length")
 async def pdf_length(body: PdfLengthRequest, user: dict = Depends(get_user)):
-    source = _session_pdf(body.session_id, user["uid"])
+    source, _ = _session_pdf(body.session_id, user["uid"])
     try:
         return measure_source_length(source, body)
     except (ValueError, OSError) as exc:
@@ -2955,7 +2958,7 @@ async def pdf_length(body: PdfLengthRequest, user: dict = Depends(get_user)):
 
 @app.post("/api/pdf/path")
 async def pdf_path(body: PdfTraceRequest, user: dict = Depends(get_user)):
-    source = _session_pdf(body.session_id, user["uid"])
+    source, _ = _session_pdf(body.session_id, user["uid"])
     try:
         return measure_source_path(source, body)
     except (ValueError, OSError) as exc:
@@ -2964,9 +2967,33 @@ async def pdf_path(body: PdfTraceRequest, user: dict = Depends(get_user)):
 
 @app.post("/api/pdf/area")
 async def pdf_area(body: PdfAreaRequest, user: dict = Depends(get_user)):
-    source = _session_pdf(body.session_id, user["uid"])
+    source, _ = _session_pdf(body.session_id, user["uid"])
     try:
         return measure_source_area(source, body)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/pdf/review")
+async def pdf_measurement_review(body: PdfReviewRequest, marked: bool = False, user: dict = Depends(get_user)):
+    from cad_dxf_agent.core.pdf_measure_highlights import export_review
+
+    source, filename = _session_pdf(body.session_id, user["uid"])
+    try:
+        with reviewed_source_measurement(source, body) as (actual, page):
+            if not marked:
+                return actual
+            with TemporaryDirectory(prefix="cad-pdf-review-") as work:
+                output = Path(work) / "measurement-review.pdf"
+                export_review(page, actual, filename, output)
+                return Response(
+                    output.read_bytes(),
+                    media_type="application/pdf",
+                    headers={
+                        "Cache-Control": "private, no-store",
+                        "Content-Disposition": 'attachment; filename="measurement-review.pdf"',
+                    },
+                )
     except (ValueError, OSError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

@@ -790,3 +790,27 @@ def test_measurement_picker_cancel_keeps_output_absent(plans, tmp_path, capsys, 
     error = capsys.readouterr()
     assert not error.out and "cancelled" in error.err
     assert not dest.exists()
+
+
+@pytest.mark.parametrize(
+    ("vertices", "context_point"),
+    [
+        ([(10, 120), (10, 280)], (250, 200)),
+        ([(60, 350), (260, 350)], (150, 215)),
+    ],
+)
+def test_trace_detail_fills_available_paper_near_sheet_edges(vertices, context_point):
+    from cad_dxf_agent.core.pdf_measure_highlights import _detail_bounds
+    from cad_dxf_agent.models.pdf_page import PageFrame
+
+    frame = PageFrame(source_sha256="0" * 64, page=1, width=440, height=360)
+    left, top, right, bottom = _detail_bounds(vertices, frame)
+    assert 0 <= left < right <= frame.width
+    assert 0 <= top < bottom <= frame.height
+    for x, y in [*vertices, context_point]:
+        assert left <= x <= right and top <= y <= bottom
+    assert (right - left) / (bottom - top) == pytest.approx((11 * 0.9) / (8.5 * 0.73))
+    if vertices[0][0] == vertices[1][0]:
+        assert bottom - top == pytest.approx(160 * 1.24)
+    else:
+        assert right - left == pytest.approx(200 * 1.24)

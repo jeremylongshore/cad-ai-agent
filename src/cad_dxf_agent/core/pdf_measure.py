@@ -282,8 +282,12 @@ def _measurement_scale(
     return scale, intersecting
 
 
+def parse_measurement(data: str | bytes, name: str) -> Measurement:
+    return TypeAdapter(Measurement).validate_python(parse_evidence_json(data, name))
+
+
 def read_measurement(path: Path) -> Measurement:
-    return TypeAdapter(Measurement).validate_python(read_evidence_json(path))
+    return parse_measurement(path.read_bytes(), path.name)
 
 
 def measurement_unit(report: Measurement) -> Unit:
@@ -309,6 +313,14 @@ def replay_trace(saved: Measurement, records: list[ViewportCalibration], unit: U
     )
 
 
+def verify_saved_trace(saved: Measurement, records: list[ViewportCalibration]) -> Measurement:
+    actual = replay_trace(saved, records, measurement_unit(saved))
+    for field, value in actual:
+        if value != getattr(saved, field):
+            raise ValueError(f"saved {field} differs from the recalculated evidence")
+    return actual
+
+
 @contextmanager
 def verified_measurement(saved: Measurement, source: Path, calibration: Path):
     """Recalculate the complete saved trace on a snapshot of its original drawing."""
@@ -316,8 +328,4 @@ def verified_measurement(saved: Measurement, source: Path, calibration: Path):
         if frame != saved.frame:
             raise ValueError("source revision or displayed page dimensions differ from the report")
         records = CalibrationSet.read(calibration, frame).viewports
-        actual = replay_trace(saved, records, measurement_unit(saved))
-        for field, value in actual:
-            if value != getattr(saved, field):
-                raise ValueError(f"saved {field} differs from the recalculated evidence")
-        yield actual, page
+        yield verify_saved_trace(saved, records), page

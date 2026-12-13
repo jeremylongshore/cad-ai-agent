@@ -431,6 +431,14 @@ export async function loadPdfPage(sessionId, page) {
   return { frame: JSON.parse(res.headers.get('X-PDF-Frame')), count: Number(res.headers.get('X-PDF-Pages')), blob: await res.blob() };
 }
 
+export async function reviewPdfMeasurement(sessionId, calibration, measurementJson, marked = false) {
+  const res = await request(marked ? '/api/pdf/review?marked=true' : '/api/pdf/review', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, _timeout: UPLOAD_TIMEOUT_MS,
+    body: JSON.stringify({ session_id: sessionId, calibration_json: JSON.stringify(calibration), measurement_json: measurementJson }),
+  });
+  return marked ? res.blob() : res.json();
+}
+
 export async function submitPdfEvidence(operation, data) {
   const res = await request(`/api/pdf/${operation}`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),

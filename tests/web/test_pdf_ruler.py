@@ -1,8 +1,10 @@
 import io
 import json
+from contextlib import closing
 from copy import deepcopy
 from pathlib import Path
 
+import pypdfium2 as pdfium
 import pytest
 from PIL import Image
 
@@ -265,3 +267,82 @@ def test_invalid_pdf_path_has_no_length(client, drawing, auth_user, case):
     )
     assert result.status_code == (404 if case == "owner" else 422)
     assert "segment_lengths" not in result.json()
+
+
+REVIEW_FILES = Path(__file__).parents[1] / "fixtures/pdf_review"
+
+
+def saved_review_body(drawing, kind="length"):
+    return {
+        "session_id": drawing["session_id"],
+        "calibration_json": (REVIEW_FILES / "calibration.json").read_text(),
+        "measurement_json": (REVIEW_FILES / f"{kind}.json").read_text(),
+    }
+
+
+@pytest.mark.parametrize("kind", ["length", "route", "area", "legacy"])
+def test_workstation_reopens_cli_evidence(client, drawing, kind):
+    body = saved_review_body(drawing, "area" if kind == "legacy" else kind)
+    saved = json.loads(body["measurement_json"])
+    if kind == "legacy":
+        saved["physical_area"] = saved.pop("gross_area")
+        del saved["deducted_area"], saved["openings"]
+        body["measurement_json"] = json.dumps(saved)
+    response = client.post("/api/pdf/review", json=body)
+    assert response.status_code == 200
+    actual = response.json()
+    assert {key: actual[key] for key in saved} == saved
+    if kind == "legacy":
+        assert actual["openings"] == [] and actual["deducted_area"] == 0
+        assert actual["gross_area"] == saved["physical_area"]
+
+
+def test_marked_pdf_includes_review_and_detail_of_the_original(client, drawing):
+    body = saved_review_body(drawing)
+    response = client.post("/api/pdf/review?marked=true", json=body)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["cache-control"] == "private, no-store"
+    digest = json.loads(body["measurement_json"])["frame"]["source_sha256"]
+    with pdfium.PdfDocument(response.content) as document:
+        assert len(document) == 2
+        for number, title in enumerate(["Measurement review", "Trace detail"]):
+            with closing(document[number]) as page, closing(page.get_textpage()) as text_page:
+                text = text_page.get_text_bounded()
+                for expected in (title, "32 ft", SLAB.name, "Page 2", digest):
+                    assert expected in text
+
+
+@pytest.mark.parametrize(
+    "case", ["total", "legs", "deduction", "source", "page", "scale", "duplicate", "owner"]
+)
+def test_invalid_saved_measurement_cannot_create_a_marked_review(client, drawing, auth_user, case):
+    kind = {"legs": "route", "deduction": "area"}.get(case, "length")
+    body = saved_review_body(drawing, kind)
+    saved = json.loads(body["measurement_json"])
+    if case == "total":
+        saved["physical_length"] += 1
+    elif case == "legs":
+        saved["segment_lengths"].reverse()
+    elif case == "deduction":
+        saved["openings"][0]["physical_area"] += 1
+    elif case == "source":
+        saved["frame"]["source_sha256"] = "0" * 64
+    elif case == "page":
+        saved["frame"]["page"] = 1
+    elif case == "scale":
+        scale = json.loads(body["calibration_json"])
+        scale["viewports"][0]["distance"] += 10
+        body["calibration_json"] = json.dumps(scale)
+    elif case == "owner":
+        auth_user["uid"] = "other-estimator"
+    body["measurement_json"] = json.dumps(saved)
+    if case == "duplicate":
+        body["measurement_json"] = body["measurement_json"].replace(
+            '"physical_length":', '"physical_length": 1, "physical_length":'
+        )
+    for marked in ("false", "true"):
+        response = client.post(f"/api/pdf/review?marked={marked}", json=body)
+        assert response.status_code == (404 if case == "owner" else 422)
+        assert response.headers["content-type"] == "application/json"
+        assert "frame" not in response.json()

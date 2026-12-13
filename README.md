@@ -320,6 +320,14 @@ On the [included issued slab](src/cad_dxf_agent/examples/slab/slab.pdf), the 40 
 cad-analyze review-pdf-measurement downloaded-area.json --source slab.pdf --calibration downloaded-calibration.json
 ```
 
+### Reopen a saved PDF measurement in the browser
+
+Open the original drawing in the workstation. In **Source PDF**, choose **Open calibration** and select the full calibration JSON, then **Open measurement** and select a saved length, route or area JSON. The workstation checks the drawing revision, page, scale, picked geometry and recorded quantities. A successful review opens the recorded sheet and marks the trace on the original. A changed value or incompatible source produces an error.
+
+Choose **Save marked PDF** to download a full-sheet view and a magnified detail with the quantity, original filename, page number and SHA-256. The same export is available immediately after calculating a takeoff. Use **Save measurement** and **Save calibration** to pass both JSON records to the next reviewer alongside the original drawing. Editing a verified route or area starts a new calculation.
+
+To try it, use the [slab addendum](src/cad_dxf_agent/examples/slab/addendum.pdf), [calibration](tests/fixtures/pdf_review/calibration.json) and [saved depth](tests/fixtures/pdf_review/length.json) from this checkout. The plan opens on page 1. Selecting the saved depth takes you to the 32 ft measurement on page 2.
+
 ### Compare a PDF quantity across revisions
 
 Select the same scope on the issued and revised plans and save one measurement for each. Compare two linear quantities (straight or routed) or two net areas. The command checks both original PDFs, the selected pages and the full calibration files. The reviewer chooses the corresponding scope on each drawing.

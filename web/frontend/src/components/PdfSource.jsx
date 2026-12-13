@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { loadPdfPage, saveBlob, submitPdfEvidence } from '../lib/api';
+import { loadPdfPage, reviewPdfMeasurement, saveBlob, submitPdfEvidence } from '../lib/api';
 import { RouteControls, RouteResult, useRouteTrace } from './PdfRoute';
 import './PdfSource.css';
 
@@ -49,21 +49,22 @@ function AreaResult({ result }) {
   </div>;
 }
 
-function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration }) {
+function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration, initialReview, onReviewed }) {
   const [mode, setMode] = useState(null);
   const [actualSize, setActualSize] = useState(false);
   const [fixedPoints, setFixedPoints] = useState([]);
-  const [rings, setRings] = useState([[]]);
+  const [rings, setRings] = useState(() => initialReview?.openings
+    ? [initialReview.vertices, ...initialReview.openings.map(opening => opening.vertices)] : [[]]);
   const [ringIndex, setRingIndex] = useState(0);
   const areaMode = mode === 'area';
   const pathMode = mode === 'path';
-  const [route, dispatchRoute] = useRouteTrace();
+  const [route, dispatchRoute] = useRouteTrace(initialReview?.segment_lengths ? initialReview.vertices : []);
   const linearPoints = pathMode ? route.vertices : fixedPoints;
   const points = areaMode ? rings[ringIndex] : linearPoints;
   const [reference, setReference] = useState('');
-  const [unit, setUnit] = useState('ft');
+  const [unit, setUnit] = useState(initialReview?.unit.replace(/2$/, '') || 'ft');
   const [xy, setXY] = useState(['', '']);
-  const [result, setResult] = useState(null);
+  const [result, setResult] = useState(initialReview);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const group = useRef(null);
@@ -150,6 +151,28 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration })
       if (live.current) setBusy(false);
     }
   }
+  async function openMeasurement(file) {
+    setBusy(true); setError(''); setResult(null);
+    try {
+      const report = await reviewPdfMeasurement(sessionId, calibration, await file.text());
+      if (live.current) onReviewed(report);
+    } catch (err) {
+      if (live.current) setError(err.message);
+    } finally {
+      if (live.current) setBusy(false);
+    }
+  }
+  async function saveMarkedPdf() {
+    setBusy(true); setError('');
+    try {
+      const file = await reviewPdfMeasurement(sessionId, calibration, JSON.stringify(result), true);
+      if (live.current) saveBlob(file, basename + '-page-' + page + '-review.pdf');
+    } catch (err) {
+      if (live.current) setError(err.message);
+    } finally {
+      if (live.current) setBusy(false);
+    }
+  }
   function confirm() {
     if (pathMode) {
       return submit('path', () => ({ calibration_json: JSON.stringify(calibration), vertices: points, unit }));
@@ -189,6 +212,12 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration })
         <input type="file" accept=".json,application/json" disabled={busy || !!mode} onChange={event => {
           const file = event.target.files[0]; event.target.value = '';
           if (file) submit('calibration', async () => ({ calibration_json: await file.text() }));
+        }} />
+      </label>
+      <label className="pdf-ruler__file" title={calibration ? undefined : 'Open a calibration before reviewing a saved measurement.'}>Open measurement
+        <input type="file" accept=".json,application/json" disabled={busy || !!mode || !calibration} onChange={event => {
+          const file = event.target.files[0]; event.target.value = '';
+          if (file) openMeasurement(file);
         }} />
       </label>
       {calibration && <button className="btn btn--ghost btn--sm" disabled={busy || !!mode} onClick={() => saveEvidence(calibration, basename + '-calibration.json')}>Save calibration</button>}
@@ -231,7 +260,9 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration })
       <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => start(null)}>Cancel</button>
     </div>}
     {error && <p role="alert">{error}</p>}
-    {result && <div className="pdf-ruler__actions">{resultType === 'area' && <AreaResult result={result} />}
+    {result && <div className="pdf-ruler__actions">
+      {result === initialReview && <span role="status">Verified saved measurement · Page {page}</span>}
+      {resultType === 'area' && <AreaResult result={result} />}
       {resultType === 'length' && <strong role="status">{Number(result.physical_length.toPrecision(8))} {result.unit}</strong>}
       {resultType === 'path' && <>
         <RouteResult result={result} />
@@ -242,7 +273,9 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration })
       {areaRings && <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => {
         setMode('area'); setResult(null); selectRing(0);
       }}>Edit outlines</button>}
-      <button className="btn btn--ghost btn--sm" onClick={() => saveEvidence(result, basename + '-page-' + page + '-' + resultType + '.json')}>Save measurement</button></div>}
+      <button className="btn btn--ghost btn--sm" onClick={() => saveEvidence(result, basename + '-page-' + page + '-' + resultType + '.json')}>Save measurement</button>
+      <button className="btn btn--ghost btn--sm" disabled={busy} onClick={saveMarkedPdf}>Save marked PDF</button>
+    </div>}
     <div className="pdf-ruler__canvas" role="region" aria-label="PDF drawing view" tabIndex={actualSize ? 0 : undefined}>
     <svg style={actualSize ? { width: Math.ceil(viewWidth * renderScale), height: Math.ceil(viewHeight * renderScale) } : undefined} className={'pdf-ruler__sheet' + (picking ? ' is-picking' : '')} viewBox={`0 0 ${viewWidth} ${viewHeight}`}
       role="img" aria-label={`Original PDF page ${page} drawing preview`} onClick={pick}>
@@ -263,6 +296,7 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration })
 
 export default function PdfSource({ sessionId, fileInfo, firstUrl, rotation, hidden }) {
   const [page, setPage] = useState(1);
+  const [review, setReview] = useState(null);
   const [count, setCount] = useState(fileInfo.pdf_page_count || 1);
   const [loaded, setLoaded] = useState(null);
   const [failed, setFailed] = useState(null);
@@ -281,7 +315,14 @@ export default function PdfSource({ sessionId, fileInfo, firstUrl, rotation, hid
     return () => { live = false; if (url) URL.revokeObjectURL(url); };
   }, [sessionId, page, cached, attempt]);
   const current = cached ? { frame:firstFrame, url:firstUrl } : loaded?.page === page && loaded;
-  function go(next) { setLoaded(null); setFailed(null); setPage(next); }
+  function go(next) { setReview(null); setLoaded(null); setFailed(null); setPage(next); }
+  function showReview(value) {
+    if (value.frame.page !== page) go(value.frame.page);
+    setReview(previous => ({ number: (previous?.number || 0) + 1, value }));
+  }
+  const reviewedFrame = review?.value.frame;
+  const frameChanged = current && reviewedFrame && ['source_sha256', 'coordinate_frame', 'page', 'width', 'height']
+    .some(field => reviewedFrame[field] !== current.frame[field]);
   return <section className="pdf-ruler" hidden={hidden} aria-label="PDF source">
     <nav aria-label="PDF pages">
       <button className="btn btn--ghost btn--sm" disabled={page<=1} onClick={() => go(page-1)}>Previous page</button>
@@ -290,7 +331,8 @@ export default function PdfSource({ sessionId, fileInfo, firstUrl, rotation, hid
       </select> of {count}</label>
       <button className="btn btn--ghost btn--sm" disabled={page>=count} onClick={() => go(page+1)}>Next page</button>
     </nav>
-    {current ? <Sheet key={page} sessionId={sessionId} frame={current.frame} url={current.url} rotation={rotation} calibration={calibration} setCalibration={setCalibration} />
+    {frameChanged ? <p role="alert">The displayed PDF changed after verification. Reopen the source to review this measurement.</p>
+      : current ? <Sheet key={page + '/' + (review?.number || 0)} initialReview={review?.value || null} onReviewed={showReview} sessionId={sessionId} frame={current.frame} url={current.url} rotation={rotation} calibration={calibration} setCalibration={setCalibration} />
       : failed?.page === page ? <div><p role="alert">{failed.message}</p><button className="btn btn--ghost" onClick={() => {setFailed(null); setAttempt(attempt+1);}}>Retry page</button></div>
       : <p role="status">Loading PDF page {page}…</p>}
   </section>;

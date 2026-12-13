@@ -38,8 +38,8 @@ function editRoute(draft, event) {
   }
 }
 
-export function useRouteTrace() {
-  return useReducer(editRoute, newRoute);
+export function useRouteTrace(vertices = []) {
+  return useReducer(editRoute, vertices, points => ({ ...newRoute, vertices: points }));
 }
 
 export function RouteControls({ draft, dispatch, disabled }) {

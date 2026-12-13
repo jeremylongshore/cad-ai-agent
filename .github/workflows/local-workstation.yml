@@ -97,6 +97,29 @@ jobs:
             'Verified 1120 ft2 net (1200 gross, 80 deducted) on page 1' pdf-area-verification.log
           replay_pdf pdf-route-measurement.json pdf-route-calibration.json --pdf-sheet \
             'Verified 70 ft across 2 segments on page 1' pdf-route-verification.log
+          replay_pdf pdf-reviewed-measurement.json pdf-reviewed-calibration.json --pdf-addendum \
+            'Verified 32 ft on page 2' pdf-reopened-verification.log
+      - name: Inspect the marked PDF downloaded from the browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t marked < <(find web/frontend/test-results -type f -name pdf-marked-review.pdf)
+          test "${#marked[@]}" -eq 1
+          docker compose exec -T api python -c '
+          import hashlib, sys
+          from contextlib import closing
+          from importlib.resources import files
+          import pypdfium2 as pdfium
+          source = files("cad_dxf_agent").joinpath("examples/slab/addendum.pdf")
+          digest = hashlib.sha256(source.read_bytes()).hexdigest()
+          with pdfium.PdfDocument(sys.stdin.buffer.read()) as doc:
+              assert len(doc) == 2
+              for i, title in enumerate(("Measurement review", "Trace detail")):
+                  with closing(doc[i]) as page, closing(page.get_textpage()) as text:
+                      content = text.get_text_bounded()
+                  assert all(expected in content for expected in (title, "32 ft", "addendum.pdf", "Page 2", digest))
+                  print(f"{title} verified on source page 2 at 32 ft, SHA-256 {digest}")
+          ' < "${marked[0]}" | tee "$RUNNER_TEMP/workstation-evidence/marked-pdf-verification.log"
       - name: Reopen a library DXF after replacing both containers
         run: |
           base=http://127.0.0.1:3000
