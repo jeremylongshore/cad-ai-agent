@@ -111,3 +111,40 @@ python scripts/check_revision_corpus.py --manifest /private/corpus/frozen.json -
 Keep the first command’s `frozen_sha256` separately and use it as `FROZEN_SHA256` when verifying the split. Freezing fills missing hashes for the drawings and evidence files and creates a new manifest. It checks any existing pins. A saved manifest can live in a different directory. The verifier checks the bytes, drawing headers, distinct reviewer records, repeated pairs and reuse of an input on both sides of the split. It reports matching public regression drawings and generated goldens. Related revisions from one project can share an input within that project's split.
 
 A clean but partial collection can be frozen. The command returns **1** and reports how many of the target 30 pairs, six projects and ten blind pairs remain, plus any missing coverage. Findings identify affected pairs by project and pair ID and prevent publication of the frozen file. Exit **0** on a private manifest means the recorded evidence and coverage passed these checks. Exit **2** indicates an invalid manifest, a changed manifest hash, or a file error. Accuracy, reviewer agreement and elapsed review time require separate measurement.
+
+## Score a reviewed revision run
+
+From the checkout root, score a named analyst workflow or baseline against one frozen project split. Use the same manifest, split, task definitions and timing convention for each workflow.
+
+```sh
+python -m scripts.score_revision_run --manifest /private/corpus/frozen.json \
+  --expect-manifest-sha256 "$FROZEN_SHA256" --split blind \
+  --run /private/observations/bid-review.json > /private/results/bid-review-score.json
+```
+
+**Prepare the reference before running the workflow.** Give scopes neutral IDs that a reviewer can use on the input drawings without seeing the answers. Agree on the requested units, material names, and location vocabulary. Use native layout and handle for DXFs. For PDFs, use page and a printed grid, detail or region that distinguishes the location on that page. Keep the before and after sides explicit. Store the independently reconciled answer in each pair’s existing `reconciled` artifact and freeze the manifest. For example, this label records a signed rail increase with a 0.01 ft absolute tolerance.
+
+```json
+{"version":1,"tasks":[{
+  "task":"scope-01","impact":"high","outcome":"change","material":"rail",
+  "quantity":{"delta":4,"unit":"ft"},"tolerance":0.01,
+  "evidence":[{"side":"before","location":"Model/30"},{"side":"after","location":"Model/34"}]
+}]}
+```
+
+Use `change`, `unchanged` or `abstain` for the expected action. Record a control explicitly. A known material change needs a material. Supply a quantity when the task calls for one. A measured control has zero delta. A reference change or control needs at least one source anchor. An abstention can cite an ambiguous source and can omit anchors if localization is impossible. Set impact to `high` or `normal`. Tolerance defaults to zero.
+
+**Record the reviewed run.** Save the workflow’s own findings and original output privately. When mapping a tool’s output into this format, keep omissions, unsupported scopes and additional findings. Use a distinct task ID for each unanticipated finding. Keep the blind answer file with the evaluator. Enter wall-clock seconds from opening the pair through reviewer sign-off, including setup, retries, correction and export. Record the time spent on workflow overhead within that interval. Record the actual time spent on an unsupported or abandoned pair too. Omit a pair only if it was never attempted.
+
+```json
+{"version":1,"system":"workflow and version","manifest_sha256":"<frozen SHA-256>","split":"blind",
+ "pairs":[{"project":"project-01","pair":"addendum-02","elapsed_seconds":90,"overhead_seconds":15,
+ "findings":[{"task":"scope-01","outcome":"change","material":"rail","quantity":{"delta":4,"unit":"ft"},
+ "evidence":[{"side":"before","location":"Model/30"},{"side":"after","location":"Model/34"}]}]}]}
+```
+
+**Read the result.** The JSON gives an overall result, per-project and ordered before/after format results, and errors keyed by pair and task. Material-change recall uses expected changes as its denominator. Precision uses all reported changes. A match requires the expected task, change outcome and material. Quantity accuracy uses all reference quantities, requires the requested unit, and compares the signed delta against the frozen tolerance. Localization requires the reference set of side-specific anchors. Coverage counts answered expected tasks, including deliberate abstentions. Missing and `unsupported` tasks stay in the denominator. Unanticipated findings, wrong outcomes and missed high-impact changes fail the run.
+
+Elapsed and overhead summaries show the number of timed pairs, median and nearest-rank p90. Missing pairs have no time observation. Rates with an empty denominator are JSON `null`. Compare timing together with coverage, missing pairs and accuracy.
+
+Exit **0** means all selected tasks passed and there were no extra findings. Exit **1** means the run was scored with errors. Exit **2** means the inputs could not be scored, including a changed pin or a submission containing a pair from another split. The report also carries the independent intake result in `corpus_status` and its outstanding targets in `corpus_remaining`. A partial corpus can exercise the scorer while field validation is in progress.
