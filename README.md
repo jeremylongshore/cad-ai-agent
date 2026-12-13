@@ -692,6 +692,38 @@ authentication. Use HTTPS for remote servers. `CAD_LLM_MAX_OUTPUT_TOKENS` limits
 a cold model may need a longer timeout. The browser waits for the API to finish planning. If you run a reverse proxy in front of the API, allow enough time for planning in its upstream read timeout. The desktop reports why an endpoint call failed.
 [Ollama API compatibility](https://docs.ollama.com/api/openai-compatibility)
 
+### Optional Gemini HTTP proxy
+
+External clients that use `POST /v1/generate` can run the standalone service in
+`proxy/`. The desktop editor and browser workstation use the provider settings
+above. To run the proxy, install `proxy/requirements.txt` in a separate Python
+environment. Configure Application Default Credentials with access to Vertex AI,
+set `CAD_GCP_PROJECT`, `CAD_GEMINI_MODEL` to an available model in your region,
+and `CAD_ALLOWED_LICENSE_KEYS` to the comma-separated client keys.
+`CAD_GCP_LOCATION` defaults to `us-central1`.
+
+From the repository root, start the service and check its health:
+
+```bash
+python -m uvicorn main:app --app-dir proxy --host 127.0.0.1 --port 8080
+```
+
+In another terminal, set `CAD_LICENSE_KEY` to one of the allowed keys and run:
+
+```bash
+curl --fail http://127.0.0.1:8080/health
+curl --fail http://127.0.0.1:8080/v1/generate \
+  -H "Authorization: Bearer ${CAD_LICENSE_KEY}" -H 'Content-Type: application/json' \
+  -d '{"contents":[{"role":"user","parts":["Describe the purpose of a DXF layer."]}]}'
+```
+
+The server sends the supplied message contents to Vertex AI. Results appear in
+`candidates[].content.parts` as text or function calls for the client to handle.
+For a follow-up tool result, append the returned model content unchanged before
+the function response. This preserves call IDs and opaque model signatures.
+Each proxy process allows 30 requests per minute per key by default. Set
+`CAD_RATE_LIMIT_RPM` to change that limit.
+
 ### Write a custom provider
 
 For a different protocol, supply a Python provider that returns a structured `ChangeSet`.
