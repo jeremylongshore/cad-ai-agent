@@ -147,6 +147,8 @@ def _ops_for_added(change: EntityChange, change_index: int) -> list[RevisionOp]:
 
 def _geometry_payload(snap: GeometrySnapshot) -> dict:
     payload: dict = {"new_points": [_point_dict(p) for p in snap.points]}
+    if snap.entity_type.value == "CIRCLE":
+        payload["extrusion"] = snap.attributes.get("extrusion", (0, 0, 1))
     if snap.entity_type.value == "LWPOLYLINE" and "closed" in snap.attributes:
         payload["polyline"] = {
             "closed": snap.attributes["closed"],
@@ -245,6 +247,7 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
         "const_width",
         "vertex_shape",
         "polyline_plane",
+        "circle_plane",
     }
     if geom_keys & mods.keys():
         ops.append(
@@ -265,6 +268,7 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
     # Attribute modifications (radius, angles, etc.)
     attrib_keys = {
         "radius",
+        "thickness",
         "start_angle",
         "end_angle",
         "ratio",

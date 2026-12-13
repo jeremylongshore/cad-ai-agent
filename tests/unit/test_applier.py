@@ -523,7 +523,7 @@ class TestApplyAddUnsupportedEntityType:
     def test_add_unsupported_type_fails(self):
         doc = ezdxf.new(dxfversion="R2018")
         snapshot = {
-            "entity_type": "CIRCLE",  # not handled by _apply_add
+            "entity_type": "DIMENSION",  # not handled by _apply_add
             "layer": "0",
             "points": [{"x": 0, "y": 0}],
             "text_content": None,

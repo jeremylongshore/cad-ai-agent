@@ -110,6 +110,11 @@ def export_bundle(
         "ezdxf_version": ezdxf.version,
         "pipeline_version": pipeline_version,
     }
+    if (
+        comparison_result.config.alignment.enabled
+        and comparison_result.config.alignment.control_points
+    ):
+        metadata["comparison_config"] = comparison_result.config.model_dump(mode="json")
     ar = alignment_result or comparison_result.alignment_result
     ar_path = output_dir / "alignment_result.json"
     apply_result_path = output_dir / "apply_result.json"

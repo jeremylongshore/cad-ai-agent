@@ -10,7 +10,7 @@ from ezdxf import xref
 from ezdxf.document import Drawing
 from ezdxf.entities import DXFGraphic, Hatch, Insert, Polyline, Solid
 from ezdxf.entities.boundary_paths import PolylinePath
-from ezdxf.math import Matrix44, Vec3
+from ezdxf.math import OCS, Matrix44, Vec3
 
 from ...models.cad_schema import Point2D
 from ...models.comparison_schema import (
@@ -181,10 +181,15 @@ def _draw_snapshot(
 
     elif etype == "CIRCLE" and snap.points:
         radius = snap.attributes.get("radius", 1.0)
+        normal = snap.attributes.get("extrusion", (0, 0, 1))
         msp.add_circle(
-            _xyz(snap.points[0]),
+            OCS(normal).from_wcs(_xyz(snap.points[0])),
             radius=radius,
-            dxfattribs={"layer": layer},
+            dxfattribs={
+                "layer": layer,
+                "extrusion": normal,
+                "thickness": snap.attributes.get("thickness", 0.0),
+            },
         )
 
     elif etype == "ARC" and snap.points:

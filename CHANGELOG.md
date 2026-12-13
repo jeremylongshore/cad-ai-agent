@@ -44,6 +44,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Carry manual DXF alignment points and comparison tolerance through the CLI preview, changelog, approved drawing and revision bundle. The bundle records the alignment settings for replay.
+- Apply approved native circles with their radius, center, plane and thickness in master units. Registration near coordinate zero preserves exact matches for unchanged lines.
+
 - Manual DXF alignment rejects contradictory and non-finite control points, counts repeated pairs once, and lets workstation reviewers undo a bad pair while keeping the prior comparison.
 
 - Mixed-unit DXF alignment now converts native revision control points and geometry to master units consistently in the CLI, workstation preview and comparison. Profile exclusion regions use the same units on both sources.

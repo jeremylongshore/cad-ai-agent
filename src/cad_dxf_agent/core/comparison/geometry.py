@@ -120,7 +120,7 @@ def scale_snapshots(snapshots: list[GeometrySnapshot], factor: float) -> list[Ge
     for snap in snapshots:
         attributes = dict(snap.attributes)
         transform_annotations(attributes, matrix)
-        for spacing in ("row_spacing", "column_spacing"):
+        for spacing in ("row_spacing", "column_spacing", "thickness"):
             if spacing in attributes:
                 attributes[spacing] *= factor
         if "radius" in attributes:
@@ -413,9 +413,10 @@ def _extract_one(
                 attributes.update(block_instance_properties(entity))
 
         elif dxf_type == "CIRCLE":
-            center = entity.dxf.center
-            points = [_point(center)]
+            points = [_point(entity.ocs().to_wcs(entity.dxf.center))]
             attributes["radius"] = entity.dxf.radius
+            attributes["extrusion"] = tuple(entity.dxf.extrusion.normalize())
+            attributes["thickness"] = entity.dxf.get("thickness", 0.0)
 
         elif dxf_type == "ARC":
             center = entity.dxf.center

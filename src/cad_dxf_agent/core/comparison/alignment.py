@@ -126,7 +126,7 @@ def _transform_snapshots(
                 attrs["end_angle"] = (end + angle) % 360
                 if arc_angle_span_deg(start, end) == 360.0:
                     attrs["end_angle"] = attrs["start_angle"] + 360.0
-            elif snap.entity_type in (EntityType.ELLIPSE, EntityType.LWPOLYLINE):
+            elif snap.entity_type in (EntityType.ELLIPSE, EntityType.LWPOLYLINE, EntityType.CIRCLE):
                 for key in ("major_axis", "extrusion"):
                     if key in attrs:
                         x, y, *z = attrs[key]

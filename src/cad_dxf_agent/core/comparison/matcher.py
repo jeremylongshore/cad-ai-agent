@@ -107,12 +107,12 @@ def _fingerprint(snap: GeometrySnapshot) -> str:
     SPLINE, POLYLINE, LEADER, HATCH) and sorted only for LINE where
     start/end are interchangeable.
     """
-    # Round points to avoid floating-point noise
+    # String hashing distinguishes -0.0 from 0.0, even though the coordinates coincide.
     rounded_pts = [
         (
-            round(p.x, 4),
-            round(p.y, 4),
-            round(p.z, 4) if p.z is not None else None,
+            round(p.x, 4) or 0.0,
+            round(p.y, 4) or 0.0,
+            (round(p.z, 4) or 0.0) if p.z is not None else None,
         )
         for p in snap.points
     ]

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import math
 import sys
 from argparse import Namespace
 from pathlib import Path
-from typing import Any
 
 import ezdxf
 
@@ -26,7 +26,7 @@ from ..models.comparison_schema import (
     ComparisonResult,
     RevisionReviewer,
 )
-from . import formatters
+from . import REVIEW_TOLERANCE, formatters
 
 
 def _parse_control_points(
@@ -61,12 +61,24 @@ def _compare_with_profile(
     master_path: Path,
     revision_path: Path,
     args: Namespace,
-    **config_kwargs: Any,
 ) -> ComparisonResult:
     """Run comparison with profile loaded from CLI args."""
     name = getattr(args, "profile", None)
     profile = load_profile(name) if name else None
-    config = ComparisonConfig(profile=profile, **config_kwargs)
+    points = _parse_control_points(getattr(args, "control_points", None))
+    config = ComparisonConfig(
+        profile=profile,
+        alignment=AlignmentConfig(
+            enabled=bool(points), control_points=points, control_point_units="native"
+        ),
+    )
+    tolerance = getattr(args, "tolerance", None)
+    if tolerance is not None:
+        if not math.isfinite(tolerance) or tolerance < 0:
+            raise ValueError("--tolerance requires a finite, nonnegative number in master units.")
+        config.tolerance = tolerance
+    elif points:
+        config.tolerance = REVIEW_TOLERANCE
     engine = ComparisonEngine()
     return engine.compare(master_path, revision_path, config)
 
@@ -78,17 +90,7 @@ def cmd_diff(args: Namespace) -> int:
     """
     master_path, revision_path = _validate_inputs(args.master, args.revision)
 
-    control_points = _parse_control_points(getattr(args, "control_points", None))
-    alignment = AlignmentConfig(
-        enabled=bool(control_points), control_points=control_points, control_point_units="native"
-    )
-    result = _compare_with_profile(
-        master_path,
-        revision_path,
-        args,
-        tolerance=args.tolerance,
-        alignment=alignment,
-    )
+    result = _compare_with_profile(master_path, revision_path, args)
 
     if getattr(args, "json", False):
         print(formatters.format_summary_json(result))
