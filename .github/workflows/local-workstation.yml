@@ -95,6 +95,8 @@ jobs:
             'Verified 32 ft on page 2' pdf-length-verification.log
           replay_pdf pdf-area-measurement.json pdf-area-calibration.json --pdf-sheet \
             'Verified 1120 ft2 net (1200 gross, 80 deducted) on page 1' pdf-area-verification.log
+          replay_pdf pdf-route-measurement.json pdf-route-calibration.json --pdf-sheet \
+            'Verified 70 ft across 2 segments on page 1' pdf-route-verification.log
       - name: Reopen a library DXF after replacing both containers
         run: |
           base=http://127.0.0.1:3000

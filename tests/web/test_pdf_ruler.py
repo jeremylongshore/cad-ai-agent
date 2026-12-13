@@ -6,7 +6,12 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from cad_dxf_agent.core.pdf_measure import AreaMeasurement, LengthMeasurement, verified_measurement
+from cad_dxf_agent.core.pdf_measure import (
+    AreaMeasurement,
+    LengthMeasurement,
+    PathMeasurement,
+    verified_measurement,
+)
 
 SLAB = Path(__file__).parents[2] / "src/cad_dxf_agent/examples/slab/addendum.pdf"
 
@@ -204,3 +209,59 @@ def test_invalid_pdf_area_returns_no_quantity(client, drawing, auth_user, case):
     result = client.post("/api/pdf/area", json=body)
     assert result.status_code == (404 if case == "owner" else 422)
     assert "physical_area" not in result.json()
+
+
+def test_pdf_path_replays_all_legs_in_selected_units(client, drawing, tmp_path):
+    body = request_for(client, drawing)
+    vertices = [[100, 120], [300, 120], [300, 280]]
+    result = client.post("/api/pdf/path", json={**body, "vertices": vertices, "unit": "m"})
+    assert result.status_code == 200
+    saved = PathMeasurement.model_validate(result.json())
+    assert saved.segment_lengths == pytest.approx([12.192, 9.7536])
+    assert saved.physical_length == pytest.approx(21.9456)
+    assert saved.unit == "m"
+    calibration = tmp_path / "calibration.json"
+    calibration.write_text(body["calibration_json"])
+    with verified_measurement(saved, SLAB, calibration) as (replayed, _):
+        assert saved == replayed
+    retraced = client.post(
+        "/api/pdf/path", json={**body, "vertices": [*vertices, vertices[1]], "unit": "ft"}
+    )
+    assert retraced.status_code == 200
+    assert retraced.json()["segment_lengths"] == [40, 32, 32]
+    assert retraced.json()["physical_length"] == 104
+
+
+@pytest.mark.parametrize(
+    "case", ["one_point", "duplicate", "outside", "conflict", "source", "owner"]
+)
+def test_invalid_pdf_path_has_no_length(client, drawing, auth_user, case):
+    body = request_for(client, drawing)
+    vertices = [[100, 120], [300, 120], [300, 280]]
+    calibration = json.loads(body["calibration_json"])
+    record = calibration["viewports"][0]
+    if case == "one_point":
+        vertices = vertices[:1]
+    elif case == "duplicate":
+        vertices.append(vertices[-1])
+    elif case == "outside":
+        vertices[1] = [330, 120]
+    elif case == "conflict":
+        inset = deepcopy(record)
+        inset.update(viewport=[180, 100, 210, 150], reference=[[185, 110], [205, 110]], distance=30)
+        calibration["viewports"].append(inset)
+    elif case == "source":
+        record["frame"]["source_sha256"] = "0" * 64
+    else:
+        auth_user["uid"] = "other-workspace"
+    result = client.post(
+        "/api/pdf/path",
+        json={
+            **body,
+            "vertices": vertices,
+            "unit": "ft",
+            "calibration_json": json.dumps(calibration),
+        },
+    )
+    assert result.status_code == (404 if case == "owner" else 422)
+    assert "segment_lengths" not in result.json()

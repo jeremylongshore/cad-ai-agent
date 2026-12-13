@@ -32,6 +32,8 @@ For routed PDF lengths, verify each leg and the total through `measure-path-pdf`
 For traced PDF areas, test a concave outline and a differently scaled inset entirely inside a deducted opening. Through `cad-analyze measure-area-pdf`, reconcile the gross area, individual deductions and net area in square feet and square metres. Verify the source page and calibration in the JSON and check that touching openings produce no quantity.
 For the browser PDF ruler, open page 2 of the slab addendum, verify picks after rotating the view, measure the printed 32 ft depth and replay the downloaded evidence using the installed CLI. Check page reload, wrong-source calibration and conflicting viewports.
 
+For browser PDF routes, insert the missed bend between the ends of the issued slab diagonal. Replay the exported 40 ft and 30 ft legs for a 70 ft open run. Check insert, replace, remove and undo, including a rejected duplicate endpoint.
+
 For browser PDF areas, trace the issued slab and both openings, repair a boundary-touching opening, and replay the downloaded area. Expect 1,200 ft² gross, 80 ft² deducted and 1,120 ft² net.
 
 For PDF quantity changes, compare the issued slab on page 1 with the addendum on page 2. Use separate calibrations and measurement units. Reopen the JSON using both original PDFs and check the +60 ft² delta, openings, source filenames, page numbers and hashes in the handoff.
