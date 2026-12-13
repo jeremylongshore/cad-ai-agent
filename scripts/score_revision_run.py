@@ -8,7 +8,8 @@ import json
 import math
 import subprocess
 from collections import Counter, defaultdict
-from decimal import ROUND_UP, Decimal, DecimalException, localcontext
+from collections.abc import Iterable
+from decimal import MAX_EMAX, MIN_EMIN, ROUND_UP, Decimal, DecimalException, localcontext
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
@@ -121,11 +122,46 @@ def within_tolerance(actual: Decimal, expected: Decimal, tolerance: Decimal) -> 
         return (actual - expected).copy_abs() <= tolerance
 
 
-def compare_pair(labels: Labels, observation: Observation | None) -> tuple[Counter, list[dict]]:
+# Each reference quantity retains its unit even if the workflow supplied no usable delta.
+QuantitySample = tuple[Quantity, Decimal | None]
+
+
+def quantity_errors(samples: Iterable[QuantitySample]) -> dict:
+    by_unit: dict[str, list[QuantitySample]] = defaultdict(list)
+    for reference, reported in samples:
+        by_unit[reference.unit].append((reference, reported))
+
+    result = {}
+    with localcontext() as ctx:
+        ctx.prec = 28
+        ctx.Emin, ctx.Emax = MIN_EMIN, MAX_EMAX
+        for unit, group in sorted(by_unit.items()):
+            magnitude = sum((ref.delta.copy_abs() for ref, _ in group), Decimal(0))
+            deviations = [
+                (value - ref.delta).copy_abs() for ref, value in group if value is not None
+            ]
+            error = sum(deviations, Decimal(0))
+            complete = len(deviations) == len(group)
+            result[unit] = {
+                "expected": len(group),
+                "comparable": len(deviations),
+                "reference_magnitude": str(magnitude),
+                "comparable_absolute_error": str(error) if deviations else None,
+                "weighted_absolute_percentage_error": str(error / magnitude * 100)
+                if complete and magnitude
+                else None,
+            }
+    return result
+
+
+def compare_pair(
+    labels: Labels, observation: Observation | None
+) -> tuple[Counter, list[dict], list[QuantitySample]]:
     expected = unique_index(labels.tasks, lambda item: item.task)
     found = unique_index(observation.findings if observation else [], lambda item: item.task)
     counts = Counter(expected_tasks=len(expected), reported_tasks=len(found))
     errors = []
+    quantities: list[QuantitySample] = []
     for task, ref in expected.items():
         result = found.get(task)
         issues = []
@@ -150,15 +186,19 @@ def compare_pair(labels: Labels, observation: Observation | None) -> tuple[Count
                 issues.append("wrong_material")
         if ref.quantity is not None:
             counts["expected_quantities"] += 1
+            reported_delta = None
             if answered:
                 if result.quantity is None:
                     issues.append("missing_quantity")
                 elif result.quantity.unit != ref.quantity.unit:
                     issues.append("wrong_unit")
-                elif not within_tolerance(result.quantity.delta, ref.quantity.delta, ref.tolerance):
-                    issues.append("wrong_delta")
                 else:
-                    counts["correct_quantities"] += 1
+                    reported_delta = result.quantity.delta
+                    if within_tolerance(reported_delta, ref.quantity.delta, ref.tolerance):
+                        counts["correct_quantities"] += 1
+                    else:
+                        issues.append("wrong_delta")
+            quantities.append((ref.quantity, reported_delta))
         elif answered and result.quantity is not None:
             issues.append("unexpected_quantity")
         if ref.evidence:
@@ -185,7 +225,7 @@ def compare_pair(labels: Labels, observation: Observation | None) -> tuple[Count
     counts["reported_changes"] = sum(f.outcome == "change" for f in found.values())
     for task in sorted(found.keys() - expected.keys()):
         errors.append({"task": task, "errors": ["unexpected"]})
-    return counts, errors
+    return counts, errors, quantities
 
 
 METRICS = [
@@ -248,6 +288,9 @@ def summarize(rows):
             "localization_accuracy": rate("correct_localizations", "expected_localizations"),
             "abstention_recall": rate("correct_abstentions", "expected_abstentions"),
         },
+        "quantity_error_by_unit": quantity_errors(
+            q for row in rows for q in row["quantity_samples"]
+        ),
         "pairs": len(rows),
         "missing_pairs": len(rows) - len(elapsed),
         "counts": {key: counts[key] for key in METRICS},
@@ -292,7 +335,7 @@ def score(manifest_path: Path, expected_pin: str, split: Split, run_path: Path) 
             if hashlib.sha256(raw_labels).hexdigest() != labels.sha256:
                 raise ValueError("reconciled labels differ from the frozen SHA-256")
             observation = observations.pop((project.id, pair.id), None)
-            counts, errors = compare_pair(parse(raw_labels, Labels), observation)
+            counts, errors, quantities = compare_pair(parse(raw_labels, Labels), observation)
             fmt = f"{pair.before.format} -> {pair.after.format}"
             row = {
                 "project": project.id,
@@ -300,6 +343,7 @@ def score(manifest_path: Path, expected_pin: str, split: Split, run_path: Path) 
                 "format": fmt,
                 "elapsed_seconds": observation.elapsed_seconds if observation else None,
                 "overhead_seconds": observation.overhead_seconds if observation else None,
+                "quantity_samples": quantities,
                 "counts": counts,
                 "errors": errors,
             }
@@ -308,7 +352,7 @@ def score(manifest_path: Path, expected_pin: str, split: Split, run_path: Path) 
             groups["format"][fmt].append(row)
     if observations or not rows:
         raise ValueError("unknown pair, pair outside selected split, or empty split")
-    return {
+    report = {
         "version": 1,
         "system": run.system,
         "split": split,
@@ -324,6 +368,9 @@ def score(manifest_path: Path, expected_pin: str, split: Split, run_path: Path) 
         },
         "pairs": rows,
     }
+    for row in rows:
+        row["quantity_error_by_unit"] = quantity_errors(row.pop("quantity_samples"))
+    return report
 
 
 def main(argv=None):
