@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { comparePdfQuantities, saveBlob } from '../lib/api';
+import { comparePdfQuantities, downloadPdfChangePacket, saveBlob } from '../lib/api';
 import './SheetMatches.css';
 
 const units = ['ft', 'in', 'yd', 'm', 'cm', 'mm'];
@@ -43,6 +43,19 @@ function SourceLink({ file, frame }) {
 function ChangeResult({ result, files, onEdit }) {
   const section = useRef(null);
   useEffect(() => { section.current.focus(); }, []);
+  const [packing, setPacking] = useState(false);
+  const [packetError, setPacketError] = useState('');
+  async function savePacket() {
+    setPacking(true);
+    setPacketError('');
+    try {
+      saveBlob(await downloadPdfChangePacket(files, result.change_json), 'pdf-change.zip');
+    } catch (err) {
+      setPacketError(err.message);
+    } finally {
+      setPacking(false);
+    }
+  }
   const change = result.report;
   const unit = change.unit.replace(/2$/, '²');
   const delta = String(change.delta);
@@ -61,7 +74,10 @@ function ChangeResult({ result, files, onEdit }) {
     </table>
     <button className="btn btn--ghost btn--sm" onClick={() => saveBlob(new Blob([result.change_json], { type: 'application/json' }), 'pdf-change.json')}>Save change JSON</button>
     <button className="btn btn--ghost btn--sm" onClick={() => saveBlob(new Blob([result.csv], { type: 'text/csv;charset=utf-8' }), 'pdf-change.csv')}>Save change CSV</button>
-    <button className="btn btn--ghost btn--sm" onClick={onEdit}>Edit inputs</button>
+    <button className="btn btn--primary btn--sm" disabled={packing} onClick={savePacket}>Download review packet</button>
+    {packing && <p role="status">Preparing both marked sheets…</p>}
+    {packetError && <p role="alert">{packetError}</p>}
+    <button className="btn btn--ghost btn--sm" disabled={packing} onClick={onEdit}>Edit inputs</button>
   </section>;
 }
 

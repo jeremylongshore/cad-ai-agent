@@ -421,6 +421,16 @@ export async function comparePdfQuantities(data) {
   return { ...files, report: JSON.parse(files.change_json) };
 }
 
+export async function downloadPdfChangePacket(files, changeJson) {
+  const body = new FormData();
+  for (const key of ['before', 'after', 'before_calibration', 'after_calibration']) {
+    body.append(key, files[key]);
+  }
+  body.append('saved_change', new Blob([changeJson], { type: 'application/json' }), 'change.json');
+  const response = await request('/api/pdf/changes/packet', { method: 'POST', body, _timeout: UPLOAD_TIMEOUT_MS });
+  return response.blob();
+}
+
 export async function matchSheetSets(before, after, pairs, savedReport) {
   const body = new FormData();
   body.append('before', before);

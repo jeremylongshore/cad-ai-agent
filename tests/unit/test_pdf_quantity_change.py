@@ -257,3 +257,73 @@ def test_round_each_quantity_before_subtracting(traces, tmp_path, capsys):
         "40.01",
         "0.01",
     ]
+
+
+def test_packet_with_same_named_originals_replays_in_empty_folder(traces, tmp_path):
+    import hashlib
+    from zipfile import ZipFile
+
+    import pdfplumber
+
+    reports, sources = traces
+    packet = tmp_path / "handoff.zip"
+    for index in (1, 5):
+        destination = tmp_path / str(index) / "Floor plan.pdf"
+        destination.parent.mkdir()
+        destination.write_bytes(Path(sources[index]).read_bytes())
+        sources[index] = str(destination)
+    args = ["compare-pdf-measurements", *reports, *sources, "--scope", "Duct", "--unit", "ft"]
+    assert main([*args, "--output", str(packet)]) == 0
+    original = packet.read_bytes()
+    assert main([*args, "--output", str(packet)]) == 2
+    assert original == packet.read_bytes()
+    handoff = tmp_path / "recipient"
+    with ZipFile(packet) as archive:
+        assert archive.testzip() is None
+        archive.extractall(handoff)
+    replay = ["review-pdf-change", str(handoff / "change.json")]
+    for side, page, index in (("before", 1, 1), ("after", 2, 5)):
+        folder = handoff / side
+        drawing = folder / "source" / "Floor plan.pdf"
+        calibration = folder / "calibration.json"
+        assert drawing.read_bytes() == Path(sources[index]).read_bytes()
+        assert calibration.read_bytes() == Path(sources[index + 2]).read_bytes()
+        digest = hashlib.sha256(drawing.read_bytes()).hexdigest()
+        with pdfplumber.open(folder / "marked.pdf") as pdf:
+            assert len(pdf.pages) == 2
+            for sheet, title in zip(pdf.pages, ("Measurement review", "Trace detail"), strict=True):
+                labels = sheet.extract_text()
+                assert all(v in labels for v in (title, f"Page {page}", digest, drawing.name))
+                assert sheet.images and sheet.curves
+        replay.extend([f"--{side}-source", str(drawing), f"--{side}-calibration", str(calibration)])
+    output = handoff / "replay.csv"
+    assert main([*replay, "--output", str(output)]) == 0
+    assert output.read_bytes() == (handoff / "change.csv").read_bytes()
+
+
+def test_packet_render_failure_never_publishes(traces, tmp_path, monkeypatch):
+    from cad_dxf_agent.core import pdf_measure_highlights
+
+    def fail(*args):
+        raise OSError("could not write marked PDF")
+
+    monkeypatch.setattr(pdf_measure_highlights, "export_review", fail)
+    reports, sources = traces
+    packet = tmp_path / "incomplete.zip"
+    assert (
+        main(
+            [
+                "compare-pdf-measurements",
+                *reports,
+                *sources,
+                "--scope",
+                "duct",
+                "--unit",
+                "ft",
+                "--output",
+                str(packet),
+            ]
+        )
+        == 2
+    )
+    assert not packet.exists()

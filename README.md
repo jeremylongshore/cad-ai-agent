@@ -355,7 +355,9 @@ cad-analyze compare-pdf-measurements slab-net.json addendum-net.json --scope "Le
 
 The issued slab has 1,120 ft² net. The revised plan has 1,280 ft² gross and 100 ft² of openings, giving 1,180 ft² net and a **+60 ft²** change. The comparison rounds each verified quantity to the selected decimal places before subtracting issued from revised. Use `--decimals 0` through `6` to change the default of two. The JSON retains both original traces, their source hashes, pages, calibration references and unrounded measurements.
 
-To hand off the change, send the comparison JSON, both original PDFs and both full calibration files. The recipient can reproduce the change and export a spreadsheet with the source filenames, page numbers and hashes.
+Choose **Download review packet** in the verified browser result, or pass `--output change.zip` to either CLI command. The ZIP contains both original PDFs, both full calibrations, the comparison JSON and CSV, and a marked sheet and enlarged trace detail for each revision. Each marked PDF shows the original measurement units. The spreadsheet uses the common comparison unit. Packet export requires the CLI’s `draw` and `convert` extras when installed separately.
+
+Extract the ZIP and open `before/marked.pdf` and `after/marked.pdf` to inspect the traces. From the extracted folder, the command in `README.txt` verifies both traces and writes a new CSV you can compare with `change.csv`. You can also choose **Reopen a saved change** in the workstation and select the extracted JSON, drawings, and calibration files.
 
 ```bash
 cad-analyze review-pdf-change slab-change.json \

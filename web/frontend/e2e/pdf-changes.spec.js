@@ -90,6 +90,14 @@ test('compare verified slab quantities and reopen the signed difference on both 
   await put('Saved change JSON', saved);
   await submit('Verify saved change', 200);
   await expect(result.getByLabel('Verified quantity difference')).toHaveText('+60.00 ft²');
+  await page.route('**/api/pdf/changes/packet', route => route.fulfill({
+    status: 429, contentType: 'application/json', body: JSON.stringify({ detail: 'A comparison is running. Try again.' }),
+  }), { times: 1 });
+  await click('Download review packet');
+  await expect(result.getByRole('alert')).toContainText('Try again');
+  await expect(result.getByLabel('Verified quantity difference')).toHaveText('+60.00 ft²');
+  await download('Download review packet', 'pdf-change.zip', 'application/zip');
+  await expect(result.getByRole('alert')).toHaveCount(0);
   await click('Edit inputs');
   const altered = JSON.parse(await readFile(saved, 'utf8'));
   altered.delta = '600.00';

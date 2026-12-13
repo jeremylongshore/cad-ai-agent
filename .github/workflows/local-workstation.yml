@@ -140,6 +140,28 @@ jobs:
               cmp pdf-change.csv replay.csv
             ' | tee "$RUNNER_TEMP/workstation-evidence/pdf-change-verification.log"
           grep -F 'Verified 1120.00 -> 1180.00 ft2 (change +60.00 ft2)' "$RUNNER_TEMP/workstation-evidence/pdf-change-verification.log"
+      - name: Replay the extracted PDF change packet offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t packets < <(find web/frontend/test-results -type f -name pdf-change.zip)
+          test "${#packets[@]}" -eq 1
+          dir=$(mktemp -d)
+          unzip -q "${packets[0]}" -d "$dir"
+          cmp "$dir/change.csv" "$(dirname "${packets[0]}")/pdf-change.csv"
+          cmp "$dir/before/source/slab.pdf" src/cad_dxf_agent/examples/slab/slab.pdf
+          cmp "$dir/after/source/addendum.pdf" src/cad_dxf_agent/examples/slab/addendum.pdf
+          cmp "$dir/before/calibration.json" tests/fixtures/pdf_review/issued-calibration.json
+          cmp "$dir/after/calibration.json" tests/fixtures/pdf_review/calibration.json
+          tar -cf - -C "$dir" . | docker compose exec -T api sh -ec '
+            work=$(mktemp -d)
+            trap "rm -rf -- \"$work\"" EXIT
+            cd "$work"
+            tar -xf -
+            cad-analyze review-pdf-change change.json --before-source before/source/* --after-source after/source/* \
+              --before-calibration before/calibration.json --after-calibration after/calibration.json --output replay.csv
+            cmp change.csv replay.csv
+          ' | tee "$RUNNER_TEMP/workstation-evidence/pdf-packet-replay.log"
       - name: Reopen a library DXF after replacing both containers
         run: |
           base=http://127.0.0.1:3000

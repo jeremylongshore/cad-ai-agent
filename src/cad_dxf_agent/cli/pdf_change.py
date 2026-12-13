@@ -3,12 +3,22 @@
 from __future__ import annotations
 
 import csv
+import os
+import shutil
 import sys
 from argparse import Namespace
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from tempfile import TemporaryDirectory
 from typing import cast
+from zipfile import ZIP_DEFLATED, ZipFile
 
-from ..core.pdf_measure import UNITS, Unit, read_evidence_json, read_measurement
+from ..core.pdf_measure import (
+    UNITS,
+    Unit,
+    read_evidence_json,
+    read_measurement,
+    verified_measurement,
+)
 from ..core.pdf_quantity_change import PdfQuantityChange, compare_pdf_measurements
 from ..core.sheet_manifest import new_text_output, save_sidecar
 from .formatters import model_json, spreadsheet_text
@@ -51,7 +61,69 @@ def _save_change(change: PdfQuantityChange, output: Path, before: Path, after: P
                 ]
             )
     else:
-        raise ValueError("choose a .json evidence file or .csv spreadsheet")
+        raise ValueError("choose a .json evidence file, .csv spreadsheet or .zip packet")
+
+
+_PACKET_GUIDE = """PDF quantity change
+
+change.csv shows the before and after quantities in the common reporting unit.
+change.json contains the verified measurements and signed difference.
+Each revision folder includes its original drawing in source/, full calibration
+in calibration.json, and a two-page marked.pdf with the sheet and trace detail.
+The marks preserve the units of the original measurement.
+
+Extract the whole packet into an empty folder. From there, replay with a
+PDF-enabled installation of cad-analyze (POSIX shell):
+
+cad-analyze review-pdf-change change.json \\
+  --before-source before/source/* --before-calibration before/calibration.json \\
+  --after-source after/source/* --after-calibration after/calibration.json \\
+  --output replay.csv
+
+Compare replay.csv with change.csv. On other shells supply each PDF's path.
+"""
+
+
+def _export_packet(change: PdfQuantityChange, args: Namespace) -> None:
+    from ..core.pdf_measure_highlights import export_review
+
+    output = args.output
+    if output.exists():
+        raise FileExistsError(f"Output already exists: {output}")
+    with TemporaryDirectory(dir=output.parent) as directory:
+        root = Path(directory)
+        sources = []
+        for side, report, source, scale in (
+            ("before", change.before, args.before_source, args.before_calibration),
+            ("after", change.after, args.after_source, args.after_calibration),
+        ):
+            folder = root / side
+            (folder / "source").mkdir(parents=True)
+            # Keep paths portable when a POSIX filename contains a Windows separator or device.
+            name = source.name
+            if (
+                any(ord(c) < 32 or c in '<>:"/\\|?*' for c in name)
+                or name.startswith(".")
+                or PureWindowsPath(name).is_reserved()
+            ):
+                name = side + ".pdf"
+            drawing = folder / "source" / name
+            calibration = folder / "calibration.json"
+            shutil.copyfile(source, drawing)
+            shutil.copyfile(scale, calibration)
+            with verified_measurement(report, drawing, calibration) as (verified, page):
+                export_review(page, verified, drawing.name, folder / "marked.pdf")
+            sources.append(drawing)
+        _save_change(change, root / "change.csv", *sources)
+        save_sidecar(change, root / "change.json")
+        members = sorted(root.rglob("*"))
+        staged = root / "packet.zip"
+        with ZipFile(staged, "x", compression=ZIP_DEFLATED) as archive:
+            for member in members:
+                if member.is_file():
+                    archive.write(member, member.relative_to(root))
+            archive.writestr("README.txt", _PACKET_GUIDE)
+        os.link(staged, output)
 
 
 def cmd_pdf_change(args: Namespace) -> int:
@@ -79,7 +151,9 @@ def cmd_pdf_change(args: Namespace) -> int:
         )
         if saved is not None and saved != change:
             raise ValueError("saved quantity change differs from the source-verified comparison")
-        if args.output:
+        if args.output and args.output.suffix.lower() == ".zip":
+            _export_packet(change, args)
+        elif args.output:
             _save_change(change, args.output, args.before_source, args.after_source)
         if args.json:
             print(model_json(change))
@@ -135,6 +209,8 @@ def add_pdf_change_commands(sub):
             "--json", action="store_true", help="Print the full comparison evidence"
         )
         parser.add_argument(
-            "--output", type=Path, help="Save a new .json evidence file or .csv spreadsheet"
+            "--output",
+            type=Path,
+            help="Save a new .json evidence file, .csv spreadsheet or .zip review packet",
         )
         parser.set_defaults(handler=cmd_pdf_change)
