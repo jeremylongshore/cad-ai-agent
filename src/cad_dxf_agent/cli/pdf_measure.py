@@ -9,7 +9,9 @@ from pathlib import Path
 
 from ..core.pdf_measure import (
     UNITS,
+    AreaMeasurement,
     CalibrationSet,
+    Measurement,
     ViewportCalibration,
     measure_area,
     measure_length,
@@ -124,7 +126,7 @@ def _trace_vertices(args, page, frame, regions, *, open_path=False):
     return list(zip(coords[::2], coords[1::2], strict=True))
 
 
-def _area_result(args, page, frame, records, regions) -> str:
+def _trace_area(args, page, frame, records, regions) -> AreaMeasurement:
     vertices = _trace_vertices(args, page, frame, regions)
     openings: list[list[Point]] = []
     for number, coords in enumerate(args.opening or (), start=1):
@@ -140,14 +142,17 @@ def _area_result(args, page, frame, records, regions) -> str:
         if len(coords) < 6 or len(coords) % 2:
             raise ValueError(f"opening {number} needs at least three complete X Y pairs")
         openings.append(list(zip(coords[::2], coords[1::2], strict=True)))
-    area = measure_area(frame, vertices, records, args.unit, openings=openings)
-    if args.json:
-        return model_json(area)
-    quantity = f"{area.physical_area:.8g} {area.unit}"
-    if area.openings:
+    return measure_area(frame, vertices, records, args.unit, openings=openings)
+
+
+def _quantity_summary(report: Measurement) -> str:
+    if not isinstance(report, AreaMeasurement):
+        return f"{report.physical_length:.8g} {report.unit}"
+    quantity = f"{report.physical_area:.8g} {report.unit}"
+    if report.openings:
         return (
-            f"{quantity} net ({area.gross_area:.8g} {area.unit} gross, "
-            f"{area.deducted_area:.8g} {area.unit} deducted)"
+            f"{quantity} net ({report.gross_area:.8g} {report.unit} gross, "
+            f"{report.deducted_area:.8g} {report.unit} deducted)"
         )
     return quantity
 
@@ -180,26 +185,20 @@ def cmd_pdf_measure(args: Namespace) -> int:
                 regions = [r.viewport for r in records if r.frame == frame]
                 if not regions:
                     raise ValueError("this page has no confirmed viewport")
+                report: Measurement
                 if args.command == "measure-area-pdf":
-                    print(_area_result(args, page, frame, records, regions))
+                    report = _trace_area(args, page, frame, records, regions)
                 elif args.command == "measure-path-pdf":
                     vertices = _trace_vertices(args, page, frame, regions, open_path=True)
-                    route = measure_path(frame, vertices, records, args.unit)
-                    print(
-                        model_json(route)
-                        if args.json
-                        else f"{route.physical_length:.8g} {route.unit}"
-                    )
+                    report = measure_path(frame, vertices, records, args.unit)
                 else:
                     x0, y0, x1, y1 = args.line or pick_pdf_points(
                         page, frame, "Select the line to measure", regions
                     )
-                    length = measure_length(frame, ((x0, y0), (x1, y1)), records, args.unit)
-                    print(
-                        model_json(length)
-                        if args.json
-                        else f"{length.physical_length:.8g} {length.unit}"
-                    )
+                    report = measure_length(frame, ((x0, y0), (x1, y1)), records, args.unit)
+                if args.output:
+                    save_sidecar(report, args.output)
+                print(model_json(report) if args.json else _quantity_summary(report))
     except (ValueError, OSError, ImportError) as exc:
         print(f"cad-analyze: {exc}", file=sys.stderr)
         return 2
@@ -285,6 +284,7 @@ def add_pdf_measure_commands(sub):
         help="Segment endpoints (default: click on page)",
     )
     for parser in (measure, route, area):
+        parser.add_argument("--output", type=Path, help="Save evidence as a new UTF-8 JSON file")
         parser.add_argument(
             "--calibration",
             required=True,

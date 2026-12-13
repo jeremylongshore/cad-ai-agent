@@ -13,6 +13,7 @@ from ..core.pdf_measure import (
     UNITS,
     CalibrationSet,
     LengthMeasurement,
+    Measurement,
     PathMeasurement,
     Unit,
     measure_area,
@@ -21,7 +22,7 @@ from ..core.pdf_measure import (
     open_pdf_page,
     read_evidence_json,
 )
-from ..core.pdf_measure_highlights import Measurement, export_review, quantity_label
+from ..core.pdf_measure_highlights import export_review, quantity_label
 
 
 def cmd_review_pdf(args: Namespace) -> int:

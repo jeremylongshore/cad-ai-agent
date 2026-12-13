@@ -197,10 +197,10 @@ cad-analyze example --pdf-sheet route-sheet.pdf
 cad-analyze calibrate-pdf route-sheet.pdf --unit ft --distance 40 --output route-scale.json \
   --viewport 50 80 520 440 --reference 100 94 500 94
 cad-analyze measure-path-pdf route-sheet.pdf --calibration route-scale.json --unit ft \
-  --vertex 100 120 --vertex 500 120 --vertex 500 420 --json > route.json
+  --vertex 100 120 --vertex 500 120 --vertex 500 420 --output route.json
 ```
 
-The result has segment lengths `[40, 30]` and a total of `70 ft`. The JSON records the vertices in order, each segment length in the requested unit, the total, the page and source hash, and the calibration evidence. A confirmed viewport must cover the whole run. A leg touching a conflicting scale sends the measurement back for review.
+The saved `route.json` has segment lengths `[40, 30]` and a total of `70 ft`. The JSON records the vertices in order, each segment length in the requested unit, the total, the page and source hash, and the calibration evidence. A confirmed viewport must cover the whole run. A leg touching a conflicting scale sends the measurement back for review.
 
 ### Measure an area on a scaled PDF detail
 
@@ -250,10 +250,10 @@ the stairwell is 6 × 10 ft and the shaft is 4 × 5 ft. The result should be
 cad-analyze measure-area-pdf slab.pdf --calibration slab-scale.json --unit ft \
   --vertex 100 120 --vertex 500 120 --vertex 500 420 --vertex 100 420 \
   --opening 170 180 230 180 230 280 170 280 \
-  --opening 385 295 425 295 425 345 385 345
+  --opening 385 295 425 295 425 345 385 345 --output slab-net.json
 ```
 
-Add `--json` to print a record of the gross area (`gross_area`), each opening's
+The saved report records the gross area (`gross_area`), each opening's
 vertices and area (`openings`), total deductions (`deducted_area`) and net area
 (`physical_area`). All areas use the reported square unit, such as `ft2` or `m2`.
 The record includes the source hash, page, exterior vertices and calibration references.
@@ -263,7 +263,10 @@ must lie within a confirmed viewport and use one scale.
 
 ### Review a saved PDF measurement
 
-Send the measurement JSON, the original PDF and the full calibration JSON together.
+For a straight length, route or area, add `--output report.json` when measuring to save
+the evidence directly and print the quantity. Choose a new filename for each report.
+Add `--json` to also print the full record. Send the saved JSON, the original PDF
+and the full calibration JSON together.
 To verify the 70 ft route from the example above, run the following command.
 
 ```bash

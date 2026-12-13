@@ -128,6 +128,9 @@ class AreaMeasurement(TracedArea):
         return data
 
 
+Measurement = LengthMeasurement | PathMeasurement | AreaMeasurement
+
+
 @contextmanager
 def open_pdf_page(source: Path, number: int):
     """Read only the requested page from a snapshot; keep its renderer alive for picking."""
