@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Trace multi-leg runs on original PDF sheets, correct individual bends, review each leg and export the total for CLI verification.
 - Measure gross and net PDF areas in the workstation, trace and correct individual openings, and export the outlines and deductions for independent CLI verification.
 - Navigate original PDF pages in the self-hosted workstation, calibrate a detail and measure a length. Download the calibration and trace for replay against the original PDF with the CLI.
 

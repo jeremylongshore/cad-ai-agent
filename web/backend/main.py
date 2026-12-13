@@ -93,8 +93,10 @@ from .pdf_workstation import (  # noqa: E402
     PdfAreaRequest,
     PdfCalibrationRequest,
     PdfLengthRequest,
+    PdfTraceRequest,
     measure_source_area,
     measure_source_length,
+    measure_source_path,
     render_page,
     review_calibration,
 )
@@ -2947,6 +2949,15 @@ async def pdf_length(body: PdfLengthRequest, user: dict = Depends(get_user)):
     source = _session_pdf(body.session_id, user["uid"])
     try:
         return measure_source_length(source, body)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/pdf/path")
+async def pdf_path(body: PdfTraceRequest, user: dict = Depends(get_user)):
+    source = _session_pdf(body.session_id, user["uid"])
+    try:
+        return measure_source_path(source, body)
     except (ValueError, OSError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

@@ -4,6 +4,25 @@ import path from 'path';
 
 const FIXTURES = path.resolve(import.meta.dirname, '..', '..', '..', 'tests', 'fixtures');
 
+function pdfActions(panel, page, info) {
+  const click = name => panel.getByRole('button', { name, exact: true }).click();
+  const trace = async coords => {
+    for (const [x, y] of coords) {
+      await panel.getByLabel('Page X').fill(String(x));
+      await panel.getByLabel('Page Y').fill(String(y));
+      await click('Add point');
+    }
+  };
+  const download = async (button, name) => {
+    const event = page.waitForEvent('download');
+    await click(button);
+    const dest = info.outputPath(name);
+    await (await event).saveAs(dest);
+    await info.attach(name, { path: dest, contentType: 'application/json' });
+  };
+  return { click, trace, download };
+}
+
 for (const filename of ['simple_geometry.pdf', 'structural_plan.pdf']) {
   test(`review the source page and imported geometry of ${filename}`, async ({ page }) => {
     await page.goto('/');
@@ -115,21 +134,7 @@ test('trace a slab and correct opening deductions on the original PDF', { tag: '
   const slab = path.resolve(FIXTURES, '../../src/cad_dxf_agent/examples/slab/slab.pdf');
   await page.getByTestId('file-upload-input').setInputFiles(slab);
   const panel = page.getByLabel('PDF source', { exact: true });
-  const click = name => panel.getByRole('button', { name, exact: true }).click();
-  const trace = async coords => {
-    for (const [x, y] of coords) {
-      await panel.getByLabel('Page X').fill(String(x));
-      await panel.getByLabel('Page Y').fill(String(y));
-      await click('Add point');
-    }
-  };
-  const download = async (button, name) => {
-    const event = page.waitForEvent('download');
-    await click(button);
-    const dest = info.outputPath(name);
-    await (await event).saveAs(dest);
-    await info.attach(name, { path: dest, contentType: 'application/json' });
-  };
+  const { click, trace, download } = pdfActions(panel, page, info);
   await expect(panel.getByRole('button', { name: 'Measure area' })).toBeDisabled();
   await click('Calibrate viewport');
   await trace([[50, 80], [520, 440], [100, 94], [500, 94]]);
@@ -163,5 +168,69 @@ test('trace a slab and correct opening deductions on the original PDF', { tag: '
   await download('Save measurement', 'pdf-area-measurement.json');
   await info.attach('measured-slab-openings', { body: await page.screenshot(), contentType: 'image/png' });
   await info.attach('pdf-area-browser-errors', { body: JSON.stringify(errors), contentType: 'application/json' });
+  expect(errors).toEqual([]);
+});
+
+test('correct a routed PDF takeoff and export its ordered legs', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/');
+  const slab = path.resolve(FIXTURES, '../../src/cad_dxf_agent/examples/slab/slab.pdf');
+  await page.getByTestId('file-upload-input').setInputFiles(slab);
+  const panel = page.getByLabel('PDF source', { exact: true });
+  const { click, trace, download } = pdfActions(panel, page, info);
+  await expect(panel.getByRole('button', { name: 'Measure route' })).toBeDisabled();
+  await click('Calibrate viewport');
+  await trace([[50, 80], [520, 440], [100, 94], [500, 94]]);
+  await panel.getByLabel('Known distance').fill('40');
+  await click('Confirm scale');
+  await download('Save calibration', 'pdf-route-calibration.json');
+  await click('Measure route');
+  await trace([[100, 120], [500, 420]]);
+  await click('Calculate route');
+  await expect(panel.getByText('50 ft total')).toBeVisible();
+  await click('Edit route');
+  const action = panel.getByLabel('Pick action', { exact: true });
+  const vertex = panel.getByLabel('Route point', { exact: true });
+  await action.selectOption('insert');
+  await vertex.selectOption('0');
+  await trace([[500, 120]]);
+  const line = panel.locator('polyline.pdf-ruler__line');
+  await expect(line).toHaveAttribute('points', '100,120 500,120 500,420');
+  await action.selectOption('replace');
+  await vertex.selectOption('1');
+  const sheet = panel.getByRole('img', { name: 'Original PDF page 1 drawing preview' });
+  await sheet.scrollIntoViewIfNeeded();
+  const target = await sheet.locator('g').evaluate(g => {
+    const p = new DOMPoint(400, 180).matrixTransform(g.getScreenCTM());
+    return { x: p.x, y: p.y };
+  });
+  await page.mouse.click(target.x, target.y);
+  const second = sheet.locator('circle').nth(1);
+  await expect.poll(async () => Math.abs(Number(await second.getAttribute('cx')) - 400)).toBeLessThan(3);
+  await click('Undo route edit');
+  await action.selectOption('replace');
+  await vertex.selectOption('1');
+  await click('Remove point');
+  await expect(line).toHaveAttribute('points', '100,120 500,420');
+  await click('Undo route edit');
+  await trace([[500, 420]]);
+  await click('Calculate route');
+  await expect(panel.getByRole('alert')).toContainText('consecutive path vertices must be distinct');
+  await expect(panel.getByRole('button', { name: 'Save measurement' })).toHaveCount(0);
+  await click('Undo route edit');
+  await click('Calculate route');
+  await expect(panel.getByText('70 ft total')).toBeVisible();
+  await panel.getByText('2 legs', { exact: true }).click();
+  await expect(panel.getByLabel('Route legs').getByRole('listitem')).toHaveText([
+    'Point 1 to 2 · 40 ft', 'Point 2 to 3 · 30 ft',
+  ]);
+  await download('Save measurement', 'pdf-route-measurement.json');
+  await info.attach('measured-route', { body: await page.screenshot(), contentType: 'image/png' });
+  await click('Edit route');
+  await panel.getByLabel('Route unit').selectOption('m');
+  await click('Calculate route');
+  await expect(panel.getByText('21.336 m total')).toBeVisible();
+  await info.attach('pdf-route-browser-errors', { body: JSON.stringify(errors), contentType: 'application/json' });
   expect(errors).toEqual([]);
 });

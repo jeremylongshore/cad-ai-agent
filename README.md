@@ -308,6 +308,10 @@ cad-analyze review-pdf-measurement downloaded-length.json --source original.pdf 
 
 For a worked check, export the bundled slab with `cad-analyze example --pdf-addendum addendum.pdf`, upload it, and select page 2. The viewport from (80, 80) to (320, 300) contains the 40 ft reference from (100, 94) to (300, 94). Measuring from (100, 120) to (100, 280) gives **32 ft**.
 
+For a pipe, conduit or cable run, choose **Measure route**. Pick the start, each bend and the endpoint in order, then choose **Calculate route**. Expand the leg count to review each length. Use **Edit route** and **Pick action** to insert a missed bend or change an existing point. **Undo route edit** restores a removed or changed point. The route stays open unless you explicitly pick the start again.
+
+On the issued slab, trace the 40 ft top edge and the 30 ft right edge. The route measures **70 ft**. Save the measurement and calibration, then run `cad-analyze review-pdf-measurement downloaded-path.json --source slab.pdf --calibration downloaded-calibration.json` to replay both legs against the original sheet.
+
 For a floor or slab, choose **Measure area** and trace its outside corners in order. The last corner connects to the first automatically. Choose **Add opening** for each stairwell, shaft or other deduction and trace its corners. Use **Outline** to revisit a boundary and **Undo point** to correct its last pick. **Calculate area** shows gross area, each opening, total deductions and net area. **Edit outlines** lets you revise a completed trace.
 
 On the [included issued slab](src/cad_dxf_agent/examples/slab/slab.pdf), the 40 × 30 ft perimeter gives 1,200 ft² gross. The 6 × 10 ft stairwell and 4 × 5 ft shaft deduct 80 ft², leaving **1,120 ft² net**. The worked CLI example above gives the exact coordinates. Use **Save measurement** and **Save calibration** to download both files, then verify the area from the original sheet:

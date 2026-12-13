@@ -9,9 +9,11 @@ from pydantic import BaseModel, Field
 from cad_dxf_agent.core.pdf_measure import (
     AreaMeasurement,
     CalibrationSet,
+    PathMeasurement,
     Unit,
     measure_area,
     measure_length,
+    measure_path,
     open_pdf_page,
     parse_evidence_json,
 )
@@ -29,10 +31,13 @@ class PdfLengthRequest(PdfCalibrationRequest):
     unit: Unit
 
 
-class PdfAreaRequest(PdfCalibrationRequest):
+class PdfTraceRequest(PdfCalibrationRequest):
     vertices: list[Point]
-    openings: list[list[Point]] = Field(default_factory=list)
     unit: Unit
+
+
+class PdfAreaRequest(PdfTraceRequest):
+    openings: list[list[Point]] = Field(default_factory=list)
 
 
 def render_page(source: Path, number: int, output: Path | BinaryIO) -> tuple[PageFrame, int]:
@@ -69,6 +74,11 @@ def review_calibration(source: Path, request: PdfCalibrationRequest) -> Calibrat
 def measure_source_length(source: Path, request: PdfLengthRequest):
     calibration = review_calibration(source, request)
     return measure_length(request.frame, request.line, calibration.viewports, request.unit)
+
+
+def measure_source_path(source: Path, request: PdfTraceRequest) -> PathMeasurement:
+    calibration = review_calibration(source, request)
+    return measure_path(request.frame, request.vertices, calibration.viewports, request.unit)
 
 
 def measure_source_area(source: Path, request: PdfAreaRequest) -> AreaMeasurement:
