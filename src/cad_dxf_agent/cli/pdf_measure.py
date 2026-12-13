@@ -13,6 +13,7 @@ from ..core.pdf_measure import (
     ViewportCalibration,
     measure_area,
     measure_length,
+    measure_path,
     open_pdf_page,
 )
 from ..core.sheet_manifest import save_sidecar
@@ -20,7 +21,48 @@ from ..models.pdf_page import Point
 from .formatters import model_json
 
 
-def pick_pdf_points(page, frame, prompt: str, viewports=(), *, polygon=False, outlines=()):
+def _pick_open_path(fig, ax) -> list[Point]:
+    from matplotlib.backend_bases import MouseButton
+
+    vertices: list[Point] = []
+    (line,) = ax.plot([], [], "o-", color="tab:blue", markersize=4)
+
+    def redraw():
+        line.set_data([x for x, _ in vertices], [y for _, y in vertices])
+        fig.canvas.draw_idle()
+
+    def undo():
+        if vertices:
+            vertices.pop()
+            redraw()
+
+    def click(event):
+        if event.inaxes is not ax or not fig.canvas.widgetlock.available(line):
+            return
+        if event.button == MouseButton.RIGHT:
+            undo()
+        elif event.button == MouseButton.MIDDLE:
+            fig.canvas.stop_event_loop()
+        elif event.button == MouseButton.LEFT:
+            vertices.append((event.xdata, event.ydata))
+            redraw()
+
+    def key(event):
+        if event.key == "enter":
+            fig.canvas.stop_event_loop()
+        elif event.key in ("backspace", "delete"):
+            undo()
+
+    fig.canvas.mpl_connect("button_press_event", click)
+    fig.canvas.mpl_connect("key_press_event", key)
+    fig.show()
+    fig.canvas.start_event_loop(0)
+    return vertices
+
+
+def pick_pdf_points(
+    page, frame, prompt: str, viewports=(), *, polygon=False, open_path=False, outlines=()
+):
     try:
         import matplotlib.pyplot as plt
     except ImportError as exc:
@@ -50,7 +92,9 @@ def pick_pdf_points(page, frame, prompt: str, viewports=(), *, polygon=False, ou
         fig.canvas.mpl_connect(
             "key_press_event", lambda event: cancel(event) if event.key == "escape" else None
         )
-        points = fig.ginput(-1 if polygon else 2, timeout=0)
+        points = (
+            _pick_open_path(fig, ax) if open_path else fig.ginput(-1 if polygon else 2, timeout=0)
+        )
         if cancelled or len(points) < (3 if polygon else 2):
             raise ValueError("point selection cancelled")
         return tuple(value for point in points for value in point)
@@ -58,9 +102,17 @@ def pick_pdf_points(page, frame, prompt: str, viewports=(), *, polygon=False, ou
         plt.close(fig)
 
 
-def _area_result(args, page, frame, records, regions) -> str:
+def _trace_vertices(args, page, frame, regions, *, open_path=False):
     if args.vertex:
-        vertices = [(x, y) for x, y in args.vertex]
+        return [(x, y) for x, y in args.vertex]
+    if open_path:
+        coords = pick_pdf_points(
+            page,
+            frame,
+            "Click the start, bends and end. Right-click undoes, Enter finishes, Esc cancels.",
+            regions,
+            open_path=True,
+        )
     else:
         coords = pick_pdf_points(
             page,
@@ -69,7 +121,11 @@ def _area_result(args, page, frame, records, regions) -> str:
             regions,
             polygon=True,
         )
-        vertices = list(zip(coords[::2], coords[1::2], strict=True))
+    return list(zip(coords[::2], coords[1::2], strict=True))
+
+
+def _area_result(args, page, frame, records, regions) -> str:
+    vertices = _trace_vertices(args, page, frame, regions)
     openings: list[list[Point]] = []
     for number, coords in enumerate(args.opening or (), start=1):
         if not coords:
@@ -126,6 +182,14 @@ def cmd_pdf_measure(args: Namespace) -> int:
                     raise ValueError("this page has no confirmed viewport")
                 if args.command == "measure-area-pdf":
                     print(_area_result(args, page, frame, records, regions))
+                elif args.command == "measure-path-pdf":
+                    vertices = _trace_vertices(args, page, frame, regions, open_path=True)
+                    route = measure_path(frame, vertices, records, args.unit)
+                    print(
+                        model_json(route)
+                        if args.json
+                        else f"{route.physical_length:.8g} {route.unit}"
+                    )
                 else:
                     x0, y0, x1, y1 = args.line or pick_pdf_points(
                         page, frame, "Select the line to measure", regions
@@ -147,6 +211,9 @@ def add_pdf_measure_commands(sub):
         "calibrate-pdf", help="Confirm a two-point scale inside a PDF viewport"
     )
     measure = sub.add_parser("measure-pdf", help="Measure a length inside a confirmed PDF viewport")
+    route = sub.add_parser(
+        "measure-path-pdf", help="Measure a routed length through ordered bends on a calibrated PDF"
+    )
     area = sub.add_parser(
         "measure-area-pdf", help="Measure a traced polygon inside a confirmed PDF viewport"
     )
@@ -166,7 +233,15 @@ def add_pdf_measure_commands(sub):
         metavar=("X", "Y"),
         help="Boundary vertex in order (repeat at least three times, or click on page)",
     )
-    for parser in (calibrate, measure, area):
+    route.add_argument(
+        "--vertex",
+        nargs=2,
+        type=float,
+        action="append",
+        metavar=("X", "Y"),
+        help="Start, bends and end, in order (repeat at least twice, or click on the page)",
+    )
+    for parser in (calibrate, measure, route, area):
         parser.add_argument("source", type=Path)
         parser.add_argument("--page", type=int, default=1, help="One-based PDF page (default 1)")
         parser.add_argument("--unit", choices=tuple(UNITS), required=True)
@@ -201,7 +276,7 @@ def add_pdf_measure_commands(sub):
         metavar=("X1", "Y1", "X2", "Y2"),
         help="Segment endpoints (default: click on page)",
     )
-    for parser in (measure, area):
+    for parser in (measure, route, area):
         parser.add_argument(
             "--calibration",
             required=True,

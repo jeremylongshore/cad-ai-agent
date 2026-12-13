@@ -187,6 +187,10 @@ def test_rotated_crop_in_display_coordinates(plans, tmp_path, capsys):
     area = json.loads(capsys.readouterr().out)
     assert area["physical_area"] == pytest.approx(4)
     assert (area["frame"]["width"], area["frame"]["height"]) == (100, 140)
+    assert route(path, record, [(35, 5), (75, 5), (75, 95)], unit="in") == 0
+    traced = json.loads(capsys.readouterr().out)
+    assert traced["segment_lengths"] == pytest.approx([4 / 3, 3])
+    assert traced["frame"] == area["frame"]
 
 
 def test_pdf_conversion_keeps_paper_geometry_unitless(plans, tmp_path):
@@ -460,3 +464,106 @@ def test_pick_two_openings_in_context(plans, tmp_path, capsys, monkeypatch, canc
         assert "cancelled" in output.err and not output.out
     else:
         assert json.loads(output.out)["physical_area"] == pytest.approx(10)
+
+
+def route(source, calibration, vertices, *, unit="ft", evidence=True):
+    args = ["measure-path-pdf", str(source), "--calibration", str(calibration), "--unit", unit]
+    for x, y in vertices:
+        args.extend(["--vertex", str(x), str(y)])
+    return main([*args, "--json"] if evidence else args)
+
+
+def test_bent_path_retains_each_leg_and_calibration(plans, tmp_path, capsys):
+    scale = tmp_path / "reference.json"
+    vertices = [(40, 40), (40, 70), (80, 70)]
+    assert calibrate(plans, scale, distance=6, unit="ft") == 0
+    original = plans.read_bytes()
+    capsys.readouterr()
+    assert route(plans, scale, vertices, unit="mm") == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["physical_length"] == pytest.approx(2133.6)
+    assert data["segment_lengths"] == pytest.approx([914.4, 1219.2])
+    assert data["unit"] == "mm" and data["vertices"] == [list(p) for p in vertices]
+    assert data["frame"]["source_sha256"] == hashlib.sha256(original).hexdigest()
+    assert data["calibrations"] == json.loads(scale.read_bytes())["viewports"]
+    assert route(plans, scale, [*vertices, vertices[0]], evidence=False) == 0
+    assert capsys.readouterr().out.strip() == "12 ft"
+    assert plans.read_bytes() == original
+
+
+def test_path_checks_each_leg_for_conflicting_scale(plans, tmp_path, capsys):
+    first, both = tmp_path / "plan.json", tmp_path / "inset.json"
+    assert calibrate(plans, first, distance=6, unit="ft") == 0
+    assert (
+        calibrate(
+            plans, both, (50, 68, 60, 72), (51, 70, 59, 70), 80, "ft", ("--extend", str(first))
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert route(plans, both, [(40, 40), (40, 70), (80, 70)]) == 2
+    failure = capsys.readouterr()
+    assert failure.out == "" and "conflicting scales" in failure.err
+    assert route(plans, both, [(40, 40), (80, 40), (80, 70)], evidence=False) == 0
+    assert capsys.readouterr().out.strip() == "7 ft"
+
+
+@pytest.mark.parametrize(
+    ("vertices", "message"),
+    [
+        ([(10, 10)], "at least one more point"),
+        ([(10, 10), (30, 30), (30, 30)], "consecutive"),
+        ([(10, 10), (200, 100), (10, 20)], "covers the whole"),
+        ([(10, 10), (float("nan"), 30)], "inside the displayed crop"),
+    ],
+)
+def test_invalid_route_returns_no_quantity(plans, tmp_path, capsys, vertices, message):
+    scale = tmp_path / "reference.json"
+    assert calibrate(plans, scale) == 0
+    capsys.readouterr()
+    assert route(plans, scale, vertices) == 2
+    failed = capsys.readouterr()
+    assert failed.out == "" and message in failed.err
+
+
+def test_connected_path_picker_shows_ordered_legs_and_undo(monkeypatch):
+    from matplotlib.backend_bases import KeyEvent, MouseButton, MouseEvent
+    from matplotlib.backends.backend_agg import FigureCanvasAgg
+    from matplotlib.figure import Figure
+
+    from cad_dxf_agent.cli.pdf_measure import _pick_open_path
+
+    fig = Figure()
+    canvas = FigureCanvasAgg(fig)
+    ax = fig.subplots()
+    ax.set(xlim=(0, 100), ylim=(100, 0))
+    canvas.draw()
+    monkeypatch.setattr(fig, "show", lambda: None)
+    done = []
+    monkeypatch.setattr(canvas, "stop_event_loop", lambda: done.append(True))
+
+    def events(_timeout):
+        def click(x, y, button=MouseButton.LEFT):
+            px, py = ax.transData.transform((x, y))
+            event = MouseEvent("button_press_event", canvas, px, py, button=button)
+            canvas.callbacks.process(event.name, event)
+
+        click(10, 10)
+        canvas.widgetlock(ax)
+        click(90, 90)
+        canvas.widgetlock.release(ax)
+        click(20, 15)
+        click(20, 15, MouseButton.RIGHT)
+        click(10, 40)
+        click(50, 40)
+        xs, ys = ax.lines[-1].get_data()
+        assert xs == pytest.approx([10, 10, 50]) and ys == pytest.approx([10, 40, 40])
+        canvas.callbacks.process(
+            "key_press_event", KeyEvent("key_press_event", canvas, key="enter")
+        )
+
+    monkeypatch.setattr(canvas, "start_event_loop", events)
+    picked = _pick_open_path(fig, ax)
+    assert done == [True]
+    assert [x for x, _ in picked] == pytest.approx([10, 10, 50])
+    assert [y for _, y in picked] == pytest.approx([10, 40, 40])

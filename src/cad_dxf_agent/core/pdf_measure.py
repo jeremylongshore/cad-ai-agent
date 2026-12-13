@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from contextlib import closing, contextmanager
+from itertools import pairwise
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -70,6 +71,15 @@ class CalibrationSet(BaseModel):
 class LengthMeasurement(BaseModel):
     frame: PageFrame
     line: Segment
+    physical_length: PositiveLength
+    unit: Unit
+    calibrations: list[ViewportCalibration]
+
+
+class PathMeasurement(BaseModel):
+    frame: PageFrame
+    vertices: list[Point]
+    segment_lengths: list[PositiveLength]
     physical_length: PositiveLength
     unit: Unit
     calibrations: list[ViewportCalibration]
@@ -143,6 +153,31 @@ def measure_length(
         physical_length=math.dist(*line) * scale,
         unit=unit,
         calibrations=intersecting,
+    )
+
+
+def measure_path(
+    frame: PageFrame, vertices: list[Point], records: list[ViewportCalibration], unit: Unit
+) -> PathMeasurement:
+    if len(vertices) < 2:
+        raise ValueError("trace a start and at least one more point")
+    if any(not (0 <= x <= frame.width and 0 <= y <= frame.height) for x, y in vertices):
+        raise ValueError("all path vertices must lie inside the displayed crop")
+    if any(a == b for a, b in pairwise(vertices)):
+        raise ValueError("consecutive path vertices must be distinct")
+    scale, calibrations = _measurement_scale(frame, LineString(vertices), records, unit)
+    lengths = [math.dist(a, b) * scale for a, b in pairwise(vertices)]
+    try:
+        total = math.fsum(lengths)
+    except OverflowError as exc:
+        raise ValueError("path length exceeds the supported numerical range") from exc
+    return PathMeasurement(
+        frame=frame,
+        vertices=vertices,
+        segment_lengths=lengths,
+        physical_length=total,
+        unit=unit,
+        calibrations=calibrations,
     )
 
 
