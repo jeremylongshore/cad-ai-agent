@@ -23,7 +23,7 @@ def pdf(path, marks):
     return path
 
 
-def label(path, output, page, field, text):
+def label(path, output, page, field, text, region=(35, 35, 160, 80)):
     args = [
         "read-label",
         str(path),
@@ -32,10 +32,7 @@ def label(path, output, page, field, text):
         "--page",
         str(page),
         "--region",
-        "35",
-        "35",
-        "160",
-        "80",
+        *map(str, region),
         "--confirm-text",
         text,
         "--output",
@@ -255,3 +252,108 @@ def test_legacy_dxf_missing_guid_round_trips(tmp_path):
     manifest = build_manifest(path)
     assert manifest.drawing_fingerprint is None
     assert build_manifest(path) == manifest
+
+
+def write_title_blocks(path, layouts):
+    doc = ezdxf.new()
+    doc.blocks.new("BORDER")
+    doc.layouts.rename("Layout1", layouts[0][0])
+    for index, (name, titles) in enumerate(layouts):
+        layout = doc.layouts.new(name) if index else doc.layouts.get(name)
+        for title in titles:
+            block = layout.add_blockref("BORDER", (0, 0))
+            block.add_attrib("sheet_title", title)
+            block.add_attrib("SHEET_NO", f"A{201 + index}")
+    doc.saveas(path)
+
+
+def test_renumbered_pdf_and_native_title_match_in_both_directions(tmp_path, capsys):
+    printed = tmp_path / "issued.pdf"
+    doc = FPDF(unit="pt", format=(200, 300))
+    doc.add_page()
+    doc.set_font("Helvetica", size=15)
+    doc.text(50, 62, "ROOF PLAN")
+    doc.text(50, 112, "A101")
+    doc.output(printed)
+    title = label(printed, tmp_path / "title.json", 1, "sheet_title", "ROOF PLAN")
+    number = label(printed, tmp_path / "number.json", 1, "sheet_number", "A101", (35, 85, 160, 125))
+    native = tmp_path / "revised.dxf"
+    write_title_blocks(native, [("Issue B", ["Roof Plan"])])
+    assert main(["manifest", str(native)]) == 0
+    assert "Title: Roof Plan" in capsys.readouterr().out
+
+    for before, after, side, locators, change in (
+        (printed, native, "--before-label", ("page:1", "layout:Issue B"), ["A101", "A201"]),
+        (native, printed, "--after-label", ("layout:Issue B", "page:1"), ["A201", "A101"]),
+    ):
+        assert (
+            main(
+                [
+                    "match-sheets",
+                    str(before),
+                    str(after),
+                    side,
+                    str(title),
+                    side,
+                    str(number),
+                    "--json",
+                ]
+            )
+            == 0
+        )
+        result = json.loads(capsys.readouterr().out)
+        assert result["matches"] == [
+            {
+                "before": locators[0],
+                "after": locators[1],
+                "method": "automatic",
+                "evidence": ["sheet_title:roof plan"],
+                "label_changes": {"sheet_number": change},
+            }
+        ]
+        assert result["before"]["source_sha256"] == hashlib.sha256(before.read_bytes()).hexdigest()
+        assert result["after"]["source_sha256"] == hashlib.sha256(after.read_bytes()).hexdigest()
+
+
+def test_duplicate_and_conflicting_native_titles_require_review(tmp_path):
+    printed = pdf(tmp_path / "printed.pdf", ["Roof Plan"])
+    title = label(printed, tmp_path / "title.json", 1, "sheet_title", "Roof Plan")
+    old = build_manifest(printed, label_files=(title,))
+    native = tmp_path / "layouts.dxf"
+    write_title_blocks(native, [("East", ["Roof Plan"]), ("West", ["ROOF PLAN"])])
+    new = build_manifest(native)
+    ambiguous = match_sheets(old, new)
+    assert not ambiguous.matches
+    assert ambiguous.unresolved_before[0].reason == "ambiguous_evidence"
+    assert ambiguous.shared_evidence["sheet_title:roof plan"].after == [
+        "layout:East",
+        "layout:West",
+    ]
+    reviewed = match_sheets(old, new, [("page:1", "layout:West")])
+    assert [(m.after, m.method) for m in reviewed.matches] == [("layout:West", "reviewer")]
+    assert "layout:East" in [s.sheet for s in reviewed.unresolved_after]
+
+    write_title_blocks(native, [("Conflicted", ["Roof Plan", "Floor Plan"])])
+    new = build_manifest(native)
+    layout = new.sheets[1]
+    assert layout.sheet_title is None
+    assert layout.sheet_title_candidates == ["Floor Plan", "Roof Plan"]
+    assert "conflicting_sheet_titles" in layout.review
+    report = match_sheets(old, new)
+    assert not report.matches
+    assert report.unresolved_before[0].reason == "counterpart_requires_review"
+
+
+def test_layout_manifest_without_title_fields_loads_without_inventing_evidence(tmp_path):
+    native = tmp_path / "legacy.dxf"
+    write_title_blocks(native, [("Roof Plan", ["Roof Plan"])])
+    manifest = build_manifest(native)
+    payload = manifest.model_dump()
+    for sheet in payload["sheets"]:
+        del sheet["sheet_title"]
+        del sheet["sheet_title_candidates"]
+    legacy = type(manifest).model_validate(payload)
+    printed = pdf(tmp_path / "issued.pdf", ["Roof Plan"])
+    title = label(printed, tmp_path / "title.json", 1, "sheet_title", "Roof Plan")
+    previous = build_manifest(printed, label_files=(title,))
+    assert not match_sheets(previous, legacy).matches

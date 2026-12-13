@@ -148,7 +148,7 @@ def cmd_manifest(args: Namespace) -> int:
         for sheet in report.sheets:
             name = f"Page {sheet.page_number}" if sheet.kind == "pdf" else sheet.layout_name
             print(f"{name}  sheet {sheet.sheet_number or '?'}  revision {sheet.revision or '?'}")
-            if sheet.kind == "pdf" and sheet.sheet_title:
+            if sheet.sheet_title:
                 print(f"  Title: {sheet.sheet_title}")
             if sheet.review:
                 print(f"  Review: {', '.join(sheet.review)}")

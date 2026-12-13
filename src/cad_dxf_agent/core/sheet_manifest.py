@@ -25,6 +25,7 @@ Bounds = tuple[float, float, float, float]
 
 class Sheet(BaseModel):
     sheet_number: str | None = None
+    sheet_title: str | None = None
     revision: str | None = None
     bounds: Bounds | None = None
     review: list[str] = Field(default_factory=list)
@@ -39,13 +40,13 @@ class LayoutSheet(Sheet):
     model_units: str | None = None
     plot_paper_units: str | None = None
     sheet_number_candidates: list[str]
+    sheet_title_candidates: list[str] = Field(default_factory=list)
     revision_candidates: list[str]
 
 
 class PageSheet(Sheet):
     kind: Literal["pdf"] = "pdf"
     page_number: int
-    sheet_title: str | None = None
     reviewed_labels: list[ReviewedLabel] = Field(default_factory=list)
     page_label: str | None
     visual_sha256: str
@@ -92,6 +93,7 @@ def _layout_sheets(doc: ezdxf.document.Drawing, revision: str | None) -> list[La
     sheets = []
     for layout in doc.layouts:
         numbers: set[str] = set()
+        titles: set[str] = set()
         revisions: set[str] = set()
         handles = []
         for entity in layout:
@@ -102,6 +104,8 @@ def _layout_sheets(doc: ezdxf.document.Drawing, revision: str | None) -> list[La
                     value = attr.dxf.text.strip()
                     if value and tag in {"SHEET_NO", "SHEET_NUMBER"}:
                         numbers.add(value)
+                    if value and tag == "SHEET_TITLE":
+                        titles.add(value)
                     if value and tag in {"REV", "REV_NO", "REVISION"}:
                         revisions.add(value)
         ext = bbox.extents(layout)
@@ -118,6 +122,8 @@ def _layout_sheets(doc: ezdxf.document.Drawing, revision: str | None) -> list[La
         review = []
         if len(numbers) != 1:
             review.append("conflicting_sheet_numbers" if numbers else "missing_sheet_number")
+        if len(titles) > 1:
+            review.append("conflicting_sheet_titles")
         candidates = revisions | ({revision} if revision else set())
         if len(candidates) != 1:
             review.append("conflicting_revisions" if candidates else "missing_revision")
@@ -135,6 +141,8 @@ def _layout_sheets(doc: ezdxf.document.Drawing, revision: str | None) -> list[La
                 sheet_number=next(iter(numbers)) if len(numbers) == 1 else None,
                 revision=next(iter(candidates)) if len(candidates) == 1 else None,
                 sheet_number_candidates=sorted(numbers),
+                sheet_title=next(iter(titles)) if len(titles) == 1 else None,
+                sheet_title_candidates=sorted(titles),
                 revision_candidates=sorted(revisions),
                 review=review,
             )
