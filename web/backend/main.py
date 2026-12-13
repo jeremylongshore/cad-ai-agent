@@ -2,6 +2,7 @@
 
 Routes:
     GET  /api/health                  — Health check
+    POST /api/sheet-matches           — Match two temporary PDF or DXF source sets
     POST /api/upload                  — Upload DXF/PDF, get session + file info
     POST /api/examples/office          — Open the packaged office plan in a temporary session
     POST /api/plan                    — Send prompt, get planned operations + preview
@@ -56,7 +57,7 @@ if TYPE_CHECKING:
     from cad_dxf_agent.models.objective_schema import ObjectiveClassification
     from cad_dxf_agent.models.ops_schema import ChangeSet
 
-from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, FiniteFloat, ValidationError
@@ -66,6 +67,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 from cad_dxf_agent import __version__  # noqa: E402
+from cad_dxf_agent.core.comparison.sheets import SheetComparison  # noqa: E402
 from cad_dxf_agent.core.comparison_sources import (  # noqa: E402
     ComparisonSourceChangedError,
     source_hashes,
@@ -85,6 +87,7 @@ from .auth import (  # noqa: E402
     is_dev_mode,
 )
 from .revision_bundle import discard_bundle, open_archive, reset_review, seal_archive  # noqa: E402
+from .sheet_matching import compare_sources  # noqa: E402
 from .session import Session, SessionManager  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -352,6 +355,16 @@ class LibraryDecisionRequest(LibraryReviewSource):
 
 async def get_user(request: Request) -> dict:
     return await get_licensed_user(request)
+
+
+@app.post("/api/sheet-matches", response_model=SheetComparison)
+def sheet_matches(
+    before: UploadFile = File(...),
+    after: UploadFile = File(...),
+    pairs: str = Form("[]"),
+    user: dict = Depends(get_user),
+) -> Response:
+    return compare_sources(before, after, pairs, MAX_UPLOAD_SIZE)
 
 
 # ---------------------------------------------------------------------------

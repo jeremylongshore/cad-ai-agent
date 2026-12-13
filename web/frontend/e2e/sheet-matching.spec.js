@@ -1,0 +1,67 @@
+import { expect, test } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+
+const seeds = path.resolve(import.meta.dirname, '../../../tests/fixtures/revision/sheet_sets');
+
+test('review ambiguous sheets across two original PDF sets', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const logs = [];
+  page.on('pageerror', error => logs.push(error.message));
+  const listing = page.waitForResponse(r => r.url().endsWith('/api/documents') && r.request().method() === 'GET');
+  await page.goto('/');
+  const initial = await listing;
+  const ids = body => body.documents.map(d => d.doc_id).sort();
+  const initialIds = ids(await initial.json());
+  await page.getByRole('button', { name: 'Match sheet sets' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Match sheet sets' });
+  const submit = async name => {
+    const result = page.waitForResponse(r => r.url().endsWith('/api/sheet-matches'));
+    await dialog.getByRole('button', { name }).click();
+    return (await result).status();
+  };
+  const before = path.join(seeds, 'issued.pdf');
+  const after = path.join(seeds, 'revised.pdf');
+  await dialog.getByLabel('Before drawing').setInputFiles(before);
+  await dialog.getByLabel('After drawing').setInputFiles({ name: 'broken.pdf', mimeType: 'application/pdf', buffer: Buffer.from('broken') });
+  expect(await submit('Compare sheets')).toBe(422);
+  await expect(dialog.getByRole('alert')).toContainText('Could not read');
+  await dialog.getByLabel('After drawing').setInputFiles(after);
+  expect(await submit('Compare sheets')).toBe(200);
+  await expect(dialog.getByText('page:1 → page:3')).toBeVisible();
+  await expect(dialog.getByText('Candidates: page:1, page:4', { exact: false }).first()).toBeVisible();
+  await dialog.getByText('Match evidence').click();
+  await expect(dialog.locator('details[open]')).toContainText('printed_content:');
+  const confirm = async () => {
+    await dialog.getByLabel('Before sheet', { exact: true }).selectOption('page:2');
+    await dialog.getByLabel('After sheet', { exact: true }).selectOption('page:4');
+    expect(await submit('Confirm pair')).toBe(200);
+    await expect(dialog.getByText('page:2 → page:4')).toBeVisible();
+  };
+  await confirm();
+  expect(await submit('Undo pair')).toBe(200);
+  await expect(dialog.getByText('page:2 → page:4')).toHaveCount(0);
+  await confirm();
+  const download = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Download sheet report' }).click();
+  const reportPath = info.outputPath('sheet-matches.json');
+  await (await download).saveAs(reportPath);
+  const report = JSON.parse(await readFile(reportPath, 'utf8'));
+  expect(report.matches.map(p => [p.before, p.after, p.method])).toEqual([
+    ['page:2', 'page:4', 'reviewer'], ['page:1', 'page:3', 'automatic'],
+  ]);
+  expect(report.unresolved_after.map(p => p.sheet)).toEqual(['page:1', 'page:2']);
+  for (const [file, manifest] of [[before, report.before], [after, report.after]]) {
+    expect(manifest.source_sha256).toBe(createHash('sha256').update(await readFile(file)).digest('hex'));
+    await info.attach(path.basename(file), { path: file, contentType: 'application/pdf' });
+  }
+  await info.attach('sheet-matches.json', { path: reportPath, contentType: 'application/json' });
+  await info.attach('reviewed sheets', { body: await page.screenshot(), contentType: 'image/png' });
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Match sheet sets' })).toBeFocused();
+  const token = await initial.request().headerValue('authorization');
+  const finalList = await page.request.get(initial.url(), { headers: token ? { Authorization: token } : {} });
+  expect(ids(await finalList.json())).toEqual(initialIds);
+  expect(logs).toEqual([]);
+});

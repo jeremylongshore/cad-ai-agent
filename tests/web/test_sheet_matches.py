@@ -1,0 +1,66 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from cad_dxf_agent.core.comparison.sheets import match_sheets
+from cad_dxf_agent.core.sheet_manifest import build_manifest
+
+FIXTURES = Path(__file__).resolve().parents[1] / "fixtures" / "revision"
+DXF = FIXTURES / "clean" / "master.dxf"
+PDF = FIXTURES / "sheet_sets" / "issued.pdf"
+
+
+@pytest.mark.parametrize(
+    "before, after, pair",
+    [
+        (PDF, FIXTURES / "sheet_sets" / "revised.pdf", ("page:2", "page:4")),
+        (PDF, DXF, ("page:1", "layout:Model")),
+        (DXF, DXF, ("layout:Model", "layout:Model")),
+    ],
+)
+def test_source_pair_matches_cli_engine(client, before, after, pair):
+    response = client.post(
+        "/api/sheet-matches",
+        files={
+            "before": ("../" + before.name, before.read_bytes()),
+            "after": (after.name, after.read_bytes()),
+        },
+        data={"pairs": json.dumps([pair])},
+    )
+    assert response.status_code == 200, response.text
+    expected = match_sheets(build_manifest(before), build_manifest(after), [pair])
+    assert response.json() == expected.model_dump(mode="json")
+
+
+def test_invalid_pair_sources_and_cleanup(client, tmp_path, monkeypatch):
+    from tempfile import TemporaryDirectory
+
+    from web.backend import main, sheet_matching
+
+    monkeypatch.setattr(
+        sheet_matching,
+        "TemporaryDirectory",
+        lambda **kwargs: TemporaryDirectory(dir=tmp_path, **kwargs),
+    )
+    files = {"before": ("issued.pdf", PDF.read_bytes()), "after": ("same.pdf", PDF.read_bytes())}
+    for pairs in ['{"before": 1}', '[["page:99", "page:1"]]']:
+        assert (
+            client.post("/api/sheet-matches", files=files, data={"pairs": pairs}).status_code == 422
+        )
+    for name in ["invalid.txt", "invalid.pdf"]:
+        assert (
+            client.post(
+                "/api/sheet-matches", files={**files, "after": (name, b"broken")}
+            ).status_code
+            == 422
+        )
+    monkeypatch.setattr(main, "MAX_UPLOAD_SIZE", 20)
+    assert client.post("/api/sheet-matches", files=files).status_code == 413
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_sheet_match_requires_identity_outside_workstation(unauth_client, monkeypatch):
+    monkeypatch.delenv("CAD_WEB_DEV_MODE", raising=False)
+    files = {"before": ("issued.pdf", b""), "after": ("revised.pdf", b"")}
+    assert unauth_client.post("/api/sheet-matches", files=files).status_code == 401
