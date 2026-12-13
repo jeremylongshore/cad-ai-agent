@@ -333,8 +333,18 @@ class RevisionApplier:
 
         if dxf_type == "TEXT":
             entity.dxf.text = new_text
-        elif dxf_type == "MTEXT":
-            entity.text = new_text
+        elif isinstance(entity, MText):
+            if "mtext_columns" in op.forward:
+                columns = [entity, *(entity.columns.linked_columns if entity.columns else [])]
+                content = op.forward["mtext_columns"]
+                if len(columns) != len(content) or not all(isinstance(c, str) for c in content):
+                    raise ValueError(
+                        "Cannot apply MTEXT wording across incompatible column layouts."
+                    )
+                for column, value in zip(columns, content, strict=True):
+                    column.text = value
+            else:
+                entity.text = new_text
         else:
             return AppliedRevisionOp(
                 op_id=op.op_id,
@@ -438,6 +448,17 @@ class RevisionApplier:
                 description=op.description,
                 success=True,
             )
+
+        height_field = {"TEXT": "height", "MTEXT": "char_height"}.get(entity.dxftype())
+        if height_field and height_field in op.forward:
+            height = op.forward[height_field]
+            if (
+                isinstance(height, bool)
+                or not isinstance(height, (float, int))
+                or not math.isfinite(height)
+                or height <= 0
+            ):
+                raise ValueError("Annotation base height must be a finite positive number.")
 
         if entity.dxftype() in ("ARC", "CIRCLE"):
             validate_circular_dimensions(op.forward)

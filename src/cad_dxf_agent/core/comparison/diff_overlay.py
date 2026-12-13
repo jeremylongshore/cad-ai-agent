@@ -156,12 +156,13 @@ def _draw_snapshot(
 
     elif etype in ("TEXT", "MTEXT") and snap.points:
         text = snap.text_content or ""
+        height = snap.text_geometry.height if snap.text_geometry else None
         if etype == "TEXT":
             msp.add_text(
                 text,
                 dxfattribs={
                     "layer": layer,
-                    "height": 1.0,
+                    "height": height if height is not None else 1.0,
                     "insert": _xyz(snap.points[0]),
                 },
             )
@@ -171,7 +172,7 @@ def _draw_snapshot(
                 dxfattribs={
                     "layer": layer,
                     "insert": _xyz(snap.points[0]),
-                    "char_height": 1.0,
+                    "char_height": height if height is not None else 1.0,
                 },
             )
 

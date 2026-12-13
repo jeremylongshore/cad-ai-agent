@@ -138,6 +138,8 @@ def _fingerprint(snap: GeometrySnapshot) -> str:
         snap.matching_block_name or "",
         attrib_str,
     ]
+    if snap.text_geometry and snap.text_geometry.height is not None:
+        parts.append(f"height={snap.text_geometry.height:.12g}")
     if appearance := snap.attributes.get("appearance"):
         parts.append(json.dumps(appearance, sort_keys=True))
     if snap.entity_type.value == "ELLIPSE" and {"major_axis", "ratio"} <= snap.attributes.keys():

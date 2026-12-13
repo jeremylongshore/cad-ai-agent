@@ -16,6 +16,7 @@ from ..core.comparison.bundle import export_bundle
 from ..core.comparison.changelog import generate_changelog
 from ..core.comparison.engine import ComparisonEngine
 from ..core.comparison.revision_ops import comparison_result_to_ops
+from ..core.comparison.verification import verify_text_heights
 from ..core.comparison_sources import source_hashes
 from ..core.profiles import load_profile
 from ..core.save_as import check_save_path, staged_save
@@ -198,6 +199,9 @@ def cmd_apply(args: Namespace) -> int:
 
     with staged_save(output_path, ".dxf", master_path, revision_path, overwrite=True) as staged:
         doc.saveas(str(staged))
+        verification = verify_text_heights(staged, ops, apply_result)
+        if verification and verification["status"] == "failed":
+            raise ValueError(verification["error"])
         source_hashes(master_path, revision_path, result.source_sha256)
 
     print(f"Applied {apply_result.success_count} ops, {apply_result.failure_count} failures.")

@@ -23,6 +23,7 @@ from ..comparison_sources import source_hashes
 from ..plan_converter import drawing_digest
 from ..save_as import staged_artifacts
 from .engine import ComparisonEngine, ComparisonOutputs
+from .verification import verify_text_heights
 
 logger = logging.getLogger(__name__)
 
@@ -63,7 +64,8 @@ def export_bundle(
       - apply_result.json            (apply outcome)
       - run_metadata.json            (full run context)
 
-    Never overwrites the original master file.
+    A failed post-save verification withholds the candidate drawing and updates the
+    apply receipt after publishing the diagnostics. Never overwrites the original master file.
     """
     output_dir = Path(output_dir)
     run_id = apply_result.run_id
@@ -118,21 +120,40 @@ def export_bundle(
     ar = alignment_result or comparison_result.alignment_result
     ar_path = output_dir / "alignment_result.json"
     apply_result_path = output_dir / "apply_result.json"
+    receipt = apply_result
     with staged_artifacts(output_dir, Path(master_path), Path(revision_path)) as staging:
         if drawing_path:
             original_filename = updated_doc.filename
             try:
                 staged_drawing = staging / drawing_path.name
                 updated_doc.saveas(str(staged_drawing))
-                metadata["output_drawing"] = {
-                    "filename": drawing_path.name,
-                    "sha256": drawing_digest(staged_drawing),
-                }
+                verification = verify_text_heights(staged_drawing, ops, apply_result)
+                if verification:
+                    metadata["text_height_verification"] = verification
+                if verification and verification["status"] == "failed":
+                    staged_drawing.unlink()
+                    drawing_path = updated_path = None
+                    receipt = apply_result.model_copy(deep=True)
+                    for attempt in receipt.applied:
+                        if attempt.success:
+                            attempt.success = False
+                            attempt.error = f"Drawing withheld. {verification['error']}"
+                    metadata.update(
+                        apply_outcome="failed",
+                        partial_drawing=None,
+                        success_count=receipt.success_count,
+                        failure_count=receipt.failure_count,
+                    )
+                else:
+                    metadata["output_drawing"] = {
+                        "filename": drawing_path.name,
+                        "sha256": drawing_digest(staged_drawing),
+                    }
             finally:
                 updated_doc.filename = original_filename
         outputs = _engine.generate_outputs(master_path, revision_path, comparison_result, staging)
         (staging / apply_result_path.name).write_text(
-            apply_result.model_dump_json(indent=2), encoding="utf-8"
+            receipt.model_dump_json(indent=2), encoding="utf-8"
         )
         if ar is not None:
             (staging / ar_path.name).write_text(ar.model_dump_json(indent=2), encoding="utf-8")
@@ -142,6 +163,8 @@ def export_bundle(
         )
         (staging / "run_metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 
+    if receipt is not apply_result:
+        apply_result.applied = receipt.applied
     if drawing_path:
         updated_doc.filename = str(drawing_path)
     changelog_json_path = output_dir / "changelog.json"
