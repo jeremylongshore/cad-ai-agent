@@ -301,6 +301,8 @@ def _parse_entity(
         center = entity.dxf.center
         insert_point = _point(center)
         attributes["ratio"] = entity.dxf.ratio
+        attributes["start_param"] = entity.dxf.start_param
+        attributes["end_param"] = entity.dxf.end_param
         major = entity.dxf.major_axis
         attributes["major_axis"] = (major.x, major.y, major.z)
     elif dxf_type == "DIMENSION":

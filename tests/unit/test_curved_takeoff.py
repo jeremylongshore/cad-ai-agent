@@ -110,3 +110,90 @@ def test_native_arcs_and_circles_include_only_measured_model_handles(tmp_path, c
     assert linear["source_layer"] == "PIPE" and linear["unit"] == "ft"
     assert linear["entity_handles"] == [e.dxf.handle for e in entities]
     assert result["zone_count"] == 0 and path.read_bytes() == original
+
+
+def test_elliptical_rail_comparison_replays_current_and_historical_schedules(tmp_path, capsys):
+    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+    from cad_dxf_agent.core.takeoff_engine import generate_takeoff
+
+    paths = [tmp_path / "issued.dxf", tmp_path / "revised.dxf"]
+    handles = []
+    for path, size, unit, stop in zip(
+        paths, (12, 1), (ezdxf.units.IN, ezdxf.units.FT), (math.tau, math.pi), strict=True
+    ):
+        doc = ezdxf.new(units=unit)
+        doc.layers.add("RAIL")
+        rail = doc.modelspace().add_ellipse(
+            (40, 20, 16),
+            major_axis=(3 * size, 0, 4 * size),
+            ratio=0.5,
+            end_param=stop,
+            dxfattribs={"layer": "RAIL", "extrusion": (0, 1, 0)},
+        )
+        doc.layout().add_ellipse((0, 0), major_axis=(1000, 0), ratio=0.6)
+        handles.append(rail.dxf.handle)
+        doc.saveas(path)
+
+    sources = [p.read_bytes() for p in paths]
+    (line,) = report(capsys, "takeoff", paths[1], "--unit", "ft")["items"]
+    assert (line["quantity"], line["unit"], line["entity_handles"]) == (12.11, "ft", [handles[1]])
+    current = compare_takeoff(*paths, unit="ft")
+    (row,) = current.rows
+    assert (row.before, row.after, row.delta, row.status) == (24.22, 12.11, -12.11, "changed")
+    assert current.before.excluded_paper_entities == current.after.excluded_paper_entities == 1
+    assert row.before_items[0].entity_handles == [handles[0]]
+    assert row.after_items[0].entity_handles == [handles[1]]
+    for version in (1, 2, 3, 4, 5, 6):
+        schedule = compare_takeoff(*paths, unit="ft", version=version)
+        if version < 6:
+            assert not schedule.rows
+            assert schedule.before.unmeasured_model_entities == {"ELLIPSE": 1}
+        else:
+            assert schedule == current and schedule.before.unmeasured_model_entities == {}
+        saved = tmp_path / f"schedule-{version}.json"
+        saved.write_text(schedule.model_dump_json())
+        assert (
+            main(
+                [
+                    "review-takeoff",
+                    str(saved),
+                    "--verify",
+                    "--before",
+                    str(paths[0]),
+                    "--after",
+                    str(paths[1]),
+                ]
+            )
+            == 0
+        )
+        assert f"measurement version {version}" in capsys.readouterr().err
+    assert [p.read_bytes() for p in paths] == sources
+
+    cached = load_dxf(paths[1])
+    for entity in cached.entities:
+        entity.attributes.pop("start_param")
+        entity.attributes.pop("end_param")
+    assert generate_takeoff(cached, unit="ft").items == []
+
+
+@pytest.mark.parametrize(
+    ("ratio", "start", "end"),
+    [
+        (0.5, 5.8, 0.7),
+        (0.1, 0.25, 2.8),
+        (0.000001, 0, math.tau),
+        (1, 0.6, 4.2),
+        (0.4, 0.5, 0.5),
+    ],
+)
+def test_ellipse_sweep_matches_independent_chord_sum(ratio, start, end):
+    from itertools import pairwise
+
+    from cad_dxf_agent.core.ellipse_geometry import ellipse_length
+
+    # Independent geometric reference from sampled points on a 5:5*ratio ellipse.
+    span = end - start if end >= start else math.tau - start + end
+    params = (start + i * span / 16384 for i in range(16385))
+    points = ((5 * math.cos(t), 5 * ratio * math.sin(t)) for t in params)
+    reference = math.fsum(math.dist(p, q) for p, q in pairwise(points))
+    assert ellipse_length((3, 0, 4), ratio, start, end) == pytest.approx(reference, rel=2e-8)

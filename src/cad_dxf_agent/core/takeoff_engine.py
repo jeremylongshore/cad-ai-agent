@@ -32,12 +32,20 @@ from cad_dxf_agent.models.takeoff_schema import (
 from cad_dxf_agent.models.zone_schema import ZoneDetectionResult
 
 from .block_quantities import placement_count
+from .ellipse_geometry import ellipse_length
 from .entity_geometry import entity_is_closed, entity_points
 from .pdf_classifier import pdf_takeoff_review
 from .polyline_geometry import polyline_length
 
 PATH_TYPES = frozenset(
-    {EntityType.LINE, EntityType.LWPOLYLINE, EntityType.POLYLINE, EntityType.ARC, EntityType.CIRCLE}
+    {
+        EntityType.LINE,
+        EntityType.LWPOLYLINE,
+        EntityType.POLYLINE,
+        EntityType.ARC,
+        EntityType.CIRCLE,
+        EntityType.ELLIPSE,
+    }
 )
 
 TAKEOFF_UNITS = {
@@ -186,6 +194,9 @@ def is_measured_path(
 ) -> bool:
     if entity.entity_type not in linear_types:
         return False
+    if entity.entity_type == EntityType.ELLIPSE:
+        # Older cached reader contexts did not retain the native sweep.
+        return "start_param" in entity.attributes and "end_param" in entity.attributes
     if entity.entity_type == EntityType.POLYLINE:
         return entity.attributes.get("polyline_plane") in ("horizontal", "tilted") or (
             spatial_lengths and entity.attributes.get("spatial_polyline") is True
@@ -310,6 +321,11 @@ def _entity_length(entity: EntityRef, *, spatial_lengths: bool = True) -> float:
         return math.fsum(_spatial_distance(a, b) for a, b in pairwise(points))
     if entity.entity_type in (EntityType.LWPOLYLINE, EntityType.POLYLINE):
         return _polyline_length(entity)
+    if entity.entity_type == EntityType.ELLIPSE:
+        data = entity.attributes
+        return ellipse_length(
+            data["major_axis"], data["ratio"], data["start_param"], data["end_param"]
+        )
     if entity.entity_type in (EntityType.ARC, EntityType.CIRCLE):
         geometry = entity.geometry
         radius = geometry.radius if geometry else entity.attributes.get("radius")

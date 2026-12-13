@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Include full and partial native DXF ellipses in linear takeoffs and quantity comparisons. Version 6 schedules measure the swept length in the curve’s own plane and retain the contributing handles. Saved versions 1–5 verify using their original measurement rules.
 - Match a reviewed PDF sheet title to an explicit DXF `SHEET_TITLE` attribute, even when a sheet was renumbered. The sheet inventory displays native titles and the matcher flags duplicate or conflicting titles for review.
 
 ## [1.0.0] - 2026-12-06
