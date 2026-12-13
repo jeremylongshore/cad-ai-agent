@@ -36,7 +36,7 @@
   margin: 0;
   min-width: 0;
 }
-.quantity-decision label, .quantity-schedule__file { display: grid; gap: var(--space-1); }
+.quantity-decision label, .quantity-decision__field, .quantity-schedule__file { display: grid; gap: var(--space-1); }
 .quantity-decision :is(input, select, textarea) { min-width: 0; padding: var(--space-2); }
 .quantity-decision__wide { grid-column: 1 / -1; }
 .quantity-schedule__file input { max-width: 100%; }

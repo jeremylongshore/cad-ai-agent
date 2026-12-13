@@ -40,11 +40,14 @@ export default function QuantityDecision({ row, history, reviewer, setReviewer, 
         </details>
       )}
       <fieldset disabled={busy}>
-        <label>Decision<select value={decision} onChange={e => setDecision(e.target.value)}>
+        <div className="quantity-decision__field">
+          <label htmlFor="quantity-row-decision">Decision</label>
+          <select id="quantity-row-decision" value={decision} onChange={e => setDecision(e.target.value)}>
           {Object.entries(decisions).map(([key, label]) => (
             <option key={key} value={key} disabled={(key === 'accepted' && !measured) || (key === 'reopened' && (!last || last.decision === 'reopened'))}>{label}</option>
           ))}
-        </select></label>
+          </select>
+        </div>
         <label>Reviewer<input required value={reviewer} onChange={e => setReviewer(e.target.value)} /></label>
         {decision === 'corrected' && <>
           <label>Corrected before ({row.unit})<input type="number" required min="0" step={step} value={before} onChange={e => setBefore(e.target.value)} /></label>
