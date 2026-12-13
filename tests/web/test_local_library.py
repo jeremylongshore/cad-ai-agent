@@ -1,5 +1,7 @@
 """Exercise workstation library configuration and restart through the web entry points."""
 
+from pathlib import Path
+
 import pytest
 
 from cad_dxf_agent.core.document_store import GCSDocumentStore, InMemoryDocumentStore
@@ -36,10 +38,19 @@ def test_restart_restores_last_approved_dxf(client, sample_dxf, tmp_path, monkey
     handle = ezdxf.readfile(sample_dxf).modelspace().query("LINE").first.dxf.handle
     record = client.post("/api/documents", files={"file": ("plan.dxf", source)}).json()["document"]
     route = f"/api/documents/{record['doc_id']}"
-    scratch = client.post("/api/upload", files={"file": ("plan.dxf", source)}).json()["file_info"]
+
+    def preview(session_id, role):
+        response = client.get("/api/render", params={"session_id": session_id, "type": role})
+        response.raise_for_status()
+        assert response.content.startswith(b"\x89PNG")
+        return response.content
+
+    scratch = client.post("/api/upload", files={"file": ("plan.dxf", source)}).json()
+    original_png = preview(scratch["session_id"], "original")
     loaded = client.post(route + "/load").json()
     info = loaded["file_info"]
-    assert scratch == info
+    assert original_png == preview(loaded["session_id"], "original")
+    assert scratch["file_info"] == info
     assert info["drawing_units"] == "millimeters"
     assert "REFERENCE-ONLY" in info["layers"]
     assert info["layer_count"] == len(info["layers"])
@@ -65,6 +76,8 @@ def test_restart_restores_last_approved_dxf(client, sample_dxf, tmp_path, monkey
     assert client.post("/api/undo", json=sid).json()["file_info"] == info
     assert client.post("/api/redo", json=sid).json()["file_info"] == active_info
     before = client.get("/api/download", params=sid).content
+    edited_png = preview(sid["session_id"], "edited")
+    assert edited_png != original_png
     main.session_mgr.delete(sid["session_id"])
     monkeypatch.setattr(main, "_document_store", None)
     reopened = client.post(route + "/load").json()
@@ -83,6 +96,8 @@ def test_restart_restores_last_approved_dxf(client, sample_dxf, tmp_path, monkey
     ).json()
     assert reconnected["file_info"] == edited_info
     current = {"session_id": reconnected["session_id"]}
+    assert preview(current["session_id"], "original") == original_png
+    assert preview(current["session_id"], "edited") == edited_png
     assert client.get("/api/dxf", params={**current, "type": "original"}).content == source
     assert client.get("/api/download", params=current).content == before
     out = tmp_path / "reopened.dxf"
@@ -440,3 +455,54 @@ def test_unavailable_hosted_listing_fails_reads_and_upload_admission(
     assert client.get("/api/documents").json()["documents"] == [doc.model_dump(mode="json")]
     usage = client.get("/api/documents/usage").json()
     assert usage["used_bytes"] == 17 and usage["document_count"] == 1
+
+
+def test_preview_limits_apply_to_each_source_and_failures_can_retry(client, tmp_path, monkeypatch):
+    import ezdxf
+    from ezdxf.addons.drawing import matplotlib as drawing
+    from web.backend import main
+
+    from cad_dxf_agent.models.work_progress_schema import WorkProgress
+
+    store = LocalDocumentStore(tmp_path / "library")
+    monkeypatch.setattr(main, "_document_store", store)
+    monkeypatch.setattr(main, "RENDER_ENTITY_LIMIT", 1)
+    doc = ezdxf.new()
+    doc.modelspace().add_line((0, 0), (10, 0))
+    edited = tmp_path / "edited.dxf"
+    doc.saveas(edited)
+    doc.modelspace().add_circle((0, 10), 2)
+    original = tmp_path / "original.dxf"
+    doc.saveas(original)
+    record = client.post(
+        "/api/documents", files={"file": ("plan.dxf", original.read_bytes())}
+    ).json()["document"]
+    store.save_work_progress(
+        record["user_id"],
+        record["doc_id"],
+        WorkProgress(user_id=record["user_id"], doc_id=record["doc_id"], has_working_dxf=True),
+        edited,
+    )
+    session = client.post("/api/session/reconnect", json={"document_id": record["doc_id"]}).json()
+    params = {"session_id": session["session_id"]}
+    plot = drawing.qsave
+    calls = []
+
+    def interrupted(*args, **kwargs):
+        calls.append(args[1])
+        Path(args[1]).write_bytes(b"incomplete preview")
+        raise OSError("interrupted plot")
+
+    monkeypatch.setattr(drawing, "qsave", interrupted)
+    assert client.get("/api/render", params={**params, "type": "original"}).status_code == 422
+    assert calls == []
+    assert client.get("/api/render", params={**params, "type": "edited"}).status_code == 422
+    assert len(calls) == 1 and not Path(calls[0]).exists()
+    for role, path in [("original", original), ("edited", edited)]:
+        assert client.get("/api/dxf", params={**params, "type": role}).content == path.read_bytes()
+    monkeypatch.setattr(drawing, "qsave", plot)
+    png = client.get("/api/render", params={**params, "type": "edited"})
+    assert png.status_code == 200 and png.content.startswith(b"\x89PNG")
+    monkeypatch.setattr(drawing, "qsave", interrupted)
+    assert client.get("/api/render", params={**params, "type": "edited"}).content == png.content
+    assert len(calls) == 1

@@ -216,6 +216,8 @@ jobs:
           source=tests/fixtures/revision/clean/master.dxf
           docker compose exec -T api python -c "from importlib.util import find_spec; assert find_spec('firebase_admin') is None"
           curl -fsS "$base/" | grep -F '<title>IntentCAD</title>'
+          direct=$(curl -fsS -F "file=@$source" "$base/api/upload" | jq -er .session_id)
+          curl -fsS "$base/api/render?type=original&session_id=$direct" -o "$RUNNER_TEMP/reference.png"
           record=$(curl -fsS -F "file=@$source" "$base/api/documents" | jq -er .document.doc_id)
           docker compose logs --no-color > "$RUNNER_TEMP/workstation-evidence/before-restart.log"
           docker compose down
@@ -225,6 +227,9 @@ jobs:
           base=http://127.0.0.1:$CAD_BROWSER_PORT
           session=$(curl -fsS -X POST "$base/api/documents/$record/load" | jq -er .session_id)
           curl -fsS "$base/api/dxf?type=original&session_id=$session" -o "$RUNNER_TEMP/reopened.dxf"
+          preview="$RUNNER_TEMP/workstation-evidence/reopened-library.png"
+          curl -fsS "$base/api/render?type=original&session_id=$session" -o "$preview"
+          cmp "$RUNNER_TEMP/reference.png" "$preview"
           cmp "$source" "$RUNNER_TEMP/reopened.dxf"
           sha256sum "$source" "$RUNNER_TEMP/reopened.dxf" > "$RUNNER_TEMP/workstation-evidence/reopened.sha256"
       - name: Save workstation service logs

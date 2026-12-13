@@ -301,13 +301,30 @@ test('library comparison keeps the active drawing and exports both forms of chan
       docs.push({ document, url: res.url(), auth: await res.request().headerValue('authorization') });
     }
     const [master, revision, copy] = docs.map(d => d.document);
+    const waitForOriginalPreview = () => page.waitForResponse(res => {
+      const url = new URL(res.url());
+      return url.pathname === '/api/render' && url.searchParams.get('type') === 'original';
+    });
+    const firstPreview = waitForOriginalPreview();
     await page.getByRole('button', { name: master.filename, exact: true }).click();
+    const opened = await firstPreview;
+    expect(opened.status()).toBe(200);
+    const originalPng = await opened.body();
+    expect(originalPng.subarray(1, 4).toString()).toBe('PNG');
     await expect.poll(() => page.evaluate(() => localStorage.getItem('intentcad_active_document_id'))).toBe(master.doc_id);
+    // Exercise the PNG fallback when the interactive DXF download is unavailable.
+    await page.route('**/api/dxf?*type=original*', route => route.abort('connectionreset'), { times: 1 });
     const reconnect = page.waitForResponse(res => res.url().endsWith('/api/session/reconnect'));
+    const secondPreview = waitForOriginalPreview();
     await page.reload();
     const response = await reconnect;
     expect(response.ok()).toBe(true);
     expect((await response.json()).document_id).toBe(master.doc_id);
+    expect(await (await secondPreview).body()).toEqual(originalPng);
+    const preview = page.getByRole('img', { name: 'original drawing preview' });
+    await expect(preview).toBeVisible();
+    await expect.poll(() => preview.evaluate(img => img.naturalWidth)).toBeGreaterThan(0);
+    await testInfo.attach('reconnected-library-preview.png', { body: originalPng, contentType: 'image/png' });
     await expect(page.locator('.upload-bar-compact')).toContainText(master.filename);
     await page.getByTitle('Show file info').click();
     await page.getByRole('button', { name: 'Compare from library' }).click();

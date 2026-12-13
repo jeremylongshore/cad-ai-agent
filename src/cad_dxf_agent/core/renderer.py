@@ -13,6 +13,7 @@ import logging
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import Lock
 
 import ezdxf
 
@@ -21,6 +22,8 @@ from ..settings import settings
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
+# ezdxf.qsave temporarily switches the process-wide matplotlib backend.
+_plot_lock = Lock()
 
 
 @dataclass
@@ -42,6 +45,7 @@ def render_dxf_to_png(
     dpi: int | None = None,
     background: str | None = None,
     layout_name: str | None = None,
+    max_entities: int | None = None,
 ) -> RenderResult:
     """Render a DXF file to a PNG image.
 
@@ -51,6 +55,7 @@ def render_dxf_to_png(
         dpi: Image resolution. Defaults to settings.render_dpi.
         background: Background color hex (#RRGGBB). Defaults to settings.
         layout_name: Layout name to render. None = model space.
+        max_entities: Skip plotting layouts above this entity count.
 
     Returns:
         RenderResult with the output path.
@@ -62,6 +67,7 @@ def render_dxf_to_png(
         dpi=dpi,
         background=background,
         layout_name=layout_name,
+        max_entities=max_entities,
     )
 
 
@@ -102,6 +108,7 @@ def _render(
     dpi: int | None,
     background: str | None,
     layout_name: str | None,
+    max_entities: int | None = None,
 ) -> RenderResult:
     """Internal render implementation."""
     with tracer.start_as_current_span("cad.render") as span:
@@ -143,14 +150,19 @@ def _render(
             else:
                 layout = doc.modelspace()
 
-            from ezdxf.addons.drawing.matplotlib import qsave
+            if max_entities is not None and len(layout) > max_entities:
+                return RenderResult(
+                    output_path=output_path,
+                    format=fmt,
+                    dpi=dpi,
+                    success=False,
+                    error=f"Layout exceeds the preview limit of {max_entities} entities.",
+                )
 
-            qsave(
-                layout,
-                str(output_path),
-                dpi=dpi,
-                bg=background,
-            )
+            with _plot_lock:
+                from ezdxf.addons.drawing.matplotlib import qsave
+
+                qsave(layout, str(output_path), dpi=dpi, bg=background)
 
             span.set_attribute("cad.render.output_basename", output_path.name)
             logger.info("Rendered %s → %s (%d dpi)", dxf_path.name, output_path, dpi)
