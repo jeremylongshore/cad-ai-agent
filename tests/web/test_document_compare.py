@@ -336,9 +336,10 @@ def test_library_reviews_reopen_append_and_reject_changed_evidence(client, _use_
 
 @pytest.mark.web
 def test_library_source_views_locate_added_symbol_and_check_evidence(
-    client, _use_inmemory_doc_store
+    client, _use_inmemory_doc_store, monkeypatch
 ):
     import base64
+    import builtins
     from io import BytesIO
 
     from PIL import Image
@@ -382,3 +383,15 @@ def test_library_source_views_locate_added_symbol_and_check_evidence(
     assert (
         client.post(route, json={**evidence, "review_json": json.dumps(review)}).status_code == 422
     )
+
+    original_import = builtins.__import__
+
+    def without_draw(name, *args, **kwargs):
+        if name == "matplotlib":
+            raise ImportError(name)
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", without_draw)
+    unavailable = client.post(route, json=evidence)
+    assert unavailable.status_code == 503
+    assert "cad-dxf-agent[draw]" in unavailable.json()["detail"]
