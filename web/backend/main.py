@@ -388,6 +388,34 @@ def pdf_quantity_changes(
     )
 
 
+@app.post(
+    "/api/pdf/changes/packet", response_class=FileResponse,
+    responses={200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}},
+)
+def pdf_change_packet(
+    before: UploadFile = File(...), after: UploadFile = File(...),
+    before_calibration: UploadFile = File(...), after_calibration: UploadFile = File(...),
+    saved_change: UploadFile = File(...), user: dict = Depends(get_user),
+):
+    from starlette.background import BackgroundTask
+
+    directory = TemporaryDirectory(prefix="cad-pdf-change-packet-")
+    try:
+        packet = Path(directory.name) / "pdf-change.zip"
+        compare_uploaded_quantities(
+            before, after, before_calibration, after_calibration, None, None,
+            saved_change=saved_change, scope=None, unit=None, decimals=None,
+            max_size=MAX_UPLOAD_SIZE, packet=packet,
+        )
+        return FileResponse(
+            packet, media_type="application/zip", filename=packet.name,
+            background=BackgroundTask(directory.cleanup),
+        )
+    except Exception:
+        directory.cleanup()
+        raise
+
+
 @app.post("/api/sheet-matches", response_model=SheetComparison)
 def sheet_matches(
     before: UploadFile = File(...),

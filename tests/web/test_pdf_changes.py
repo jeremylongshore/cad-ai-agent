@@ -61,6 +61,9 @@ def test_compare_and_reopen_from_both_originals(client):
     files["saved_change"] = ("saved.json", json.dumps(change))
     altered = client.post("/api/pdf/changes", files=files)
     assert altered.status_code == 422 and "differs" in altered.json()["detail"]
+    rejected = client.post("/api/pdf/changes/packet", files=files)
+    assert rejected.status_code == 422 and "differs" in rejected.json()["detail"]
+    assert "content-disposition" not in rejected.headers
 
 
 @pytest.mark.parametrize(

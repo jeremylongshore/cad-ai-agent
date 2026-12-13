@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Hand off a verified PDF quantity change as one ZIP from the CLI or workstation. The recipient can inspect both marked sheets and replay the spreadsheet offline from the included drawings and calibrations.
+
 - Compare PDF takeoffs across revisions in the workstation, inspect both original pages and export or reopen a verified quantity change with a source-linked CSV.
 - Reopen saved PDF takeoffs in the workstation, verify them against the original sheet and calibration, and download a marked sheet and trace detail.
 - Trace multi-leg runs on original PDF sheets, correct individual bends, review each leg and export the total for CLI verification.

@@ -57,7 +57,9 @@ def compare_uploaded_quantities(
     unit: Unit | None,
     decimals: int | None,
     max_size: int,
-) -> PdfChangeFiles:
+    *,
+    packet: Path | None = None,
+) -> PdfChangeFiles | None:
     if scope and "\x00" in scope:
         raise HTTPException(422, "Scope contains an invalid character.")
     if saved_change is not None:
@@ -105,6 +107,8 @@ def compare_uploaded_quantities(
                     f"--decimals={2 if decimals is None else decimals}",
                 ]
             csv = root / "change.csv"
+            if packet is None:
+                args.append("--json")
             result = subprocess.run(  # noqa: S603 — fixed CLI and isolated upload paths
                 [
                     sys.executable,
@@ -120,8 +124,7 @@ def compare_uploaded_quantities(
                     "--after-calibration",
                     str(new_scale),
                     "--output",
-                    str(csv),
-                    "--json",
+                    str(packet or csv),
                 ],
                 capture_output=True,
                 timeout=180,
@@ -131,6 +134,8 @@ def compare_uploaded_quantities(
                 raise HTTPException(422, _comparison_error(result.stderr))
             if result.returncode:
                 raise HTTPException(503, "PDF comparison stopped before producing a report.")
+            if packet is not None:
+                return None
             return PdfChangeFiles(
                 change_json=result.stdout.decode("utf-8"), csv=csv.read_bytes().decode("utf-8")
             )
