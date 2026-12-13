@@ -516,3 +516,59 @@ test('retry a failed listing and preserve the last visible drawing on refresh', 
   await expect(library.getByRole('button', { name: 'office.dxf', exact: true })).toBeVisible();
   await expect(retry).toHaveCount(0);
 });
+
+test('review offsetting room-area changes on different floors', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const seeds = path.join(PROJECT_ROOT, 'tests/fixtures/revision/floor_changes');
+  const docs = [];
+  try {
+    await page.goto('/');
+    for (const role of ['issued', 'revised']) {
+      const filename = `floor-${role}-${Date.now()}.dxf`;
+      const upload = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/api/documents'));
+      const input = page.waitForEvent('filechooser');
+      await page.getByRole('button', { name: 'Upload DXF to library' }).click();
+      await (await input).setFiles({ name: filename, mimeType: 'application/dxf', buffer: fs.readFileSync(path.join(seeds, role + '.dxf')) });
+      const res = await upload;
+      expect(res.ok()).toBe(true);
+      const { document } = await res.json();
+      docs.push({ document, url: res.url(), auth: await res.request().headerValue('authorization') });
+    }
+    await page.getByRole('button', { name: 'Compare from library' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Compare documents from library' });
+    for (const [index, label] of ['Master (baseline)', 'Revision'].entries()) {
+      await dialog.getByRole('group', { name: label }).getByRole('button', { name: docs[index].document.filename }).click();
+    }
+    await dialog.getByLabel('Comparison type').selectOption('quantities');
+    await dialog.getByLabel('Measurement unit').selectOption('ft');
+    await dialog.getByRole('button', { name: 'Measure quantities' }).click();
+    const ground = dialog.getByRole('row').filter({ hasText: 'Room area at elevation 0 ft' });
+    const upper = dialog.getByRole('row').filter({ hasText: 'Room area at elevation 12 ft' });
+    await expect(ground.getByRole('cell', { name: '+20', exact: true })).toBeVisible();
+    await expect(upper.getByRole('cell', { name: '-20', exact: true })).toBeVisible();
+    await upper.getByRole('button', { name: 'Review Room area at elevation 12 ft · area' }).click();
+    const editor = dialog.getByRole('form', { name: 'Row decision' });
+    await editor.getByLabel('Decision', { exact: true }).selectOption('accepted');
+    await editor.getByLabel('Reviewer', { exact: true }).fill('Seeded floor reviewer');
+    await editor.getByRole('button', { name: 'Record decision' }).click();
+    await expect(upper.getByRole('button', { name: /Review Room area/ })).toHaveText('accepted');
+    await expect(ground.getByRole('button', { name: /Review Room area/ })).toHaveText('Pending');
+    await info.attach('floor-deltas', { body: await page.screenshot(), contentType: 'image/png' });
+    const download = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download review packet' }).click();
+    const target = info.outputPath('floor-area-packet.zip');
+    await (await download).saveAs(target);
+    await info.attach('floor-area-packet.zip', { path: target, contentType: 'application/zip' });
+    const review = JSON.parse(execFileSync('unzip', ['-p', target, 'review.json'], { encoding: 'utf8' }));
+    const floors = review.schedule.rows.filter(r => r.category === 'area');
+    expect(floors.map(r => [r.floor_elevation_mm, r.before, r.after, r.delta])).toEqual([[0, 100, 120, 20], [3657.6, 120, 100, -20]]);
+    expect(review.actions.map(a => [a.row_id, a.decision])).toEqual([[floors[1].row_id, 'accepted']]);
+    for (const [entry, seed] of [['before.dxf', 'issued.dxf'], ['after.dxf', 'revised.dxf']]) {
+      expect(execFileSync('unzip', ['-p', target, entry]).equals(fs.readFileSync(path.join(seeds, seed)))).toBe(true);
+    }
+  } finally {
+    for (const { document, url, auth } of docs) {
+      const res = await page.request.delete(`${url}/${document.doc_id}`, { headers: { Authorization: auth } });
+      expect(res.ok()).toBe(true);
+    }
+  }
+});

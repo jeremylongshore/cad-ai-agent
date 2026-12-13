@@ -71,12 +71,12 @@ def test_signed_schedule_reconciles_mixed_units_and_evidence(tmp_path, capsys):
         assert source["excluded_paper_entities"] == 1
         assert source["unmeasured_model_entities"] == {"TEXT": 1}
     rows = {r["scope"]: r for r in data["rows"]}
-    assert data["version"] == 9
+    assert data["version"] == 10
     assert rows["0"]["before"] == rows["0"]["after"] == 1.57
     assert rows["WALLS"]["delta"] == 4 and rows["WALLS"]["before"] == 70
-    assert rows["Detected room area"]["delta"] == pytest.approx(20, abs=0.04)
-    assert rows["Detected room area"]["before"] == pytest.approx(200, abs=0.04)
-    assert len(rows["Detected room area"]["before_items"]) == 2
+    assert rows["Room area at elevation 0 ft"]["delta"] == pytest.approx(20, abs=0.04)
+    assert rows["Room area at elevation 0 ft"]["before"] == pytest.approx(200, abs=0.04)
+    assert len(rows["Room area at elevation 0 ft"]["before_items"]) == 2
     assert rows["PIPE"]["status"] == "unchanged"
     assert len(rows["PIPE"]["before_items"][0]["entity_handles"]) == 25
     assert rows["VALVE"]["delta"] == 1
@@ -315,3 +315,77 @@ def test_unmeasured_model_paths_abstain_per_side_and_layer(tmp_path, capsys):
             )
         assert rows["mixed"][f"{missing}_items"][0]["quantity"] == 6
         assert rows["control"]["delta"] == (1 if missing == "after" else -1)
+
+
+def test_offsetting_floor_changes_keep_source_handles_units_and_historical_review(capsys):
+    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+
+    pair = Path(__file__).resolve().parents[1] / "fixtures" / "revision" / "floor_changes"
+    before, after = pair / "issued.dxf", pair / "revised.dxf"
+    feet = compare_takeoff(before, after, unit="ft")
+    millimeters = compare_takeoff(before, after, unit="mm")
+    floors = [row for row in feet.rows if row.category == "area"]
+    metric = [row for row in millimeters.rows if row.category == "area"]
+    assert [(r.floor_elevation_mm, r.before, r.after, r.delta) for r in floors] == [
+        (0, 100, 120, 20),
+        (3657.6, 120, 100, -20),
+    ]
+    assert [r.status for r in floors] == ["changed", "changed"]
+    assert [r.row_id for r in floors] == [r.row_id for r in metric]
+    assert [r.delta for r in metric] == pytest.approx([20 * 304.8**2, -20 * 304.8**2])
+    for source, side in [(before, "before_items"), (after, "after_items")]:
+        entities = list(ezdxf.readfile(source).modelspace())
+        assert [[h for item in getattr(r, side) for h in item.entity_handles] for r in floors] == [
+            [entities[0].dxf.handle],
+            [entities[1].dxf.handle],
+        ]
+    csv_rows = list(
+        csv.DictReader(io.StringIO(_call(capsys, before, after, "--unit", "ft", "--csv").out))
+    )
+    assert [(r["Scope"], float(r["Delta"])) for r in csv_rows if r["Category"] == "area"] == [
+        ("Room area at elevation 0 ft", 20),
+        ("Room area at elevation 12 ft", -20),
+    ]
+    legacy = compare_takeoff(before, after, unit="ft", version=9)
+    (old,) = [r for r in legacy.rows if r.category == "area"]
+    assert (old.scope, old.before, old.after, old.status) == (
+        "Detected room area",
+        220,
+        220,
+        "unchanged",
+    )
+    assert "floor_elevation_mm" not in old.model_dump()
+
+
+def test_floor_additions_removals_and_indistinguishable_elevations(tmp_path):
+    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+
+    before, after = tmp_path / "floor-a.dxf", tmp_path / "floor-b.dxf"
+
+    def make(path, levels):
+        doc = ezdxf.new(units=ezdxf.units.MM)
+        doc.layers.add("WALLS")
+        for elevation in levels:
+            doc.modelspace().add_lwpolyline(
+                [(0, 0), (1000, 0), (1000, 1000), (0, 1000)],
+                close=True,
+                dxfattribs={"layer": "WALLS", "elevation": elevation},
+            )
+        doc.saveas(path)
+
+    make(before, [-3000, 0])
+    make(after, [0, 2500])
+    rows = [r for r in compare_takeoff(before, after, unit="m").rows if r.category == "area"]
+    assert [(r.floor_elevation_mm, r.status, r.delta) for r in rows] == [
+        (-3000, "removed", -1),
+        (0, "unchanged", 0),
+        (2500, "added", 1),
+    ]
+    make(after, [3000.000000001, 3000.000000002])
+    schedule = compare_takeoff(before, after, unit="m")
+    (area,) = [r for r in schedule.rows if r.category == "area"]
+    assert (area.before, area.after, area.delta, area.status) == (2, None, None, "review")
+    assert "cannot be distinguished" in schedule.after.room_warnings[0]
+    assert {i.entity_handles[0] for i in area.after_items} == {
+        e.dxf.handle for e in ezdxf.readfile(after).modelspace()
+    }

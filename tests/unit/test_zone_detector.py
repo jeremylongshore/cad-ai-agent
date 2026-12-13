@@ -697,9 +697,12 @@ def test_stacked_floors_have_independent_topology_overlaps_and_labels(tmp_path):
     assert by_z[8].source_handles == [upper.dxf.handle]
     assert by_z[8].centroid.x == 2.5 and by_z[8].inferred_type == "office"
     # Convert both floor elevations and quantities to the schedule units.
-    (row,) = (r for r in compare_takeoff(path, path, unit="in").rows if r.category.value == "area")
-    assert row.before == 7200 and row.delta == 0
-    assert {i.notes for i in row.before_items} == {
+    floors = [r for r in compare_takeoff(path, path, unit="in").rows if r.category.value == "area"]
+    assert [(r.scope, r.before, r.delta) for r in floors] == [
+        ("Room area at elevation 0 in", 3600, 0),
+        ("Room area at elevation 96 in", 3600, 0),
+    ]
+    assert {i.notes for row in floors for i in row.before_items} == {
         "Perimeter: 240.0 in, floor elevation 0 in, type basis: label "
         f"(text handles: {kitchen.dxf.handle})",
         "Perimeter: 240.0 in, floor elevation 96 in, type basis: label "
@@ -845,7 +848,14 @@ def test_saved_room_type_rules_and_current_geometry_agree_on_quantity(
     new = next(r for r in compare_takeoff(path, path, unit="ft").rows if r.category.value == "area")
     assert [i.name.split(" (")[0] for i in old.before_items] == [old_type, old_type]
     assert [i.name.split(" (")[0] for i in new.before_items] == ["Office", "Room"]
-    assert new.row_id == old.row_id and new.before == old.before == 200
+    prior = next(
+        r
+        for r in compare_takeoff(path, path, unit="ft", version=9).rows
+        if r.category.value == "area"
+    )
+    assert prior.row_id == old.row_id
+    assert new.row_id != prior.row_id
+    assert new.before == prior.before == old.before == 200
     assert new.before_items[0].entity_handles == old.before_items[0].entity_handles
     assert f"text handles: {text.dxf.handle}" in new.before_items[0].notes
     assert "type basis" not in old.before_items[0].notes

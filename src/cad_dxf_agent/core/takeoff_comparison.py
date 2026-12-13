@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from collections import Counter, defaultdict
 from decimal import Decimal
 from pathlib import Path
@@ -11,25 +12,28 @@ from typing import Literal
 
 from pydantic import BaseModel
 
-from ..models.cad_schema import EntityType
+from ..models.cad_schema import DrawingUnit, EntityType
 from ..models.takeoff_schema import (
     IncompleteLinearTakeoff,
     TakeoffCategory,
     TakeoffReportItem,
     UnmeasuredPath,
 )
+from ..models.zone_schema import DetectedZone
 from .dxf_reader import load_dxf
 from .pdf_classifier import pdf_takeoff_review
 from .sheet_manifest import drawing_snapshot
 from .takeoff_engine import (
     DEFAULT_JOIN_MM,
+    TAKEOFF_UNITS,
     generate_takeoff,
     is_measured_path,
     takeoff_zone_tolerance,
 )
+from .units import conversion_factor
 from .zone_detector import detect_zones
 
-MeasurementVersion = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9]
+MeasurementVersion = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
 # Freeze the entities measured by each published schedule format for source verification.
 _V1_PATHS = frozenset({EntityType.LINE, EntityType.LWPOLYLINE})
@@ -45,6 +49,7 @@ _VERSION_PATHS: dict[MeasurementVersion, frozenset[EntityType]] = {
     7: _V6_PATHS,
     8: _V6_PATHS,
     9: _V6_PATHS | {EntityType.SPLINE},
+    10: _V6_PATHS | {EntityType.SPLINE},
 }
 
 DeltaStatus = Literal["added", "removed", "changed", "unchanged", "review"]
@@ -80,6 +85,13 @@ class IncompleteLinearDelta(QuantityDelta):
     after_unmeasured_paths: list[UnmeasuredPath]
 
 
+class FloorAreaDelta(QuantityDelta):
+    floor_elevation_mm: float
+
+
+ScheduleRow = FloorAreaDelta | IncompleteLinearDelta | QuantityDelta
+
+
 class TakeoffComparison(BaseModel):
     # Schedules without an explicit version used the original line/polyline rules.
     version: MeasurementVersion = 1
@@ -87,12 +99,31 @@ class TakeoffComparison(BaseModel):
     join_mm: float
     before: QuantitySource
     after: QuantitySource
-    rows: list[IncompleteLinearDelta | QuantityDelta]
+    rows: list[ScheduleRow]
+
+
+def _floor_levels(zones: list[DetectedZone], unit: DrawingUnit) -> dict[str, float]:
+    """Index detected rooms by physical WCS height, suppressing unit-conversion noise."""
+    factor = conversion_factor(unit, DrawingUnit.MILLIMETERS)
+    levels = {}
+    native_heights: dict[float, float] = {}
+    for zone in zones:
+        z = zone.centroid.z or 0.0
+        level = float(format(z * factor, ".12g"))
+        if not math.isfinite(level) or native_heights.setdefault(level, z) != z:
+            raise ValueError(
+                "Floor elevations cannot be distinguished in millimeters. "
+                "Review the floor-area total."
+            )
+        levels[zone.zone_id] = level
+    return levels
 
 
 def _measure(
     path: Path, unit: str, join_mm: float, version: MeasurementVersion
-) -> tuple[QuantitySource, list[TakeoffReportItem], dict[str, list[UnmeasuredPath]]]:
+) -> tuple[
+    QuantitySource, list[TakeoffReportItem], dict[str, list[UnmeasuredPath]], dict[str, float]
+]:
     linear_types = _VERSION_PATHS[version]
     spatial_lengths = version >= 4
     if path.suffix.lower() != ".dxf":
@@ -137,6 +168,13 @@ def _measure(
             or not is_measured_path(e, linear_types, spatial_lengths=spatial_lengths)
         )
     )
+    levels: dict[str, float] = {}
+    warnings = list(zones.warnings)
+    if version >= 10 and not warnings:
+        try:
+            levels = _floor_levels(zones.zones, ctx.drawing_unit)
+        except ValueError as exc:
+            warnings.append(str(exc))
     source = QuantitySource(
         filename=path.name,
         sha256=digest,
@@ -144,7 +182,7 @@ def _measure(
         excluded_paper_entities=len(ctx.entities) - len(model_entities),
         unmeasured_model_entities=dict(sorted(unmeasured.items())),
         unsupported_types_in_file=ctx.unsupported_entity_types,
-        room_warnings=zones.warnings,
+        room_warnings=warnings,
     )
     measured = []
     missing = {}
@@ -155,7 +193,7 @@ def _measure(
                 missing[item.source_layer.casefold()] = item.unmeasured_paths
         else:
             measured.append(item)
-    return source, measured, missing
+    return source, measured, missing, levels
 
 
 def _scope(item: TakeoffReportItem) -> str:
@@ -167,12 +205,17 @@ def _scope(item: TakeoffReportItem) -> str:
 
 
 def _group(
-    items: list[TakeoffReportItem],
-) -> dict[tuple[TakeoffCategory, str], list[TakeoffReportItem]]:
-    groups: dict[tuple[TakeoffCategory, str], list[TakeoffReportItem]] = defaultdict(list)
+    items: list[TakeoffReportItem], levels: dict[str, float] | None
+) -> dict[tuple[TakeoffCategory, str | float], list[TakeoffReportItem]]:
+    groups: dict[tuple[TakeoffCategory, str | float], list[TakeoffReportItem]] = defaultdict(list)
     for item in items:
         if item.category in (TakeoffCategory.LINEAR, TakeoffCategory.SYMBOL, TakeoffCategory.AREA):
-            groups[item.category, _scope(item).casefold()].append(item)
+            key: str | float = _scope(item).casefold()
+            if levels is not None and item.category == TakeoffCategory.AREA:
+                if item.zone_id is None:
+                    raise ValueError("Detected room has no zone ID")
+                key = levels[item.zone_id]
+            groups[item.category, key].append(item)
     return groups
 
 
@@ -186,24 +229,37 @@ def compare_takeoff(
     *,
     unit: str,
     join_mm: float = DEFAULT_JOIN_MM,
-    version: MeasurementVersion = 9,
+    version: MeasurementVersion = 10,
 ) -> TakeoffComparison:
-    first, before_items, before_missing = _measure(before, unit, join_mm, version)
-    second, after_items, after_missing = _measure(after, unit, join_mm, version)
-    old, new = _group(before_items), _group(after_items)
+    first, before_items, before_missing, before_levels = _measure(before, unit, join_mm, version)
+    second, after_items, after_missing, after_levels = _measure(after, unit, join_mm, version)
+    split_floors = version >= 10 and not (first.room_warnings or second.room_warnings)
+    old = _group(before_items, before_levels if split_floors else None)
+    new = _group(after_items, after_levels if split_floors else None)
     keys = old.keys() | new.keys()
     keys.update(
         (TakeoffCategory.LINEAR, layer) for layer in before_missing.keys() | after_missing.keys()
     )
     if first.room_warnings or second.room_warnings:
         keys.add((TakeoffCategory.AREA, "detected room area"))
-    rows: list[IncompleteLinearDelta | QuantityDelta] = []
+    rows: list[ScheduleRow] = []
     for category, key in sorted(keys):
         left, right = old.get((category, key), []), new.get((category, key), [])
-        missing_left = before_missing.get(key, []) if category == TakeoffCategory.LINEAR else []
-        missing_right = after_missing.get(key, []) if category == TakeoffCategory.LINEAR else []
+        missing_left = (
+            before_missing.get(key, [])
+            if category == TakeoffCategory.LINEAR and isinstance(key, str)
+            else []
+        )
+        missing_right = (
+            after_missing.get(key, [])
+            if category == TakeoffCategory.LINEAR and isinstance(key, str)
+            else []
+        )
         example = right or left
         scope = _scope(example[0]) if example else "Detected room area"
+        if isinstance(key, float):
+            display_z = key * conversion_factor(DrawingUnit.MILLIMETERS, TAKEOFF_UNITS[unit])
+            scope = f"Room area at elevation {display_z:.12g} {unit}"
         quantity_unit = example[0].unit if example else f"sq_{unit}"
         if missing_right or missing_left:
             scope = (missing_right or missing_left)[0].layer
@@ -249,6 +305,8 @@ def compare_takeoff(
                 before_unmeasured_paths=missing_left,
                 after_unmeasured_paths=missing_right,
             )
+        if isinstance(key, float):
+            row = FloorAreaDelta(**row.model_dump(), floor_elevation_mm=key)
         rows.append(row)
     return TakeoffComparison(
         version=version, unit=unit, join_mm=join_mm, before=first, after=second, rows=rows
