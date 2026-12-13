@@ -371,3 +371,24 @@ def test_packet_render_failure_does_not_publish_partial_file(inputs, tmp_path, m
         == 2
     )
     assert calls == [1, 2] and not output.exists()
+
+
+def test_incomplete_rail_highlights_the_unmeasured_spline(tmp_path, capsys):
+    before, after = tmp_path / "straight.dxf", tmp_path / "curved.dxf"
+    for path in (before, after):
+        doc = ezdxf.new(units=ezdxf.units.FT)
+        model = doc.modelspace()
+        if path == before:
+            model.add_line((0, 0), (10, 0))
+        else:
+            curve = model.add_spline([(0, 0), (3, 3), (7, 3), (10, 0)])
+        doc.saveas(path)
+    schedule = schedule_for(before, after, tmp_path, capsys)
+    row = json.loads(schedule.read_text())["rows"][0]
+    pdf = tmp_path / "source-views.pdf"
+    assert render(schedule, row["row_id"], before, after, pdf) == 0
+    (old_text, old_red), (new_text, new_red) = pages(pdf)
+    assert old_red > 0 and new_red > 0
+    assert "10.00 ft" in old_text
+    assert "Length unavailable" in new_text and "SPLINE" in new_text
+    assert f"Handles: {curve.dxf.handle}" in new_text

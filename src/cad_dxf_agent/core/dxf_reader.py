@@ -406,6 +406,9 @@ def _parse_entity(
 
 
 def _read_classic_polyline(entity: Polyline, attributes: dict[str, Any]) -> Point2D | None:
+    attributes["polyline_is_path"] = not (entity.is_polygon_mesh or entity.is_poly_face_mesh) and (
+        entity.is_2d_polyline or entity.is_3d_polyline
+    )
     vertices = entity.vertices
     if not vertices:
         return None
