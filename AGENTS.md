@@ -11,6 +11,8 @@ verify the pushed branch. Use [the Claude guide](CLAUDE.md) for architecture and
 
 For compliance profile changes, run the same labeled rooms, corridor and door in feet, inches and millimeters through CLI and HTTP. Check a paper-only detail, unknown units, a PDF-derived drawing and an opening on another floor.
 
+For corridor screening, rotate a narrow corridor drawn as a closed polyline and as separate LINE walls. Check the same width, length and source handles in both reports. Include a subdivided threshold-width corridor, a bent outline and a wall gap that closes only after snapping.
+
 For physical room joins, compare the same open wall gap in feet and millimeters through standalone takeoff and the signed schedule. Verify an explicit tolerance and the native report separately.
 
 For zone totals, exercise a model room and a paper detail together and separately through the CLI and HTTP layout selector. Check a dense skipped plane beside a measured room, then compare an empty layout with an unknown name.
