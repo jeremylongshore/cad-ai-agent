@@ -26,6 +26,22 @@ from tests.helpers.comparison_factory import (
 
 
 class TestCmdDiff:
+    def test_contradictory_anchors_preserve_previous_output(self, tmp_path, capsys):
+        from cad_dxf_agent.cli.main import main
+
+        master, revision = make_offset_pair(tmp_path, dx=5, dy=3)
+        output = tmp_path / "review"
+        args = ["--json", "diff", str(master), str(revision), "--output-dir", str(output)]
+        good = ["--control-points", "0,0:5,3", "100,0:105,3"]
+        assert main([*args, *good]) == 0
+        previous = {p.name: p.read_bytes() for p in output.iterdir()}
+        assert "diff_overlay.dxf" in previous
+        capsys.readouterr()
+        assert main([*args, "--control-points", "0,0:5,3", "100,0:5,3"]) == 2
+        rejected = capsys.readouterr()
+        assert not rejected.out and "same revision point" in rejected.err
+        assert {p.name: p.read_bytes() for p in output.iterdir()} == previous
+
     def test_identical_returns_0(self, tmp_path, capsys):
         master, revision = make_identical_pair(tmp_path)
         args = Namespace(

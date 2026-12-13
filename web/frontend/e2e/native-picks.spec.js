@@ -78,7 +78,20 @@ test('align inch and millimetre source drawings with native picks', { tag: '@see
   await page.goto('/');
   await page.getByTestId('file-upload-input').setInputFiles(path.join(seeds, 'issued-inches.dxf'));
   await page.getByRole('tab', { name: 'Compare' }).click();
+  const response = endpoint => page.waitForResponse(r =>
+    r.request().method() === 'POST' && r.url().endsWith('/api/revision/' + endpoint));
+  const initialDiff = response('diff');
   await page.locator('input[type=file][accept=".dxf,.dwg"]').setInputFiles(path.join(seeds, 'revised-mm.dxf'));
+  const baseline = await initialDiff;
+  expect(baseline.status()).toBe(200);
+  const session_id = baseline.request().postDataJSON().session_id;
+  const headers = { Authorization: await baseline.request().headerValue('authorization') };
+  const overlay = async () => {
+    const file = await page.request.get('/api/dxf', { headers, params: { session_id, type: 'comparison' } });
+    expect(file.status()).toBe(200);
+    return createHash('sha256').update(await file.body()).digest('hex');
+  };
+  const priorOverlay = await overlay();
   await page.getByRole('button', { name: 'Refine' }).click();
   const panes = page.locator('.compare-split__pane');
   await expect(panes.locator('canvas')).toHaveCount(2);
@@ -86,8 +99,21 @@ test('align inch and millimetre source drawings with native picks', { tag: '@see
   await panes.nth(0).locator('canvas').click();
   await expect(panes.nth(1)).toContainText('click corresponding point');
   await panes.nth(1).locator('canvas').click();
-  const response = endpoint => page.waitForResponse(r =>
-    r.request().method() === 'POST' && r.url().endsWith('/api/revision/' + endpoint));
+  // Link a second original location to the same revision point.
+  const originalCanvas = panes.nth(0).locator('canvas');
+  const bounds = await originalCanvas.boundingBox();
+  await originalCanvas.click({ position: { x: bounds.width / 2 + 38, y: bounds.height / 2 } });
+  await panes.nth(1).locator('canvas').click();
+  const rejection = response('align');
+  await page.getByRole('button', { name: 'Re-align' }).click();
+  const rejected = await rejection;
+  expect(rejected.status()).toBe(400);
+  const message = (await rejected.json()).detail;
+  expect(message).toContain('Control pairs 1 and 2 reuse the same revision point');
+  await expect(page.getByText(message, { exact: true }).first()).toBeVisible();
+  expect(await overlay()).toBe(priorOverlay);
+  await page.getByRole('button', { name: 'Undo last pair' }).click();
+  await expect(page.locator('.compare-float-bar--instruction')).toContainText('1/4 pairs');
   const aligned = response('align'), diffed = response('diff');
   await page.getByRole('button', { name: 'Re-align' }).click();
   const preview = await aligned;
@@ -101,9 +127,6 @@ test('align inch and millimetre source drawings with native picks', { tag: '@see
   expect(diff.total_changes).toBe(0);
 
   // Replay two exact surveyed endpoints against the same authenticated browser session.
-  const request = preview.request();
-  const headers = { Authorization: await request.headerValue('authorization') };
-  const session_id = request.postDataJSON().session_id;
   const exact = await page.request.post('/api/revision/align', { headers, data: {
     session_id, control_points: ['0,0:50.8,0', '10,0:304.8,0'],
   } });
@@ -117,7 +140,7 @@ test('align inch and millimetre source drawings with native picks', { tag: '@see
   expect(verified.summary.unchanged).toBe(3);
   expect(verified.ops).toEqual([]);
   const evidence = info.outputPath('mixed-unit-alignment.json');
-  await writeFile(evidence, JSON.stringify({ picked, exact: result, summary: verified.summary }, null, 2));
+  await writeFile(evidence, JSON.stringify({ rejection: message, preserved_overlay_sha256: priorOverlay, picked, exact: result, summary: verified.summary }, null, 2));
   await info.attach('mixed-unit-alignment.json', { path: evidence, contentType: 'application/json' });
 });
 

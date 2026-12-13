@@ -582,6 +582,31 @@ def try_feature_alignment(
 # ---------------------------------------------------------------------------
 
 
+def _distinct_control_pairs(
+    pairs: list[tuple[tuple[float, float], tuple[float, float]]],
+) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+    """Keep independent correspondences and identify conflicting picks by input order."""
+    original_indices: dict[tuple[float, float], int] = {}
+    revision_indices: dict[tuple[float, float], int] = {}
+    distinct = []
+    for index, (original, revision) in enumerate(pairs, start=1):
+        if not all(math.isfinite(value) for value in (*original, *revision)):
+            raise ValueError(f"Control pair {index} needs finite coordinates on both drawings.")
+        previous_original = original_indices.get(original)
+        previous_revision = revision_indices.get(revision)
+        if previous_original is not None and previous_original == previous_revision:
+            continue
+        for side, previous in (("original", previous_original), ("revision", previous_revision)):
+            if previous is not None:
+                raise ValueError(
+                    f"Control pairs {previous} and {index} reuse the same {side} point "
+                    f"with different partners. Correct pair {index}."
+                )
+        original_indices[original] = revision_indices[revision] = index
+        distinct.append((original, revision))
+    return distinct
+
+
 def try_manual_alignment(
     master_snaps: list[GeometrySnapshot],
     revision_snaps: list[GeometrySnapshot],
@@ -595,11 +620,11 @@ def try_manual_alignment(
         config: Alignment configuration (must have control_points set).
 
     Returns:
-        AlignmentResult with method=manual. Always returns a result
-        (user points are trusted); confidence reflects geometric quality.
+        AlignmentResult with method=manual. Confidence reflects geometric quality.
+        Non-finite or contradictory control pairs raise ValueError.
     """
     assert config.control_points is not None
-    pairs = config.control_points
+    pairs = _distinct_control_pairs(config.control_points)
 
     m_pts = np.array([mp for mp, _rp in pairs])
     r_pts = np.array([rp for _mp, rp in pairs])

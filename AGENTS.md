@@ -23,6 +23,8 @@ For zone totals, exercise a model room and a paper detail together and separatel
 
 For room classification, compare adjacent rooms in feet and millimeters. Verify the label handle, holes, shared walls and floors, then replay an archived version 7 schedule against its original pair.
 
+For manual realignment, repeat one revision point with a different original point. Check the conflict identifies both pair numbers, the saved overlay survives, and undoing the last pair restores the valid comparison.
+
 For DXF alignment, use the mixed_units_alignment fixture with the native anchors 0,0:50.8,0 and 10,0:304.8,0. Check a −2 inch translation, zero residual, and three unchanged lines in CLI and workstation. Verify a rotated pair in both unit orders and inspect the exported overlay.
 
 For physical quantities, verify the drawing units or the reviewed PDF viewport calibration.
