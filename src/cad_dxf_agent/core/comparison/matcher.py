@@ -18,6 +18,7 @@ from ...models.comparison_schema import (
     ScoredMatch,
 )
 from ...otel import get_tracer
+from .ellipse import ellipse_fingerprint
 from .polyline import active_segments
 from .scorer import find_candidates, score_match
 
@@ -136,6 +137,8 @@ def _fingerprint(snap: GeometrySnapshot) -> str:
         snap.matching_block_name or "",
         attrib_str,
     ]
+    if snap.entity_type.value == "ELLIPSE" and {"major_axis", "ratio"} <= snap.attributes.keys():
+        parts.append(str(ellipse_fingerprint(snap.attributes)))
     if snap.entity_type.value in ("ARC", "CIRCLE"):
         attrs = snap.attributes
         normal = attrs.get("extrusion", (0, 0, 1))

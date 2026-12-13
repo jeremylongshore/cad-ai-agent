@@ -32,6 +32,7 @@ from .approval import approval_error
 from .block_definitions import remember_import
 from .block_references import INSTANCE_FIELDS
 from .circular import circular_placement, circular_properties, validate_circular_dimensions
+from .ellipse import SHAPE_FIELDS, ellipse_center, ellipse_shape
 from .polyline import native_polyline
 
 logger = logging.getLogger(__name__)
@@ -233,10 +234,14 @@ class RevisionApplier:
                 description=f"Added INSERT on {layer}",
             )
 
-        circular = None
+        curve = None
+        if entity_type == "ELLIPSE" and len(points) == 1:
+            if self.doc.dxfversion < DXF2000:
+                raise ValueError("Native ELLIPSE delivery requires a DXF R2000 or newer master.")
+            curve = {"center": ellipse_center(points[0]), **ellipse_shape(snapshot["attributes"])}
         if entity_type in ("ARC", "CIRCLE") and len(points) == 1:
             point = points[0]
-            circular = circular_properties(
+            curve = circular_properties(
                 entity_type, (point["x"], point["y"], point.get("z") or 0.0), snapshot["attributes"]
             )
 
@@ -250,8 +255,8 @@ class RevisionApplier:
             start = (points[0]["x"], points[0]["y"], points[0].get("z") or 0.0)
             end = (points[1]["x"], points[1]["y"], points[1].get("z") or 0.0)
             new_entity = self.msp.add_line(start, end, dxfattribs={"layer": layer})
-        elif circular is not None:
-            new_entity = self.msp.new_entity(entity_type, {"layer": layer, **circular})
+        elif curve is not None:
+            new_entity = self.msp.new_entity(entity_type, {"layer": layer, **curve})
         elif polyline is not None:
             pts, attrs, closed = polyline
             new_entity = self.msp.add_lwpolyline(
@@ -341,6 +346,8 @@ class RevisionApplier:
                 new_points[1]["y"],
                 new_points[1].get("z", 0),
             )
+        elif dxf_type == "ELLIPSE" and len(new_points) == 1:
+            entity.dxf.center = ellipse_center(new_points[0])
         elif dxf_type in ("CIRCLE", "ARC") and len(new_points) == 1:
             point = new_points[0]
             center = (point["x"], point["y"], point.get("z") or 0.0)
@@ -388,6 +395,9 @@ class RevisionApplier:
 
         if entity.dxftype() in ("ARC", "CIRCLE"):
             validate_circular_dimensions(op.forward)
+        if entity.dxftype() == "ELLIPSE" and any(key in op.forward for key in SHAPE_FIELDS):
+            current = {key: getattr(entity.dxf, key) for key in SHAPE_FIELDS}
+            ellipse_shape({**current, **op.forward})
         definition = op.forward.get("block_definition")
         for key, value in op.forward.items():
             if key == "block_definition":
