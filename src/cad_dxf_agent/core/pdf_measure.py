@@ -8,9 +8,9 @@ from collections.abc import Sequence
 from contextlib import closing, contextmanager
 from itertools import pairwise
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, cast
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 from shapely.geometry import LineString, Polygon, box
 
 from ..models.cad_schema import DrawingUnit
@@ -276,3 +276,44 @@ def _measurement_scale(
     if any(not math.isclose(record.scale(unit), scale, rel_tol=1e-9) for record in intersecting):
         raise ValueError("measurement intersects viewports with conflicting scales")
     return scale, intersecting
+
+
+def read_measurement(path: Path) -> Measurement:
+    return TypeAdapter(Measurement).validate_python(read_evidence_json(path))
+
+
+def measurement_unit(report: Measurement) -> Unit:
+    if isinstance(report, AreaMeasurement):
+        unit = report.unit.removesuffix("2")
+        if unit not in UNITS or report.unit != f"{unit}2":
+            raise ValueError(f"unknown area unit {report.unit!r}")
+        return cast(Unit, unit)
+    return report.unit
+
+
+def replay_trace(saved: Measurement, records: list[ViewportCalibration], unit: Unit) -> Measurement:
+    if isinstance(saved, LengthMeasurement):
+        return measure_length(saved.frame, saved.line, records, unit)
+    if isinstance(saved, PathMeasurement):
+        return measure_path(saved.frame, saved.vertices, records, unit)
+    return measure_area(
+        saved.frame,
+        saved.vertices,
+        records,
+        unit,
+        openings=[opening.vertices for opening in saved.openings],
+    )
+
+
+@contextmanager
+def verified_measurement(saved: Measurement, source: Path, calibration: Path):
+    """Recalculate the complete saved trace on a snapshot of its original drawing."""
+    with open_pdf_page(source, saved.frame.page) as (frame, page):
+        if frame != saved.frame:
+            raise ValueError("source revision or displayed page dimensions differ from the report")
+        records = CalibrationSet.read(calibration, frame).viewports
+        actual = replay_trace(saved, records, measurement_unit(saved))
+        for field, value in actual:
+            if value != getattr(saved, field):
+                raise ValueError(f"saved {field} differs from the recalculated evidence")
+        yield actual, page

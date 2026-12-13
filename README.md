@@ -298,6 +298,37 @@ and intersecting calibrations with the saved report. It also accepts older exter
 area reports. Omit `--pdf` to verify with the `convert` extra alone. Exporting a marked
 copy requires the `draw` extra and a new output filename. Both modes work headlessly.
 
+### Compare a PDF quantity across revisions
+
+Select the same scope on the issued and revised plans and save one measurement for each. Compare two linear quantities (straight or routed) or two net areas. The command checks both original PDFs, the selected pages and the full calibration files. The reviewer chooses the corresponding scope on each drawing.
+
+To try the installed example, first save `slab.pdf`, `slab-scale.json` and `slab-net.json` using the [issued slab walkthrough](#try-the-included-slab-plan). The addendum moves the plan to page 2, changes the plot scale, increases the slab depth to 32 ft and widens the stair opening to 8 ft. Use its printed metric reference and save the revised net area in square metres.
+
+```bash
+cad-analyze example --pdf-addendum addendum.pdf
+cad-analyze calibrate-pdf addendum.pdf --page 2 --unit mm --distance 12192 \
+  --viewport 80 80 320 300 --reference 100 94 300 94 --output addendum-scale.json
+cad-analyze measure-area-pdf addendum.pdf --page 2 --calibration addendum-scale.json --unit m \
+  --vertex 100 120 --vertex 300 120 --vertex 300 280 --vertex 100 280 \
+  --opening 125 140 165 140 165 190 125 190 \
+  --opening 240 220 260 220 260 245 240 245 --output addendum-net.json
+cad-analyze compare-pdf-measurements slab-net.json addendum-net.json --scope "Level 01 slab" --unit ft \
+  --before-source slab.pdf --before-calibration slab-scale.json \
+  --after-source addendum.pdf --after-calibration addendum-scale.json --output slab-change.json
+```
+
+The issued slab has 1,120 ft² net. The revised plan has 1,280 ft² gross and 100 ft² of openings, giving 1,180 ft² net and a **+60 ft²** change. The comparison rounds each verified quantity to the selected decimal places before subtracting issued from revised. Use `--decimals 0` through `6` to change the default of two. The JSON retains both original traces, their source hashes, pages, calibration references and unrounded measurements.
+
+To hand off the change, send the comparison JSON, both original PDFs and both full calibration files. The recipient can reproduce the change and export a spreadsheet with the source filenames, page numbers and hashes.
+
+```bash
+cad-analyze review-pdf-change slab-change.json \
+  --before-source slab.pdf --before-calibration slab-scale.json \
+  --after-source addendum.pdf --after-calibration addendum-scale.json --output slab-change.csv
+```
+
+A missing trace, mismatched PDF, incompatible quantity or conflicting scale stops the comparison before it writes an output file. Use a fresh filename for each export.
+
 ### Geospatial coordinates
 
 `load_dxf()` resolves coordinate references in fail-closed precedence order: an explicit caller

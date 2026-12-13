@@ -21,13 +21,14 @@ def run_example(args: argparse.Namespace) -> int:
     output: Path | None = args.output
     examples = files("cad_dxf_agent").joinpath("examples")
     try:
-        if args.pdf_sheet:
-            destination = args.pdf_sheet
+        if args.pdf_sheet or args.pdf_addendum:
+            destination = args.pdf_sheet or args.pdf_addendum
+            filename = "addendum.pdf" if args.pdf_addendum else "slab.pdf"
             if destination.suffix.lower() != ".pdf":
                 raise ValueError("Choose a .pdf destination for the example sheet")
             with TemporaryDirectory(dir=destination.parent) as staging:
                 staged = Path(staging) / "slab.pdf"
-                staged.write_bytes(examples.joinpath("slab", "slab.pdf").read_bytes())
+                staged.write_bytes(examples.joinpath("slab", filename).read_bytes())
                 os.link(staged, destination)
             print(f"Saved {destination}. Calibrate the slab using the printed 40 ft dimension.")
             return 0
