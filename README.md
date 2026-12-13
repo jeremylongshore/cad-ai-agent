@@ -524,6 +524,8 @@ cad-analyze compare-takeoff before.dxf after.dxf --unit ft --output evidence.jso
 Both drawings need known DXF units. They may use different units. The report compares
 model-space drawn lengths by layer, direct block placements by block name,
 and detected room area by floor elevation. A positive delta means the revision gained quantity.
+Version 13 uses the join grid to find enclosed rooms and measures verified enclosures from their native wall coordinates. Splitting an exact outline into separate wall paths preserves its measured area and perimeter, including when the corners fall between grid points. If an enclosure needs the grid to close a gap, it and adjoining faces keep the joined geometry. Expand a room area row in the workstation to read its measurement basis and contributing handles. The zones JSON records the wall basis as `native` or `join_grid`. The original version 12 measurement remains available when you replay a saved schedule.
+
 Version 12 measures rooms enclosed by a mix of straight LINE walls and open 2D polylines in the same horizontal plane and layout. For example, splitting a rectangular wall outline across several entities keeps its area and contributing handles in the comparison. Joined wall chains with curved segments are outside this measurement. Saved schedules from versions 1–11 replay with their original tracing rules.
 
 Version 11 flags self-crossing and degenerate room outlines. Expand the area row in the workstation

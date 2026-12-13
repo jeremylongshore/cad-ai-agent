@@ -174,7 +174,7 @@ src/cad_dxf_agent/
     revision_notes     #   Deterministic notes on AI_REV_NOTES layer
     family_detector    #   20 architectural families, 150+ signal patterns
     primitive_extractors  # Symbol detection, label extraction, layer classification
-    zone_detector      #   Room outlines and joined straight wall paths by layout and elevation
+    zone_detector      #   Room outlines and straight wall faces, native or grid-joined, by layout and elevation
     compliance_rules   #   Deterministic ADA/IBC/custom compliance checker
     takeoff_engine     #   Automated quantity extraction
     health_checker     #   Drawing quality metrics

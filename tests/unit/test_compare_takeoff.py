@@ -71,7 +71,7 @@ def test_signed_schedule_reconciles_mixed_units_and_evidence(tmp_path, capsys):
         assert source["excluded_paper_entities"] == 1
         assert source["unmeasured_model_entities"] == {"TEXT": 1}
     rows = {r["scope"]: r for r in data["rows"]}
-    assert data["version"] == 12
+    assert data["version"] == 13
     assert rows["0"]["before"] == rows["0"]["after"] == 1.57
     assert rows["WALLS"]["delta"] == 4 and rows["WALLS"]["before"] == 70
     assert rows["Room area at elevation 0 ft"]["delta"] == pytest.approx(20, abs=0.04)
@@ -398,7 +398,7 @@ def test_mixed_wall_revision_recovers_area_and_replays_original_schedule(tmp_pat
     assert main(["compare-takeoff", before, after, "--unit", "ft", "--output", str(out)]) == 0
     result = json.loads(out.read_bytes())
     row = next(row for row in result["rows"] if row["category"] == "area")
-    assert (result["version"], row["before"], row["after"], row["delta"]) == (12, 100, 120, 20)
+    assert (result["version"], row["before"], row["after"], row["delta"]) == (13, 100, 120, 20)
     assert row["after_items"][0]["entity_handles"] == ["2F", "30", "34"]
     for schedule, delta in ((out, "+20.00"), (seeds / "v11.json", "-100.00")):
         capsys.readouterr()
@@ -409,3 +409,36 @@ def test_mixed_wall_revision_recovers_area_and_replays_original_schedule(tmp_pat
             == 0
         )
         assert f"{delta} sq_ft" in capsys.readouterr().out
+
+
+def test_native_wall_revisions_report_only_real_area_changes(tmp_path):
+    from cad_dxf_agent.core.takeoff_comparison import TakeoffComparison, compare_takeoff
+
+    seeds = Path(__file__).parents[1] / "fixtures/revision/native_wall_area"
+    before, after = seeds / "issued.dxf", seeds / "revised.dxf"
+    old = TakeoffComparison.model_validate_json((seeds / "v12.json").read_bytes())
+    assert compare_takeoff(before, after, unit="ft", version=12) == old
+    assert next(r for r in old.rows if r.category == "area").delta == 0.36
+    for unit, expected in (("ft", 6458.36), ("m", 600.0), ("mm", 600001400.0)):
+        row = next(
+            r for r in compare_takeoff(before, after, unit=unit).rows if r.category == "area"
+        )
+        assert (row.before, row.after, row.delta, row.status) == (
+            expected,
+            expected,
+            0,
+            "unchanged",
+        )
+        assert row.after_items[0].entity_handles == ["2F", "30", "31"]
+        assert "native wall coordinates" in row.after_items[0].notes
+
+    drawing = ezdxf.readfile(after)
+    for e in drawing.modelspace():
+        if e.dxftype() == "LWPOLYLINE":
+            e.set_points([(x + (1000 if x > 400000 else 0), y) for x, y in e.get_points("xy")])
+        elif e.dxf.start.x > 400000:
+            e.dxf.start = e.dxf.start + (1000, 0, 0)
+    widened = tmp_path / "widened.dxf"
+    drawing.saveas(widened)
+    area = next(r for r in compare_takeoff(before, widened, unit="mm").rows if r.category == "area")
+    assert (area.delta, area.status) == (10000020, "changed")

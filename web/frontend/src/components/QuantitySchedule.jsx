@@ -26,6 +26,9 @@ function Handles({ label, items, missing = [], boundaries = [] }) {
   return (
     <div>
       {label} handles · {handles.join(', ') || 'None'}
+      {items.filter(item => item.category === 'area' && item.notes).map(item => (
+        <div key={item.zone_id}>{item.name} · {item.notes}</div>
+      ))}
       {boundaries.map(boundary => <div key={boundary.handle}>
         {boundary.entity_type} {boundary.handle} · {boundary.reason} · {boundary.layout}, elevation {boundary.elevation}
       </div>)}

@@ -250,6 +250,7 @@ async def detect_zones(
                 "source_handles": z.source_handles,
                 "label_handles": z.label_handles,
                 "classification_basis": z.classification_basis,
+                "wall_geometry": z.wall_geometry,
                 "perimeter": z.perimeter,
                 "centroid": {"x": z.centroid.x, "y": z.centroid.y, "z": z.centroid.z},
                 "boundary_points": len(z.boundary),

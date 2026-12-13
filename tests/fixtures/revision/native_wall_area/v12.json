@@ -1,0 +1,108 @@
+{
+  "version": 12,
+  "unit": "ft",
+  "join_mm": 0.5,
+  "before": {
+    "filename": "issued.dxf",
+    "sha256": "537aa76c6c87eba888baedb50b860f3bd65ae1d86a37d749f4b139fd815dd3fd",
+    "layout": "Model",
+    "drawing_unit": "millimeters",
+    "excluded_paper_entities": 0,
+    "unmeasured_model_entities": {},
+    "unsupported_types_in_file": [],
+    "room_warnings": []
+  },
+  "after": {
+    "filename": "revised.dxf",
+    "sha256": "9a27976b52917a40a6abd6ba22b075a0a6ef675d95ed4026c1f78b6de8b8f293",
+    "layout": "Model",
+    "drawing_unit": "millimeters",
+    "excluded_paper_entities": 0,
+    "unmeasured_model_entities": {},
+    "unsupported_types_in_file": [],
+    "room_warnings": []
+  },
+  "rows": [
+    {
+      "row_id": "9c3d1279d665a52b1f4425b785d50277e9791e60e7eb775b0a5431ba5ef74215",
+      "category": "area",
+      "scope": "Room area at elevation 0 ft",
+      "unit": "sq_ft",
+      "before": 6458.36,
+      "after": 6458.72,
+      "delta": 0.36,
+      "status": "changed",
+      "before_items": [
+        {
+          "name": "Hallway (f493206c)",
+          "category": "area",
+          "quantity": 6458.36,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "f493206c9080",
+          "entity_handles": [
+            "2F"
+          ],
+          "notes": "Perimeter: 459.3 ft, floor elevation 0 ft, type basis: aspect_ratio"
+        }
+      ],
+      "after_items": [
+        {
+          "name": "Hallway (930c1c37)",
+          "category": "area",
+          "quantity": 6458.72,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "930c1c37de27",
+          "entity_handles": [
+            "2F",
+            "30",
+            "31"
+          ],
+          "notes": "Perimeter: 459.3 ft, floor elevation 0 ft, type basis: aspect_ratio"
+        }
+      ],
+      "floor_elevation_mm": 0.0
+    },
+    {
+      "row_id": "ffcf7f957b2e6dd907671909135f2572606cb34678cb410b76d527c0ff66677b",
+      "category": "linear",
+      "scope": "A-WALL",
+      "unit": "ft",
+      "before": 459.32,
+      "after": 459.32,
+      "delta": 0.0,
+      "status": "unchanged",
+      "before_items": [
+        {
+          "name": "Linear on 'A-WALL'",
+          "category": "linear",
+          "quantity": 459.32,
+          "unit": "ft",
+          "source_layer": "A-WALL",
+          "zone_id": null,
+          "entity_handles": [
+            "2F"
+          ],
+          "notes": "1 segment(s)"
+        }
+      ],
+      "after_items": [
+        {
+          "name": "Linear on 'A-WALL'",
+          "category": "linear",
+          "quantity": 459.32,
+          "unit": "ft",
+          "source_layer": "A-WALL",
+          "zone_id": null,
+          "entity_handles": [
+            "2F",
+            "30",
+            "31"
+          ],
+          "notes": "3 segment(s)"
+        }
+      ]
+    }
+  ]
+}
