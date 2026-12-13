@@ -306,6 +306,10 @@ def _measure_zone_areas(
         notes = f"Perimeter: {zone.perimeter * factor:.1f}{suffix}"
         if zone.centroid.z is not None:
             notes += f", floor elevation {zone.centroid.z * factor:.12g}{suffix}"
+        if zone.classification_basis:
+            notes += f", type basis: {zone.classification_basis}"
+            if zone.label_handles:
+                notes += f" (text handles: {', '.join(zone.label_handles)})"
         items.append(
             TakeoffReportItem(
                 name=f"{zone_type.replace('_', ' ').title()} ({zone.zone_id[:8]})",

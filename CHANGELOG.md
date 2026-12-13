@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Room labels now apply only to the enclosure containing their text anchor, and room-size estimates use consistent physical units. Version 8 recognizes walls on implicit DXF layers and identifies label evidence and conflicting labels. Earlier schedules retain their original verification rules.
 - Standalone takeoff shows an unavailable total when a layer contains unmeasured paths. CSV leaves the quantity blank, and JSON preserves the measured portions and the handles that need review.
 - Signed quantity comparisons now flag incomplete linear totals by source layer. Version 7 keeps an unmeasured spline or fitted polyline from appearing as a removal or zero change, and includes its source handle in the review.
 

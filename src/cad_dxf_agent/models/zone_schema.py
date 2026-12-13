@@ -7,6 +7,7 @@ and connected LINE segment cycles. Used by the detect_zones stage handler.
 from __future__ import annotations
 
 import hashlib
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -25,6 +26,11 @@ def _deterministic_zone_id(boundary: list[Point2D], source_handles: list[str]) -
     return digest[:12]
 
 
+ClassificationBasis = Literal[
+    "label", "conflicting_labels", "aspect_ratio", "area_sq_ft", "unknown_scale"
+]
+
+
 class DetectedZone(BaseModel):
     """A single enclosed zone detected from drawing geometry."""
 
@@ -36,6 +42,8 @@ class DetectedZone(BaseModel):
     perimeter: float
     centroid: Point2D
     inferred_type: str | None = None
+    classification_basis: ClassificationBasis | None = None
+    label_handles: list[str] = Field(default_factory=list)
     source_handles: list[str] = Field(default_factory=list)
     confidence: float = 1.0
 

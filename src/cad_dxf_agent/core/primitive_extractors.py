@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from itertools import chain
 
 from cad_dxf_agent.models.cad_schema import DrawingContext, EntityType
 
@@ -151,12 +152,17 @@ _MEP_PATTERNS = re.compile(
 )
 
 
-def classify_layers(context: DrawingContext) -> LayerClassification:
+def classify_layers(
+    context: DrawingContext, *, include_entity_layers: bool = False
+) -> LayerClassification:
     """Classify layers by their apparent purpose based on naming patterns."""
     result = LayerClassification()
 
-    for layer in context.layers:
-        name = layer.name
+    names = [layer.name for layer in context.layers]
+    if include_entity_layers:
+        # DXF entities can use an implicit layer or a different casing of a declared name.
+        names = list(dict.fromkeys(chain(names, (entity.layer for entity in context.entities))))
+    for name in names:
         if _STRUCTURAL_PATTERNS.search(name):
             result.structural.append(name)
         elif _ANNOTATION_PATTERNS.search(name):
