@@ -1,0 +1,143 @@
+%PDF-1.3
+%יכס¿
+1 0 obj
+<<
+/Count 3
+/Kids [3 0 R
+5 0 R
+7 0 R]
+/MediaBox [0 0 200 300]
+/Type /Pages
+>>
+endobj
+2 0 obj
+<<
+/OpenAction [3 0 R /FitH null]
+/PageLayout /OneColumn
+/Pages 1 0 R
+/Type /Catalog
+>>
+endobj
+3 0 obj
+<<
+/Contents 4 0 R
+/Parent 1 0 R
+/Resources 10 0 R
+/Type /Page
+>>
+endobj
+4 0 obj
+<<
+/Length 133
+>>
+stream
+2 J
+0.57 w
+BT /F1 14.00 Tf ET
+BT 20.00 265.00 Td (Floor plan) Tj ET
+20.00 240.00 150.00 -120.00 re S
+90.00 240.00 m 90.00 120.00 l S
+
+endstream
+endobj
+5 0 obj
+<<
+/Contents 6 0 R
+/Parent 1 0 R
+/Resources 11 0 R
+/Type /Page
+>>
+endobj
+6 0 obj
+<<
+/Length 135
+>>
+stream
+2 J
+0.57 w
+BT /F1 14.00 Tf ET
+BT 20.00 265.00 Td (Roof detail) Tj ET
+20.00 240.00 150.00 -120.00 re S
+20.00 120.00 m 170.00 240.00 l S
+
+endstream
+endobj
+7 0 obj
+<<
+/Contents 8 0 R
+/Parent 1 0 R
+/Resources 12 0 R
+/Type /Page
+>>
+endobj
+8 0 obj
+<<
+/Length 135
+>>
+stream
+2 J
+0.57 w
+BT /F1 14.00 Tf ET
+BT 20.00 265.00 Td (Roof detail) Tj ET
+20.00 240.00 150.00 -120.00 re S
+20.00 120.00 m 170.00 240.00 l S
+
+endstream
+endobj
+9 0 obj
+<<
+/BaseFont /Helvetica
+/Encoding /WinAnsiEncoding
+/Subtype /Type1
+/Type /Font
+>>
+endobj
+10 0 obj
+<<
+/Font <</F1 9 0 R>>
+/ProcSet [/PDF /Text /ImageB /ImageC /ImageI]
+>>
+endobj
+11 0 obj
+<<
+/Font <</F1 9 0 R>>
+/ProcSet [/PDF /Text /ImageB /ImageC /ImageI]
+>>
+endobj
+12 0 obj
+<<
+/Font <</F1 9 0 R>>
+/ProcSet [/PDF /Text /ImageB /ImageC /ImageI]
+>>
+endobj
+13 0 obj
+<<
+/CreationDate (D:20260101000000Z)
+>>
+endobj
+xref
+0 14
+0000000000 65535 f 
+0000000015 00000 n 
+0000000108 00000 n 
+0000000211 00000 n 
+0000000292 00000 n 
+0000000476 00000 n 
+0000000557 00000 n 
+0000000743 00000 n 
+0000000824 00000 n 
+0000001010 00000 n 
+0000001107 00000 n 
+0000001195 00000 n 
+0000001283 00000 n 
+0000001371 00000 n 
+trailer
+<<
+/Size 14
+/Root 2 0 R
+/Info 13 0 R
+/ID [<B92C22E3961CD253F5D4775E4BE84690><B92C22E3961CD253F5D4775E4BE84690>]
+>>
+startxref
+1427
+%%EOF

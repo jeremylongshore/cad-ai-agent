@@ -1,3 +1,4 @@
+import SheetMatches from './SheetMatches';
 import DocumentCard from './DocumentCard';
 import DocumentUploadButton from './DocumentUploadButton';
 import StorageIndicator from './StorageIndicator';
@@ -163,6 +164,8 @@ export default function DocumentLibrary({
           />
         ))}
       </div>
+
+      <SheetMatches />
 
       {/* Compare from library button (only visible when 2+ documents exist) */}
       {documents.length >= 2 && onCompareOpen && (

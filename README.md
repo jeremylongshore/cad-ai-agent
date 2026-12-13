@@ -96,6 +96,13 @@ the media and crop boxes, visible bounds, rotation, and PDF UserUnit. The six va
 
 ### Match sheets across drawing revisions
 
+In the workstation, open **Documents → Match sheet sets**, choose a before and after PDF or DXF,
+then select **Compare sheets**. Inspect the evidence for automatic matches and the candidate
+locators for unresolved sheets. Open either PDF to check the originals. Use **Confirm pair** to
+record a decision or **Undo pair** to restore automatic matching. **Download sheet report** saves
+both source manifests, SHA-256 hashes, accepted pairs and outstanding sheets. The comparison uses
+temporary uploads and works with an empty library. To apply reviewed PDF label sidecars, use the CLI.
+
 Run `cad-analyze match-sheets before.pdf after.pdf` to see which pages correspond
 after a set is reordered. For two native DXFs, a shared drawing fingerprint and
 layout block-record handle can identify a renamed layout. You can also compare a printed

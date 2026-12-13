@@ -1,0 +1,22 @@
+.sheet-review {
+  margin: auto;
+  width: min(44rem, calc(100% - 2rem));
+  max-height: 88vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  padding: var(--space-5);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+}
+.sheet-review::backdrop { background: rgb(0 0 0 / 60%); }
+.sheet-review header { display: flex; align-items: center; justify-content: space-between; }
+.sheet-review h2, .sheet-review h3, .sheet-review h4 { margin: var(--space-2) 0; }
+.sheet-review p, .sheet-review ul, .sheet-review fieldset { margin: var(--space-3) 0; }
+.sheet-review ul { padding-inline-start: 1.2rem; }
+.sheet-review li { margin-block: var(--space-2); }
+.sheet-review fieldset { min-width: 0; border: 1px solid var(--border-default); padding: var(--space-3); }
+.sheet-review__columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--space-3); margin-block: var(--space-3); }
+.sheet-review label { display: grid; gap: var(--space-1); }
+.sheet-review input, .sheet-review select { width: 100%; min-width: 0; }

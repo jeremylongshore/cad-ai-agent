@@ -51,7 +51,7 @@ async function request(path, options = {}) {
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    const libraryRequest = path.startsWith('/api/documents/quantities') || path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
+    const libraryRequest = path === '/api/sheet-matches' || path.startsWith('/api/documents/quantities') || path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
     const bundleUnavailable = path.startsWith('/api/revision/download?') && typeof body.detail === 'string' && body.detail.startsWith('No bundle available');
     const missingSession = !bundleUnavailable && !libraryRequest && (res.status === 404 || /not found/i.test(body.detail || ''));
     const detail = Array.isArray(body.detail) ? body.detail.map(item => item.msg).join(' · ') : body.detail;
@@ -413,4 +413,14 @@ export async function v2Apply(sessionId, planId) {
     body: JSON.stringify({ session_id: sessionId, plan_id: planId }),
   });
   return res.json();
+}
+
+export async function matchSheetSets(before, after, pairs) {
+  const body = new FormData();
+  body.append('before', before);
+  body.append('after', after);
+  body.append('pairs', JSON.stringify(pairs));
+  const response = await request('/api/sheet-matches', { method: 'POST', body, _timeout: UPLOAD_TIMEOUT_MS });
+  const file = await response.blob();
+  return { file, report: JSON.parse(await file.text()) };
 }

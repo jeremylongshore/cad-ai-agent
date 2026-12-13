@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Match PDF pages and DXF layouts across revisions in the workstation, resolve ambiguous pairs and download their source manifests and evidence.
+
 - Inspect the highlighted before and after source drawings for a quantity row in the workstation, including model-space coordinates, handles and a full-size view.
 - Accept, correct, reopen or raise an RFI on a measured quantity in the workstation. Save and reopen estimator decisions as portable JSON and include the reviewed amounts in the downloaded packet.
 - Measure a quantity schedule from two saved library DXFs in the browser and download the original drawings, measured spreadsheet, PDF highlights and portable estimator review together.

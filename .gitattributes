@@ -8,6 +8,7 @@
 
 # Binary
 *.dxf binary
+*.pdf binary
 *.png binary
 *.ico binary
 *.exe binary
