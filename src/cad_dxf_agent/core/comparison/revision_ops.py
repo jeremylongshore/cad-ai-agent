@@ -13,7 +13,7 @@ from ...models.comparison_schema import (
     RevisionOp,
     RevisionOpType,
 )
-from .annotations import mtext_columns
+from .annotations import mtext_edit_payload
 from .appearance import describe_appearance
 from .block_definitions import block_review_note
 from .block_references import array_description
@@ -269,15 +269,22 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
         )
 
     # Text modification
-    if "text_content" in mods:
-        mod = mods["text_content"]
-        forward, reverse = {"new_text": mod["to"]}, {"new_text": mod["from"]}
+    if "text_content" in mods or "mtext_formatting" in mods:
+        forward = {"new_text": change.revision_snapshot.text_content}
+        reverse = {"new_text": change.master_snapshot.text_content}
+        description = mods.get("mtext_formatting") or (
+            f"Change text from {reverse['new_text']!r} to {forward['new_text']!r}"
+        )
         for payload, snap in (
             (forward, change.revision_snapshot),
             (reverse, change.master_snapshot),
         ):
             if snap.entity_type.value == "MTEXT" and (record := snap.attributes.get("annotation")):
-                payload["mtext_columns"] = mtext_columns(record)
+                payload.update(
+                    mtext_edit_payload(
+                        record, change.master_snapshot.attributes.get("annotation", {})
+                    )
+                )
         ops.append(
             RevisionOp(
                 op_id=_make_id(),
@@ -289,7 +296,7 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
                 reverse=reverse,
                 confidence=change.confidence,
                 match_method=change.match_method,
-                description=f"Change text from {mod['from']!r} to {mod['to']!r}",
+                description=description,
             )
         )
 

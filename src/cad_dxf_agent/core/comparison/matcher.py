@@ -19,6 +19,7 @@ from ...models.comparison_schema import (
     ScoredMatch,
 )
 from ...otel import get_tracer
+from .annotations import mtext_format_key
 from .ellipse import ellipse_fingerprint
 from .polyline import active_segments
 from .scorer import find_candidates, score_match
@@ -140,6 +141,8 @@ def _fingerprint(snap: GeometrySnapshot) -> str:
     ]
     if snap.text_geometry and snap.text_geometry.height is not None:
         parts.append(f"height={snap.text_geometry.height:.12g}")
+    if snap.entity_type.value == "MTEXT" and (record := snap.attributes.get("annotation")):
+        parts.append(json.dumps(mtext_format_key(record)))
     if appearance := snap.attributes.get("appearance"):
         parts.append(json.dumps(appearance, sort_keys=True))
     if snap.entity_type.value == "ELLIPSE" and {"major_axis", "ratio"} <= snap.attributes.keys():

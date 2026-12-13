@@ -337,6 +337,14 @@ class RevisionApplier:
             if "mtext_columns" in op.forward:
                 columns = [entity, *(entity.columns.linked_columns if entity.columns else [])]
                 content = op.forward["mtext_columns"]
+                layout = entity.columns
+                if "mtext_layout" in op.forward and op.forward["mtext_layout"] != [
+                    int(layout.column_type) if layout else None,
+                    layout.count if layout else None,
+                ]:
+                    raise ValueError(
+                        "Cannot apply MTEXT content across incompatible column layouts."
+                    )
                 if len(columns) != len(content) or not all(isinstance(c, str) for c in content):
                     raise ValueError(
                         "Cannot apply MTEXT wording across incompatible column layouts."
@@ -358,7 +366,7 @@ class RevisionApplier:
             op_type=op.op_type,
             success=True,
             entity_handle=op.target_handle,
-            description=f"Text changed to {new_text!r}",
+            description=op.description or f"Text changed to {new_text!r}",
         )
 
     def _apply_modify_geometry(self, op: RevisionOp) -> AppliedRevisionOp:

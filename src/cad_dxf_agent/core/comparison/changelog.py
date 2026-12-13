@@ -227,6 +227,8 @@ def _describe_modified(change: EntityChange) -> str:
             )
         if "block_definition" in change.modifications:
             parts.append(f"revised block definition {change.modifications['block_definition']}")
+        if "mtext_formatting" in change.modifications:
+            parts.append(change.modifications["mtext_formatting"])
         if "text_content" in change.modifications:
             tc = change.modifications["text_content"]
             parts.append(f'text: "{tc["from"]}" → "{tc["to"]}"')

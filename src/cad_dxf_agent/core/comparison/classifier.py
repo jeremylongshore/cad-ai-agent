@@ -16,6 +16,7 @@ from ...models.comparison_schema import (
     MatchResult,
 )
 from ...otel import get_tracer
+from .annotations import describe_mtext_format, mtext_format_key
 from .block_references import array_change
 from .polyline import active_segments
 
@@ -280,6 +281,12 @@ def _geometry_changes(a: GeometrySnapshot, b: GeometrySnapshot) -> dict[str, obj
             changes["vertex_shape"] = {"from": old_shape, "to": new_shape}
     if a.entity_type == EntityType.ELLIPSE and b.entity_type == EntityType.ELLIPSE:
         changes.update(_ellipse_changes(a, b))
+    if a.entity_type == b.entity_type == EntityType.MTEXT and a.text_content == b.text_content:
+        old_note, new_note = a.attributes.get("annotation"), b.attributes.get("annotation")
+        if old_note and new_note:
+            original, revised = mtext_format_key(old_note), mtext_format_key(new_note)
+            if original != revised:
+                changes["mtext_formatting"] = describe_mtext_format(original, revised)
     if a.text_geometry and b.text_geometry:
         old_height, new_height = a.text_geometry.height, b.text_geometry.height
         if (
