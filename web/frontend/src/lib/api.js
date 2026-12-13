@@ -425,3 +425,15 @@ export async function matchSheetSets(before, after, pairs, savedReport) {
   const file = await response.blob();
   return { file, report: JSON.parse(await file.text()) };
 }
+
+export async function loadPdfPage(sessionId, page) {
+  const res = await request(`/api/pdf/page?session_id=${encodeURIComponent(sessionId)}&page=${page}`);
+  return { frame: JSON.parse(res.headers.get('X-PDF-Frame')), count: Number(res.headers.get('X-PDF-Pages')), blob: await res.blob() };
+}
+
+export async function submitPdfEvidence(operation, data) {
+  const res = await request(`/api/pdf/${operation}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
+  });
+  return res.json();
+}

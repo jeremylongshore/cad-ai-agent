@@ -1,0 +1,19 @@
+.pdf-ruler { display:flex; flex:1; flex-direction:column; min-height:265px; min-width:0; gap:var(--space-2); }
+.pdf-ruler[hidden], .preview__image-wrap[hidden] { display:none; }
+.pdf-ruler nav, .pdf-ruler__actions, .pdf-ruler__inputs, .pdf-ruler__inputs form { display:flex; flex-wrap:wrap; gap:var(--space-2); align-items:center; }
+.pdf-ruler nav { justify-content:center; }
+.pdf-ruler__actions, .pdf-ruler__inputs { font-size:var(--text-sm); }
+.pdf-ruler__actions span { color:var(--text-secondary); }
+.pdf-ruler__inputs input { width:5.5rem; }
+.pdf-ruler__file { position:relative; cursor:pointer; text-decoration:underline; }
+.pdf-ruler__file:focus-within { outline:2px solid currentColor; }
+.pdf-ruler__file input { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer; }
+.pdf-ruler__canvas { position:relative; overflow:auto; flex:1; min-width:0; min-height:200px; border:1px solid var(--border-default); border-radius:var(--radius-md); background:white; }
+.pdf-ruler__sheet { position:absolute; inset:0; width:100%; height:100%; }
+.pdf-ruler__sheet.is-picking { cursor:crosshair; }
+.pdf-ruler__viewport { fill:none; stroke:#2167a0; stroke-dasharray:5 3; vector-effect:non-scaling-stroke; }
+.pdf-ruler__line { stroke:#bd3c12; stroke-width:2; vector-effect:non-scaling-stroke; }
+.pdf-ruler__point { fill:white; stroke:#bd3c12; stroke-width:2; vector-effect:non-scaling-stroke; }
+.pdf-ruler__reference { stroke:#2167a0; stroke-width:2; vector-effect:non-scaling-stroke; }
+.pdf-ruler__scales summary { cursor:pointer; }
+.pdf-ruler__scales ul { max-height:7rem; overflow:auto; padding-inline-start:1.25rem; }

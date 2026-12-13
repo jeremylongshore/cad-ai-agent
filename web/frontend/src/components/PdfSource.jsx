@@ -1,0 +1,192 @@
+import { useEffect, useRef, useState } from 'react';
+import { loadPdfPage, saveBlob, submitPdfEvidence } from '../lib/api';
+import './PdfSource.css';
+
+const units = ['ft', 'in', 'yd', 'mm', 'cm', 'm'];
+const instructions = {
+  scale: ['Select one corner of the detail viewport.', 'Select the opposite viewport corner.', 'Select the start of the printed reference dimension.', 'Select the end of the printed reference dimension.'],
+  length: ['Select the start of the length.', 'Select the end of the length.'],
+};
+
+function saveEvidence(value, filename) {
+  saveBlob(new Blob([JSON.stringify(value, null, 2) + '\n'], { type: 'application/json' }), filename);
+}
+
+function UnitSelect({ value, onChange, label, disabled }) {
+  return <label>{label} <select value={value} disabled={disabled} onChange={event => onChange(event.target.value)}>
+    {units.map(unit => <option key={unit}>{unit}</option>)}
+  </select></label>;
+}
+
+function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration }) {
+  const [mode, setMode] = useState(null);
+  const [actualSize, setActualSize] = useState(false);
+  const [points, setPoints] = useState([]);
+  const [reference, setReference] = useState('');
+  const [unit, setUnit] = useState('ft');
+  const [xy, setXY] = useState(['', '']);
+  const [result, setResult] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const group = useRef(null);
+  const live = useRef(false);
+  useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
+  const { width, height, page } = frame;
+  const swapped = rotation === 90 || rotation === 270;
+  const transform = { 0: '', 90: `translate(${height} 0) rotate(90)`, 180: `translate(${width} ${height}) rotate(180)`, 270: `translate(0 ${width}) rotate(270)` }[rotation];
+  const renderScale = Math.min(150 / 72, 4096 / Math.max(width, height));
+  const viewWidth = swapped ? height : width;
+  const viewHeight = swapped ? width : height;
+  const steps = instructions[mode] || [];
+  const picking = !busy && points.length < steps.length;
+  const scales = calibration?.viewports.filter(record => record.frame.page === page) || [];
+  const basename = `pdf-${frame.source_sha256.slice(0, 12)}`;
+
+  function start(next) {
+    setMode(next);
+    setPoints([]);
+    setResult(null);
+    setError('');
+    setXY(['', '']);
+    if (next === 'scale') setReference('');
+  }
+  function addPoint(x, y) {
+    if (!picking) return;
+    if (!(x >= 0 && x <= width && y >= 0 && y <= height)) {
+      setError('Choose a point inside the displayed page.'); return;
+    }
+    setError(''); setXY(['', '']); setPoints([...points, [x, y]]);
+  }
+  function removeViewport(record) {
+    const remaining = calibration.viewports.filter(item => item !== record);
+    setCalibration(remaining.length ? { ...calibration, viewports: remaining } : null);
+    start(null);
+  }
+  function pick(event) {
+    if (!picking || !group.current) return;
+    const matrix = group.current.getScreenCTM();
+    if (!matrix) return;
+    const { x, y } = new DOMPoint(event.clientX, event.clientY).matrixTransform(matrix.inverse());
+    addPoint(x, y);
+  }
+  async function submit(operation, getData) {
+    setBusy(true); setError('');
+    try {
+      const value = await submitPdfEvidence(operation, { session_id: sessionId, frame, ...await getData() });
+      if (!live.current) return;
+      if (operation === 'calibration') {
+        setCalibration(value);
+        start(null);
+      } else {
+        setResult(value); setMode(null); setPoints([]);
+      }
+    } catch (err) {
+      if (live.current) setError(err.message);
+    } finally {
+      if (live.current) setBusy(false);
+    }
+  }
+  function confirm() {
+    if (mode === 'length') {
+      return submit('length', () => ({ calibration_json: JSON.stringify(calibration), line: points, unit }));
+    }
+    const [[x1, y1], [x2, y2], a, b] = points;
+    const record = { frame, viewport: [Math.min(x1,x2), Math.min(y1,y2), Math.max(x1,x2), Math.max(y1,y2)],
+      reference: [a,b], distance: Number(reference), unit };
+    return submit('calibration', () => ({ calibration_json: JSON.stringify({
+      schema_version: 1, viewports: [...(calibration?.viewports || []), record],
+    }) }));
+  }
+  const viewport = mode === 'scale' && points.length >= 2 ? points.slice(0,2) : null;
+  const line = mode === 'scale' ? points.slice(2) : result?.line || points;
+  return <>
+    <div className="pdf-ruler__actions">
+      <button className="btn btn--ghost btn--sm" aria-pressed={actualSize} onClick={() => setActualSize(!actualSize)}>
+        {actualSize ? 'Fit page' : 'View actual size'}
+      </button>
+      <button className="btn btn--ghost btn--sm" disabled={busy || !!mode} onClick={() => start('scale')}>Calibrate viewport</button>
+      <button className="btn btn--ghost btn--sm" disabled={busy || !!mode || !scales.length} onClick={() => start('length')}>Measure length</button>
+      <label className="pdf-ruler__file">Open calibration
+        <input type="file" accept=".json,application/json" disabled={busy || !!mode} onChange={event => {
+          const file = event.target.files[0]; event.target.value = '';
+          if (file) submit('calibration', async () => ({ calibration_json: await file.text() }));
+        }} />
+      </label>
+      {calibration && <button className="btn btn--ghost btn--sm" disabled={busy || !!mode} onClick={() => saveEvidence(calibration, basename + '-calibration.json')}>Save calibration</button>}
+      {scales.length ? <details className="pdf-ruler__scales">
+        <summary>{scales.length} calibrated {scales.length === 1 ? 'viewport' : 'viewports'} on this page</summary>
+        <ul>{scales.map((record, index) => <li key={index}>
+          {record.distance} {record.unit} · reference {record.reference.map(point => `(${point.map(n => Number(n.toFixed(2))).join(', ')})`).join(' to ')}
+          <button className="btn btn--ghost btn--sm" disabled={busy || !!mode} onClick={() => removeViewport(record)}>Remove viewport</button>
+        </li>)}</ul>
+      </details> : <span>Page has no calibrated viewport</span>}
+    </div>
+    {mode && <div className="pdf-ruler__inputs">
+      {picking && <form onSubmit={event => { event.preventDefault(); addPoint(Number(xy[0]), Number(xy[1])); }}>
+        <span role="status">{steps[points.length]}</span>
+        {['X','Y'].map((axis, i) => <label key={axis}>Page {axis} <input type="number" required step="any" min="0" max={i ? height : width} value={xy[i]}
+          onChange={e => setXY(xy.map((v,j) => j === i ? e.target.value : v))} /></label>)}
+        <button className="btn btn--ghost btn--sm">Add point</button>
+      </form>}
+      {points.length > 0 && <output aria-label="Picked PDF coordinates">{points.map(([x,y]) => `(${Number(x.toFixed(2))}, ${Number(y.toFixed(2))})`).join(' · ')}</output>}
+      {points.length > 0 && <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => { setPoints(points.slice(0,-1)); setError(''); }}>Undo point</button>}
+      {mode === 'scale' && <label>Known distance <input type="number" min="0" step="any" value={reference} disabled={busy} onChange={e => setReference(e.target.value)} /></label>}
+      <UnitSelect label={mode === 'scale' ? 'Reference unit' : 'Length unit'} value={unit} onChange={setUnit} disabled={busy} />
+      <button className="btn btn--primary btn--sm" disabled={busy || points.length !== steps.length || (mode === 'scale' && !(Number(reference) > 0))} onClick={confirm}>
+        {mode === 'scale' ? 'Confirm scale' : 'Calculate length'}
+      </button>
+      <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => start(null)}>Cancel</button>
+    </div>}
+    {error && <p role="alert">{error}</p>}
+    {result && <div className="pdf-ruler__actions"><strong role="status">{Number(result.physical_length.toPrecision(8))} {result.unit}</strong>
+      <button className="btn btn--ghost btn--sm" onClick={() => saveEvidence(result, basename + '-page-' + page + '-length.json')}>Save measurement</button></div>}
+    <div className="pdf-ruler__canvas" role="region" aria-label="PDF drawing view" tabIndex={actualSize ? 0 : undefined}>
+    <svg style={actualSize ? { width: Math.ceil(viewWidth * renderScale), height: Math.ceil(viewHeight * renderScale) } : undefined} className={'pdf-ruler__sheet' + (picking ? ' is-picking' : '')} viewBox={`0 0 ${viewWidth} ${viewHeight}`}
+      role="img" aria-label={`Original PDF page ${page} drawing preview`} onClick={pick}>
+      <g ref={group} transform={transform || undefined}>
+        <image href={url} width={width} height={height} preserveAspectRatio="none" />
+        {scales.map((r,i) => <rect key={i} className="pdf-ruler__viewport" x={r.viewport[0]} y={r.viewport[1]} width={r.viewport[2]-r.viewport[0]} height={r.viewport[3]-r.viewport[1]} />)}
+        {scales.map((r,i) => <line key={i} className="pdf-ruler__reference" x1={r.reference[0][0]} y1={r.reference[0][1]} x2={r.reference[1][0]} y2={r.reference[1][1]} />)}
+        {viewport && <rect className="pdf-ruler__viewport" x={Math.min(viewport[0][0],viewport[1][0])} y={Math.min(viewport[0][1],viewport[1][1])} width={Math.abs(viewport[0][0]-viewport[1][0])} height={Math.abs(viewport[0][1]-viewport[1][1])} />}
+        {line.length === 2 && <line className="pdf-ruler__line" x1={line[0][0]} y1={line[0][1]} x2={line[1][0]} y2={line[1][1]} />}
+        {(result?.line || points).map(([x,y],i) => <circle key={i} cx={x} cy={y} r={Math.max(width,height)/170} className="pdf-ruler__point" />)}
+      </g>
+    </svg>
+    </div>
+  </>;
+}
+
+export default function PdfSource({ sessionId, fileInfo, firstUrl, rotation, hidden }) {
+  const [page, setPage] = useState(1);
+  const [count, setCount] = useState(fileInfo.pdf_page_count || 1);
+  const [loaded, setLoaded] = useState(null);
+  const [failed, setFailed] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const [calibration, setCalibration] = useState(null);
+  const firstFrame = fileInfo.pdf_first_frame;
+  const cached = page === 1 && firstFrame && firstUrl;
+  useEffect(() => {
+    if (cached) return;
+    let live = true, url;
+    loadPdfPage(sessionId, page).then(data => {
+      if (!live) return;
+      url = URL.createObjectURL(data.blob);
+      setLoaded({ page, frame: data.frame, url }); setCount(data.count);
+    }).catch(err => { if (live) setFailed({page, message:err.message}); });
+    return () => { live = false; if (url) URL.revokeObjectURL(url); };
+  }, [sessionId, page, cached, attempt]);
+  const current = cached ? { frame:firstFrame, url:firstUrl } : loaded?.page === page && loaded;
+  function go(next) { setLoaded(null); setFailed(null); setPage(next); }
+  return <section className="pdf-ruler" hidden={hidden} aria-label="PDF source">
+    <nav aria-label="PDF pages">
+      <button className="btn btn--ghost btn--sm" disabled={page<=1} onClick={() => go(page-1)}>Previous page</button>
+      <label>Page <select aria-label="PDF page number" value={page} onChange={e => go(Number(e.target.value))}>
+        {Array.from({length:count},(_,i) => <option key={i} value={i+1}>{i+1}</option>)}
+      </select> of {count}</label>
+      <button className="btn btn--ghost btn--sm" disabled={page>=count} onClick={() => go(page+1)}>Next page</button>
+    </nav>
+    {current ? <Sheet key={page} sessionId={sessionId} frame={current.frame} url={current.url} rotation={rotation} calibration={calibration} setCalibration={setCalibration} />
+      : failed?.page === page ? <div><p role="alert">{failed.message}</p><button className="btn btn--ghost" onClick={() => {setFailed(null); setAttempt(attempt+1);}}>Retry page</button></div>
+      : <p role="status">Loading PDF page {page}…</p>}
+  </section>;
+}

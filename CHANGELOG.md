@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Navigate original PDF pages in the self-hosted workstation, calibrate a detail and measure a length. Download the calibration and trace for replay against the original PDF with the CLI.
+
 - Compare calibrated PDF lengths, routes and net areas across revisions. Replay both traces against the original sheets, export the signed change to CSV, and reopen the evidence with `review-pdf-change`. The installed example includes a dimensioned slab addendum.
 
 - Score a revision-review workflow against a pinned private corpus. Reports include per-project and per-format quantity and evidence accuracy, high-impact misses, unsupported tasks, and reviewer timing.

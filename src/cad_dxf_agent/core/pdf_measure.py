@@ -57,15 +57,19 @@ class ViewportCalibration(BaseModel):
 
 
 def read_evidence_json(path: Path):
+    return parse_evidence_json(path.read_bytes(), path.name)
+
+
+def parse_evidence_json(data: str | bytes, name: str):
     def unique_fields(pairs):
         fields = {}
-        for name, value in pairs:
-            if name in fields:
-                raise ValueError(f"duplicate field {name!r} in {path.name}")
-            fields[name] = value
+        for key, value in pairs:
+            if key in fields:
+                raise ValueError(f"duplicate field {key!r} in {name}")
+            fields[key] = value
         return fields
 
-    return json.loads(path.read_bytes(), object_pairs_hook=unique_fields)
+    return json.loads(data, object_pairs_hook=unique_fields)
 
 
 class CalibrationSet(BaseModel):

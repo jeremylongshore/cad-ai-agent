@@ -44,8 +44,9 @@ import re
 import shutil
 import sys
 from collections.abc import Awaitable, Callable
-from contextlib import ExitStack, asynccontextmanager, closing
+from contextlib import ExitStack, asynccontextmanager
 from importlib.resources import files
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 from typing import TYPE_CHECKING, Any, Literal
@@ -88,6 +89,13 @@ from .auth import (  # noqa: E402
 )
 from .revision_bundle import discard_bundle, open_archive, reset_review, seal_archive  # noqa: E402
 from .sheet_matching import compare_sources  # noqa: E402
+from .pdf_workstation import (  # noqa: E402
+    PdfCalibrationRequest,
+    PdfLengthRequest,
+    measure_source_length,
+    render_page,
+    review_calibration,
+)
 from .session import Session, SessionManager  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -206,6 +214,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-PDF-Frame", "X-PDF-Pages"],
 )
 
 
@@ -1467,7 +1476,8 @@ def _initialize_temporary_drawing(session: Session, filename: str, content: byte
     if ext == ".pdf":
         try:
             preview_path = session_dir / "original.png"
-            _render_pdf_page(upload_path, preview_path)
+            frame, count = render_page(upload_path, 1, preview_path)
+            session.file_info.update(pdf_first_frame=frame.model_dump(), pdf_page_count=count)
             session.original_render = preview_path
         except Exception as e:
             logger.warning("PDF preview render failed (non-fatal): %s", e, exc_info=True)
@@ -2889,6 +2899,56 @@ async def get_dxf_file(
     )
 
 
+def _session_pdf(session_id: str, uid: str) -> Path:
+    try:
+        session = session_mgr.get(session_id, uid)
+    except (KeyError, PermissionError) as exc:
+        raise HTTPException(status_code=404, detail="Session not found") from exc
+    source = session.original_path.parent / "upload.pdf"
+    if not source.is_file():
+        raise HTTPException(status_code=409, detail="This session has no original PDF.")
+    return source
+
+
+@app.get("/api/pdf/page")
+async def pdf_source_page(
+    session_id: str, page: int = Query(..., ge=1), user: dict = Depends(get_user)
+):
+    source = _session_pdf(session_id, user["uid"])
+    try:
+        with BytesIO() as png:
+            frame, count = render_page(source, page, png)
+            return Response(
+                png.getvalue(),
+                media_type="image/png",
+                headers={
+                    "X-PDF-Frame": frame.model_dump_json(),
+                    "X-PDF-Pages": str(count),
+                    "Cache-Control": "private, no-store",
+                },
+            )
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/pdf/calibration")
+async def pdf_calibration(body: PdfCalibrationRequest, user: dict = Depends(get_user)):
+    source = _session_pdf(body.session_id, user["uid"])
+    try:
+        return review_calibration(source, body)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/pdf/length")
+async def pdf_length(body: PdfLengthRequest, user: dict = Depends(get_user)):
+    source = _session_pdf(body.session_id, user["uid"])
+    try:
+        return measure_source_length(source, body)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.get("/api/render")
 async def render(
     session_id: str = Query(...),
@@ -3381,21 +3441,6 @@ async def revision_download(
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def _render_pdf_page(pdf_path: Path, output_path: Path, *, dpi: int = 150) -> None:
-    """Render the source page, including embedded images, inside a 4096-pixel box."""
-    import pypdfium2 as pdfium
-
-    with closing(pdfium.PdfDocument(pdf_path)) as doc:
-        doc.init_forms()
-        with closing(doc[0]) as page:
-            width, height = page.get_size()
-            if min(width, height, dpi) <= 0:
-                raise ValueError("PDF preview requires positive page dimensions and resolution")
-            scale = min(dpi / 72, 4096 / max(width, height))
-            with closing(page.render(scale=scale)) as bitmap:
-                bitmap.to_pil().save(output_path, format="PNG")
 
 
 def _convert_dwg_to_dxf(dwg_path: Path, output_dir: Path, dest_path: Path) -> list[str]:

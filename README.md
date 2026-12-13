@@ -162,9 +162,7 @@ without keeping a working DXF. Each page shows the source vectors, placed images
 fraction of page area covered by image bounding boxes, and imported geometry count.
 The page classification and its confidence are heuristic. The default PDF backend
 also reports omitted curve paths and lines or rectangles excluded by its size filter.
-The browser opens the original first page under **PDF page 1**, including scanned
-content. Switch to **Imported geometry** to inspect the editable DXF, or **Info**
-to review the per-page findings.
+The **Source PDF** tab opens the first page, including scanned content. Use the page selector to inspect another sheet. Switch to **Imported geometry** to inspect the editable DXF or **Info** to review import coverage.
 
 A new working DXF carries its PDF import status when geometry is missing or coverage
 could not be assessed. Automatic whole-drawing takeoff then asks for source review.
@@ -297,6 +295,18 @@ Verification checks the source revision, replays the trace and compares the quan
 and intersecting calibrations with the saved report. It also accepts older exterior-only
 area reports. Omit `--pdf` to verify with the `convert` extra alone. Exporting a marked
 copy requires the `draw` extra and a new output filename. Both modes work headlessly.
+
+### Measure a PDF detail in the self-hosted browser
+
+Upload the original PDF to the workstation and open **Source PDF**. Select the plan page, then choose **Calibrate viewport**. Click two opposite corners enclosing a detail at one scale. Click the endpoints of a printed dimension within that viewport, enter its known physical distance and unit, and choose **Confirm scale**. You can also enter each point using Page X and Page Y in the displayed crop, measured right and down from the upper left.
+
+Choose **Measure length**, pick the endpoints, select the output unit and choose **Calculate length**. Both points and the segment between them must lie in a confirmed viewport. A conflicting scale along the segment requires the viewport definitions to be reviewed. Use **Save calibration** and **Save measurement** to keep the JSON outside the browser session. **Open calibration** restores scales for the same original PDF. To verify a downloaded length in the CLI:
+
+```bash
+cad-analyze review-pdf-measurement downloaded-length.json --source original.pdf --calibration downloaded-calibration.json
+```
+
+For a worked check, export the bundled slab with `cad-analyze example --pdf-addendum addendum.pdf`, upload it, and select page 2. The viewport from (80, 80) to (320, 300) contains the 40 ft reference from (100, 94) to (300, 94). Measuring from (100, 120) to (100, 280) gives **32 ft**.
 
 ### Compare a PDF quantity across revisions
 
