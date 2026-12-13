@@ -1226,7 +1226,7 @@ def library_quantity_source_views(
     body: LibrarySourceViewsRequest, user: dict = Depends(get_user)
 ) -> QuantitySourceViews:
     """Locate one quantity row on the verified before and after model-space drawings."""
-    from cad_dxf_agent.core.takeoff_highlights import HighlightRendererUnavailable, SourcePreview, render_row_previews
+    from cad_dxf_agent.core.takeoff_highlights import HighlightRendererUnavailableError, SourcePreview, render_row_previews
 
     def encode(view: SourcePreview) -> QuantitySourceView:
         return QuantitySourceView(
@@ -1241,7 +1241,7 @@ def library_quantity_source_views(
         try:
             row = review.find_row(body.row_id)
             before, after = render_row_previews(review, row, work / "before.dxf", work / "after.dxf")
-        except HighlightRendererUnavailable as exc:
+        except HighlightRendererUnavailableError as exc:
             raise HTTPException(503, str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc

@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 _RENDER_LOCK = Lock()
 
 
-class HighlightRendererUnavailable(ValueError):
+class HighlightRendererUnavailableError(ValueError):
     """The optional drawing dependencies needed for source highlights are missing."""
 
 
@@ -41,7 +41,7 @@ def _render_context() -> Iterator[None]:
         with _RENDER_LOCK, rc_context({"text.parse_math": False, "text.usetex": False}):
             yield
     except ImportError as exc:
-        raise HighlightRendererUnavailable(
+        raise HighlightRendererUnavailableError(
             "Source highlights require the draw extra. Install cad-dxf-agent[draw]."
         ) from exc
 
