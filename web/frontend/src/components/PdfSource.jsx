@@ -177,7 +177,7 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration })
     </div>
     {mode && <div className="pdf-ruler__inputs">
       {areaMode && <>
-        <label>Outline <select value={ringIndex} disabled={busy} onChange={event => selectRing(Number(event.target.value))}>
+        <label>Outline <select aria-label="Outline" value={ringIndex} disabled={busy} onChange={event => selectRing(Number(event.target.value))}>
           {rings.map((ring, index) => <option key={index} value={index}>{ringName(index)} · {ring.length} points</option>)}
         </select></label>
         <button className="btn btn--ghost btn--sm" disabled={busy || !ready} onClick={() => {
