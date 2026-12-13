@@ -1,3 +1,4 @@
+import PdfChanges from './PdfChanges';
 import SheetMatches from './SheetMatches';
 import DocumentCard from './DocumentCard';
 import DocumentUploadButton from './DocumentUploadButton';
@@ -166,6 +167,7 @@ export default function DocumentLibrary({
       </div>
 
       <SheetMatches />
+      <PdfChanges />
 
       {/* Compare from library button (only visible when 2+ documents exist) */}
       {documents.length >= 2 && onCompareOpen && (

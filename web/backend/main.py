@@ -88,6 +88,7 @@ from .auth import (  # noqa: E402
     is_dev_mode,
 )
 from .revision_bundle import discard_bundle, open_archive, reset_review, seal_archive  # noqa: E402
+from .pdf_changes import PdfChangeFiles, compare_uploaded_quantities  # noqa: E402
 from .sheet_matching import compare_sources  # noqa: E402
 from .pdf_workstation import (  # noqa: E402
     PdfAreaRequest,
@@ -370,6 +371,21 @@ class LibraryDecisionRequest(LibraryReviewSource):
 
 async def get_user(request: Request) -> dict:
     return await get_licensed_user(request)
+
+
+@app.post("/api/pdf/changes", response_model=PdfChangeFiles)
+def pdf_quantity_changes(
+    before: UploadFile = File(...), after: UploadFile = File(...),
+    before_calibration: UploadFile = File(...), after_calibration: UploadFile = File(...),
+    before_measurement: UploadFile | None = File(None), after_measurement: UploadFile | None = File(None),
+    saved_change: UploadFile | None = File(None), scope: str | None = Form(None, max_length=4096),
+    unit: Literal["in", "ft", "yd", "mm", "cm", "m"] | None = Form(None),
+    decimals: int | None = Form(None, ge=0, le=6), user: dict = Depends(get_user),
+):
+    return compare_uploaded_quantities(
+        before, after, before_calibration, after_calibration, before_measurement, after_measurement,
+        saved_change, scope, unit, decimals, MAX_UPLOAD_SIZE,
+    )
 
 
 @app.post("/api/sheet-matches", response_model=SheetComparison)

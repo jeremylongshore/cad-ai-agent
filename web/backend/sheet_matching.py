@@ -12,30 +12,10 @@ from fastapi import HTTPException, UploadFile
 from fastapi.responses import Response
 from pydantic import TypeAdapter
 
+from .workstation_uploads import copy_upload, save_source
+
 _pairs = TypeAdapter(list[tuple[str, str]])
 _slot = BoundedSemaphore(1)
-
-
-def _save_source(source: UploadFile, directory: Path, max_size: int) -> Path:
-    name = (source.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
-    if Path(name).suffix.lower() not in {".pdf", ".dxf"}:
-        raise HTTPException(422, "Choose a PDF or DXF for each source.")
-    if len(name.encode()) > 255 or any(ord(c) < 32 for c in name):
-        raise HTTPException(422, "Source filename is invalid.")
-    directory.mkdir()
-    path = directory / name
-    _copy_upload(source, path, max_size)
-    return path
-
-
-def _copy_upload(source: UploadFile, path: Path, max_size: int) -> None:
-    size = 0
-    with path.open("xb") as target:
-        while chunk := source.file.read(1024 * 1024):
-            size += len(chunk)
-            if size > max_size:
-                raise HTTPException(413, "Each uploaded file must be 25 MiB or smaller.")
-            target.write(chunk)
 
 
 def compare_sources(
@@ -63,8 +43,8 @@ def compare_sources(
     try:
         with TemporaryDirectory(prefix="cad-sheet-match-") as temp:
             work = Path(temp)
-            old = _save_source(before, work / "before", max_size)
-            new = _save_source(after, work / "after", max_size)
+            old = save_source(before, work / "before", max_size)
+            new = save_source(after, work / "after", max_size)
             report = work / "report.json"
             args = [
                 sys.executable,
@@ -78,7 +58,7 @@ def compare_sources(
             ]
             if saved_report is not None:
                 saved = work / "saved.json"
-                _copy_upload(saved_report, saved, max_size)
+                copy_upload(saved_report, saved, max_size)
                 args.extend(["--resume", str(saved)])
                 if pairs is not None and not decisions:
                     args.append("--clear-pairs")

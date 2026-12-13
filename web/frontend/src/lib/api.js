@@ -51,7 +51,7 @@ async function request(path, options = {}) {
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    const libraryRequest = path === '/api/sheet-matches' || path.startsWith('/api/documents/quantities') || path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
+    const libraryRequest = path === '/api/pdf/changes' || path === '/api/sheet-matches' || path.startsWith('/api/documents/quantities') || path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
     const bundleUnavailable = path.startsWith('/api/revision/download?') && typeof body.detail === 'string' && body.detail.startsWith('No bundle available');
     const missingSession = !bundleUnavailable && !libraryRequest && (res.status === 404 || /not found/i.test(body.detail || ''));
     const detail = Array.isArray(body.detail) ? body.detail.map(item => item.msg).join(' · ') : body.detail;
@@ -413,6 +413,12 @@ export async function v2Apply(sessionId, planId) {
     body: JSON.stringify({ session_id: sessionId, plan_id: planId }),
   });
   return res.json();
+}
+
+export async function comparePdfQuantities(data) {
+  const response = await request('/api/pdf/changes', { method: 'POST', body: data, _timeout: UPLOAD_TIMEOUT_MS });
+  const files = await response.json();
+  return { ...files, report: JSON.parse(files.change_json) };
 }
 
 export async function matchSheetSets(before, after, pairs, savedReport) {

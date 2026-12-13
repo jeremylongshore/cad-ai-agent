@@ -120,6 +120,26 @@ jobs:
                   assert all(expected in content for expected in (title, "32 ft", "addendum.pdf", "Page 2", digest))
                   print(f"{title} verified on source page 2 at 32 ft, SHA-256 {digest}")
           ' < "${marked[0]}" | tee "$RUNNER_TEMP/workstation-evidence/marked-pdf-verification.log"
+      - name: Replay the browser PDF change and reconcile its CSV
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t changes < <(find web/frontend/test-results -type f -name pdf-change.json)
+          test "${#changes[@]}" -eq 1
+          tar -cf - -C "$(dirname "${changes[0]}")" pdf-change.json pdf-change.csv \
+            -C "$GITHUB_WORKSPACE/tests/fixtures/pdf_review" issued-calibration.json calibration.json |
+            docker compose exec -T api sh -ec '
+              work=$(mktemp -d)
+              trap "rm -rf -- \"$work\"" EXIT
+              cd "$work"
+              tar -xf -
+              cad-analyze example --pdf-sheet slab.pdf
+              cad-analyze example --pdf-addendum addendum.pdf
+              cad-analyze review-pdf-change pdf-change.json --before-source slab.pdf --after-source addendum.pdf \
+                --before-calibration issued-calibration.json --after-calibration calibration.json --output replay.csv
+              cmp pdf-change.csv replay.csv
+            ' | tee "$RUNNER_TEMP/workstation-evidence/pdf-change-verification.log"
+          grep -F 'Verified 1120.00 -> 1180.00 ft2 (change +60.00 ft2)' "$RUNNER_TEMP/workstation-evidence/pdf-change-verification.log"
       - name: Reopen a library DXF after replacing both containers
         run: |
           base=http://127.0.0.1:3000

@@ -38,6 +38,8 @@ For browser PDF routes, insert the missed bend between the ends of the issued sl
 
 For browser PDF areas, trace the issued slab and both openings, repair a boundary-touching opening, and replay the downloaded area. Expect 1,200 ft² gross, 80 ft² deducted and 1,120 ft² net.
 
+For browser quantity changes, exercise the library dialog with the active office example. Verify the +60.00 ft² change, both original page links, the rejected altered report, and byte-for-byte reproduction of the downloaded CSV with the installed CLI.
+
 For PDF quantity changes, compare the issued slab on page 1 with the addendum on page 2. Use separate calibrations and measurement units. Reopen the JSON using both original PDFs and check the +60 ft² delta, openings, source filenames, page numbers and hashes in the handoff.
 
 For the installed PDF example, export the slab outside the checkout and reconcile the two printed opening dimensions to 1,120 ft² net. [Worked example](README.md#try-the-included-slab-plan)

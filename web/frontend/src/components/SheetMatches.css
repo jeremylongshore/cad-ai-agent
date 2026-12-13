@@ -20,3 +20,8 @@
 .sheet-review__columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--space-3); margin-block: var(--space-3); }
 .sheet-review label { display: grid; gap: var(--space-1); }
 .sheet-review input, .sheet-review select { width: 100%; min-width: 0; }
+.pdf-change__table { width:100%; border-collapse:collapse; }
+.pdf-change__table caption { text-align:left; margin-bottom:var(--space-2); }
+.pdf-change__table th, .pdf-change__table td { text-align:left; vertical-align:top; padding:var(--space-2); border-bottom:1px solid var(--border-default); }
+.pdf-change__table td:nth-child(2) { white-space:nowrap; font-variant-numeric:tabular-nums; }
+.pdf-change__table code { overflow-wrap:anywhere; }

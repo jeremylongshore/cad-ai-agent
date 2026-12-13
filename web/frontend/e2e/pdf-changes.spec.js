@@ -1,0 +1,86 @@
+import { expect, test } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+
+const root = path.resolve(import.meta.dirname, '../../..');
+const slab = path.join(root, 'src/cad_dxf_agent/examples/slab');
+const records = path.join(root, 'tests/fixtures/pdf_review');
+
+test('compare verified slab quantities and reopen the signed difference on both originals', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const listing = page.waitForResponse(r => r.url().endsWith('/api/documents') && r.request().method() === 'GET');
+  await page.goto('/');
+  const first = await listing;
+  const ids = body => body.documents.map(d => d.doc_id).sort();
+  const initialIds = ids(await first.json());
+  const auth = await first.request().headerValue('authorization');
+  await page.getByRole('button', { name: 'Open example office plan' }).click();
+  await page.getByRole('button', { name: 'Info', exact: true }).click();
+  const open = page.getByRole('button', { name: 'Compare PDF quantities', exact: true });
+  await open.click();
+  const dialog = page.getByRole('dialog', { name: 'Compare PDF quantities' });
+  const put = (label, file) => dialog.getByLabel(label, { exact: true }).setInputFiles(file);
+  const click = name => dialog.getByRole('button', { name, exact: true }).click();
+  const originals = async () => {
+    await put('Before PDF', path.join(slab, 'slab.pdf'));
+    await put('After PDF', path.join(slab, 'addendum.pdf'));
+    await put('Before calibration', path.join(records, 'issued-calibration.json'));
+    await put('After calibration', path.join(records, 'calibration.json'));
+  };
+  await originals();
+  await put('Before measurement', path.join(records, 'issued-area.json'));
+  await put('After measurement', path.join(records, 'area.json'));
+  await dialog.getByLabel('Scope measured on both drawings').fill('Level 01 slab');
+  await click('Calculate change');
+  const result = dialog.getByRole('region', { name: 'Verified PDF quantity change' });
+  await expect(result.getByLabel('Verified quantity difference')).toHaveText('+60.00 ft²');
+  for (const [filename, number, total] of [['slab.pdf', 1, '1120.00 ft²'], ['addendum.pdf', 2, '1180.00 ft²']]) {
+    const link = result.getByRole('link', { name: filename + ' · page ' + number });
+    const row = result.getByRole('row').filter({ hasText: filename });
+    await expect(row).toContainText(total);
+    const href = await link.getAttribute('href');
+    expect(href.endsWith('#page=' + number)).toBeTruthy();
+    const digest = createHash('sha256').update(await readFile(path.join(slab, filename))).digest('hex');
+    expect(await link.evaluate(async el => {
+      const data = await (await fetch(el.href)).arrayBuffer();
+      return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), b => b.toString(16).padStart(2, '0')).join('');
+    })).toBe(digest);
+    await row.getByText('Source SHA-256').click();
+    await expect(row.getByText(digest)).toBeVisible();
+  }
+  await result.getByText('Recorded measurement').first().click();
+  await expect(result.getByText('Opening 1 · 60 ft²')).toBeVisible();
+  await info.attach('verified-slab-change', { body: await page.screenshot(), contentType: 'image/png' });
+  const download = async (button, name, type) => {
+    const event = page.waitForEvent('download');
+    await click(button);
+    const target = info.outputPath(name);
+    await (await event).saveAs(target);
+    await info.attach(name, { path: target, contentType: type });
+    return target;
+  };
+  const saved = await download('Save change JSON', 'pdf-change.json', 'application/json');
+  await download('Save change CSV', 'pdf-change.csv', 'text/csv');
+  await click('Close');
+  await open.click();
+  await dialog.getByLabel('Comparison mode').selectOption('reopen');
+  await originals();
+  await put('Saved change JSON', saved);
+  await click('Verify saved change');
+  await expect(result.getByLabel('Verified quantity difference')).toHaveText('+60.00 ft²');
+  await click('Edit inputs');
+  const altered = JSON.parse(await readFile(saved, 'utf8'));
+  altered.delta = '600.00';
+  await put('Saved change JSON', { name: 'changed.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(altered)) });
+  await click('Verify saved change');
+  await expect(dialog.getByRole('alert')).toContainText('differs');
+  await expect(dialog.getByRole('button', { name: 'Save change CSV' })).toHaveCount(0);
+  await click('Close');
+  await expect(page.locator('.workspace__upload-bar')).toContainText('office-issued.dxf');
+  const after = await page.request.get(first.url(), { headers: auth ? { Authorization: auth } : {} });
+  expect(ids(await after.json())).toEqual(initialIds);
+  await info.attach('pdf-change-browser-errors', { body: JSON.stringify(errors), contentType: 'application/json' });
+  expect(errors).toEqual([]);
+});

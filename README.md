@@ -330,6 +330,12 @@ To try it, use the [slab addendum](src/cad_dxf_agent/examples/slab/addendum.pdf)
 
 ### Compare a PDF quantity across revisions
 
+In the self-hosted workstation, choose **Compare PDF quantities** in the document library. With a drawing open, choose **Info** to reveal the library. Select the before and after PDFs, their full calibrations, and a saved measurement for each. Name the scope you measured on both sheets, choose an output unit and decimal places, then choose **Calculate change**.
+
+The result verifies each trace, converts both quantities to the selected unit and shows their signed difference. Open a source link to inspect the recorded PDF page, or expand **Recorded measurement** to see the original legs or area deductions. **Save change JSON** exports replayable evidence. **Save change CSV** exports the rounded quantities, filenames, page numbers and source hashes. To verify a handoff, choose **Reopen a saved change**, select the JSON plus both original PDFs and calibrations, and choose **Verify saved change**.
+
+For the included slab, use [the issued PDF](src/cad_dxf_agent/examples/slab/slab.pdf), [issued scale](tests/fixtures/pdf_review/issued-calibration.json) and [issued area](tests/fixtures/pdf_review/issued-area.json) before the revision. Use [the addendum](src/cad_dxf_agent/examples/slab/addendum.pdf), [revised scale](tests/fixtures/pdf_review/calibration.json) and [revised area](tests/fixtures/pdf_review/area.json) after it. In feet, the net areas are 1,120.00 and 1,180.00 ft², giving **+60.00 ft²**.
+
 Select the same scope on the issued and revised plans and save one measurement for each. Compare two linear quantities (straight or routed) or two net areas. The command checks both original PDFs, the selected pages and the full calibration files. The reviewer chooses the corresponding scope on each drawing.
 
 To try the installed example, first save `slab.pdf`, `slab-scale.json` and `slab-net.json` using the [issued slab walkthrough](#try-the-included-slab-plan). The addendum moves the plan to page 2, changes the plot scale, increases the slab depth to 32 ft and widens the stair opening to 8 ft. Use its printed metric reference and save the revised net area in square metres.

@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Compare PDF takeoffs across revisions in the workstation, inspect both original pages and export or reopen a verified quantity change with a source-linked CSV.
 - Reopen saved PDF takeoffs in the workstation, verify them against the original sheet and calibration, and download a marked sheet and trace detail.
 - Trace multi-leg runs on original PDF sheets, correct individual bends, review each leg and export the total for CLI verification.
 - Measure gross and net PDF areas in the workstation, trace and correct individual openings, and export the outlines and deductions for independent CLI verification.
