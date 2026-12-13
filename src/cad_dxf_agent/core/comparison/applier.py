@@ -14,9 +14,9 @@ from io import StringIO
 import ezdxf
 from ezdxf import xref
 from ezdxf.document import Drawing
-from ezdxf.entities import Insert, LWPolyline, MText, Polyline, Text
+from ezdxf.entities import DXFGraphic, Insert, Layer, Line, LWPolyline, MText, Polyline, Text
 from ezdxf.entities.mtext import ColumnType, MTextColumns
-from ezdxf.lldxf.const import DXF2000, DXF2018
+from ezdxf.lldxf.const import DXF2000, DXF2004, DXF2018
 from ezdxf.math import OCS, Matrix44
 
 from ...models.comparison_schema import (
@@ -28,7 +28,13 @@ from ...models.comparison_schema import (
     RevisionOpType,
 )
 from .annotations import COLUMN_FIELDS, MTEXT_FIELDS, STYLE_FIELDS, TEXT_FIELDS, style_data
-from .appearance import prepare_appearance, set_appearance
+from .appearance import (
+    BUILTIN_TYPES,
+    ENTITY_DEFAULTS,
+    LAYER_DEFAULTS,
+    layer_properties,
+    linetype_data,
+)
 from .approval import approval_error
 from .block_definitions import remember_import
 from .block_references import INSTANCE_FIELDS
@@ -221,14 +227,14 @@ class RevisionApplier:
             props = None
             if appearance is not None:
                 layer = snapshot.get("layer", op.target_layer)
-                props = prepare_appearance(self.doc, layer, appearance, rollback)
+                props = _prepare_appearance(self.doc, layer, appearance, rollback)
             result = self._add_entity(op)
             if result.success:
                 if props is not None:
                     assert result.entity_handle is not None
                     entity = self._find_entity(result.entity_handle)
                     rollback.callback(self.msp.delete_entity, entity)
-                    set_appearance(entity, props)
+                    _set_appearance(entity, props)
                 rollback.pop_all()
             return result
 
@@ -420,10 +426,10 @@ class RevisionApplier:
             if op.forward.keys() != {"appearance"}:
                 raise ValueError("Appearance requires a separate review operation.")
             with ExitStack() as rollback:
-                props = prepare_appearance(
+                props = _prepare_appearance(
                     self.doc, entity.dxf.layer, op.forward["appearance"], rollback
                 )
-                set_appearance(entity, props)
+                _set_appearance(entity, props)
                 rollback.pop_all()
             return AppliedRevisionOp(
                 op_id=op.op_id,
@@ -467,6 +473,105 @@ class RevisionApplier:
             entity_handle=op.target_handle,
             description=f"Attributes modified: {list(op.forward.keys())}",
         )
+
+
+def _check_fields(kind, props: dict, version: str) -> None:
+    if not props:
+        return
+    if "ltscale" in props and not math.isfinite(props["ltscale"]):
+        raise ValueError("Linetype scale must be finite.")
+    for key in props:
+        definition = kind.DXFATTRIBS.get(key)
+        if definition is None or definition.dxfversion > version:
+            raise ValueError(f"{kind.DXFTYPE} property {key} requires a newer master DXF version.")
+    native = kind.new(dxfattribs=props)
+    if any(getattr(native.dxf, key) != value for key, value in props.items()):
+        raise ValueError(f"Invalid {kind.DXFTYPE} appearance would be changed by the DXF writer.")
+
+
+def _prepare_appearance(doc: Drawing, layer_name: str, record: dict, rollback: ExitStack) -> dict:
+    """Resolve resources without replacing any definition already used by the master."""
+    props = dict(record.get("fields", {}))
+    layer = dict(record.get("layer", {}))
+    types = record.get("linetypes", {})
+    if props.keys() - ENTITY_DEFAULTS.keys():
+        raise ValueError("Unknown entity appearance property.")
+    if layer.pop("viewport_overrides", False):
+        raise ValueError(f"Cannot replay viewport-specific properties of layer {layer_name}.")
+    if layer_name in doc.layers and layer_properties(doc, layer_name) != layer:
+        raise ValueError(f"Layer {layer_name} has different properties in the master.")
+    line_type = props.get("linetype", "BYLAYER")
+    layer_type = layer.get("linetype", "CONTINUOUS")
+    if types.keys() != {line_type, layer_type} - BUILTIN_TYPES:
+        raise ValueError("Incomplete linetype definitions for reviewed appearance.")
+    effective = layer_type if line_type == "BYLAYER" else line_type
+    if effective in types:
+        scale = props.get("ltscale", 1.0) / doc.header["$LTSCALE"]
+        if scale != 1:
+            props["ltscale"] = scale
+        else:
+            props.pop("ltscale", None)
+    _check_fields(Line, props, doc.dxfversion)
+    transparency = layer.pop("transparency", None)
+    if layer.keys() - LAYER_DEFAULTS.keys():
+        raise ValueError("Unknown layer appearance property.")
+    _check_fields(Layer, layer, doc.dxfversion)
+    if transparency is not None and doc.dxfversion < DXF2004:
+        raise ValueError("Layer transparency requires a DXF R2004 or newer master.")
+
+    for name, data in types.items():
+        if "error" in data:
+            raise ValueError(data["error"])
+        if name in doc.linetypes:
+            if linetype_data(doc, name, 1.0) != data:
+                raise ValueError(f"Linetype {name} has a different pattern in the master.")
+        else:
+            values = data.get("pattern")
+            if not values or not all(math.isfinite(v) for v in values):
+                raise ValueError(f"Missing or unsupported linetype definition for {name}.")
+            doc.linetypes.new(name, dxfattribs={"pattern": values})
+            rollback.callback(doc.linetypes.remove, name)
+    if layer_name not in doc.layers:
+        new = doc.layers.new(layer_name, dxfattribs=layer)
+        rollback.callback(doc.layers.remove, layer_name)
+        if transparency is not None:
+            if "AcCmTransparency" not in doc.appids:
+                doc.appids.new("AcCmTransparency")
+                rollback.callback(doc.appids.remove, "AcCmTransparency")
+            new.set_xdata("AcCmTransparency", [(1071, transparency)])
+    return props
+
+
+def _set_appearance(entity: DXFGraphic, props: dict) -> None:
+    # ezdxf propagates a POLYLINE linetype setter to every vertex, including vertices
+    # with independent overrides. Replay only the parent and its matching child tags.
+    if isinstance(entity, Polyline) and entity.dxf.linetype.upper() != props.get(
+        "linetype", "BYLAYER"
+    ):
+        inherited = entity.dxf.linetype.upper()
+        if "linetype" in props:
+            independent = [
+                (v, v.dxf.get("linetype"))
+                for v in entity.vertices
+                if v.dxf.linetype.upper() != inherited
+            ]
+            entity.dxf.linetype = props["linetype"]
+            for vertex, value in independent:
+                if value is None:
+                    vertex.dxf.discard("linetype")
+                else:
+                    vertex.dxf.linetype = value
+        else:
+            for vertex in entity.vertices:
+                if vertex.dxf.linetype.upper() == inherited:
+                    vertex.dxf.discard("linetype")
+    for key in ENTITY_DEFAULTS:
+        if key in props:
+            if getattr(entity.dxf, key) != props[key]:
+                setattr(entity.dxf, key, props[key])
+        elif entity.dxf.hasattr(key):
+            # With no true_color tag, CAD displays the inherited or indexed color again.
+            entity.dxf.discard(key)
 
 
 def _install_style(doc: Drawing, name: str, data: dict, rollback: ExitStack | None) -> str:
