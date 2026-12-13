@@ -6,6 +6,7 @@ import pytest
 
 from cad_dxf_agent.models.cad_schema import (
     DrawingContext,
+    DrawingUnit,
     EntityRef,
     EntityType,
     LayerRule,
@@ -56,6 +57,7 @@ def _make_context(
     layer_rules = [LayerRule(name=n, color=1) for n in (layers or ["0"])]
     return DrawingContext(
         file_path="test.dxf",
+        drawing_unit=DrawingUnit.INCHES,
         entities=entities or [],
         layers=layer_rules,
     )
@@ -1078,3 +1080,99 @@ class TestFullProfileChecks:
             if f.rule_id == "DOOR-WIDTH-001" and f.severity == ComplianceSeverity.VIOLATION
         ]
         assert len(door_violations) == 0
+
+
+@pytest.mark.parametrize(("units", "per_foot"), [(1, 12), (2, 1), (4, 304.8)])
+def test_profile_screens_equivalent_model_geometry(tmp_path, units, per_foot):
+    import ezdxf
+
+    from cad_dxf_agent.core.compliance_rules import check_compliance
+    from cad_dxf_agent.core.dxf_reader import load_dxf
+
+    doc = ezdxf.new(units=units)
+    model = doc.modelspace()
+    for x, width, height, label in [
+        (0, 10, 7, "OFFICE"),
+        (20, 5, 5, "OFFICE"),
+        (40, 30, 3, "CORRIDOR"),
+    ]:
+        model.add_lwpolyline(
+            [
+                (a * per_foot, b * per_foot)
+                for a, b in [(x, 0), (x + width, 0), (x + width, height), (x, height)]
+            ],
+            close=True,
+            dxfattribs={"layer": "A-WALL"},
+        )
+        model.add_text(
+            label, dxfattribs={"insert": ((x + width / 2) * per_foot, height * per_foot / 2)}
+        )
+    doc.blocks.new("DOOR")
+    other_floor = model.add_blockref("DOOR", (5 * per_foot, 3.5 * per_foot, 10 * per_foot))
+    other_floor.add_attrib("width", str(3 * per_foot))
+    paper = doc.layout().add_blockref("DOOR", (3, 0))
+    paper.add_attrib("width", "1")
+    path = tmp_path / "screen.dxf"
+    doc.saveas(path)
+    report = check_compliance(load_dxf(path), "ibc-2021")
+    assert report.zone_count == 3 and report.review_reason is None
+    assert all(paper.dxf.handle not in f.entity_handles for f in report.findings)
+    areas = sorted(
+        (f.measured_value, f.severity, f.unit)
+        for f in report.findings
+        if f.rule_id == "ROOM-AREA-001"
+    )
+    assert [a for a, _, _ in areas] == pytest.approx([3600, 10080])
+    assert [(s, u) for _, s, u in areas] == [("violation", "in²"), ("pass", "in²")]
+    [corridor] = [f for f in report.findings if f.rule_id == "CORRIDOR-WIDTH-001"]
+    assert corridor.measured_value == pytest.approx(36)
+    assert (corridor.severity, corridor.unit, corridor.required_value) == ("violation", "in", 44)
+    [door] = [f for f in report.findings if f.rule_id == "DOOR-WIDTH-001"]
+    assert door.measured_value == pytest.approx(36) and door.severity == "pass"
+    egress = [f for f in report.findings if f.rule_id == "EGRESS-001"]
+    assert len(egress) == 2 and all(f.severity == "warning" for f in egress)
+
+
+def test_physical_profile_requires_scale_but_native_profile_preserves_dimensions():
+    from cad_dxf_agent.core.compliance_rules import check_compliance
+
+    ctx = _make_context()
+    ctx.drawing_unit = DrawingUnit.UNITLESS
+    zones = _make_zones_result([_make_zone(area=100)])
+    unknown = check_compliance(ctx, "ibc-2021", zones=zones)
+    assert not unknown.passed and unknown.review_reason and not unknown.checks_run
+    ctx.drawing_unit = DrawingUnit.FEET
+    ctx.metadata["pdf_import_scope"] = "vector_page"
+    page = check_compliance(ctx, "ibc-2021", zones=zones)
+    assert not page.passed and "PDF" in page.review_reason and not page.checks_run
+    custom = ComplianceProfile(
+        name="native",
+        description="Custom native thresholds",
+        thresholds=ComplianceThresholds(min_habitable_room_area=50),
+        enabled_categories=[ComplianceCategory.ROOM_SIZE],
+    )
+    result = check_compliance(ctx, custom, zones=zones)
+    [area] = result.findings
+    assert result.passed and area.unit == "drawing_units²" and area.measured_value == 100
+
+
+def test_native_door_attributes_preserve_conflicts_for_physical_review(tmp_path):
+    import ezdxf
+
+    from cad_dxf_agent.core.compliance_rules import check_compliance
+    from cad_dxf_agent.core.dxf_reader import load_dxf
+
+    doc = ezdxf.new(units=1)
+    doc.blocks.new("DOOR")
+    for values in [("36", "30"), ("36 in",), ("NaN",), ()]:
+        door = doc.modelspace().add_blockref("DOOR", (0, 0), dxfattribs={"xscale": 42})
+        for value in values:
+            door.add_attrib("WIDTH", value)
+    path = tmp_path / "widths.dxf"
+    doc.saveas(path)
+    report = check_compliance(load_dxf(path), "ada")
+    assert not report.passed and report.review_reason
+    assert {f.entity_handles[0] for f in report.findings if f.rule_id == "DOOR-WIDTH-REVIEW"} == {
+        entity.dxf.handle for entity in doc.modelspace()
+    }
+    assert not any(f.rule_id == "DOOR-WIDTH-001" for f in report.findings)

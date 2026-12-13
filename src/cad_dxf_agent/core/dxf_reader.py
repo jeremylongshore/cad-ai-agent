@@ -244,6 +244,8 @@ def _parse_entity(
         insert = entity.dxf.insert
         insert_point = _point(insert)
         block_name = entity.dxf.name
+        if entity.dxf.extrusion != (0, 0, 1):
+            attributes["world_insert"] = tuple(entity.ocs().to_wcs(insert))
         instances = entity.mcount  # type: ignore[attr-defined]
         if instances > 1:
             attributes["insert_count"] = instances
@@ -261,9 +263,11 @@ def _parse_entity(
         try:
             attribs = list(entity.attribs)  # type: ignore[attr-defined]
             if attribs:
-                attrib_data = {}
+                attrib_data: dict[str, dict[str, Any]] = {}
                 for attrib in attribs:
                     tag = attrib.dxf.tag
+                    if tag in attrib_data and attrib_data[tag]["text"] != attrib.dxf.text:
+                        attributes.setdefault("conflicting_attrib_tags", []).append(tag)
                     attrib_data[tag] = {
                         "text": attrib.dxf.text,
                         "height": attrib.dxf.get("height", None),

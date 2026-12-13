@@ -393,6 +393,24 @@ points inside its boundary, even when the array starts outside that area.
 For unitless drawings, omit
 `--unit` to export the native all-layout report.
 
+### Screen model-space dimensions against a profile
+
+Run `cad-analyze compliance plan.dxf --profile ibc-2021 --json` or upload the DXF to
+`POST /api/v1/compliance?profile=ibc-2021`. The built-in profiles read the model
+unit from `$INSUNITS` and express lengths in inches and areas in square inches.
+Paper layouts are excluded. A missing scale or PDF-derived page coordinates
+produce a review reason and no physical checks. [DXF unit conventions](https://ezdxf.readthedocs.io/en/stable/concepts/units.html)
+
+CLI exit 1 indicates a profile
+violation and exit 2 indicates review is needed when there are no violations.
+
+Use the returned handles and zone IDs to inspect the geometry. Door-width findings
+use declared numeric model-unit widths on the door instance. Missing or conflicting
+declarations require review. Corridor dimensions use the detected outline’s
+axis-aligned bounding box. The egress screen looks for nearby door or window
+insertion points on the same floor. A passing screen still requires project-specific
+review of clear openings, travel paths and applicable code requirements.
+
 ### Compare quantities across two DXF revisions
 
 ```bash

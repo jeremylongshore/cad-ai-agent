@@ -9,6 +9,7 @@ from cad_dxf_agent.llm.stage_handlers.compliance_handler import (
 )
 from cad_dxf_agent.models.cad_schema import (
     DrawingContext,
+    DrawingUnit,
     EntityRef,
     EntityType,
     LayerRule,
@@ -29,6 +30,7 @@ def _make_context(entities=None, layers=None):
     layer_rules = [LayerRule(name=n) for n in (layers or ["0"])]
     return DrawingContext(
         file_path="test.dxf",
+        drawing_unit=DrawingUnit.INCHES,
         entities=entities or [],
         layers=layer_rules,
     )
