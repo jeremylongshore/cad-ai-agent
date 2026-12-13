@@ -12,7 +12,7 @@ from ezdxf.lldxf.const import DXFError
 
 from ..core.sheet_manifest import new_text_output, save_sidecar
 from ..core.takeoff_comparison import QuantitySource, TakeoffComparison, compare_takeoff
-from ..core.takeoff_engine import TAKEOFF_UNITS
+from ..core.takeoff_engine import DEFAULT_JOIN_MM, TAKEOFF_UNITS
 from .formatters import model_json, spreadsheet_text
 
 
@@ -130,7 +130,10 @@ def add_compare_takeoff_command(sub) -> None:
         "--unit", required=True, choices=TAKEOFF_UNITS, help="Common physical output unit"
     )
     parser.add_argument(
-        "--join-mm", type=float, default=0.5, help="Room boundary tolerance in mm (default: 0.5)"
+        "--join-mm",
+        type=float,
+        default=DEFAULT_JOIN_MM,
+        help="Room boundary tolerance in mm (default: %(default)s)",
     )
     parser.add_argument("--output", type=Path, help="Save a new UTF-8 .json or .csv schedule")
     formats = parser.add_mutually_exclusive_group()

@@ -229,7 +229,9 @@ def build_parser() -> argparse.ArgumentParser:
         help="Convert model-space quantities using DXF $INSUNITS (default: native, all layouts)",
     )
     takeoff.add_argument(
-        "--join-mm", type=float, help="Room boundary join tolerance in millimeters"
+        "--join-mm",
+        type=float,
+        help="Room join in mm (default: 0.5 mm with --unit, 0.5 native units otherwise)",
     )
     _add("summary", cmd_summary, "Plain-English drawing summary")
     _add("rfi", cmd_rfi, "Generate RFIs from detected ambiguities")

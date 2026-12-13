@@ -51,6 +51,8 @@ PATH_TYPES = frozenset(
     }
 )
 
+DEFAULT_JOIN_MM = 0.5
+
 TAKEOFF_UNITS = {
     "mm": DrawingUnit.MILLIMETERS,
     "cm": DrawingUnit.CENTIMETERS,
@@ -81,7 +83,8 @@ def generate_takeoff(
         context: Drawing context with entities.
         zones: Pre-computed zone detection for this context, if available.
         unit: Physical output unit for model space. Omit for the native all-layout report.
-        join_mm: Room boundary tolerance in millimeters. Defaults to 0.5 native units.
+        join_mm: Room boundary tolerance in millimeters. Defaults to 0.5 mm for physical
+            reports or 0.5 drawing units for native reports.
         full_evidence: Include every contributing linear handle in the report.
         spatial_lengths: Include elevation and ordinary 3D polylines (schedule version 4).
         linear_types: Path types to measure when reproducing an earlier schedule.
@@ -102,6 +105,8 @@ def generate_takeoff(
                 "Set the drawing units or omit --unit for native quantities."
             )
         factor = conversion_factor(context.drawing_unit, TAKEOFF_UNITS[unit])
+        if join_mm is None:
+            join_mm = DEFAULT_JOIN_MM
         # Paper-space geometry describes printed sheets and may have a different scale.
         if any(entity.space != "Model" for entity in context.entities):
             context = DrawingContext(

@@ -21,7 +21,13 @@ from ..models.takeoff_schema import (
 from .dxf_reader import load_dxf
 from .pdf_classifier import pdf_takeoff_review
 from .sheet_manifest import drawing_snapshot
-from .takeoff_engine import PATH_TYPES, generate_takeoff, is_measured_path, takeoff_zone_tolerance
+from .takeoff_engine import (
+    DEFAULT_JOIN_MM,
+    PATH_TYPES,
+    generate_takeoff,
+    is_measured_path,
+    takeoff_zone_tolerance,
+)
 from .zone_detector import detect_zones
 
 MeasurementVersion = Literal[1, 2, 3, 4, 5, 6, 7, 8]
@@ -165,7 +171,12 @@ def _sum(items: list[TakeoffReportItem]) -> Decimal:
 
 
 def compare_takeoff(
-    before: Path, after: Path, *, unit: str, join_mm: float = 0.5, version: MeasurementVersion = 8
+    before: Path,
+    after: Path,
+    *,
+    unit: str,
+    join_mm: float = DEFAULT_JOIN_MM,
+    version: MeasurementVersion = 8,
 ) -> TakeoffComparison:
     first, before_items, before_missing = _measure(before, unit, join_mm, version)
     second, after_items, after_missing = _measure(after, unit, join_mm, version)

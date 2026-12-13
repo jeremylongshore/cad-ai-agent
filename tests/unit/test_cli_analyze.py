@@ -10,6 +10,7 @@ import contextlib
 import csv
 import io
 import json
+from itertools import pairwise
 
 import ezdxf
 import pytest
@@ -113,6 +114,31 @@ class TestTakeoffExport:
             assert row["Unit"] == items[category]["unit"]
         _, native = _run(["takeoff", path, "--json"])
         assert json.loads(native)["entity_count"] == 3
+
+    @pytest.mark.parametrize(("units", "scale"), [(2, 1), (4, 304.8)])
+    def test_physical_room_tolerance_for_open_walls(self, tmp_path, units, scale):
+        doc = ezdxf.new(units=units)
+        vertices = [(0.1, 0), (10, 0), (10, 10), (0, 10), (0, 0)]
+        for start, end in pairwise(vertices):
+            doc.modelspace().add_line(
+                (start[0] * scale, start[1] * scale), (end[0] * scale, end[1] * scale)
+            )
+        path = str(tmp_path / "open-wall.dxf")
+        doc.saveas(path)
+
+        def takeoff(*options):
+            code, output = _run(["takeoff", path, *options, "--json"])
+            assert code == 0
+            return json.loads(output)
+
+        physical = takeoff("--unit", "ft")
+        assert physical["zone_count"] == 0
+        assert [item["quantity"] for item in physical["items"] if item["category"] == "linear"] == [
+            39.9
+        ]
+        assert physical == takeoff("--unit", "ft", "--join-mm", "0.5")
+        assert takeoff("--unit", "ft", "--join-mm", "152.4")["zone_count"] == 1
+        assert takeoff()["zone_count"] == (1 if units == 2 else 0)
 
     def test_conversion_precedes_display_rounding(self, tmp_path):
         doc = ezdxf.new()
