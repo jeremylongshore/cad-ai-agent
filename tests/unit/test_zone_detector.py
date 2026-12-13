@@ -25,6 +25,7 @@ from cad_dxf_agent.models.cad_schema import DrawingContext, Point2D
 def _make_drawing_with_closed_polyline(tmp_path: Path, *, layer: str = "WALL") -> DrawingContext:
     """Create a drawing with a single closed LWPOLYLINE (10x10 square)."""
     doc = ezdxf.new(dxfversion="R2018")
+    doc.units = ezdxf.units.FT
     msp = doc.modelspace()
     doc.layers.add(layer, color=1)
     msp.add_lwpolyline(
@@ -241,6 +242,7 @@ class TestLineSegmentCycles:
 
     def test_nested_faces_and_layout_isolation(self, tmp_path):
         doc = ezdxf.new()
+        doc.units = ezdxf.units.FT
         walls = doc.modelspace()
         for lo, hi in [(0, 20), (5, 15)]:
             corners = [(lo, lo), (hi, lo), (hi, hi), (lo, hi), (lo, lo)]
@@ -393,6 +395,7 @@ class TestZoneClassification:
     def test_closet_by_area(self, tmp_path):
         """Small area (< 20 sq units) → closet."""
         doc = ezdxf.new(dxfversion="R2018")
+        doc.units = ezdxf.units.FT
         msp = doc.modelspace()
         doc.layers.add("WALL", color=1)
         # 4x4 = 16 sq units
@@ -419,6 +422,7 @@ class TestZoneClassification:
     def test_large_room_by_area(self, tmp_path):
         """Large area (300-600 sq units) → large_room."""
         doc = ezdxf.new(dxfversion="R2018")
+        doc.units = ezdxf.units.FT
         msp = doc.modelspace()
         doc.layers.add("WALL", color=1)
         # 20x20 = 400 sq units
@@ -437,6 +441,7 @@ class TestZoneClassification:
     def test_open_area_by_area(self, tmp_path):
         """Very large area (> 600 sq units) → open_area."""
         doc = ezdxf.new(dxfversion="R2018")
+        doc.units = ezdxf.units.FT
         msp = doc.modelspace()
         doc.layers.add("WALL", color=1)
         # 30x30 = 900 sq units
@@ -679,8 +684,8 @@ def test_stacked_floors_have_independent_topology_overlaps_and_labels(tmp_path):
         dxfattribs={"layer": "WALLS", "extrusion": (0, 0, -1), "elevation": -8},
     )
     m.add_lwpolyline(points, close=True, dxfattribs={"layer": "WALLS", "extrusion": (0, 1, 0)})
-    m.add_text("KITCHEN", dxfattribs={"insert": (2, 2, 0)})
-    m.add_text("OFFICE", dxfattribs={"insert": (-2, 2, -8), "extrusion": (0, 0, -1)})
+    kitchen = m.add_text("KITCHEN", dxfattribs={"insert": (2, 2, 0)})
+    office = m.add_text("OFFICE", dxfattribs={"insert": (-2, 2, -8), "extrusion": (0, 0, -1)})
     d.saveas(path)
     result = detect_zones(load_dxf(path))
     assert result.total_area == 50 and not result.warnings
@@ -693,6 +698,152 @@ def test_stacked_floors_have_independent_topology_overlaps_and_labels(tmp_path):
     (row,) = (r for r in compare_takeoff(path, path, unit="in").rows if r.category.value == "area")
     assert row.before == 7200 and row.delta == 0
     assert {i.notes for i in row.before_items} == {
-        "Perimeter: 240.0 in, floor elevation 0 in",
-        "Perimeter: 240.0 in, floor elevation 96 in",
+        "Perimeter: 240.0 in, floor elevation 0 in, type basis: label "
+        f"(text handles: {kitchen.dxf.handle})",
+        "Perimeter: 240.0 in, floor elevation 96 in, type basis: label "
+        f"(text handles: {office.dxf.handle})",
     }
+
+
+@pytest.mark.parametrize(("units", "scale"), [(ezdxf.units.FT, 1), (ezdxf.units.MM, 304.8)])
+def test_room_label_belongs_to_one_interior_in_each_unit(tmp_path, units, scale):
+    from ezdxf.enums import TextEntityAlignment
+
+    doc = ezdxf.new()
+    doc.units = units
+    msp = doc.modelspace()
+    for start in (0, 10):
+        msp.add_lwpolyline(
+            [
+                (scale * x, scale * y)
+                for x, y in [(start, 0), (start + 10, 0), (start + 10, 10), (start, 10)]
+            ],
+            close=True,
+        )
+    label = msp.add_text("OFFICE 101").set_placement(
+        (9 * scale, 5 * scale), align=TextEntityAlignment.CENTER
+    )
+    label.dxf.insert = (15 * scale, 5 * scale)
+    msp.add_text("STAIR", dxfattribs={"insert": (10 * scale, 5 * scale)})
+    msp.add_text("105", dxfattribs={"insert": (5 * scale, 5 * scale)})
+    msp.add_mtext("EMBEDDED", dxfattribs={"insert": (15 * scale, 5 * scale)})
+    target = tmp_path / "rooms.dxf"
+    doc.saveas(target)
+    left, right = sorted(detect_zones(load_dxf(target)).zones, key=lambda z: z.centroid.x)
+    assert (left.inferred_type, left.classification_basis, left.label_handles) == (
+        "office",
+        "label",
+        [label.dxf.handle],
+    )
+    assert (right.inferred_type, right.classification_basis, right.label_handles) == (
+        "room",
+        "area_sq_ft",
+        [],
+    )
+
+
+def test_room_labels_exclude_holes_and_preserve_conflicts(tmp_path):
+    doc = ezdxf.new()
+    doc.units = ezdxf.units.FT
+    model = doc.modelspace()
+    for lo, hi in [(0, 20), (5, 15)]:
+        coords = [(lo, lo), (hi, lo), (hi, hi), (lo, hi), (lo, lo)]
+        for start, end in zip(coords[:-1], coords[1:], strict=True):
+            model.add_line(start, end)
+    kitchen = model.add_mtext("Kitchen", dxfattribs={"insert": (6, 6)})
+    office = model.add_text("OFFICE", dxfattribs={"insert": (8, 8)})
+    store = model.add_text("STORAGE", dxfattribs={"insert": (2, 2)})
+    path = tmp_path / "nested.dxf"
+    doc.saveas(path)
+    result = detect_zones(load_dxf(path))
+    inner, outer = sorted(result.zones, key=lambda z: z.area)
+    assert inner.inferred_type == "unknown" and inner.classification_basis == "conflicting_labels"
+    assert inner.label_handles == [kitchen.dxf.handle, office.dxf.handle]
+    assert (outer.inferred_type, outer.label_handles) == ("storage", [store.dxf.handle])
+    assert result.total_area == 400 and not result.warnings
+
+
+def test_room_labels_abstain_in_overlapping_interiors_and_unitless_drawing(tmp_path):
+    doc = ezdxf.new()
+    doc.units = 0
+    model = doc.modelspace()
+    for start in (0, 5):
+        model.add_lwpolyline(
+            [(start, 0), (start + 10, 0), (start + 10, 10), (start, 10)], close=True
+        )
+    model.add_text("BEDROOM", dxfattribs={"insert": (7, 7)})
+    path = tmp_path / "overlap.dxf"
+    doc.saveas(path)
+    result = detect_zones(load_dxf(path))
+    assert len(result.zones) == 2 and result.total_area is None
+    assert all(
+        z.inferred_type == "unknown"
+        and z.classification_basis == "unknown_scale"
+        and not z.label_handles
+        for z in result.zones
+    )
+
+
+def test_signed_rooms_on_implicit_layers_and_archived_verification(tmp_path):
+    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+
+    source = tmp_path / "implicit.dxf"
+    declared = tmp_path / "declared.dxf"
+    doc = ezdxf.new(units=ezdxf.units.FT)
+    model = doc.modelspace()
+    corners = [(0, 0), (10, 0), (10, 10), (0, 10)]
+    for start, end in zip(corners, corners[1:] + corners[:1], strict=True):
+        model.add_line(start, end, dxfattribs={"layer": "Wall"})
+    model.add_lwpolyline(corners, close=True, dxfattribs={"layer": "ANNOTATION"})
+    label = model.add_text("OFFICE", dxfattribs={"insert": (5, 5), "layer": "TEXT"})
+    doc.saveas(source)
+    doc.layers.add("WALL")
+    doc.saveas(declared)
+    current = compare_takeoff(source, declared, unit="ft")
+    row = next(r for r in current.rows if r.category.value == "area")
+    assert (row.before, row.after, row.delta, row.status) == (100, 100, 0, "unchanged")
+    assert all(
+        item.name.startswith("Office") and label.dxf.handle in item.notes
+        for item in [*row.before_items, *row.after_items]
+    )
+    old = compare_takeoff(source, declared, unit="ft", version=7)
+    assert not any(row.category.value == "area" for row in old.rows)
+
+
+@pytest.mark.parametrize(
+    ("units", "scale", "old_type"),
+    [
+        (ezdxf.units.FT, 1, "Office"),
+        (ezdxf.units.MM, 304.8, "Open Area"),
+    ],
+)
+def test_saved_room_type_rules_and_current_geometry_agree_on_quantity(
+    tmp_path, units, scale, old_type
+):
+    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+
+    doc = ezdxf.new(units=units)
+    m = doc.modelspace()
+    for start in (0, 10):
+        m.add_lwpolyline(
+            [
+                (scale * x, scale * y)
+                for x, y in [(start, 0), (start + 10, 0), (start + 10, 10), (start, 10)]
+            ],
+            close=True,
+        )
+    text = m.add_text("OFFICE", dxfattribs={"insert": (9 * scale, 5 * scale)})
+    path = tmp_path / "units.dxf"
+    doc.saveas(path)
+    old = next(
+        r
+        for r in compare_takeoff(path, path, unit="ft", version=7).rows
+        if r.category.value == "area"
+    )
+    new = next(r for r in compare_takeoff(path, path, unit="ft").rows if r.category.value == "area")
+    assert [i.name.split(" (")[0] for i in old.before_items] == [old_type, old_type]
+    assert [i.name.split(" (")[0] for i in new.before_items] == ["Office", "Room"]
+    assert new.row_id == old.row_id and new.before == old.before == 200
+    assert new.before_items[0].entity_handles == old.before_items[0].entity_handles
+    assert f"text handles: {text.dxf.handle}" in new.before_items[0].notes
+    assert "type basis" not in old.before_items[0].notes

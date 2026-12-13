@@ -412,7 +412,16 @@ Use `--output quantities.csv` or `--output evidence.json` to save a new UTF-8 fi
 
 CSV includes unchanged rows, numeric signed deltas, stable row IDs and both source hashes.
 JSON also records excluded entity types, individual takeoff items, source handles and room
-IDs. New schedules use measurement version 7. If a layer contains a native spline or an unmeasurable 2D or 3D polyline, its linear total on that side and its signed delta are unavailable. The JSON gives the unmeasured handles and any measured contributors. The source highlight PDF shows both. Other layers retain their measured totals. Version 6 introduced elliptical paths. Saved versions 1–6 verify under their original rules. LINE and ordinary 3D POLYLINE runs use their XYZ endpoints. For example, a pipe with 3 feet of horizontal run and 4 feet of rise measures 5 feet. A vertical riser contributes its full height. A closed 3D polyline includes the segment back to its first vertex. The highlight PDF marks a vertical run at its plan location and gives the selected elevation range.
+IDs. New schedules use measurement version 8. Version 7 added incomplete linear totals. If a layer contains a native spline or an unmeasurable 2D or 3D polyline, its linear total on that side and its signed delta are unavailable. The JSON gives the unmeasured handles and any measured contributors. The source highlight PDF shows both. Other layers retain their measured totals. Version 6 introduced elliptical paths. Saved versions 1–7 verify under their original rules. LINE and ordinary 3D POLYLINE runs use their XYZ endpoints. For example, a pipe with 3 feet of horizontal run and 4 feet of rise measures 5 feet. A vertical riser contributes its full height. A closed 3D polyline includes the segment back to its first vertex. The highlight PDF marks a vertical run at its plan location and gives the selected elevation range.
+
+Version 8 checks the layers referenced by entities as well as the DXF layer table, so
+wall geometry on an implicit layer can enclose a measured room. It associates a recognized room label with its DXF text anchor strictly inside one
+enclosure on the same layout and elevation. Labels on shared walls, inside a hole or in an
+overlap cannot label that enclosure. Conflicting interior labels leave the type unknown.
+Area items record the classification basis and the contributing text handles in their notes.
+Without a label, room proportions can suggest a hallway. For a known model-space unit, the
+size heuristic uses square feet regardless of the drawing or output unit. Review inferred
+types against the plans. The area quantity comes from the boundary geometry.
 
 Versions 1–4 verify against their original rules. Versions 1–3 use projected XY line lengths. Version 4 measures spatial lengths but projects room boundaries across elevations. Generate a new comparison for elevation-aware room quantities. Version 5 traces walls and matches labels at the same model-space elevation. Its XY join tolerance operates within each floor. A sloping wall or tilted outline can contribute drawn length. Floor area requires a horizontal enclosure on an eligible layer. The room evidence gives its elevation in the selected unit. Fitted polylines, meshes and polyfaces remain outside the linear takeoff.
 If candidates overlap at the same elevation in the same layout, standalone takeoff lists the individual

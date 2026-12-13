@@ -5,12 +5,13 @@ Deterministic (no LLM). Two detection strategies:
 2. Polygonization of LINE walls, grouped by drawing space
 
 Each detected zone gets area (shoelace formula), perimeter, centroid,
-and a heuristic type label based on area ranges + nearby text.
+and a type inferred from interior labels, proportions or physical area.
 """
 
 from __future__ import annotations
 
 import math
+import re
 from collections import defaultdict
 from itertools import pairwise
 
@@ -20,17 +21,18 @@ from shapely.geometry import Polygon as ShapelyPolygon
 from shapely.ops import polygonize, unary_union
 
 from cad_dxf_agent.core.primitive_extractors import LayerClassification, classify_layers
-from cad_dxf_agent.models.cad_schema import DrawingContext, EntityType, Point2D
+from cad_dxf_agent.models.cad_schema import DrawingContext, DrawingUnit, EntityType, Point2D
 from cad_dxf_agent.models.zone_schema import DetectedZone, ZoneDetectionResult
 
 from .entity_geometry import entity_is_closed, entity_points
 from .polyline_geometry import polyline_area, polyline_boundary, polyline_length
+from .units import conversion_factor
 
 # Intersecting detail strokes can produce quadratically many faces during noding.
 _MAX_WALL_CROSSINGS = 20_000
 _MAX_ZONE_OVERLAP_CHECKS = 20_000
 
-# --- Zone classification thresholds (area in drawing units²) ---
+# Size heuristics in square feet. Archived schedules used native area.
 _AREA_CLOSET_MAX = 20
 _AREA_BATHROOM_MAX = 80
 _AREA_ROOM_MAX = 300
@@ -49,6 +51,7 @@ def detect_zones(
     tolerance: float = 0.5,
     replay_legacy_schedule: bool = False,
     separate_elevations: bool = True,
+    legacy_room_evidence: bool = False,
 ) -> ZoneDetectionResult:
     """Detect enclosed zones/rooms from drawing geometry.
 
@@ -56,6 +59,7 @@ def detect_zones(
         context: Drawing context with entities.
         tolerance: Distance threshold for point matching (default 0.5 units).
         replay_legacy_schedule: Reproduce the room and warning rules of v1/v2 evidence.
+        legacy_room_evidence: Use declared layers and replay v1–7 nearest-label and size rules.
         separate_elevations: Find floor boundaries and labels in their horizontal world plane (v5).
 
     Returns:
@@ -64,12 +68,13 @@ def detect_zones(
     if not context.entities:
         return ZoneDetectionResult()
 
-    layer_cls = classify_layers(context)
-    structural_layers = _get_structural_layers(layer_cls)
+    legacy_room_evidence = legacy_room_evidence or replay_legacy_schedule
+    layer_cls = classify_layers(context, include_entity_layers=not legacy_room_evidence)
+    structural_layers: set[str] | None = _get_structural_layers(layer_cls)
+    if legacy_room_evidence and not structural_layers:
+        structural_layers = None  # Older schedules treated an empty layer filter as unrestricted.
 
-    # Collect text entities for zone label inference
     separate_elevations = separate_elevations and not replay_legacy_schedule
-    text_entities = _collect_text_entities(context, separate_elevations)
 
     zones: list[DetectedZone] = []
 
@@ -91,10 +96,13 @@ def detect_zones(
     )
     warnings.extend(ambiguous)
 
-    # Classify zone types based on area + nearby text
-    for zone in zones:
-        plane = (zone.space, (zone.centroid.z or 0.0) if separate_elevations else None)
-        zone.inferred_type = _classify_zone(zone, text_entities.get(plane, []))
+    if legacy_room_evidence:
+        text_entities = _collect_text_entities(context, separate_elevations)
+        for zone in zones:
+            plane = (zone.space, (zone.centroid.z or 0.0) if separate_elevations else None)
+            zone.inferred_type = _classify_zone(zone, text_entities.get(plane, []))
+    else:
+        _assign_room_types(context, zones)
 
     total_area = None if ambiguous else sum(z.area for z in zones)
     confidence = min(1.0, len(zones) * 0.2) if zones else 0.0
@@ -108,6 +116,13 @@ def detect_zones(
     )
 
 
+def _zone_polygon(zone: DetectedZone) -> ShapelyPolygon:
+    return ShapelyPolygon(
+        [(p.x, p.y) for p in zone.boundary],
+        [[(p.x, p.y) for p in ring] for ring in zone.holes],
+    )
+
+
 def _overlapping_room_warnings(zones: list[DetectedZone], separate_elevations: bool) -> list[str]:
     """Check for overlap within each measured plane, respecting interior rings and shared walls."""
     by_plane: dict[tuple[str, float | None], list[DetectedZone]] = defaultdict(list)
@@ -116,13 +131,7 @@ def _overlapping_room_warnings(zones: list[DetectedZone], separate_elevations: b
         by_plane[zone.space, elevation].append(zone)
     warnings = []
     for (space, _), candidates in by_plane.items():
-        polygons = [
-            ShapelyPolygon(
-                [(p.x, p.y) for p in zone.boundary],
-                [[(p.x, p.y) for p in ring] for ring in zone.holes],
-            )
-            for zone in candidates
-        ]
+        polygons = [_zone_polygon(zone) for zone in candidates]
         tree = STRtree(polygons)
         checks = 0
         for i, poly in enumerate(polygons):
@@ -189,7 +198,7 @@ def _collect_text_entities(
 
 def _extract_closed_polylines(
     context: DrawingContext,
-    structural_layers: set[str],
+    structural_layers: set[str] | None,
     tolerance: float,
     include_classic_polylines: bool,
     separate_elevations: bool,
@@ -205,7 +214,7 @@ def _extract_closed_polylines(
             continue
 
         # Layer filtering: skip non-structural layers if we have structural ones
-        if structural_layers and entity.layer not in structural_layers:
+        if structural_layers is not None and entity.layer not in structural_layers:
             continue
 
         vertices = entity_points(entity)
@@ -260,7 +269,7 @@ def _extract_closed_polylines(
 
 def _extract_line_cycles(
     context: DrawingContext,
-    structural_layers: set[str],
+    structural_layers: set[str] | None,
     tolerance: float,
     warnings: list[str],
     separate_elevations: bool,
@@ -270,7 +279,7 @@ def _extract_line_cycles(
     for entity in context.entities:
         if entity.entity_type != EntityType.LINE:
             continue
-        if structural_layers and entity.layer not in structural_layers:
+        if structural_layers is not None and entity.layer not in structural_layers:
             continue
         points = entity_points(entity)
         if len(points) < 2:
@@ -359,16 +368,85 @@ def _classify_zone(
         return "hallway"
 
     # Area-based classification
-    area = zone.area
-    if area < _AREA_CLOSET_MAX:
-        return "closet"
-    if area < _AREA_BATHROOM_MAX:
-        return "bathroom"
-    if area < _AREA_ROOM_MAX:
-        return "room"
-    if area < _AREA_LARGE_ROOM_MAX:
-        return "large_room"
+    return _size_class(zone.area)
+
+
+def _size_class(area: float, *, converted: bool = False) -> str:
+    for cutoff, name in (
+        (_AREA_CLOSET_MAX, "closet"),
+        (_AREA_BATHROOM_MAX, "bathroom"),
+        (_AREA_ROOM_MAX, "room"),
+        (_AREA_LARGE_ROOM_MAX, "large_room"),
+    ):
+        # A unit conversion can put an exact threshold a few ulps below its value.
+        if area < cutoff and not (converted and math.isclose(area, cutoff, rel_tol=1e-14)):
+            return name
     return "open_area"
+
+
+def _room_label_candidates(
+    context: DrawingContext,
+) -> dict[tuple[str, float], list[tuple[Point, str, set[str]]]]:
+    labels: dict[tuple[str, float], list[tuple[Point, str, set[str]]]] = defaultdict(list)
+    for entity in context.entities:
+        if entity.entity_type not in (EntityType.TEXT, EntityType.MTEXT) or not entity.insert_point:
+            continue
+        tokens = re.findall(r"[^\W\d_]+", (entity.text_content or "").upper())
+        types = {_ROOM_TYPE_KEYWORDS[t] for t in tokens if t in _ROOM_TYPE_KEYWORDS}
+        if not types:
+            continue
+        point = entity.insert_point
+        anchor = entity.attributes.get("room_label_anchor")
+        if (
+            anchor is None
+            and entity.entity_type == EntityType.TEXT
+            and entity.text_geometry
+            and (entity.text_geometry.halign or entity.text_geometry.valign)
+        ):
+            # A cached entity from an older reader lacks its alignment point.
+            continue
+        anchor = anchor or entity.attributes.get("world_insert")
+        x, y, z = anchor if anchor is not None else (point.x, point.y, point.z)
+        labels[entity.space, z or 0.0].append((Point(x, y), entity.handle, types))
+
+    return labels
+
+
+def _assign_room_types(context: DrawingContext, zones: list[DetectedZone]) -> None:
+    """Assign recognized label anchors to a single room interior on the same plane."""
+    if not zones:
+        return
+    by_plane: dict[tuple[str, float], list[DetectedZone]] = defaultdict(list)
+    for zone in zones:
+        by_plane[zone.space, zone.centroid.z or 0.0].append(zone)
+    labels = _room_label_candidates(context)
+    to_feet = (
+        conversion_factor(context.drawing_unit, DrawingUnit.FEET)
+        if context.drawing_unit != DrawingUnit.UNITLESS
+        else None
+    )
+    for plane, rooms in by_plane.items():
+        occupied: dict[int, set[str]] = defaultdict(set)
+        if labels.get(plane):
+            polygons = [_zone_polygon(room) for room in rooms]
+            index = STRtree(polygons)
+            for anchor_point, handle, types in labels[plane]:
+                matches = index.query(anchor_point, predicate="within")
+                if len(matches) == 1 and polygons[matches[0]].is_valid:
+                    row = int(matches[0])
+                    occupied[row].update(types)
+                    rooms[row].label_handles.append(handle)
+        for i, room in enumerate(rooms):
+            if names := occupied.get(i):
+                room.inferred_type = next(iter(names)) if len(names) == 1 else "unknown"
+                room.classification_basis = "label" if len(names) == 1 else "conflicting_labels"
+            elif _aspect_ratio(room.boundary) > _HALLWAY_ASPECT_RATIO:
+                room.inferred_type, room.classification_basis = "hallway", "aspect_ratio"
+            elif to_feet is not None and room.space == "Model":
+                room.inferred_type = _size_class(room.area * to_feet**2, converted=True)
+                room.classification_basis = "area_sq_ft"
+            else:
+                room.inferred_type, room.classification_basis = "unknown", "unknown_scale"
 
 
 def _find_nearby_label(

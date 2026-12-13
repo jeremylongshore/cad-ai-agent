@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import ezdxf
-from ezdxf.entities import Insert, Polyline
+from ezdxf.entities import Insert, Polyline, Text
 from ezdxf.lldxf.const import (
     POLYLINE_CURVE_FIT_VERTICES_ADDED,
     POLYLINE_SPLINE_FIT_VERTICES_ADDED,
@@ -225,6 +225,11 @@ def _parse_entity(
         insert_point = _point(insert)
         if entity.dxf.extrusion != (0, 0, 1):
             attributes["world_insert"] = tuple(entity.ocs().to_wcs(insert))
+        if entity.dxf.get("halign", 0) or entity.dxf.get("valign", 0):
+            _, anchor, end = cast(Text, entity).get_placement()
+            if end is not None:
+                anchor = anchor.lerp(end)  # FIT and ALIGNED use two baseline points.
+            attributes["room_label_anchor"] = tuple(entity.ocs().to_wcs(anchor))
         text_content = entity.dxf.text
         text_geometry = _extract_text_geometry(entity)
     elif dxf_type == "MTEXT":
