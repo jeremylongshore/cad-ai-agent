@@ -57,7 +57,7 @@ if TYPE_CHECKING:
 from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
-from pydantic import BaseModel, Field, FiniteFloat
+from pydantic import BaseModel, Field, FiniteFloat, ValidationError
 
 # Add src/ to path so we can import the existing pipeline
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -70,7 +70,7 @@ from cad_dxf_agent.core.comparison_sources import (  # noqa: E402
 )
 from cad_dxf_agent.core.document_store import DocumentListUnavailableError  # noqa: E402
 from cad_dxf_agent.core.edit_history import EditHistory  # noqa: E402
-from cad_dxf_agent.core.takeoff_review import QuantityReview  # noqa: E402
+from cad_dxf_agent.core.takeoff_review import QuantityReview, ReviewAction  # noqa: E402
 from cad_dxf_agent.otel import span as otel_span  # noqa: E402
 from cad_dxf_agent.settings import settings as cad_settings  # noqa: E402
 
@@ -317,8 +317,13 @@ class LibraryQuantitiesRequest(LibraryPair):
     unit: Literal["mm", "cm", "m", "in", "ft", "yd"]
 
 
-class LibraryPacketRequest(LibraryQuantitiesRequest):
+class LibraryReviewSource(LibraryQuantitiesRequest):
     schedule_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    review_json: str | None = None
+
+
+class LibraryDecisionRequest(LibraryReviewSource):
+    action: ReviewAction | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -1169,12 +1174,40 @@ def library_quantities(body: LibraryQuantitiesRequest, user: dict = Depends(get_
         return _library_quantity_review(body, user["uid"], Path(directory))
 
 
+def _bound_library_review(body: LibraryReviewSource, uid: str, work: Path) -> QuantityReview:
+    fresh = _library_quantity_review(body, uid, work)
+    if fresh.schedule_sha256 != body.schedule_sha256:
+        raise HTTPException(409, "The quantity schedule changed. Measure the pair again.")
+    if body.review_json is None:
+        return fresh
+    try:
+        saved = QuantityReview.model_validate_json(body.review_json)
+    except ValidationError as exc:
+        raise HTTPException(422, exc.errors(include_input=False)[0]["msg"]) from exc
+    if saved.schedule_sha256 != fresh.schedule_sha256:
+        raise HTTPException(409, "This review belongs to a different quantity schedule.")
+    return saved
+
+
+@app.post("/api/documents/quantities/review")
+def review_library_quantities(body: LibraryDecisionRequest, user: dict = Depends(get_user)) -> QuantityReview:
+    """Reopen a portable review against the owned originals and optionally append one decision."""
+    with TemporaryDirectory(prefix="cad-quantity-review-") as directory:
+        review = _bound_library_review(body, user["uid"], Path(directory))
+        if body.action is None:
+            return review
+        try:
+            return review.record(body.action)
+        except ValidationError as exc:
+            raise HTTPException(422, exc.errors(include_input=False)[0]["msg"]) from exc
+
+
 @app.post(
     "/api/documents/quantities/packet",
     response_class=FileResponse,
     responses={200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}},
 )
-def library_quantity_packet(body: LibraryPacketRequest, user: dict = Depends(get_user)):
+def library_quantity_packet(body: LibraryReviewSource, user: dict = Depends(get_user)):
     """Export the displayed schedule and its verified original drawings for offline review."""
     from starlette.background import BackgroundTask
 
@@ -1183,9 +1216,7 @@ def library_quantity_packet(body: LibraryPacketRequest, user: dict = Depends(get
     directory = TemporaryDirectory(prefix="cad-quantity-packet-")
     work = Path(directory.name)
     try:
-        review = _library_quantity_review(body, user["uid"], work)
-        if review.schedule_sha256 != body.schedule_sha256:
-            raise HTTPException(409, "The quantity schedule changed. Measure the pair again.")
+        review = _bound_library_review(body, user["uid"], work)
         packet = work / "quantity-review.zip"
         export_review_packet(review, work / "before.dxf", work / "after.dxf", packet)
         return FileResponse(

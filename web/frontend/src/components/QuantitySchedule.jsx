@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { measureLibraryPair, saveBlob } from '../lib/api';
+import QuantityDecision from './QuantityDecision';
 import './QuantitySchedule.css';
 
 const PAGE_SIZE = 15;
@@ -29,24 +30,44 @@ function Handles({ label, items, missing = [] }) {
   );
 }
 
-export default function QuantitySchedule({ review, masterId, revisionId, onBack }) {
+export default function QuantitySchedule({ serialized, onReview, masterId, revisionId, dirty, setDirty, busy, setBusy, canLeave, onBack }) {
+  const review = useMemo(() => JSON.parse(serialized), [serialized]);
+  const latest = useMemo(() => new Map(review.actions.map(action => [action.row_id, action])), [review]);
+  const [rowId, setRowId] = useState(null);
+  const [reviewer, setReviewer] = useState('');
   const { schedule } = review;
   const [page, setPage] = useState(0);
-  const [busy, setBusy] = useState(false);
+  const row = schedule.rows.find(item => item.row_id === rowId);
   const [error, setError] = useState('');
   const start = page * PAGE_SIZE;
 
-  async function download() {
+  async function apply(operation, { action, file } = {}) {
+    if (file && !canLeave()) return;
     setBusy(true);
     setError('');
     try {
-      const packet = await measureLibraryPair(masterId, revisionId, schedule.unit, review.schedule_sha256);
-      saveBlob(packet, 'quantity-review.zip');
+      const result = await measureLibraryPair(masterId, revisionId, schedule.unit, operation, {
+        schedule_sha256: review.schedule_sha256,
+        review_json: file ? await file.text() : serialized,
+        ...(action && { action }),
+      });
+      if (operation === '/packet') {
+        saveBlob(result, 'quantity-review.zip');
+      } else {
+        onReview(result);
+        setRowId(null);
+      }
+      setDirty(Boolean(action));
     } catch (err) {
       setError(err.message);
     } finally {
       setBusy(false);
     }
+  }
+
+  function saveReview() {
+    saveBlob(new Blob([serialized], { type: 'application/json' }), 'review.json');
+    setDirty(false);
   }
 
   return (
@@ -59,7 +80,7 @@ export default function QuantitySchedule({ review, masterId, revisionId, onBack 
         <div className="quantity-schedule__scroll">
           <table>
             <caption>Model-space quantities · {schedule.rows.length} rows</caption>
-            <thead><tr>{['Scope', 'Unit', 'Before', 'After', 'Change', 'Status'].map(column => <th scope="col" key={column}>{column}</th>)}</tr></thead>
+            <thead><tr>{['Scope', 'Unit', 'Before', 'After', 'Change', 'Status', 'Review'].map(column => <th scope="col" key={column}>{column}</th>)}</tr></thead>
             <tbody>{schedule.rows.slice(start, start + PAGE_SIZE).map(row => (
               <tr key={row.row_id}>
                 <th scope="row"><details>
@@ -69,6 +90,12 @@ export default function QuantitySchedule({ review, masterId, revisionId, onBack 
                 </details></th>
                 <td>{row.unit}</td><td>{row.before ?? 'Unavailable'}</td><td>{row.after ?? 'Unavailable'}</td>
                 <td>{row.delta > 0 ? '+' : ''}{row.delta ?? 'Unavailable'}</td><td>{row.status}</td>
+                <td>
+                  <button className="btn btn--ghost btn--sm" disabled={busy} aria-label={`Review ${row.scope} · ${row.category}`} onClick={() => { setRowId(row.row_id); setError(''); }}>
+                    {latest.get(row.row_id)?.decision || 'Pending'}
+                  </button>
+                  {latest.get(row.row_id)?.decision === 'corrected' && <div>{latest.get(row.row_id).before} → {latest.get(row.row_id).after} {row.unit}</div>}
+                </td>
               </tr>
             ))}</tbody>
           </table>
@@ -76,15 +103,27 @@ export default function QuantitySchedule({ review, masterId, revisionId, onBack 
       ) : <p>No quantity rows were measured. See source coverage for exclusions.</p>}
       {schedule.rows.length > PAGE_SIZE && (
         <nav aria-label="Quantity schedule pages">
-          <button className="btn btn--ghost btn--sm" disabled={page === 0} onClick={() => setPage(page - 1)}>Previous</button>
+          <button className="btn btn--ghost btn--sm" disabled={busy || page === 0} onClick={() => setPage(page - 1)}>Previous</button>
           <span>{start + 1}–{Math.min(start + PAGE_SIZE, schedule.rows.length)} of {schedule.rows.length}</span>
-          <button className="btn btn--ghost btn--sm" disabled={start + PAGE_SIZE >= schedule.rows.length} onClick={() => setPage(page + 1)}>Next</button>
+          <button className="btn btn--ghost btn--sm" disabled={busy || start + PAGE_SIZE >= schedule.rows.length} onClick={() => setPage(page + 1)}>Next</button>
         </nav>
       )}
+      {row && <QuantityDecision key={row.row_id} row={row} history={review.actions.filter(action => action.row_id === rowId)}
+        reviewer={reviewer} setReviewer={setReviewer} busy={busy} onRecord={action => apply('/review', { action })}
+        onClose={() => setRowId(null)} />}
+      <p role="status">{dirty ? 'Recorded decisions have unsaved changes. Download the review JSON or packet to keep them.' : `${review.actions.length} recorded decisions`}</p>
       <p>The review packet includes the original DXFs, quantities spreadsheet, PDF highlights and review JSON.</p>
       {error && <p role="alert">{error}</p>}
       <footer>
-        <button className="btn btn--primary btn--sm" disabled={busy} onClick={download}>{busy ? 'Preparing packet…' : 'Download review packet'}</button>
+        <button className="btn btn--primary btn--sm" disabled={busy} onClick={() => apply('/packet')}>Download review packet</button>
+        <button className="btn btn--ghost btn--sm" disabled={busy} onClick={saveReview}>Download review JSON</button>
+        <label className="quantity-schedule__file">Open review JSON
+          <input type="file" accept=".json,application/json" disabled={busy} onChange={e => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) apply('/review', { file });
+          }} />
+        </label>
         <button className="btn btn--ghost btn--sm" disabled={busy} onClick={onBack}>Compare another pair</button>
       </footer>
     </section>

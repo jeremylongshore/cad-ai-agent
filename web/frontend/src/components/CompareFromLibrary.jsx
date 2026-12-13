@@ -31,6 +31,18 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
   const [mode, setMode] = useState('geometry');
   const [unit, setUnit] = useState('ft');
   const [review, setReview] = useState(null);
+  const [dirty, setDirty] = useState(false);
+  const canLeave = useCallback(() => !dirty || window.confirm('Discard recorded decisions that have not been downloaded?'), [dirty]);
+  const closeDialog = useCallback(() => {
+    if (!(review && comparing) && canLeave()) onClose();
+  }, [review, comparing, canLeave, onClose]);
+
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = e => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
   const [report, setReport] = useState(null);
 
   // Fetch available comparison profiles
@@ -42,10 +54,10 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
 
   // Close on Escape
   useEffect(() => {
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    const onKey = (e) => { if (e.key === 'Escape') closeDialog(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  }, [closeDialog]);
 
   const handleCompare = useCallback(async () => {
     if (!masterDocId || !revisionDocId) return;
@@ -77,7 +89,7 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
       role="dialog"
       aria-modal="true"
       aria-label="Compare documents from library"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      onClick={(e) => { if (e.target === e.currentTarget) closeDialog(); }}
       style={{
         position: 'fixed',
         inset: 0,
@@ -118,7 +130,7 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
           </h2>
           <button
             className="btn btn--ghost btn--sm"
-            onClick={onClose}
+            onClick={closeDialog}
             aria-label="Close compare dialog"
             style={{ cursor: 'pointer' }}
           >
@@ -131,8 +143,9 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
         </div>
 
         {review ? (
-          <QuantitySchedule review={review} masterId={masterDocId} revisionId={revisionDocId}
-            onBack={() => setReview(null)} />
+          <QuantitySchedule serialized={review} onReview={setReview} masterId={masterDocId} revisionId={revisionDocId}
+            dirty={dirty} setDirty={setDirty} busy={comparing} setBusy={setComparing} canLeave={canLeave}
+            onBack={() => { if (canLeave()) { setReview(null); setDirty(false); } }} />
         ) : report ? (
           <LibraryComparisonResult report={report} onBack={() => setReport(null)} />
         ) : (
@@ -217,7 +230,7 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
             <div style={{ display: 'flex', gap: 'var(--space-2)', justifyContent: 'flex-end' }}>
               <button
                 className="btn btn--ghost btn--sm"
-                onClick={onClose}
+                onClick={closeDialog}
                 disabled={comparing}
                 style={{ cursor: 'pointer' }}
               >

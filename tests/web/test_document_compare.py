@@ -278,3 +278,57 @@ def test_library_quantity_request_checks_sources(client, sample_dxf_bytes, _use_
     pdf = store.save_document("test-user-123", "sheet.pdf", b"%PDF")
     assert client.post(route, json={**body, "master_doc_id": pdf.doc_id}).status_code == 422
     assert client.post(route, json={**body, "unit": "acres"}).status_code == 422
+
+
+@pytest.mark.web
+def test_library_reviews_reopen_append_and_reject_changed_evidence(client, _use_inmemory_doc_store):
+    store = _use_inmemory_doc_store
+    root = Path(__file__).parents[1] / "fixtures" / "revision" / "clean"
+    user = "test-user-123"
+    master = store.save_document(user, "issued.dxf", (root / "master.dxf").read_bytes())
+    revision = store.save_document(user, "addendum.dxf", (root / "revision.dxf").read_bytes())
+    body = {"master_doc_id": master.doc_id, "revision_doc_id": revision.doc_id, "unit": "ft"}
+    route = "/api/documents/quantities"
+    measured = client.post(route, json=body)
+    schedule = measured.json()["schedule"]
+    row = next(item for item in schedule["rows"] if item["scope"] == "STRUCTURAL")
+    source = {**body, "schedule_sha256": measured.json()["schedule_sha256"]}
+    previous = measured
+    history = []
+    for fields in (
+        {"decision": "rfi", "note": "Confirm temporary work?", "minutes": 2},
+        {"decision": "corrected", "before": 295.28, "after": 325.28, "note": "Exclude temporary"},
+        {"decision": "reopened"},
+        {"decision": "accepted"},
+    ):
+        action = {"row_id": row["row_id"], "reviewer": "QA estimator", **fields}
+        result = client.post(
+            route + "/review", json={**source, "review_json": previous.text, "action": action}
+        )
+        assert result.status_code == 200, result.text
+        saved = result.json()
+        assert saved["actions"][:-1] == history
+        assert saved["actions"][-1].items() >= action.items()
+        assert saved["schedule"] == schedule
+        previous, history = result, saved["actions"]
+    restore = {**source, "review_json": previous.text}
+    assert client.post(route + "/review", json=restore).json() == previous.json()
+    invalid = {**action, "decision": "corrected", "note": "fraction", "before": 0, "after": 0.001}
+    assert client.post(route + "/review", json={**restore, "action": invalid}).status_code == 422
+    changed = previous.json()
+    changed["schedule"]["rows"][0]["after"] = 123456
+    foreign = store.save_document("another-owner", "x.dxf", (root / "revision.dxf").read_bytes())
+    for suffix in ("/review", "/packet"):
+        assert (
+            client.post(
+                route + suffix, json={**restore, "revision_doc_id": foreign.doc_id}
+            ).status_code
+            == 404
+        )
+        assert client.post(route + suffix, json={**restore, "unit": "m"}).status_code == 409
+        assert (
+            client.post(
+                route + suffix, json={**restore, "review_json": json.dumps(changed)}
+            ).status_code
+            == 422
+        )
