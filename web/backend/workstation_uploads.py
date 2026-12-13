@@ -21,11 +21,17 @@ def save_source(
     return path
 
 
-def copy_upload(source: UploadFile, path: Path, max_size: int) -> None:
+def copy_upload(
+    source: UploadFile,
+    path: Path,
+    max_size: int,
+    size_error: str = "Each uploaded file must be 25 MiB or smaller.",
+) -> int:
     size = 0
     with path.open("xb") as target:
         while chunk := source.file.read(1024 * 1024):
             size += len(chunk)
             if size > max_size:
-                raise HTTPException(413, "Each uploaded file must be 25 MiB or smaller.")
+                raise HTTPException(413, size_error)
             target.write(chunk)
+    return size

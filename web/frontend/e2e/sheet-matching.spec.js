@@ -138,3 +138,54 @@ test('hand off a saved sheet review and reopen it against the originals', { tag:
   expect((await readFile(updated)).equals(await automatic.body())).toBe(true);
   await info.attach('reopened review', { body: await page.screenshot(), contentType: 'image/png' });
 });
+
+test('match a changed slab sheet using reviewed PDF numbers and titles', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const root = path.resolve(import.meta.dirname, '../../..');
+  const drawings = path.join(root, 'src/cad_dxf_agent/examples/slab');
+  const labelFiles = path.join(root, 'tests/fixtures/pdf_review');
+  const labels = prefix => ['number', 'title'].map(field => path.join(labelFiles, `${prefix}-sheet-${field}.json`));
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Match sheet sets' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Match sheet sets' });
+  const before = dialog.getByLabel('Before reviewed labels');
+  const after = dialog.getByLabel('After reviewed labels');
+  async function submit(name) {
+    const completed = page.waitForResponse(r => r.url().endsWith('/api/sheet-matches'));
+    await dialog.getByRole('button', { name, exact: true }).click();
+    return await completed;
+  }
+  await dialog.getByLabel('Before drawing').setInputFiles(path.join(drawings, 'slab.pdf'));
+  await dialog.getByLabel('After drawing').setInputFiles(path.join(drawings, 'addendum.pdf'));
+  await before.setInputFiles(labels('addendum'));
+  expect((await submit('Compare sheets')).status()).toBe(422);
+  await expect(dialog.getByRole('alert')).toContainText('different source revision');
+  await before.setInputFiles(labels('issued'));
+  await after.setInputFiles(labels('addendum'));
+  expect((await submit('Compare sheets')).status()).toBe(200);
+  await expect(dialog.getByText('page:1 → page:2')).toBeVisible();
+  await expect(dialog.getByText('sheet title: Slab plan with two openings → Revised slab and openings')).toBeVisible();
+  await dialog.getByText('Match evidence').click();
+  await expect(dialog.locator('details[open]')).toContainText('sheet_number:s-101');
+  await dialog.getByLabel('Before sheet', { exact: true }).selectOption('page:1');
+  await dialog.getByLabel('After sheet', { exact: true }).selectOption('page:2');
+  expect((await submit('Confirm pair')).status()).toBe(200);
+  expect((await submit('Undo pair')).status()).toBe(200);
+  const downloading = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Download sheet report' }).click();
+  const output = info.outputPath('reviewed-label-matches.json');
+  await (await downloading).saveAs(output);
+  await info.attach('reviewed-label-matches.json', { path: output, contentType: 'application/json' });
+  const report = JSON.parse(await readFile(output));
+  expect(report.matches[0].method).toBe('automatic');
+  expect(report.before.sheets[0].reviewed_labels).toHaveLength(2);
+  expect(report.after.sheets[1].reviewed_labels).toHaveLength(2);
+  await dialog.getByLabel('Before drawing').setInputFiles(path.join(seeds, 'issued.pdf'));
+  expect(await before.evaluate(input => input.files.length)).toBe(0);
+  expect(await after.evaluate(input => input.files.length)).toBe(2);
+  await expect(dialog.getByRole('button', { name: 'Download sheet report' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Clear after labels' }).click();
+  expect(await after.evaluate(input => input.files.length)).toBe(0);
+  expect(errors).toEqual([]);
+});

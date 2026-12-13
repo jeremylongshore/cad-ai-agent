@@ -2,7 +2,12 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { matchSheetSets, saveBlob } from '../lib/api';
 import './SheetMatches.css';
 
-function Source({ label, file, onChange, busy }) {
+function Source({ label, file, onChange, labels, onLabels, savedReport, busy }) {
+  const labelInput = useRef(null);
+  function clearLabels() {
+    if (labelInput.current) labelInput.current.value = '';
+    onLabels([]);
+  }
   const [url, setUrl] = useState(null);
   useEffect(() => {
     if (!file || !/\.pdf$/i.test(file.name)) {
@@ -15,8 +20,19 @@ function Source({ label, file, onChange, busy }) {
   }, [file]);
   return <div>
     <label>{label} drawing
-      <input type="file" accept=".dxf,.pdf" disabled={busy} onChange={e => onChange(e.target.files[0] || null)} />
+      <input type="file" accept=".dxf,.pdf" disabled={busy} onChange={e => {
+        clearLabels();
+        onChange(e.target.files[0] || null);
+      }} />
     </label>
+    {file && /\.pdf$/i.test(file.name) && !savedReport && <>
+      <label>{label} reviewed labels (optional)
+        <input type="file" ref={labelInput} multiple accept=".json,application/json" disabled={busy}
+          onChange={e => onLabels(Array.from(e.target.files))} />
+      </label>
+      {labels.length > 0 && <button className="btn btn--ghost btn--sm" disabled={busy}
+        onClick={clearLabels}>Clear {label.toLowerCase()} labels</button>}
+    </>}
     {url && <a href={url} target="_blank" rel="noopener noreferrer">Open {label.toLowerCase()} PDF</a>}
   </div>;
 }
@@ -54,6 +70,8 @@ function ReviewDialog({ onClose }) {
   const dialog = useRef(null);
   const [before, setBefore] = useState(null);
   const [after, setAfter] = useState(null);
+  const [beforeLabels, setBeforeLabels] = useState([]);
+  const [afterLabels, setAfterLabels] = useState([]);
   const [savedReport, setSavedReport] = useState(null);
   const [result, setResult] = useState(null);
   const report = result?.report;
@@ -73,8 +91,8 @@ function ReviewDialog({ onClose }) {
     onClose();
   }
 
-  function reset(setFile, file) {
-    setFile(file);
+  function reset(setValue, value) {
+    setValue(value);
     setResult(null);
     setLeft('');
     setRight('');
@@ -85,7 +103,7 @@ function ReviewDialog({ onClose }) {
     setBusy(true);
     setError('');
     try {
-      setResult(await matchSheetSets(before, after, decisions, savedReport));
+      setResult(await matchSheetSets(before, after, decisions, savedReport, beforeLabels, afterLabels));
       setLeft('');
       setRight('');
     } catch (err) {
@@ -102,13 +120,19 @@ function ReviewDialog({ onClose }) {
       <button className="btn btn--ghost btn--sm" onClick={closeDialog}>Close</button></header>
     <p>Choose the issued and revised drawings. Each PDF or DXF can be up to 25 MiB.</p>
     <div className="sheet-review__columns">
-      <Source label="Before" file={before} onChange={file => reset(setBefore, file)} busy={busy} />
-      <Source label="After" file={after} onChange={file => reset(setAfter, file)} busy={busy} />
+      <Source label="Before" file={before} labels={beforeLabels} onLabels={files => reset(setBeforeLabels, files)} savedReport={savedReport}
+        onChange={file => reset(setBefore, file)} busy={busy} />
+      <Source label="After" file={after} labels={afterLabels} onLabels={files => reset(setAfterLabels, files)} savedReport={savedReport}
+        onChange={file => reset(setAfter, file)} busy={busy} />
     </div>
     <div hidden={Boolean(report)}>
       <label>Saved sheet report (optional)
         <input type="file" accept=".json,application/json" disabled={busy}
-          onChange={e => reset(setSavedReport, e.target.files[0] || null)} />
+          onChange={e => {
+            setBeforeLabels([]);
+            setAfterLabels([]);
+            reset(setSavedReport, e.target.files[0] || null);
+          }} />
       </label>
     </div>
     {!report && <button className="btn btn--primary" disabled={busy || !before || !after} onClick={() => compare()}>{savedReport ? 'Verify and reopen report' : 'Compare sheets'}</button>}

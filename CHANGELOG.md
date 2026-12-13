@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Match changed PDF sheets in the workstation using reviewed sheet-number and title files. The downloaded report retains the printed regions and source hashes for CLI replay.
+
 - Revision benchmark reports show weighted absolute percentage error for each unit, along with the reference magnitude and comparable quantity count. Missing quantities and zero reference totals are explicit.
 
 - Hand off a verified PDF quantity change as one ZIP from the CLI or workstation. The recipient can inspect both marked sheets and replay the spreadsheet offline from the included drawings and calibrations.

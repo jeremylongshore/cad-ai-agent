@@ -422,9 +422,13 @@ def sheet_matches(
     after: UploadFile = File(...),
     pairs: str | None = Form(None),
     saved_report: UploadFile | None = File(None),
+    before_labels: list[UploadFile] = File(default_factory=list),
+    after_labels: list[UploadFile] = File(default_factory=list),
     user: dict = Depends(get_user),
 ) -> Response:
-    return compare_sources(before, after, pairs, MAX_UPLOAD_SIZE, saved_report)
+    return compare_sources(
+        before, after, pairs, MAX_UPLOAD_SIZE, saved_report, before_labels, after_labels
+    )
 
 
 # ---------------------------------------------------------------------------

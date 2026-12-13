@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
@@ -24,6 +25,8 @@ def compare_sources(
     pairs: str | None,
     max_size: int,
     saved_report: UploadFile | None = None,
+    before_labels: Sequence[UploadFile] = (),
+    after_labels: Sequence[UploadFile] = (),
 ) -> Response:
     try:
         if pairs is not None and len(pairs.encode()) > 65536:
@@ -37,6 +40,9 @@ def compare_sources(
             raise ValueError
     except ValueError:
         raise HTTPException(422, "Supply an array of before/after sheet locator pairs.") from None
+
+    if saved_report is not None and (before_labels or after_labels):
+        raise HTTPException(422, "Saved sheet reports supply their own reviewed labels.")
 
     if not _slot.acquire(blocking=False):
         raise HTTPException(429, "A sheet comparison is running. Try again when it finishes.")
@@ -56,6 +62,22 @@ def compare_sources(
                 "--output",
                 str(report),
             ]
+            remaining = max_size
+            for side, drawing, labels in (
+                ("before", old, before_labels),
+                ("after", new, after_labels),
+            ):
+                if labels and drawing.suffix.lower() != ".pdf":
+                    raise HTTPException(422, f"Reviewed {side} labels require a {side} PDF.")
+                for index, label in enumerate(labels):
+                    path = work / f"{side}-label-{index}.json"
+                    remaining -= copy_upload(
+                        label,
+                        path,
+                        remaining,
+                        "Reviewed label files exceed the combined upload limit.",
+                    )
+                    args.extend([f"--{side}-label", str(path)])
             if saved_report is not None:
                 saved = work / "saved.json"
                 copy_upload(saved_report, saved, max_size)
@@ -94,6 +116,17 @@ def compare_sources(
                     raise HTTPException(
                         422,
                         "Check the saved report and both original drawings.",
+                    )
+                if before_labels or after_labels:
+                    if detail in {
+                        "reviewed label refers to a missing PDF page",
+                        "reviewed label belongs to a different source revision",
+                        "label frame dimensions disagree with the displayed PDF page",
+                    }:
+                        raise HTTPException(422, detail)
+                    raise HTTPException(
+                        422,
+                        "Check both drawings and their reviewed label JSON files.",
                     )
                 raise HTTPException(
                     422, "Could not read the sheet sets. Check that both drawings open."

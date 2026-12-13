@@ -431,12 +431,14 @@ export async function downloadPdfChangePacket(files, changeJson) {
   return response.blob();
 }
 
-export async function matchSheetSets(before, after, pairs, savedReport) {
+export async function matchSheetSets(before, after, pairs, savedReport, beforeLabels = [], afterLabels = []) {
   const body = new FormData();
   body.append('before', before);
   body.append('after', after);
   if (pairs !== undefined) body.append('pairs', JSON.stringify(pairs));
   if (savedReport) body.append('saved_report', savedReport);
+  for (const file of beforeLabels) body.append('before_labels', file);
+  for (const file of afterLabels) body.append('after_labels', file);
   const response = await request('/api/sheet-matches', { method: 'POST', body, _timeout: UPLOAD_TIMEOUT_MS });
   const file = await response.blob();
   return { file, report: JSON.parse(await file.text()) };
