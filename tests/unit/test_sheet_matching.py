@@ -23,7 +23,7 @@ def pdf(path, marks):
     return path
 
 
-def label(path, output, page, field, text):
+def label(path, output, page, field, text, region=(35, 35, 160, 80)):
     args = [
         "read-label",
         str(path),
@@ -32,10 +32,7 @@ def label(path, output, page, field, text):
         "--page",
         str(page),
         "--region",
-        "35",
-        "35",
-        "160",
-        "80",
+        *map(str, region),
         "--confirm-text",
         text,
         "--output",
@@ -271,9 +268,15 @@ def write_title_blocks(path, layouts):
 
 
 def test_renumbered_pdf_and_native_title_match_in_both_directions(tmp_path, capsys):
-    printed = pdf(tmp_path / "issued.pdf", ["ROOF PLAN"])
+    printed = tmp_path / "issued.pdf"
+    doc = FPDF(unit="pt", format=(200, 300))
+    doc.add_page()
+    doc.set_font("Helvetica", size=15)
+    doc.text(50, 62, "ROOF PLAN")
+    doc.text(50, 112, "A101")
+    doc.output(printed)
     title = label(printed, tmp_path / "title.json", 1, "sheet_title", "ROOF PLAN")
-    number = label(printed, tmp_path / "number.json", 1, "sheet_number", "A101")
+    number = label(printed, tmp_path / "number.json", 1, "sheet_number", "A101", (35, 85, 160, 125))
     native = tmp_path / "revised.dxf"
     write_title_blocks(native, [("Issue B", ["Roof Plan"])])
     assert main(["manifest", str(native)]) == 0
