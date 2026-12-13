@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { loadPdfPage, reviewPdfMeasurement, saveBlob, submitPdfEvidence } from '../lib/api';
 import { RouteControls, RouteResult, useRouteTrace } from './PdfRoute';
+import PdfLabelReview from './PdfLabelReview';
 import './PdfSource.css';
 
 const confirmLabel = { scale: 'Confirm scale', length: 'Calculate length', path: 'Calculate route', area: 'Calculate area' };
@@ -8,6 +9,7 @@ const unitLabel = { scale: 'Reference unit', length: 'Length unit', path: 'Route
 const units = ['ft', 'in', 'yd', 'mm', 'cm', 'm'];
 const instructions = {
   scale: ['Select one corner of the detail viewport.', 'Select the opposite viewport corner.', 'Select the start of the printed reference dimension.', 'Select the end of the printed reference dimension.'],
+  label: ['Select one corner of the printed sheet number or title.', 'Select the opposite corner around the text.'],
   length: ['Select the start of the length.', 'Select the end of the length.'],
 };
 
@@ -56,6 +58,7 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration, i
   const [rings, setRings] = useState(() => initialReview?.openings
     ? [initialReview.vertices, ...initialReview.openings.map(opening => opening.vertices)] : [[]]);
   const [ringIndex, setRingIndex] = useState(0);
+  const labelMode = mode === 'label';
   const areaMode = mode === 'area';
   const pathMode = mode === 'path';
   const [route, dispatchRoute] = useRouteTrace(initialReview?.segment_lengths ? initialReview.vertices : []);
@@ -117,6 +120,9 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration, i
     if (!picking) return;
     if (!(x >= 0 && x <= width && y >= 0 && y <= height)) {
       setError('Choose a point inside the displayed page.'); return;
+    }
+    if (labelMode && points.length && (x === points[0][0] || y === points[0][1])) {
+      setError('Choose a second corner that gives the label both width and height.'); return;
     }
     setError(''); setXY(['', '']);
     if (pathMode) dispatchRoute({ type: 'point', point: [x, y] });
@@ -192,7 +198,7 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration, i
       schema_version: 1, viewports: [...(calibration?.viewports || []), record],
     }) }));
   }
-  const viewport = mode === 'scale' && points.length >= 2 ? points.slice(0,2) : null;
+  const viewport = (mode === 'scale' || labelMode) && points.length >= 2 ? points.slice(0,2) : null;
   const line = mode === 'scale' ? points.slice(2) : result?.line || points;
   const areaRings = areaMode ? rings : result?.openings && [result.vertices, ...result.openings.map(opening => opening.vertices)];
   const routeVertices = pathMode ? route.vertices : result?.segment_lengths && result.vertices;
@@ -208,6 +214,7 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration, i
       <button className="btn btn--ghost btn--sm" disabled={busy || !!mode || !scales.length} onClick={() => start('length')}>Measure length</button>
       <button className="btn btn--ghost btn--sm" disabled={busy || !!mode || !scales.length} onClick={() => start('path')}>Measure route</button>
       <button className="btn btn--ghost btn--sm" disabled={busy || !!mode || !scales.length} onClick={() => start('area')}>Measure area</button>
+      <button className="btn btn--ghost btn--sm" disabled={busy || !!mode} onClick={() => start('label')}>Review sheet label</button>
       <label className="pdf-ruler__file">Open calibration
         <input type="file" accept=".json,application/json" disabled={busy || !!mode} onChange={event => {
           const file = event.target.files[0]; event.target.value = '';
@@ -253,10 +260,12 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration, i
       {points.length > 0 && <output aria-label="Picked PDF coordinates">{points.map(([x,y]) => `(${Number(x.toFixed(2))}, ${Number(y.toFixed(2))})`).join(' · ')}</output>}
       {!pathMode && points.length > 0 && <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => { setPoints(points.slice(0,-1)); setError(''); }}>Undo point</button>}
       {mode === 'scale' && <label>Known distance <input type="number" min="0" step="any" value={reference} disabled={busy} onChange={e => setReference(e.target.value)} /></label>}
-      <UnitSelect label={unitLabel[mode]} value={unit} onChange={setUnit} disabled={busy} />
+      {labelMode && ready && <PdfLabelReview sessionId={sessionId} frame={frame} points={points}
+        busy={busy} setBusy={setBusy} save={label => saveEvidence(label, basename + '-page-' + page + '-' + label.field + '.json')} />}
+      {!labelMode && <><UnitSelect label={unitLabel[mode]} value={unit} onChange={setUnit} disabled={busy} />
       <button className="btn btn--primary btn--sm" disabled={busy || !ready || (mode === 'scale' && !(Number(reference) > 0))} onClick={confirm}>
         {confirmLabel[mode]}
-      </button>
+      </button></>}
       <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => start(null)}>Cancel</button>
     </div>}
     {error && <p role="alert">{error}</p>}
@@ -286,7 +295,7 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration, i
         {viewport && <rect className="pdf-ruler__viewport" x={Math.min(viewport[0][0],viewport[1][0])} y={Math.min(viewport[0][1],viewport[1][1])} width={Math.abs(viewport[0][0]-viewport[1][0])} height={Math.abs(viewport[0][1]-viewport[1][1])} />}
         {areaRings && <AreaOutlines rings={areaRings} active={areaMode ? ringIndex : null} />}
         {routeVertices && <polyline className="pdf-ruler__line" fill="none" points={routeVertices.map(point => point.join(',')).join(' ')} />}
-        {!routeVertices && !areaRings && line.length === 2 && <line className="pdf-ruler__line" x1={line[0][0]} y1={line[0][1]} x2={line[1][0]} y2={line[1][1]} />}
+        {!labelMode && !routeVertices && !areaRings && line.length === 2 && <line className="pdf-ruler__line" x1={line[0][0]} y1={line[0][1]} x2={line[1][0]} y2={line[1][1]} />}
         {(routeVertices || result?.line || points).map(([x,y],i) => <circle key={i} cx={x} cy={y} r={Math.max(width,height)/170} className={pathMode && route.action !== 'append' && i === route.index ? 'pdf-ruler__point is-selected' : 'pdf-ruler__point'} />)}
       </g>
     </svg>

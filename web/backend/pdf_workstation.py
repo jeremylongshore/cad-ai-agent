@@ -1,11 +1,13 @@
 """Original PDF page rendering and source-bound workstation measurements."""
 
+import asyncio
 from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import BinaryIO
 
 from pydantic import BaseModel, Field
 
+from cad_dxf_agent.core.pdf_label import recognize_label, render_label_region
 from cad_dxf_agent.core.pdf_measure import (
     AreaMeasurement,
     CalibrationSet,
@@ -19,7 +21,36 @@ from cad_dxf_agent.core.pdf_measure import (
     parse_measurement,
     verify_saved_trace,
 )
-from cad_dxf_agent.models.pdf_page import PageFrame, Point, Segment
+from cad_dxf_agent.models.pdf_page import (
+    LabelRegion,
+    PageFrame,
+    Point,
+    ReviewedLabel,
+    Segment,
+    SuggestedLabel,
+)
+
+
+class PdfLabelRequest(LabelRegion):
+    session_id: str
+    confirmed_text: str | None = Field(default=None, max_length=512)
+
+
+async def review_source_label(
+    source: Path, request: PdfLabelRequest
+) -> ReviewedLabel | SuggestedLabel:
+    region = request.model_dump(include={"frame", "region", "field"})
+    with open_pdf_page(source, request.frame.page) as (frame, page):
+        if frame != request.frame:
+            raise ValueError("The selected PDF revision or page dimensions have changed.")
+        if request.confirmed_text is not None:
+            return ReviewedLabel(
+                **region, schema_version=1, status="reviewed", text=request.confirmed_text
+            )
+        image = render_label_region(page, request)
+    # PDFium stays on the event loop. Only the external OCR process waits on a worker.
+    text = await asyncio.to_thread(recognize_label, image)
+    return SuggestedLabel(**region, status="suggested", text=text)
 
 
 class PdfCalibrationRequest(BaseModel):

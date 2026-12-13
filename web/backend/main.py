@@ -76,6 +76,7 @@ from cad_dxf_agent.core.comparison_sources import (  # noqa: E402
 from cad_dxf_agent.core.document_store import DocumentListUnavailableError  # noqa: E402
 from cad_dxf_agent.core.edit_history import EditHistory  # noqa: E402
 from cad_dxf_agent.core.takeoff_review import QuantityReview, ReviewAction  # noqa: E402
+from cad_dxf_agent.models.pdf_page import ReviewedLabel, SuggestedLabel  # noqa: E402
 from cad_dxf_agent.otel import span as otel_span  # noqa: E402
 from cad_dxf_agent.settings import settings as cad_settings  # noqa: E402
 
@@ -93,6 +94,7 @@ from .sheet_matching import compare_sources  # noqa: E402
 from .pdf_workstation import (  # noqa: E402
     PdfAreaRequest,
     PdfCalibrationRequest,
+    PdfLabelRequest,
     PdfLengthRequest,
     PdfReviewRequest,
     PdfTraceRequest,
@@ -101,6 +103,7 @@ from .pdf_workstation import (  # noqa: E402
     measure_source_path,
     render_page,
     review_calibration,
+    review_source_label,
     reviewed_source_measurement,
 )
 from .session import Session, SessionManager  # noqa: E402
@@ -2982,6 +2985,15 @@ async def pdf_source_page(
                     "Cache-Control": "private, no-store",
                 },
             )
+    except (ValueError, OSError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@app.post("/api/pdf/label")
+async def pdf_label(body: PdfLabelRequest, user: dict = Depends(get_user)) -> ReviewedLabel | SuggestedLabel:
+    source, _ = _session_pdf(body.session_id, user["uid"])
+    try:
+        return await review_source_label(source, body)
     except (ValueError, OSError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
