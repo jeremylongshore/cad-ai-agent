@@ -63,6 +63,7 @@ def _evidence(sheet: DrawingSheet, fingerprint: str | None) -> set[str]:
         values.extend((label.field, label.text) for label in sheet.reviewed_labels)
     else:
         values.extend(("sheet_number", n) for n in sheet.sheet_number_candidates)
+        values.extend(("sheet_title", title) for title in sheet.sheet_title_candidates)
         if fingerprint:
             values.append(
                 ("layout_record", f"{fingerprint}/{sheet.kind}/{sheet.block_record_handle}")

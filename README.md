@@ -83,7 +83,7 @@ The source SHA-256 identifies the exact input bytes. Within a DXF, use the layou
 block-record handle and top-level entity handles to locate geometry. Layout bounds are
 the approximate XY extents of entities supported by ezdxf. Model units come from
 `$INSUNITS`. Paper plot units describe the layout's plot settings. Explicit block
-attributes can supply a sheet number or revision. Conflicting values are listed for review.
+attributes can supply a sheet number, sheet title (`SHEET_TITLE`), or revision. Conflicting values are listed for review.
 
 Within a PDF, use the file hash and one-based page number to locate a sheet. The visual
 fingerprint helps match pages after reordering. Pages with the same rendered appearance
@@ -100,7 +100,9 @@ Run `cad-analyze match-sheets before.pdf after.pdf` to see which pages correspon
 after a set is reordered. For two native DXFs, a shared drawing fingerprint and
 layout block-record handle can identify a renamed layout. You can also compare a printed
 PDF with a DXF title block. Supply confirmed PDF labels to match changed pages by
-sheet number or title. [DXF header field reference](https://help.autodesk.com/cloudhelp/2026/ENU/AutoCAD-DXF/files/GUID-A85E8E67-27CD-4C59-BE61-4DC9FADBE74A.htm)
+sheet number or title. For example, a reviewed PDF title can match a unique DXF
+`SHEET_TITLE` even when the sheet number changes. A repeated shared title requires
+review. [DXF header field reference](https://help.autodesk.com/cloudhelp/2026/ENU/AutoCAD-DXF/files/GUID-A85E8E67-27CD-4C59-BE61-4DC9FADBE74A.htm)
 
 ```bash
 cad-analyze match-sheets tests/fixtures/revision/clean_realworld/master.dxf tests/fixtures/revision/clean_realworld/revision.dxf
