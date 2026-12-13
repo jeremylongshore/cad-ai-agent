@@ -39,6 +39,7 @@ from .ellipse_geometry import ellipse_length
 from .entity_geometry import entity_is_closed, entity_points
 from .pdf_classifier import pdf_takeoff_review
 from .polyline_geometry import polyline_length
+from .spline_geometry import spline_length
 
 PATH_TYPES = frozenset(
     {
@@ -48,6 +49,7 @@ PATH_TYPES = frozenset(
         EntityType.ARC,
         EntityType.CIRCLE,
         EntityType.ELLIPSE,
+        EntityType.SPLINE,
     }
 )
 
@@ -209,6 +211,9 @@ def is_measured_path(
 ) -> bool:
     if entity.entity_type not in linear_types:
         return False
+    if entity.entity_type == EntityType.SPLINE:
+        # Fit-only entities and older reader caches lack a native definition.
+        return bool(entity.attributes.get("spline_knots"))
     if entity.entity_type == EntityType.ELLIPSE:
         # Older cached reader contexts did not retain the native sweep.
         return "start_param" in entity.attributes and "end_param" in entity.attributes
@@ -235,8 +240,22 @@ def _measure_linear(
     layer_lengths: dict[str, float] = {}
     layer_handles: dict[str, list[str]] = {}
 
+    # Allocate 0.0005 output units per layer before rounding its total to two
+    # decimal places. Unrelated layers do not consume its precision allowance.
+    spline_counts = Counter(
+        e.layer.casefold()
+        for e in context.entities
+        if e.entity_type == EntityType.SPLINE and e.attributes.get("spline_knots")
+    )
     for entity in context.entities:
-        if not is_measured_path(entity, linear_types, spatial_lengths=spatial_lengths):
+        length = None
+        if is_measured_path(entity, linear_types, spatial_lengths=spatial_lengths):
+            if entity.entity_type == EntityType.SPLINE:
+                tolerance = 0.0005 / (factor * spline_counts[entity.layer.casefold()])
+                length = spline_length(entity, tolerance)
+            else:
+                length = _entity_length(entity, spatial_lengths=spatial_lengths)
+        if length is None:
             if (
                 entity.entity_type == EntityType.SPLINE
                 or (
@@ -251,7 +270,6 @@ def _measure_linear(
                     )
                 )
             continue
-        length = _entity_length(entity, spatial_lengths=spatial_lengths)
         if not math.isfinite(length):
             raise ValueError(f"{entity.handle}: non-finite path length")
         if length <= 0:

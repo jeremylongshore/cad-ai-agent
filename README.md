@@ -376,11 +376,20 @@ cad-analyze takeoff floor-plan.dxf --unit m --json
 
 With `--unit`, the report measures model space using the drawing’s `$INSUNITS`.
 Choose `mm`, `cm`, `m`, `in`, `ft`, or `yd`. Length and perimeter use that unit,
-area uses its square, and symbol counts use `ea`. Linear takeoff sums LINE, lightweight and ordinary 2D polylines, straight-segment 3D polylines, native arcs, circles and elliptical paths by layer. A DXF ELLIPSE contributes the length of its drawn sweep in its own plane, including tilted and partial ellipses. ARC length uses its counterclockwise sweep and radius in the
+area uses its square, and symbol counts use `ea`. Linear takeoff sums LINE, lightweight and ordinary 2D polylines, straight-segment 3D polylines, native arcs, circles, elliptical paths and control-defined splines by layer. A DXF ELLIPSE contributes the length of its drawn sweep in its own plane, including tilted and partial ellipses. ARC length uses its counterclockwise sweep and radius in the
 curve’s own plane. Check the layer and source handles before treating drawn lengths
 as material quantities. Bulged segments in both 2D polyline formats contribute their arc lengths, and closed
 room boundaries include their circular-segment areas. The boundary displayed for a
 curved room samples the arcs at intervals of up to two degrees. [DXF polyline bulges](https://ezdxf.readthedocs.io/en/stable/dxfentities/lwpolyline.html#bulge-value)
+
+Native SPLINE length follows the curve in XYZ using its control points, knots and
+positive rational weights. Fit-point-only splines require review. A definition
+that is incomplete, discontinuous or cannot reach the numerical tolerance also
+goes to review with its handle. [DXF spline geometry](https://ezdxf.readthedocs.io/en/stable/dxfentities/spline.html)
+
+For the same measured report over HTTP, upload the drawing as multipart field
+`file` to `POST /api/v1/takeoff/measure?unit=ft`. Omit `unit` for the native
+all-layout report. The endpoint also accepts `join_mm` for room boundary joins.
 
 A layer containing an unmeasured spline or fitted polyline has an unavailable linear total. The CSV leaves its quantity blank and names the unmeasured types in **Notes**. In JSON, `measured_items` lists the portions the tool could measure, while `unmeasured_paths` gives the handles that need review. Other layers keep their totals. Without `--unit`, the same rule applies across the layouts included in the native report.
 
@@ -437,7 +446,7 @@ Use `--output quantities.csv` or `--output evidence.json` to save a new UTF-8 fi
 
 CSV includes unchanged rows, numeric signed deltas, stable row IDs and both source hashes.
 JSON also records excluded entity types, individual takeoff items, source handles and room
-IDs. New schedules use measurement version 8. Version 7 added incomplete linear totals. If a layer contains a native spline or an unmeasurable 2D or 3D polyline, its linear total on that side and its signed delta are unavailable. The JSON gives the unmeasured handles and any measured contributors. The source highlight PDF shows both. Other layers retain their measured totals. Version 6 introduced elliptical paths. Saved versions 1–7 verify under their original rules. LINE and ordinary 3D POLYLINE runs use their XYZ endpoints. For example, a pipe with 3 feet of horizontal run and 4 feet of rise measures 5 feet. A vertical riser contributes its full height. A closed 3D polyline includes the segment back to its first vertex. The highlight PDF marks a vertical run at its plan location and gives the selected elevation range.
+IDs. New schedules use measurement version 9, which includes control-defined native splines. Version 7 added incomplete linear totals. If a layer contains an unresolved spline or an unmeasurable 2D or 3D polyline, its linear total on that side and its signed delta are unavailable. The JSON gives the unmeasured handles and any measured contributors. The source highlight PDF shows both. Other layers retain their measured totals. Version 6 introduced elliptical paths. Saved versions 1–8 verify under their original rules. LINE and ordinary 3D POLYLINE runs use their XYZ endpoints. For example, a pipe with 3 feet of horizontal run and 4 feet of rise measures 5 feet. A vertical riser contributes its full height. A closed 3D polyline includes the segment back to its first vertex. The highlight PDF marks a vertical run at its plan location and gives the selected elevation range.
 
 Version 8 checks the layers referenced by entities as well as the DXF layer table, so
 wall geometry on an implicit layer can enclose a measured room. It associates a recognized room label with its DXF text anchor strictly inside one

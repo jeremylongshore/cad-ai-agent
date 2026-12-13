@@ -23,27 +23,28 @@ from .pdf_classifier import pdf_takeoff_review
 from .sheet_manifest import drawing_snapshot
 from .takeoff_engine import (
     DEFAULT_JOIN_MM,
-    PATH_TYPES,
     generate_takeoff,
     is_measured_path,
     takeoff_zone_tolerance,
 )
 from .zone_detector import detect_zones
 
-MeasurementVersion = Literal[1, 2, 3, 4, 5, 6, 7, 8]
+MeasurementVersion = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9]
 
 # Freeze the entities measured by each published schedule format for source verification.
 _V1_PATHS = frozenset({EntityType.LINE, EntityType.LWPOLYLINE})
 _V3_PATHS = _V1_PATHS | {EntityType.POLYLINE, EntityType.ARC, EntityType.CIRCLE}
+_V6_PATHS = _V3_PATHS | {EntityType.ELLIPSE}
 _VERSION_PATHS: dict[MeasurementVersion, frozenset[EntityType]] = {
     1: _V1_PATHS,
     2: _V1_PATHS | {EntityType.ARC, EntityType.CIRCLE},
     3: _V3_PATHS,
     4: _V3_PATHS,
     5: _V3_PATHS,
-    6: PATH_TYPES,
-    7: PATH_TYPES,
-    8: PATH_TYPES,
+    6: _V6_PATHS,
+    7: _V6_PATHS,
+    8: _V6_PATHS,
+    9: _V6_PATHS | {EntityType.SPLINE},
 }
 
 DeltaStatus = Literal["added", "removed", "changed", "unchanged", "review"]
@@ -121,11 +122,20 @@ def _measure(
         )
     except ValueError as exc:
         raise ValueError(f"{path.name}: {exc}") from exc
+    unresolved = {
+        p.handle
+        for item in report.items
+        if isinstance(item, IncompleteLinearTakeoff)
+        for p in item.unmeasured_paths
+    }
     unmeasured = Counter(
         e.entity_type.value
         for e in model_entities
         if e.entity_type != EntityType.INSERT
-        and not is_measured_path(e, linear_types, spatial_lengths=spatial_lengths)
+        and (
+            e.handle in unresolved
+            or not is_measured_path(e, linear_types, spatial_lengths=spatial_lengths)
+        )
     )
     source = QuantitySource(
         filename=path.name,
@@ -176,7 +186,7 @@ def compare_takeoff(
     *,
     unit: str,
     join_mm: float = DEFAULT_JOIN_MM,
-    version: MeasurementVersion = 8,
+    version: MeasurementVersion = 9,
 ) -> TakeoffComparison:
     first, before_items, before_missing = _measure(before, unit, join_mm, version)
     second, after_items, after_missing = _measure(after, unit, join_mm, version)

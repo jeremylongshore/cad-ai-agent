@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import ezdxf
-from ezdxf.entities import Insert, Polyline, Text
+from ezdxf.entities import Insert, Polyline, Spline, Text
 from ezdxf.lldxf.const import (
     POLYLINE_CURVE_FIT_VERTICES_ADDED,
     POLYLINE_SPLINE_FIT_VERTICES_ADDED,
@@ -359,11 +359,18 @@ def _parse_entity(
             attributes["is_closed"] = True
     elif dxf_type == "SPLINE":
         try:
-            control_points = list(entity.control_points)  # type: ignore[attr-defined]
+            spline = cast(Spline, entity)
+            control_points = list(spline.control_points)
             if control_points:
                 parsed_points = [_point(cp) for cp in control_points]
                 insert_point = parsed_points[0]
                 _store_vertices(attributes, parsed_points)
+                attributes.update(
+                    spline_degree=spline.dxf.degree,
+                    spline_flags=spline.dxf.flags,
+                    spline_knots=list(spline.knots),
+                    spline_weights=list(spline.weights),
+                )
         except Exception:
             logger.debug("SPLINE %s: control point read failed", handle)
     elif dxf_type == "POLYLINE":
