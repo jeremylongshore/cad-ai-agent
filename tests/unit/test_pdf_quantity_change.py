@@ -259,7 +259,7 @@ def test_round_each_quantity_before_subtracting(traces, tmp_path, capsys):
     ]
 
 
-def test_packet_with_same_named_originals_replays_in_empty_folder(traces, tmp_path):
+def test_packet_with_same_named_originals_replays_in_empty_folder(traces, tmp_path, monkeypatch):
     import hashlib
     from zipfile import ZipFile
 
@@ -275,6 +275,10 @@ def test_packet_with_same_named_originals_replays_in_empty_folder(traces, tmp_pa
     args = ["compare-pdf-measurements", *reports, *sources, "--scope", "Duct", "--unit", "ft"]
     assert main([*args, "--output", str(packet)]) == 0
     original = packet.read_bytes()
+    monkeypatch.setenv("SOURCE_DATE_EPOCH", "946684800")
+    repeat = tmp_path / "next export.zip"
+    assert main([*args, "--output", str(repeat)]) == 0
+    assert repeat.read_bytes() == original
     assert main([*args, "--output", str(packet)]) == 2
     assert original == packet.read_bytes()
     handoff = tmp_path / "recipient"

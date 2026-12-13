@@ -374,7 +374,7 @@ def render_source_highlights(
         if row_id is not None
         else [r for r in schedule.rows if r.status != "unchanged" or r.row_id in latest]
     )
-    with _render_context(), PdfPages(staging) as pdf:
+    with _render_context(), PdfPages(staging, metadata={"CreationDate": None}) as pdf:
         if row_id is None:
             _draw_index(pdf, review, rows, latest)
         if rows:

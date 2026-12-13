@@ -467,7 +467,10 @@ test('library comparison keeps the active drawing and exports both forms of chan
     await dialog.getByRole('button', { name: 'Compare another pair' }).click();
     await dialog.getByLabel('Comparison type').selectOption('geometry');
     await dialog.getByRole('group', { name: 'Revision' }).getByRole('button', { name: copy.filename }).click();
+    const comparingCopy = page.waitForResponse(res =>
+      res.request().method() === 'POST' && res.url().endsWith('/api/documents/compare?output=report'));
     await dialog.getByRole('button', { name: 'Compare', exact: true }).click();
+    expect((await comparingCopy).ok()).toBe(true);
     await expect(dialog.getByRole('heading', { name: '0 changes' })).toBeVisible();
     await dialog.getByRole('button', { name: 'Close compare dialog' }).click();
     expect(await page.evaluate(() => localStorage.getItem('intentcad_active_document_id'))).toBe(master.doc_id);
@@ -569,6 +572,11 @@ test('review offsetting room-area changes on different floors', { tag: '@seeded-
     const target = info.outputPath('floor-area-packet.zip');
     await (await download).saveAs(target);
     await info.attach('floor-area-packet.zip', { path: target, contentType: 'application/zip' });
+    const nextDownload = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download review packet' }).click();
+    const repeated = info.outputPath('repeated-floor-area-packet.zip');
+    await (await nextDownload).saveAs(repeated);
+    expect(fs.readFileSync(repeated).equals(fs.readFileSync(target))).toBe(true);
     const review = JSON.parse(execFileSync('unzip', ['-p', target, 'review.json'], { encoding: 'utf8' }));
     const floors = review.schedule.rows.filter(r => r.category === 'area');
     expect(floors.map(r => [r.floor_elevation_mm, r.before, r.after, r.delta])).toEqual([[0, 100, 120, 20], [3657.6, 120, 100, -20]]);

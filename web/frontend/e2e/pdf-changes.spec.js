@@ -8,6 +8,8 @@ const slab = path.join(root, 'src/cad_dxf_agent/examples/slab');
 const records = path.join(root, 'tests/fixtures/pdf_review');
 
 test('compare verified slab quantities and reopen the signed difference on both originals', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  // This journey renders both revisions twice and reopens the saved comparison.
+  test.slow();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const listing = page.waitForResponse(r => r.url().endsWith('/api/documents') && r.request().method() === 'GET');
@@ -96,7 +98,9 @@ test('compare verified slab quantities and reopen the signed difference on both 
   await click('Download review packet');
   await expect(result.getByRole('alert')).toContainText('Try again');
   await expect(result.getByLabel('Verified quantity difference')).toHaveText('+60.00 ft²');
-  await download('Download review packet', 'pdf-change.zip', 'application/zip');
+  const packet = await download('Download review packet', 'pdf-change.zip', 'application/zip');
+  const repeated = await download('Download review packet', 'repeated-pdf-change.zip', 'application/zip');
+  expect((await readFile(packet)).equals(await readFile(repeated))).toBe(true);
   await expect(result.getByRole('alert')).toHaveCount(0);
   await click('Edit inputs');
   const altered = JSON.parse(await readFile(saved, 'utf8'));

@@ -9,12 +9,12 @@ from importlib.metadata import distribution
 from importlib.resources import files
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from zipfile import ZIP_DEFLATED, ZipFile
 
 from ezdxf.lldxf.const import DXFError
 
 from .. import __version__
 from ..core.takeoff_comparison import compare_takeoff
+from .packet import publish_packet
 
 
 def run_example(args: argparse.Namespace) -> int:
@@ -43,15 +43,16 @@ def run_example(args: argparse.Namespace) -> int:
                 license_text = distribution("cad-dxf-agent").read_text("licenses/LICENSE")
                 if not license_text:
                     raise ValueError("Project license missing from the installed distribution")
-                with TemporaryDirectory(dir=output.parent) as staging:
-                    staged = Path(staging) / "office.zip"
-                    with ZipFile(staged, mode="x", compression=ZIP_DEFLATED) as archive:
-                        for path in paths:
-                            archive.write(path, path.name)
-                        archive.writestr("schedule.json", report.model_dump_json(indent=2) + "\n")
-                        archive.writestr("README.md", office.joinpath("README.md").read_bytes())
-                        archive.writestr("LICENSE", license_text)
-                    os.link(staged, output)
+                publish_packet(
+                    output,
+                    {
+                        "issued.dxf": paths[0],
+                        "addendum.dxf": paths[1],
+                        "schedule.json": (report.model_dump_json(indent=2) + "\n").encode(),
+                        "README.md": office.joinpath("README.md").read_bytes(),
+                        "LICENSE": license_text.encode(),
+                    },
+                )
     except (ValueError, OSError, DXFError) as exc:
         print(f"cad-analyze: {exc}", file=sys.stderr)
         return 2

@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import csv
-import os
 import shutil
 import sys
 from argparse import Namespace
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 from typing import cast
-from zipfile import ZIP_DEFLATED, ZipFile
 
 from ..core.pdf_measure import (
     UNITS,
@@ -22,6 +20,7 @@ from ..core.pdf_measure import (
 from ..core.pdf_quantity_change import PdfQuantityChange, compare_pdf_measurements
 from ..core.sheet_manifest import new_text_output, save_sidecar
 from .formatters import model_json, spreadsheet_text
+from .packet import publish_packet
 
 
 def _save_change(change: PdfQuantityChange, output: Path, before: Path, after: Path) -> None:
@@ -116,14 +115,11 @@ def _export_packet(change: PdfQuantityChange, args: Namespace) -> None:
             sources.append(drawing)
         _save_change(change, root / "change.csv", *sources)
         save_sidecar(change, root / "change.json")
-        members = sorted(root.rglob("*"))
-        staged = root / "packet.zip"
-        with ZipFile(staged, "x", compression=ZIP_DEFLATED) as archive:
-            for member in members:
-                if member.is_file():
-                    archive.write(member, member.relative_to(root))
-            archive.writestr("README.txt", _PACKET_GUIDE)
-        os.link(staged, output)
+        members: dict[str, Path | bytes] = {
+            path.relative_to(root).as_posix(): path for path in root.rglob("*") if path.is_file()
+        }
+        members["README.txt"] = _PACKET_GUIDE.encode()
+        publish_packet(output, members)
 
 
 def cmd_pdf_change(args: Namespace) -> int:
