@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep quantities, units and measurement statuses on one line in the browser review table, including on narrow screens.
+
 - Rotating a straight corridor now preserves its measured width and length in built-in profiles. Bent outlines, interior rings, and wall loops that close only after snapping are flagged for review.
 - Built-in compliance screens compare model geometry in inches and square inches, identify the door or window used for a proximity finding, and return a review reason for unresolved scale or dimension evidence.
 - Standalone takeoff with `--unit` now uses a 0.5 mm room join tolerance across DXF source units, matching signed comparisons. Equivalent imperial and metric wall gaps produce consistent room counts.

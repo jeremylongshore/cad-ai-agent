@@ -109,7 +109,7 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
         borderRadius: 'var(--radius-lg)',
         padding: 'var(--space-5)',
         width: '100%',
-        maxWidth: review ? 760 : 480,
+        maxWidth: review ? 960 : 480,
         boxShadow: 'var(--shadow-xl)',
         display: 'flex',
         flexDirection: 'column',
