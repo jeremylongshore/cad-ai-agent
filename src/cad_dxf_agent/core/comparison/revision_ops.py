@@ -145,10 +145,13 @@ def _ops_for_added(change: EntityChange, change_index: int) -> list[RevisionOp]:
     ]
 
 
-def _geometry_payload(snap: GeometrySnapshot) -> dict:
+def _geometry_payload(snap: GeometrySnapshot, *, arc_plane: bool = False) -> dict:
     payload: dict = {"new_points": [_point_dict(p) for p in snap.points]}
-    if snap.entity_type.value == "CIRCLE":
+    if snap.entity_type.value in ("ARC", "CIRCLE"):
         payload["extrusion"] = snap.attributes.get("extrusion", (0, 0, 1))
+    if arc_plane:
+        payload["start_angle"] = snap.attributes["start_angle"]
+        payload["end_angle"] = snap.attributes["end_angle"]
     if snap.entity_type.value == "LWPOLYLINE" and "closed" in snap.attributes:
         payload["polyline"] = {
             "closed": snap.attributes["closed"],
@@ -248,6 +251,7 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
         "vertex_shape",
         "polyline_plane",
         "circle_plane",
+        "arc_plane",
     }
     if geom_keys & mods.keys():
         ops.append(
@@ -257,8 +261,8 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
                 change_index=change_index,
                 target_handle=change.master_snapshot.handle,
                 target_layer=change.master_snapshot.layer,
-                forward=_geometry_payload(change.revision_snapshot),
-                reverse=_geometry_payload(change.master_snapshot),
+                forward=_geometry_payload(change.revision_snapshot, arc_plane="arc_plane" in mods),
+                reverse=_geometry_payload(change.master_snapshot, arc_plane="arc_plane" in mods),
                 confidence=change.confidence,
                 match_method=change.match_method,
                 description=f"Modify geometry on {change.master_snapshot.layer}",
@@ -280,6 +284,8 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
         "insert_rotation",
     }
     found_attribs = attrib_keys & mods.keys()
+    if "arc_plane" in mods:
+        found_attribs.difference_update({"start_angle", "end_angle"})
     if found_attribs:
         native_keys = {"text_rotation": "rotation", "insert_rotation": "rotation"}
         fwd = {native_keys.get(k, k): mods[k]["to"] for k in found_attribs}

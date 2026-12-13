@@ -238,11 +238,12 @@ def _geometry_changes(a: GeometrySnapshot, b: GeometrySnapshot) -> dict[str, obj
         grid = array_change(a.attributes, b.attributes)
         if grid:
             changes["block_array"] = grid
-    if a.entity_type == b.entity_type == EntityType.CIRCLE:
+    if a.entity_type == b.entity_type and a.entity_type in (EntityType.ARC, EntityType.CIRCLE):
         old_plane = Vec3(a.attributes.get("extrusion", (0, 0, 1)))
         new_plane = Vec3(b.attributes.get("extrusion", (0, 0, 1)))
         if not old_plane.isclose(new_plane, abs_tol=1e-9):
-            changes["circle_plane"] = {"from": tuple(old_plane), "to": tuple(new_plane)}
+            plane_key = "arc_plane" if a.entity_type == EntityType.ARC else "circle_plane"
+            changes[plane_key] = {"from": tuple(old_plane), "to": tuple(new_plane)}
         old_thickness = a.attributes.get("thickness", 0.0)
         new_thickness = b.attributes.get("thickness", 0.0)
         if not math.isclose(old_thickness, new_thickness, abs_tol=1e-9):

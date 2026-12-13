@@ -6,6 +6,8 @@ import hashlib
 import math
 from collections import defaultdict
 
+from ezdxf.math import arc_angle_span_deg
+
 from ...models.cad_schema import Point2D
 from ...models.comparison_schema import (
     ComparisonConfig,
@@ -134,6 +136,14 @@ def _fingerprint(snap: GeometrySnapshot) -> str:
         snap.matching_block_name or "",
         attrib_str,
     ]
+    if snap.entity_type.value in ("ARC", "CIRCLE"):
+        attrs = snap.attributes
+        normal = attrs.get("extrusion", (0, 0, 1))
+        dimensions = [attrs.get("radius", 0.0), attrs.get("thickness", 0.0), *normal]
+        if snap.entity_type.value == "ARC":
+            start, end = attrs.get("start_angle", 0.0), attrs.get("end_angle", 360.0)
+            dimensions.extend([round(start, 6) % 360, arc_angle_span_deg(start, end)])
+        parts.append(str(tuple(round(float(v), 6) or 0.0 for v in dimensions)))
     if snap.entity_type.value == "LWPOLYLINE":
         parts.extend(
             [

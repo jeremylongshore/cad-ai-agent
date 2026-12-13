@@ -122,8 +122,11 @@ def _transform_snapshots(
             if snap.entity_type == EntityType.ARC:
                 start = attrs.get("start_angle", 0.0)
                 end = attrs.get("end_angle", 360.0)
-                attrs["start_angle"] = (start + angle) % 360
-                attrs["end_angle"] = (end + angle) % 360
+                frame = OCSTransform(Vec3(attrs.get("extrusion", (0, 0, 1))), matrix)
+                attrs["extrusion"] = tuple(frame.new_extrusion)
+                # This registration is rigid and orientation preserving.
+                attrs["start_angle"] = frame.transform_deg_angle(start) % 360
+                attrs["end_angle"] = frame.transform_deg_angle(end) % 360
                 if arc_angle_span_deg(start, end) == 360.0:
                     attrs["end_angle"] = attrs["start_angle"] + 360.0
             elif snap.entity_type in (EntityType.ELLIPSE, EntityType.LWPOLYLINE, EntityType.CIRCLE):

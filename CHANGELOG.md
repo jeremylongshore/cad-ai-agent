@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Apply approved native DXF arcs and preserve their plane, swept endpoints and signed thickness in the delivered drawing and overlay. Reordered concentric arcs and equivalent rotated, mixed-unit revisions retain their matches.
+
 - Reopening a library DXF restores its original PNG preview. A saved edit also has its own preview after a workstation restart.
 
 - Carry manual DXF alignment points and comparison tolerance through the CLI preview, changelog, approved drawing and revision bundle. The bundle records the alignment settings for replay.

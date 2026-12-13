@@ -412,18 +412,14 @@ def _extract_one(
                 points = [_point(entity.ocs().to_wcs(insert))]
                 attributes.update(block_instance_properties(entity))
 
-        elif dxf_type == "CIRCLE":
+        elif dxf_type in ("CIRCLE", "ARC"):
             points = [_point(entity.ocs().to_wcs(entity.dxf.center))]
             attributes["radius"] = entity.dxf.radius
             attributes["extrusion"] = tuple(entity.dxf.extrusion.normalize())
             attributes["thickness"] = entity.dxf.get("thickness", 0.0)
-
-        elif dxf_type == "ARC":
-            center = entity.dxf.center
-            points = [_point(center)]
-            attributes["radius"] = entity.dxf.radius
-            attributes["start_angle"] = entity.dxf.start_angle
-            attributes["end_angle"] = entity.dxf.end_angle
+            if dxf_type == "ARC":
+                attributes["start_angle"] = entity.dxf.start_angle
+                attributes["end_angle"] = entity.dxf.end_angle
 
         elif dxf_type == "POLYLINE":
             try:

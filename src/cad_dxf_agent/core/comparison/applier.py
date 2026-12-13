@@ -31,6 +31,7 @@ from .annotations import COLUMN_FIELDS, MTEXT_FIELDS, STYLE_FIELDS, TEXT_FIELDS,
 from .approval import approval_error
 from .block_definitions import remember_import
 from .block_references import INSTANCE_FIELDS
+from .circular import circular_placement, circular_properties, validate_circular_dimensions
 from .polyline import native_polyline
 
 logger = logging.getLogger(__name__)
@@ -232,6 +233,13 @@ class RevisionApplier:
                 description=f"Added INSERT on {layer}",
             )
 
+        circular = None
+        if entity_type in ("ARC", "CIRCLE") and len(points) == 1:
+            point = points[0]
+            circular = circular_properties(
+                entity_type, (point["x"], point["y"], point.get("z") or 0.0), snapshot["attributes"]
+            )
+
         # Ensure layer exists
         if layer not in self.doc.layers:
             self.doc.layers.add(layer)
@@ -242,23 +250,8 @@ class RevisionApplier:
             start = (points[0]["x"], points[0]["y"], points[0].get("z") or 0.0)
             end = (points[1]["x"], points[1]["y"], points[1].get("z") or 0.0)
             new_entity = self.msp.add_line(start, end, dxfattribs={"layer": layer})
-        elif entity_type == "CIRCLE" and len(points) == 1:
-            attrs = snapshot["attributes"]
-            radius = float(attrs["radius"])
-            if not math.isfinite(radius) or radius <= 0:
-                raise ValueError("Circle radius must be finite and positive.")
-            normal = attrs.get("extrusion", (0, 0, 1))
-            point = points[0]
-            center = OCS(normal).from_wcs((point["x"], point["y"], point.get("z") or 0.0))
-            new_entity = self.msp.add_circle(
-                center,
-                radius,
-                dxfattribs={
-                    "layer": layer,
-                    "extrusion": normal,
-                    "thickness": attrs.get("thickness", 0.0),
-                },
-            )
+        elif circular is not None:
+            new_entity = self.msp.new_entity(entity_type, {"layer": layer, **circular})
         elif polyline is not None:
             pts, attrs, closed = polyline
             new_entity = self.msp.add_lwpolyline(
@@ -348,12 +341,19 @@ class RevisionApplier:
                 new_points[1]["y"],
                 new_points[1].get("z", 0),
             )
-        elif dxf_type == "CIRCLE" and len(new_points) == 1:
+        elif dxf_type in ("CIRCLE", "ARC") and len(new_points) == 1:
             point = new_points[0]
-            normal = op.forward.get("extrusion", entity.dxf.extrusion)
-            center = OCS(normal).from_wcs((point["x"], point["y"], point.get("z") or 0.0))
-            entity.dxf.extrusion = normal
-            entity.dxf.center = center
+            center = (point["x"], point["y"], point.get("z") or 0.0)
+            if dxf_type == "ARC" and "extrusion" not in op.forward:
+                # Legacy ARC snapshots stored the center in native OCS.
+                entity.dxf.center = center
+            else:
+                normal = op.forward.get("extrusion", entity.dxf.extrusion)
+                entity.update_dxf_attribs(circular_placement(center, normal))
+            if dxf_type == "ARC" and "start_angle" in op.forward:
+                validate_circular_dimensions(op.forward)
+                entity.dxf.start_angle = op.forward["start_angle"]
+                entity.dxf.end_angle = op.forward["end_angle"]
         elif dxf_type == "LWPOLYLINE":
             pts, attrs, closed = native_polyline(new_points, op.forward.get("polyline", {}), entity)
             entity.set_points(pts, format="xyseb")
@@ -386,6 +386,8 @@ class RevisionApplier:
                 error=f"Entity {op.target_handle} not found",
             )
 
+        if entity.dxftype() in ("ARC", "CIRCLE"):
+            validate_circular_dimensions(op.forward)
         definition = op.forward.get("block_definition")
         for key, value in op.forward.items():
             if key == "block_definition":

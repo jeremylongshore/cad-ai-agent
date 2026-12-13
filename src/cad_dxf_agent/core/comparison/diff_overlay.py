@@ -10,7 +10,7 @@ from ezdxf import xref
 from ezdxf.document import Drawing
 from ezdxf.entities import DXFGraphic, Hatch, Insert, Polyline, Solid
 from ezdxf.entities.boundary_paths import PolylinePath
-from ezdxf.math import OCS, Matrix44, Vec3
+from ezdxf.math import Matrix44, Vec3, arc_angle_span_deg
 
 from ...models.cad_schema import Point2D
 from ...models.comparison_schema import (
@@ -24,6 +24,7 @@ from ...otel import get_tracer
 from ..comparison_sources import source_hash, source_hashes
 from ..save_as import staged_save
 from ..units import conversion_factor, drawing_unit_from_document
+from .circular import circular_properties
 from .polyline import native_polyline
 
 tracer = get_tracer(__name__)
@@ -179,30 +180,10 @@ def _draw_snapshot(
         p = snap.points[0]
         _draw_marker(msp, p, layer, label=snap.block_name or "BLK")
 
-    elif etype == "CIRCLE" and snap.points:
-        radius = snap.attributes.get("radius", 1.0)
-        normal = snap.attributes.get("extrusion", (0, 0, 1))
-        msp.add_circle(
-            OCS(normal).from_wcs(_xyz(snap.points[0])),
-            radius=radius,
-            dxfattribs={
-                "layer": layer,
-                "extrusion": normal,
-                "thickness": snap.attributes.get("thickness", 0.0),
-            },
-        )
-
-    elif etype == "ARC" and snap.points:
-        radius = snap.attributes.get("radius", 1.0)
-        start_angle = snap.attributes.get("start_angle", 0.0)
-        end_angle = snap.attributes.get("end_angle", 360.0)
-        msp.add_arc(
-            _xyz(snap.points[0]),
-            radius=radius,
-            start_angle=start_angle,
-            end_angle=end_angle,
-            dxfattribs={"layer": layer},
-        )
+    elif etype in ("CIRCLE", "ARC") and snap.points:
+        attrs = {"radius": 1.0, "start_angle": 0.0, "end_angle": 360.0, **snap.attributes}
+        native = circular_properties(etype, _xyz(snap.points[0]), attrs)
+        msp.new_entity(etype, {"layer": layer, **native})
 
     elif etype == "POLYLINE" and len(snap.points) >= 2:
         msp.add_polyline3d([_xyz(p) for p in snap.points], dxfattribs={"layer": layer})
@@ -369,6 +350,14 @@ def _draw_native_changes(master: Drawing, revision: Drawing, result: ComparisonR
             )
         if transform:
             clone.transform(matrix)
+            if (
+                clone.dxftype() == "ARC"
+                and arc_angle_span_deg(clone.dxf.start_angle, clone.dxf.end_angle) == 360
+                and "start_angle" in snap.attributes
+            ):
+                # ezdxf preserves the full circle but leaves its start bearing unregistered.
+                clone.dxf.start_angle = snap.attributes["start_angle"]
+                clone.dxf.end_angle = clone.dxf.start_angle + 360
             if isinstance(clone, Insert) and scale != 1:
                 # DXF grid spacing is independent of the block instance scale.
                 for field in ("row_spacing", "column_spacing"):
