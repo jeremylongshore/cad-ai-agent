@@ -3058,6 +3058,22 @@ async def pdf_measurement_review(body: PdfReviewRequest, marked: bool = False, u
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def _library_dxf_preview(source: Path) -> Path:
+    """Publish the PNG only after rendering the selected revision succeeds."""
+    from cad_dxf_agent.core.renderer import render_dxf_to_png
+    from cad_dxf_agent.core.save_as import staged_save
+
+    target = source.with_suffix(".png")
+    with staged_save(target, ".png", source, overwrite=True) as staging:
+        result = render_dxf_to_png(source, staging, max_entities=RENDER_ENTITY_LIMIT)
+        if not result.success:
+            logger.warning("Library DXF preview failed: %s", result.error)
+            raise HTTPException(
+                422, "Preview unavailable for this drawing. The DXF is available to download."
+            )
+    return target
+
+
 @app.get("/api/render")
 async def render(
     session_id: str = Query(...),
@@ -3070,14 +3086,29 @@ async def render(
     except (KeyError, PermissionError) as e:
         raise HTTPException(status_code=404, detail=str(e)) from None
 
-    render_map = {
-        "original": session.original_render,
-        "edited": session.edited_render,
-        "diff": session.diff_render,
-        "comparison": session.diff_overlay_render,
-    }
-    path = render_map.get(render_type)
-
+    if session.document_id and render_type in ("original", "edited"):
+        async with session_mgr.session_lock(session_id):
+            original = render_type == "original"
+            path = session.original_render if original else session.edited_render
+            source = session.original_path if original else session.edited_path
+            if source is not None and (path is None or not path.is_file()):
+                try:
+                    path = await asyncio.to_thread(_library_dxf_preview, source)
+                except OSError as exc:
+                    logger.warning("Library preview storage failed", exc_info=True)
+                    raise HTTPException(503, "Could not save the drawing preview. Please retry.") from exc
+                if original:
+                    session.original_render = path
+                else:
+                    session.edited_render = path
+                session_mgr.save_metadata(session)
+    else:
+        path = {
+            "original": session.original_render,
+            "edited": session.edited_render,
+            "diff": session.diff_render,
+            "comparison": session.diff_overlay_render,
+        }.get(render_type)
     if path is None or not path.exists():
         raise HTTPException(status_code=404, detail=f"No {render_type} render available")
 
@@ -3085,6 +3116,7 @@ async def render(
         path=str(path),
         media_type="image/png",
         filename=f"{render_type}.png",
+        headers={"Cache-Control": "private, no-store"},
     )
 
 

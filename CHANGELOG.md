@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reopening a library DXF restores its original PNG preview. A saved edit also has its own preview after a workstation restart.
+
 - Carry manual DXF alignment points and comparison tolerance through the CLI preview, changelog, approved drawing and revision bundle. The bundle records the alignment settings for replay.
 - Apply approved native circles with their radius, center, plane and thickness in master units. Registration near coordinate zero preserves exact matches for unchanged lines.
 

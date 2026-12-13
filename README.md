@@ -712,7 +712,7 @@ Open **http://localhost:3000**. The first launch downloads the images and depend
 
 If port 3000 is occupied, add `CAD_BROWSER_PORT=8300` to the project’s `.env` file and run `docker compose up -d`. Open `http://127.0.0.1:8300`. Run `docker compose port browser 3000` to see the published address.
 
-To stop the workstation, press Ctrl+C or run `docker compose down`. The next `docker compose up` reopens the same local library. The named volume defaults to `cad-workstation_library`.
+To stop the workstation, press Ctrl+C or run `docker compose down`. The next `docker compose up` reopens the same local library. The named volume defaults to `cad-workstation_library`. When you reopen a saved DXF, the workstation can recreate the original PNG preview from the library drawing. After an approved edit, it can also recreate the edited preview from the saved revision.
 
 If you already have drawings in the standalone Docker API volume, stop that API and add this to `compose.override.yaml` before starting the workstation:
 
