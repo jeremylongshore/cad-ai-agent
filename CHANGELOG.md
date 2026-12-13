@@ -38,6 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Preserve room area when a revised DXF splits its walls across straight open polylines and lines. Version 12 comparisons retain the contributing handles and replay earlier schedules under their original measurement rules.
+
 - Flag self-crossing and degenerate DXF room outlines in zones, takeoff and version 11 quantity comparisons. The affected area and signed change require review. The workstation and exported source highlights identify the outline by handle.
 
 - Signed takeoff now separates room area by model-space elevation. A gain on one floor and an equal loss on another remain visible in the workstation, spreadsheet and reviewed packet. Earlier schedules retain their original area totals.

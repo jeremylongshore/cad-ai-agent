@@ -2,7 +2,7 @@
 
 Deterministic (no LLM). Two detection strategies:
 1. Closed planar polyline extraction — entities where first vertex ≈ last vertex
-2. Polygonization of LINE walls, grouped by drawing space
+2. Polygonization of straight wall segments, grouped by drawing space and elevation
 
 Each detected zone gets area (shoelace formula), perimeter, centroid,
 and a type inferred from interior labels, proportions or physical area.
@@ -21,7 +21,13 @@ from shapely.geometry import Polygon as ShapelyPolygon
 from shapely.ops import polygonize, unary_union
 
 from cad_dxf_agent.core.primitive_extractors import LayerClassification, classify_layers
-from cad_dxf_agent.models.cad_schema import DrawingContext, DrawingUnit, EntityType, Point2D
+from cad_dxf_agent.models.cad_schema import (
+    DrawingContext,
+    DrawingUnit,
+    EntityRef,
+    EntityType,
+    Point2D,
+)
 from cad_dxf_agent.models.zone_schema import (
     DetectedZone,
     UnresolvedRoomBoundary,
@@ -58,6 +64,7 @@ def detect_zones(
     separate_elevations: bool = True,
     legacy_room_evidence: bool = False,
     validate_room_boundaries: bool = True,
+    join_open_polylines: bool = True,
 ) -> ZoneDetectionResult:
     """Detect enclosed zones/rooms from drawing geometry.
 
@@ -68,6 +75,7 @@ def detect_zones(
         replay_legacy_schedule: Reproduce the room and warning rules of v1/v2 evidence.
         legacy_room_evidence: Use declared layers and replay v1–7 nearest-label and size rules.
         validate_room_boundaries: Exclude invalid outlines and retain their source evidence (v11).
+        join_open_polylines: Include straight, open 2D wall chains in face tracing (v12).
         separate_elevations: Find floor boundaries and labels in their horizontal world plane (v5).
 
     Returns:
@@ -117,14 +125,19 @@ def detect_zones(
     )
     zones.extend(polyline_zones)
 
-    # Strategy 2: connected LINE tracing
+    # Strategy 2: trace connected straight walls within each plane
     warnings = [
         f"{item.layout}: invalid {item.entity_type.value} room boundary {item.handle} at elevation "
         f"{item.elevation:g} ({item.reason}). Check the source outline before using room area."
         for item in unresolved
     ]
     line_zones = _extract_line_cycles(
-        context, structural_layers, tolerance, warnings, separate_elevations
+        context,
+        structural_layers,
+        tolerance,
+        warnings,
+        separate_elevations,
+        join_open_polylines and not replay_legacy_schedule,
     )
     zones.extend(line_zones)
     # Replaying older schedules must reproduce their original boundary and warning rules.
@@ -330,37 +343,64 @@ def _extract_closed_polylines(
     return zones
 
 
+def open_wall_points(entity: EntityRef, tolerance: float) -> list[Point2D]:
+    """Native world coordinates of a LINE or straight, open horizontal 2D wall chain."""
+    if entity.entity_type == EntityType.LINE:
+        return entity_points(entity)[:2]
+    if entity.entity_type == EntityType.POLYLINE:
+        if entity.attributes.get("polyline_plane") != "horizontal":
+            return []
+    elif entity.entity_type != EntityType.LWPOLYLINE:
+        return []
+    if entity_is_closed(entity):
+        return []
+    points = entity_points(entity)
+    if any(entity.attributes.get("bulges", ())[: len(points) - 1]):
+        return []
+    if len(points) < 2 or (len(points) > 2 and _points_close(points[0], points[-1], tolerance)):
+        return []  # The closed-outline pass already handles coincident or near-closed ends.
+    if normal := entity.attributes.get("lwpolyline_normal"):
+        if normal[0] or normal[1] or not normal[2]:
+            return []
+        if normal[2] < 0:
+            return [Point2D(x=-p.x, y=p.y, z=-(p.z or 0.0)) for p in points]
+    return points
+
+
 def _extract_line_cycles(
     context: DrawingContext,
     structural_layers: set[str] | None,
     tolerance: float,
     warnings: list[str],
     separate_elevations: bool,
+    join_open_polylines: bool,
 ) -> list[DetectedZone]:
     """Node wall intersections and extract bounded faces within each horizontal plane."""
     by_plane: dict[tuple[str, float | None], list[tuple[LineString, str]]] = defaultdict(list)
     for entity in context.entities:
-        if entity.entity_type != EntityType.LINE:
+        if not join_open_polylines and entity.entity_type != EntityType.LINE:
             continue
         if structural_layers is not None and entity.layer not in structural_layers:
             continue
-        points = entity_points(entity)
+        points = open_wall_points(entity, tolerance)
         if len(points) < 2:
             continue
         elevation = (points[0].z or 0.0) if separate_elevations else None
-        if separate_elevations and elevation != (points[1].z or 0.0):
+        if separate_elevations and any((p.z or 0.0) != elevation for p in points[1:]):
             continue
-        start, end = (snap_zone_point(p.x, p.y, tolerance) for p in points[:2])
-        if start != end:
-            by_plane[entity.space, elevation].append((LineString([start, end]), entity.handle))
+        snapped = (snap_zone_point(p.x, p.y, tolerance) for p in points)
+        for start, end in pairwise(snapped):
+            if start != end:
+                by_plane[entity.space, elevation].append((LineString([start, end]), entity.handle))
 
     zones = []
     for (space, elevation), walls in by_plane.items():
         lines = [line for line, _ in walls]
         index = STRtree(lines)
         if _too_many_crossings(lines, index):
+            kind = "straight-wall" if join_open_polylines else "LINE"
             warnings.append(
-                f"Skipped LINE zones in {space}: more than {_MAX_WALL_CROSSINGS} wall crossings."
+                f"Skipped {kind} zones in {space}: more than {_MAX_WALL_CROSSINGS} wall crossings."
             )
             continue
         # Union splits walls at T-junctions and crossings and dissolves duplicate edges.

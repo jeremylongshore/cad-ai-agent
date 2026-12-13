@@ -17,6 +17,7 @@ import math
 import re
 from collections.abc import Callable
 from functools import partial
+from itertools import pairwise
 from typing import NamedTuple
 
 from shapely.geometry import Polygon
@@ -25,7 +26,12 @@ from cad_dxf_agent.core.entity_geometry import entity_is_closed, entity_points
 from cad_dxf_agent.core.family_detector import detect_document_family
 from cad_dxf_agent.core.takeoff_engine import DEFAULT_JOIN_MM, takeoff_zone_tolerance
 from cad_dxf_agent.core.units import conversion_factor
-from cad_dxf_agent.core.zone_detector import HALLWAY_ASPECT_RATIO, detect_zones, snap_zone_point
+from cad_dxf_agent.core.zone_detector import (
+    HALLWAY_ASPECT_RATIO,
+    detect_zones,
+    open_wall_points,
+    snap_zone_point,
+)
 from cad_dxf_agent.models.cad_schema import DrawingContext, DrawingUnit, EntityRef, EntityType
 from cad_dxf_agent.models.compliance_schema import (
     BUILTIN_PROFILES,
@@ -752,37 +758,38 @@ def _source_rectangle(
         return None
     boundary = [(p.x, p.y) for p in zone.boundary]
     entities = [sources[h] for h in zone.source_handles if h in sources]
-    for e in entities:
-        if e.entity_type in (EntityType.LWPOLYLINE, EntityType.POLYLINE):
-            points = entity_points(e)
-            if any(e.attributes.get("bulges", ())) or (
-                not entity_is_closed(e) and (not points or points[0] != points[-1])
-            ):
-                return None
-    if any(e.entity_type == EntityType.LINE for e in entities):
-        # The room detector snaps LINE walls for topology. A snapped vertex
-        # can move across the threshold. Require a matching loop of native walls.
+    chains = [open_wall_points(e, tolerance) for e in entities]
+    if any(chains) or any(e.entity_type == EntityType.LINE for e in entities):
         if len(entities) != len(zone.source_handles):
             return None
+        # Recover exact native endpoints before screening the snapped face.
         native: dict[tuple[float, float], tuple[float, float]] = {}
-        source_edges = set()
-        for entity in entities:
-            points = entity_points(entity)
-            if entity.entity_type != EntityType.LINE or len(points) != 2:
+        source_edges: set[frozenset[tuple[float, float]]] = set()
+        for chain in chains:
+            if len(chain) < 2:
                 return None
-            edge = []
-            for point in points:
+            keys = []
+            for point in chain:
                 key = snap_zone_point(point.x, point.y, tolerance)
                 position = (point.x, point.y)
                 if native.setdefault(key, position) != position:
                     return None  # Distinct native endpoints meet only on the join grid.
-                edge.append(key)
-            source_edges.add(frozenset(edge))
+                keys.append(key)
+            source_edges.update(frozenset((a, b)) for a, b in pairwise(keys) if a != b)
         ring = [snap_zone_point(x, y, tolerance) for x, y in boundary]
         ring_edges = {frozenset((a, b)) for a, b in zip(ring, ring[1:] + ring[:1], strict=True)}
         if source_edges != ring_edges:
             return None
         boundary = [native[key] for key in ring]
+    else:
+        for entity in entities:
+            if entity.entity_type not in (EntityType.LWPOLYLINE, EntityType.POLYLINE):
+                continue
+            points = entity_points(entity)
+            if any(entity.attributes.get("bulges", ())) or (
+                not entity_is_closed(entity) and (not points or points[0] != points[-1])
+            ):
+                return None
     return _rectangular_sides(boundary)
 
 

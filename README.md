@@ -524,6 +524,8 @@ cad-analyze compare-takeoff before.dxf after.dxf --unit ft --output evidence.jso
 Both drawings need known DXF units. They may use different units. The report compares
 model-space drawn lengths by layer, direct block placements by block name,
 and detected room area by floor elevation. A positive delta means the revision gained quantity.
+Version 12 measures rooms enclosed by a mix of straight LINE walls and open 2D polylines in the same horizontal plane and layout. For example, splitting a rectangular wall outline across several entities keeps its area and contributing handles in the comparison. Joined wall chains with curved segments are outside this measurement. Saved schedules from versions 1–11 replay with their original tracing rules.
+
 Version 11 flags self-crossing and degenerate room outlines. Expand the area row in the workstation
 to find the DXF handle, layout, native world elevation and reason. Inspect the source drawing
 and record a question or a corrected area. The source path still contributes its measurable length.

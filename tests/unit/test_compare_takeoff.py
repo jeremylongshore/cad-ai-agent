@@ -71,7 +71,7 @@ def test_signed_schedule_reconciles_mixed_units_and_evidence(tmp_path, capsys):
         assert source["excluded_paper_entities"] == 1
         assert source["unmeasured_model_entities"] == {"TEXT": 1}
     rows = {r["scope"]: r for r in data["rows"]}
-    assert data["version"] == 11
+    assert data["version"] == 12
     assert rows["0"]["before"] == rows["0"]["after"] == 1.57
     assert rows["WALLS"]["delta"] == 4 and rows["WALLS"]["before"] == 70
     assert rows["Room area at elevation 0 ft"]["delta"] == pytest.approx(20, abs=0.04)
@@ -389,3 +389,23 @@ def test_floor_additions_removals_and_indistinguishable_elevations(tmp_path):
     assert {i.entity_handles[0] for i in area.after_items} == {
         e.dxf.handle for e in ezdxf.readfile(after).modelspace()
     }
+
+
+def test_mixed_wall_revision_recovers_area_and_replays_original_schedule(tmp_path, capsys):
+    seeds = Path(__file__).parents[1] / "fixtures/revision/mixed_wall_paths"
+    before, after = (str(seeds / name) for name in ("issued.dxf", "revised.dxf"))
+    out = tmp_path / "new.json"
+    assert main(["compare-takeoff", before, after, "--unit", "ft", "--output", str(out)]) == 0
+    result = json.loads(out.read_bytes())
+    row = next(row for row in result["rows"] if row["category"] == "area")
+    assert (result["version"], row["before"], row["after"], row["delta"]) == (12, 100, 120, 20)
+    assert row["after_items"][0]["entity_handles"] == ["2F", "30", "34"]
+    for schedule, delta in ((out, "+20.00"), (seeds / "v11.json", "-100.00")):
+        capsys.readouterr()
+        assert (
+            main(
+                ["review-takeoff", str(schedule), "--verify", "--before", before, "--after", after]
+            )
+            == 0
+        )
+        assert f"{delta} sq_ft" in capsys.readouterr().out

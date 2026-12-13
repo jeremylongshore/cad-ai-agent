@@ -33,7 +33,7 @@ from .takeoff_engine import (
 from .units import conversion_factor
 from .zone_detector import detect_zones
 
-MeasurementVersion = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+MeasurementVersion = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 
 # Freeze the entities measured by each published schedule format for source verification.
 _V1_PATHS = frozenset({EntityType.LINE, EntityType.LWPOLYLINE})
@@ -51,6 +51,7 @@ _VERSION_PATHS: dict[MeasurementVersion, frozenset[EntityType]] = {
     9: _V6_PATHS | {EntityType.SPLINE},
     10: _V6_PATHS | {EntityType.SPLINE},
     11: _V6_PATHS | {EntityType.SPLINE},
+    12: _V6_PATHS | {EntityType.SPLINE},
 }
 
 DeltaStatus = Literal["added", "removed", "changed", "unchanged", "review"]
@@ -148,6 +149,7 @@ def _measure(
             separate_elevations=version >= 5,
             legacy_room_evidence=version < 8,
             validate_room_boundaries=version >= 11,
+            join_open_polylines=version >= 12,
         )
         report = generate_takeoff(
             model,
@@ -239,7 +241,7 @@ def compare_takeoff(
     *,
     unit: str,
     join_mm: float = DEFAULT_JOIN_MM,
-    version: MeasurementVersion = 11,
+    version: MeasurementVersion = 12,
 ) -> TakeoffComparison:
     first, before_items, before_missing, before_levels = _measure(before, unit, join_mm, version)
     second, after_items, after_missing, after_levels = _measure(after, unit, join_mm, version)
