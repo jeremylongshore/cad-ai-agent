@@ -440,8 +440,9 @@ When rooms span layouts or a dense wall plane was skipped, the full drawing's
 areas use layout coordinates. Use model-space quantities for a physical estimate.
 
 Quantities reconcile to the two takeoff reports at their published two-decimal
-precision. Use the same output unit and `--join-mm 0.5` in each standalone takeoff to
-reproduce the default room tolerance. If room detection skips geometry, the affected
+precision. A standalone takeoff with `--unit` uses the same 0.5 mm room join tolerance
+as a signed comparison. Use `--join-mm` to override it on both commands. A native
+report without either option uses 0.5 drawing units. If room detection skips geometry, the affected
 room total and delta are blank in CSV and null in JSON. Open the original DXF to review
 omitted geometry or interpret a material substitution.
 
