@@ -220,6 +220,15 @@ class TestV1Zones:
             assert "x" in zone["centroid"]
             assert "y" in zone["centroid"]
 
+    def test_wall_measurement_basis_reaches_the_zone_response(self, client):
+        seeds = Path(__file__).parents[1] / "fixtures/revision/native_wall_area"
+        result = _upload(client, "/api/v1/zones?layout=Model", seeds / "revised.dxf")
+        assert result.status_code == 200
+        [room] = result.json()["zones"]
+        assert room["wall_geometry"] == "native"
+        assert room["source_handles"] == ["2F", "30", "31"]
+        assert room["area"] == pytest.approx(60000.02 * 10000.02)
+
     def test_nested_classic_contours_withhold_the_combined_area(self, client):
         drawing = Path(__file__).parents[1] / "fixtures/dxf_zoo/sourced/jscad-polylines.dxf"
         response = _upload(client, "/api/v1/zones", drawing)
