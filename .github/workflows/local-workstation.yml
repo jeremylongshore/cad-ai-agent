@@ -57,6 +57,20 @@ jobs:
           npx playwright install --with-deps chromium
           TARGET=workstation npx playwright test --grep @seeded-workstation --fail-on-flaky-tests \
             2>&1 | tee "$RUNNER_TEMP/workstation-evidence/playwright.log"
+      - name: Verify the sheet number created on the original PDF
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t labels < <(find web/frontend/test-results -type f -name browser-sheet-number.json)
+          test "${#labels[@]}" -eq 1
+          docker compose exec -T api sh -ec '
+            label=$(mktemp)
+            trap "rm -f -- \"$label\"" EXIT
+            cat > "$label"
+            cad-analyze manifest src/cad_dxf_agent/examples/slab/addendum.pdf --label "$label" --json
+          ' < "${labels[0]}" > "$RUNNER_TEMP/workstation-evidence/browser-label-manifest.json"
+          jq -e '.sheets[1].sheet_number == "S-101" and (.sheets[1].reviewed_labels | length == 1)' \
+            "$RUNNER_TEMP/workstation-evidence/browser-label-manifest.json"
       - name: Replay the reviewed PDF labels from the browser sheet report
         shell: bash
         run: |

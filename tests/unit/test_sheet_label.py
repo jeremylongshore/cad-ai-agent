@@ -10,6 +10,7 @@ from PIL import Image, ImageChops
 
 from cad_dxf_agent.cli import sheet_label
 from cad_dxf_agent.cli.analyze import main
+from cad_dxf_agent.core import pdf_label
 from cad_dxf_agent.core.pdf_measure import open_pdf_page
 from cad_dxf_agent.core.sheet_manifest import build_manifest
 
@@ -72,8 +73,8 @@ def test_suggest_renders_selected_visible_region(drawing, tmp_path, monkeypatch,
             assert ImageChops.difference(received, expected).getbbox() is None
         return subprocess.CompletedProcess(argv, 0, b"A1O1\n")
 
-    monkeypatch.setattr(sheet_label.shutil, "which", lambda _: "/usr/bin/tesseract")
-    monkeypatch.setattr(sheet_label.subprocess, "run", recognize)
+    monkeypatch.setattr(pdf_label.shutil, "which", lambda _: "/usr/bin/tesseract")
+    monkeypatch.setattr(pdf_label.subprocess, "run", recognize)
     monkeypatch.setattr(sheet_label, "pick_pdf_points", lambda *_: region)
     assert main(command(path)) == 0
     suggestion = json.loads(capsys.readouterr().out)
@@ -86,7 +87,7 @@ def test_suggest_renders_selected_visible_region(drawing, tmp_path, monkeypatch,
 
 
 def test_confirmed_values_and_conflicts(drawing, tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(sheet_label.shutil, "which", lambda _: None)
+    monkeypatch.setattr(pdf_label.shutil, "which", lambda _: None)
     assert main([*command(drawing), "--region", "20", "40", "90", "70"]) == 2
     assert "install Tesseract" in capsys.readouterr().err
     original = drawing.read_bytes()
@@ -163,8 +164,8 @@ def test_engine_failure_offers_manual_transcription(drawing, monkeypatch, capsys
             raise subprocess.TimeoutExpired(argv, 30)
         return subprocess.CompletedProcess(argv, int(failure == "engine"), b"")
 
-    monkeypatch.setattr(sheet_label.shutil, "which", lambda _: "/usr/bin/tesseract")
-    monkeypatch.setattr(sheet_label.subprocess, "run", run)
+    monkeypatch.setattr(pdf_label.shutil, "which", lambda _: "/usr/bin/tesseract")
+    monkeypatch.setattr(pdf_label.subprocess, "run", run)
     assert main([*command(drawing), "--region", "20", "40", "90", "70"]) == 2
     output = capsys.readouterr()
     assert "--confirm-text" in output.err

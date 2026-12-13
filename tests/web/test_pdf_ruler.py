@@ -346,3 +346,48 @@ def test_invalid_saved_measurement_cannot_create_a_marked_review(client, drawing
         assert response.status_code == (404 if case == "owner" else 422)
         assert response.headers["content-type"] == "application/json"
         assert "frame" not in response.json()
+
+
+def test_review_printed_label_from_original_page(client, drawing, auth_user, monkeypatch):
+    from web.backend import pdf_workstation
+
+    from cad_dxf_agent.models.pdf_page import ReviewedLabel
+
+    original = json.loads(
+        (Path(__file__).parents[1] / "fixtures/pdf_review/addendum-sheet-number.json").read_text()
+    )
+    body = {
+        "session_id": drawing["session_id"],
+        **{key: original[key] for key in ("frame", "region", "field")},
+    }
+
+    def recognize(crop):
+        with Image.open(io.BytesIO(crop)) as image:
+            assert image.size == (116, 52)
+        return "S-1O1"
+
+    monkeypatch.setattr(pdf_workstation, "recognize_label", recognize)
+    suggestion = client.post("/api/pdf/label", json=body)
+    assert suggestion.status_code == 200
+    assert suggestion.json()["text"] == "S-1O1" and suggestion.json()["status"] == "suggested"
+
+    def unavailable(_):
+        raise ValueError("OCR unavailable")
+
+    monkeypatch.setattr(pdf_workstation, "recognize_label", unavailable)
+    assert client.post("/api/pdf/label", json=body).status_code == 422
+    confirmed = {**body, "confirmed_text": "  S-101 "}
+    reviewed = client.post("/api/pdf/label", json=confirmed)
+    assert reviewed.status_code == 200 and reviewed.json() == original
+    assert ReviewedLabel.model_validate(reviewed.json()).field == "sheet_number"
+    for overrides in (
+        {"frame": {**body["frame"], "source_sha256": "0" * 64}},
+        {"frame": {**body["frame"], "width": 601}},
+        {"frame": {**body["frame"], "page": 3}},
+        {"region": [50, 50, 50, 60]},
+        {"region": [-1, 20, 30, 40]},
+        {"confirmed_text": "  "},
+    ):
+        assert client.post("/api/pdf/label", json={**confirmed, **overrides}).status_code == 422
+    auth_user["uid"] = "other-reviewer"
+    assert client.post("/api/pdf/label", json=confirmed).status_code == 404

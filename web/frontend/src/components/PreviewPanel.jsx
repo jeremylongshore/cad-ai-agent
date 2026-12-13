@@ -320,7 +320,7 @@ export default function PreviewPanel({
       </div>
 
       {activeTab !== 'comparison' && <RotateBar rotation={rotation} onRotate={handleRotate} />}
-      {isPdf && <PdfSource sessionId={sessionId} fileInfo={fileInfo} firstUrl={previewUrls.original} rotation={rotation} hidden={activeTab !== 'original'} />}
+      {isPdf && <PdfSource key={sessionId} sessionId={sessionId} fileInfo={fileInfo} firstUrl={previewUrls.original} rotation={rotation} hidden={activeTab !== 'original'} />}
       <div hidden={isPdf && activeTab === 'original'} className="preview__image-wrap" role="tabpanel" aria-label={`${activeTab} preview`}>
         {activeTab === 'comparison' && dxfUrls?.original && dxfUrls?.comparison ? (
           <div className="compare-split-wrap">

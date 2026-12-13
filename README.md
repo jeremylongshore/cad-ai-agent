@@ -116,7 +116,7 @@ both source manifests, SHA-256 hashes, accepted pairs and outstanding sheets. Th
 temporary uploads and works with an empty library. To continue a previous review, select both
 originals and the **Saved sheet report**, then choose **Verify and reopen report**. The workstation
 checks the source hashes and reproduces the sheet evidence before restoring the reviewer pairs.
-Renamed copies of the same drawings work. The report keeps the originally recorded filenames. To start a comparison with reviewed sheet numbers or titles, select the PDF on each side, then choose its **Before reviewed labels** or **After reviewed labels** JSON files. You can select multiple files together. Create them with [read-label](#read-a-printed-sheet-number-or-title) after checking the printed text. A saved report already contains its reviewed labels. Replacing a drawing clears the labels for that side.
+Renamed copies of the same drawings work. The report keeps the originally recorded filenames. To start a comparison with reviewed sheet numbers or titles, select the PDF on each side, then choose its **Before reviewed labels** or **After reviewed labels** JSON files. You can select multiple files together. Create them on the original PDF in the workstation or with the CLI as described below. A saved report already contains its reviewed labels. Replacing a drawing clears the labels for that side.
 
 Run `cad-analyze match-sheets before.pdf after.pdf` to see which pages correspond
 after a set is reordered. For two native DXFs, a shared drawing fingerprint and
@@ -148,6 +148,13 @@ confirm a correspondence yourself. Sheet pairing establishes which sheets to com
 Quantities and geometric alignment require their own evidence.
 
 ### Read a printed sheet number or title
+
+Open the drawing in the workstation, choose its **Source PDF** page and select **Review sheet label**.
+Pick opposite corners around the printed number or title. Use **Undo point** to adjust the region.
+Choose **Sheet number** or **Sheet title**, then type the printed text or select **Suggest text**
+to read the region with local English OCR. Check the text against the sheet, select **Confirm label**,
+then **Save reviewed label**. The JSON records the PDF hash, page and region and can be used
+in **Match sheet sets** or with the CLI. No scale calibration is required.
 
 With the PDF extras installed, run these commands against your own drawing. Replace
 the example rectangle with the printed label's corners in displayed page units,

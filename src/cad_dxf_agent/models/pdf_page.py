@@ -45,6 +45,11 @@ class LabelRegion(BaseModel):
         return self
 
 
+class SuggestedLabel(LabelRegion):
+    status: Literal["suggested"]
+    text: str
+
+
 class ReviewedLabel(LabelRegion):
     schema_version: Literal[1]
     status: Literal["reviewed"]
