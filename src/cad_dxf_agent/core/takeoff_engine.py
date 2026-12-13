@@ -329,6 +329,10 @@ def _measure_zone_areas(
         notes = f"Perimeter: {zone.perimeter * factor:.1f}{suffix}"
         if zone.centroid.z is not None:
             notes += f", floor elevation {zone.centroid.z * factor:.12g}{suffix}"
+        if zone.wall_geometry == "native":
+            notes += ", measured on native wall coordinates"
+        elif zone.wall_geometry == "join_grid":
+            notes += ", measured on the wall join grid"
         if zone.classification_basis:
             notes += f", type basis: {zone.classification_basis}"
             if zone.label_handles:

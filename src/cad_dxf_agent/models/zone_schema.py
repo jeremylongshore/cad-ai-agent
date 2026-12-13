@@ -40,6 +40,7 @@ class DetectedZone(BaseModel):
     space: str = "Model"
     area: float
     area_unit: str | None = None
+    wall_geometry: Literal["native", "join_grid"] | None = None
     perimeter: float
     centroid: Point2D
     inferred_type: str | None = None

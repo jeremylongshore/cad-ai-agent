@@ -12,7 +12,8 @@ from __future__ import annotations
 
 import math
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
+from dataclasses import dataclass
 from itertools import pairwise
 
 from shapely import STRtree
@@ -65,6 +66,7 @@ def detect_zones(
     legacy_room_evidence: bool = False,
     validate_room_boundaries: bool = True,
     join_open_polylines: bool = True,
+    measure_native_walls: bool = True,
 ) -> ZoneDetectionResult:
     """Detect enclosed zones/rooms from drawing geometry.
 
@@ -75,6 +77,7 @@ def detect_zones(
         replay_legacy_schedule: Reproduce the room and warning rules of v1/v2 evidence.
         legacy_room_evidence: Use declared layers and replay v1–7 nearest-label and size rules.
         validate_room_boundaries: Exclude invalid outlines and retain their source evidence (v11).
+        measure_native_walls: Measure source-verified native faces of joined straight walls (v13).
         join_open_polylines: Include straight, open 2D wall chains in face tracing (v12).
         separate_elevations: Find floor boundaries and labels in their horizontal world plane (v5).
 
@@ -138,6 +141,7 @@ def detect_zones(
         warnings,
         separate_elevations,
         join_open_polylines and not replay_legacy_schedule,
+        measure_native_walls and not replay_legacy_schedule,
     )
     zones.extend(line_zones)
     # Replaying older schedules must reproduce their original boundary and warning rules.
@@ -367,6 +371,88 @@ def open_wall_points(entity: EntityRef, tolerance: float) -> list[Point2D]:
     return points
 
 
+@dataclass
+class _WallFace:
+    polygon: ShapelyPolygon
+    # Source segment indices on the exterior followed by the (unordered) holes.
+    rings: tuple[tuple[int, ...], ...]
+    complete: bool
+
+
+def _wall_faces(lines: list[LineString], index: STRtree) -> list[_WallFace]:
+    faces = []
+    for face in polygonize(unary_union(lines)):
+        polygon = face.normalize()
+        rings = []
+        complete = True
+        for ring in (polygon.exterior, *polygon.interiors):
+            segments: set[int] = set()
+            for start, end in pairwise(ring.coords):
+                # A GEOS intersection can lie a few ulps off its original line.
+                # Require both endpoints to exclude walls that only touch a corner.
+                epsilon = 8 * max(math.ulp(v) for v in (*start, *end))
+                a, b = Point(start), Point(end)
+                envelope = box(a.x - epsilon, a.y - epsilon, a.x + epsilon, a.y + epsilon)
+                matched = [
+                    int(i)
+                    for i in index.query(envelope)
+                    if lines[i].distance(a) <= epsilon and lines[i].distance(b) <= epsilon
+                ]
+                segments.update(matched)
+                if not matched:
+                    complete = False
+            rings.append(tuple(sorted(segments)))
+        faces.append(_WallFace(polygon, (rings[0], *sorted(rings[1:])), complete))
+    return faces
+
+
+def _native_face_geometry(
+    grid: list[_WallFace], native: list[LineString], tolerance: float
+) -> dict[int, ShapelyPolygon]:
+    """Recover a unique native enclosure with the same exterior and hole source segments."""
+    polygons = [face.polygon for face in grid]
+    if not polygons:
+        return {}
+    index = STRtree(native)
+    if _too_many_crossings(native, index):
+        return {}
+    originals = _wall_faces(native, index)
+    counts = Counter(f.rings for f in originals)
+    grid_counts = Counter(f.rings for f in grid)
+    unique = {f.rings: f.polygon for f in originals if f.complete and counts[f.rings] == 1}
+    verified: dict[int, ShapelyPolygon] = {}
+    for i, face in enumerate(grid):
+        original = unique.get(face.rings)
+        if (
+            not face.complete
+            or original is None
+            or grid_counts[face.rings] != 1
+            or any(
+                abs(a - b) > tolerance
+                for a, b in zip(face.polygon.bounds, original.bounds, strict=True)
+            )
+        ):
+            continue
+        verified[i] = original
+
+    # Keep connected rooms in one coordinate system when a gap needs the join grid.
+    # Include native candidates that shift into a grid-only room at its boundary.
+    if 0 < len(verified) < len(grid):
+        fallback = set(range(len(grid))) - verified.keys()
+        grid_index = STRtree(polygons)
+        selected_index = STRtree([verified.get(i, poly) for i, poly in enumerate(polygons)])
+        pending = list(fallback)
+        while pending:
+            polygon = polygons[pending.pop()]
+            neighbors = set(grid_index.query(polygon, predicate="touches"))
+            neighbors.update(selected_index.query(polygon, predicate="intersects"))
+            for neighbor in neighbors - fallback:
+                fallback.add(neighbor)
+                verified.pop(neighbor, None)
+                pending.append(neighbor)
+    return verified
+
+
 def _extract_line_cycles(
     context: DrawingContext,
     structural_layers: set[str] | None,
@@ -374,9 +460,12 @@ def _extract_line_cycles(
     warnings: list[str],
     separate_elevations: bool,
     join_open_polylines: bool,
+    measure_native_walls: bool,
 ) -> list[DetectedZone]:
     """Node wall intersections and extract bounded faces within each horizontal plane."""
-    by_plane: dict[tuple[str, float | None], list[tuple[LineString, str]]] = defaultdict(list)
+    by_plane: dict[tuple[str, float | None], list[tuple[LineString, LineString, str]]] = (
+        defaultdict(list)
+    )
     for entity in context.entities:
         if not join_open_polylines and entity.entity_type != EntityType.LINE:
             continue
@@ -388,14 +477,19 @@ def _extract_line_cycles(
         elevation = (points[0].z or 0.0) if separate_elevations else None
         if separate_elevations and any((p.z or 0.0) != elevation for p in points[1:]):
             continue
-        snapped = (snap_zone_point(p.x, p.y, tolerance) for p in points)
-        for start, end in pairwise(snapped):
+        for a, b in pairwise(points):
+            start = snap_zone_point(a.x, a.y, tolerance)
+            end = snap_zone_point(b.x, b.y, tolerance)
             if start != end:
-                by_plane[entity.space, elevation].append((LineString([start, end]), entity.handle))
+                snapped = LineString([start, end])
+                raw = snapped
+                if measure_native_walls and (start != (a.x, a.y) or end != (b.x, b.y)):
+                    raw = LineString([(a.x, a.y), (b.x, b.y)])
+                by_plane[entity.space, elevation].append((snapped, raw, entity.handle))
 
     zones = []
     for (space, elevation), walls in by_plane.items():
-        lines = [line for line, _ in walls]
+        lines = [line for line, _, _ in walls]
         index = STRtree(lines)
         if _too_many_crossings(lines, index):
             kind = "straight-wall" if join_open_polylines else "LINE"
@@ -403,22 +497,14 @@ def _extract_line_cycles(
                 f"Skipped {kind} zones in {space}: more than {_MAX_WALL_CROSSINGS} wall crossings."
             )
             continue
-        # Union splits walls at T-junctions and crossings and dissolves duplicate edges.
-        for face in polygonize(unary_union(lines)):
-            polygon = face.normalize()
-            handles: set[str] = set()
-            for ring in (polygon.exterior, *polygon.interiors):
-                for start, end in pairwise(ring.coords):
-                    # A GEOS intersection can lie a few ulps off its original line.
-                    # Both endpoints must lie on the source, excluding corner touches.
-                    epsilon = 8 * max(math.ulp(v) for v in (*start, *end))
-                    a, b = Point(start), Point(end)
-                    for i in index.query(
-                        box(a.x - epsilon, a.y - epsilon, a.x + epsilon, a.y + epsilon)
-                    ):
-                        line, handle = walls[i]
-                        if line.distance(a) <= epsilon and line.distance(b) <= epsilon:
-                            handles.add(handle)
+        grid = _wall_faces(lines, index)
+        off_grid = any(line is not raw for line, raw, _ in walls)
+        verified = (
+            _native_face_geometry(grid, [raw for _, raw, _ in walls], tolerance) if off_grid else {}
+        )
+        for i, face in enumerate(grid):
+            polygon = verified.get(i, face.polygon)
+            handles = {walls[i][2] for ring in face.rings for i in ring}
             zones.append(
                 DetectedZone(
                     space=space,
@@ -430,6 +516,9 @@ def _extract_line_cycles(
                         for ring in polygon.interiors
                     ],
                     area=polygon.area,
+                    wall_geometry=("native" if not off_grid or i in verified else "join_grid")
+                    if measure_native_walls
+                    else None,
                     perimeter=polygon.length,
                     centroid=Point2D(x=polygon.centroid.x, y=polygon.centroid.y, z=elevation),
                     source_handles=sorted(handles),

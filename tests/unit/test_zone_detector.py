@@ -703,7 +703,8 @@ def test_stacked_floors_have_independent_topology_overlaps_and_labels(tmp_path):
         ("Room area at elevation 96 in", 3600, 0),
     ]
     assert {i.notes for row in floors for i in row.before_items} == {
-        "Perimeter: 240.0 in, floor elevation 0 in, type basis: label "
+        "Perimeter: 240.0 in, floor elevation 0 in, measured on native wall coordinates, "
+        "type basis: label "
         f"(text handles: {kitchen.dxf.handle})",
         "Perimeter: 240.0 in, floor elevation 96 in, type basis: label "
         f"(text handles: {office.dxf.handle})",
@@ -906,3 +907,78 @@ def test_open_wall_cannot_complete_face_with_incompatible_geometry(tmp_path, cas
     path = tmp_path / f"{case}.dxf"
     doc.saveas(path)
     assert detect_zones(load_dxf(path), tolerance=0.01).zone_count == 0
+
+
+def test_native_room_faces_follow_crossings_and_shared_t_junctions(tmp_path):
+    doc = ezdxf.new(units=4)
+    walls = doc.modelspace()
+    corners = [(0.2, 0.2), (20.3, 0.2), (20.3, 12.3), (0.2, 12.3)]
+    for start, end in zip(corners, corners[1:] + corners[:1], strict=True):
+        walls.add_line(start, end)
+    v = walls.add_line((7.2, 0.2), (7.2, 12.3))
+    h = walls.add_line((0.2, 4.4), (20.3, 4.4))
+    drawing = tmp_path / "four-rooms.dxf"
+    doc.saveas(drawing)
+    result = detect_zones(load_dxf(drawing), tolerance=1)
+    assert result.total_area == pytest.approx(20.1 * 12.1)
+    assert result.zone_count == 4
+    lower_left = min(result.zones, key=lambda z: z.centroid.x + z.centroid.y)
+    assert lower_left.area == pytest.approx(7 * 4.2)
+    assert lower_left.perimeter == pytest.approx(2 * (7 + 4.2))
+    assert (lower_left.centroid.x, lower_left.centroid.y) == pytest.approx((3.7, 2.3))
+    assert (7.2, 4.4) in {(p.x, p.y) for p in lower_left.boundary}
+    assert {v.dxf.handle, h.dxf.handle} <= set(lower_left.source_handles)
+
+
+def test_native_hole_and_inner_room_share_the_same_boundary(tmp_path):
+    doc = ezdxf.new(units=4)
+    model = doc.modelspace()
+    for x, y, size in ((0.1, 0.1, 10.2), (3.2, 3.2, 2.1)):
+        corners = [(x, y), (x + size, y), (x + size, y + size), (x, y + size)]
+        for start, end in zip(corners, corners[1:] + corners[:1], strict=True):
+            model.add_line(start, end)
+    path = tmp_path / "nested.dxf"
+    doc.saveas(path)
+    result = detect_zones(load_dxf(path), tolerance=1)
+    inner, outer = sorted(result.zones, key=lambda z: z.area)
+    assert outer.area == pytest.approx(10.2**2 - 2.1**2)
+    assert outer.perimeter == pytest.approx(4 * (10.2 + 2.1))
+    assert inner.area == pytest.approx(2.1**2)
+    (hole,) = outer.holes
+    assert {(p.x, p.y) for p in hole} == {(p.x, p.y) for p in inner.boundary}
+    assert result.total_area == pytest.approx(10.2**2)
+
+
+def test_grid_join_fallback_stays_with_its_connected_rooms(tmp_path):
+    doc = ezdxf.new(units=4)
+    walls = doc.modelspace()
+    for x, width, gap in ((0.2, 20.1, 0.1), (100.2, 8.1, 0)):
+        t, b = 10.3, 0.2
+        for a, end in [
+            ((x + gap, b), (x + width, b)),
+            ((x + width, b), (x + width, t)),
+            ((x + width, t), (x, t)),
+            ((x, t), (x, b)),
+        ]:
+            walls.add_line(a, end)
+    # The exact right-hand face shares its boundary with the gap-dependent left face.
+    walls.add_line((8.2, 0.2), (8.2, 10.3))
+    p = tmp_path / "gap-and-neighbor.dxf"
+    doc.saveas(p)
+    result = detect_zones(load_dxf(p), tolerance=1)
+    a, b, independent = sorted(result.zones, key=lambda zone: zone.centroid.x)
+    assert (a.wall_geometry, b.wall_geometry, independent.wall_geometry) == (
+        "join_grid",
+        "join_grid",
+        "native",
+    )
+    assert (a.area, b.area) == (80, 120)
+    assert independent.area == pytest.approx(8.1 * 10.1)
+    assert result.total_area == pytest.approx(200 + 8.1 * 10.1)
+
+    from cad_dxf_agent.core.takeoff_engine import generate_takeoff
+
+    report = generate_takeoff(load_dxf(p), zones=result, unit="mm")
+    notes = [i.notes for i in report.items if i.category == "area"]
+    assert sum("measured on the wall join grid" in note for note in notes) == 2
+    assert sum("measured on native wall coordinates" in note for note in notes) == 1

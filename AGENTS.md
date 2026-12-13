@@ -13,6 +13,8 @@ For compliance profile changes, run the same labeled rooms, corridor and door in
 
 For corridor screening, rotate a narrow corridor drawn as a closed polyline and as separate LINE walls. Check the same width, length and source handles in both reports. Include a subdivided threshold-width corridor, a bent outline and a wall gap that closes only after snapping.
 
+For native wall measurements, compare an off-grid closed outline and its equivalent split walls. Verify the unchanged area in square feet, meters and millimeters, native intersection and hole coordinates, independent rooms beside a join-dependent gap, a real width change, and archived v12 replay.
+
 For mixed wall paths, compare the closed issued room to the revised open lightweight and classic polylines plus a LINE. Verify +20 ft², all three revised source handles, and replay the saved v11 schedule. Check separate floors, layouts, curved or fitted paths and a snapped corridor gap.
 
 For physical room joins, compare the same open wall gap in feet and millimeters through standalone takeoff and the signed schedule. Verify an explicit tolerance and the native report separately.
