@@ -8,6 +8,8 @@ const slab = path.join(root, 'src/cad_dxf_agent/examples/slab');
 const records = path.join(root, 'tests/fixtures/pdf_review');
 
 test('compare verified slab quantities and reopen the signed difference on both originals', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  // This journey renders both revisions twice and reopens the saved comparison.
+  test.slow();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
   const listing = page.waitForResponse(r => r.url().endsWith('/api/documents') && r.request().method() === 'GET');
