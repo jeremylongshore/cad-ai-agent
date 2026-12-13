@@ -54,9 +54,10 @@ async function request(path, options = {}) {
     const libraryRequest = path.startsWith('/api/documents/quantities') || path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
     const bundleUnavailable = path.startsWith('/api/revision/download?') && typeof body.detail === 'string' && body.detail.startsWith('No bundle available');
     const missingSession = !bundleUnavailable && !libraryRequest && (res.status === 404 || /not found/i.test(body.detail || ''));
+    const detail = Array.isArray(body.detail) ? body.detail.map(item => item.msg).join(' · ') : body.detail;
     const error = new Error(missingSession
       ? "Your session has expired. Please click 'New File' and re-upload your drawing."
-      : (body.detail || `API error: ${res.status}`));
+      : (detail || `API error: ${res.status}`));
     error.status = res.status;
     throw error;
   }
@@ -332,18 +333,15 @@ export async function compareLibraryDocuments(masterDocId, revisionDocId, profil
   return output === 'overlay' ? res.blob() : res.json();
 }
 
-export async function measureLibraryPair(masterDocId, revisionDocId, unit, scheduleHash) {
-  const packet = Boolean(scheduleHash);
-  const res = await request('/api/documents/quantities' + (packet ? '/packet' : ''), {
+export async function measureLibraryPair(masterDocId, revisionDocId, unit, operation = '', evidence = {}) {
+  const res = await request('/api/documents/quantities' + operation, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      master_doc_id: masterDocId, revision_doc_id: revisionDocId, unit,
-      ...(packet && { schedule_sha256: scheduleHash }),
-    }),
+    body: JSON.stringify({ master_doc_id: masterDocId, revision_doc_id: revisionDocId, unit, ...evidence }),
     _timeout: UPLOAD_TIMEOUT_MS,
   });
-  return packet ? res.blob() : res.json();
+  // Preserve the canonical numeric representation when saving and reopening review JSON.
+  return operation === '/packet' ? res.blob() : res.text();
 }
 
 // --- Profile + Workspace (EPIC-CAD-30) ---

@@ -349,6 +349,42 @@ test('library comparison keeps the active drawing and exports both forms of chan
     await expect(row.getByRole('cell', { name: '+32.8', exact: true })).toBeVisible();
     await row.locator('summary').click();
     await expect(row).toContainText('Before handles · 59, 5A, 5B');
+    await row.getByRole('button', { name: 'Review STRUCTURAL · linear' }).click();
+    const editor = dialog.getByRole('form', { name: 'Row decision' });
+    await editor.getByLabel('Decision', { exact: true }).selectOption('corrected');
+    await editor.getByLabel('Reviewer', { exact: true }).fill('Seeded estimator');
+    await editor.getByLabel('Corrected before (ft)').fill('295.28');
+    await editor.getByLabel('Corrected after (ft)').fill('325.28');
+    await editor.getByLabel('Reason for correction').fill('Exclude 2.8 ft of temporary work.');
+    await editor.getByLabel('Minutes spent (optional)').fill('3');
+    await editor.getByRole('button', { name: 'Record decision' }).click();
+    await expect(row).toContainText('corrected');
+    await expect(row).toContainText('295.28 → 325.28 ft');
+    page.once('dialog', prompt => prompt.dismiss());
+    await dialog.getByRole('button', { name: 'Compare another pair' }).click();
+    await expect(row).toContainText('corrected');
+    const jsonDownload = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download review JSON' }).click();
+    const reviewPath = testInfo.outputPath('saved-review.json');
+    await (await jsonDownload).saveAs(reviewPath);
+    await testInfo.attach('saved-review.json', { path: reviewPath, contentType: 'application/json' });
+    await dialog.getByRole('button', { name: 'Compare another pair' }).click();
+    await dialog.getByRole('button', { name: 'Measure quantities' }).click();
+    await expect(row).toContainText('Pending');
+    await dialog.getByLabel('Open review JSON').setInputFiles(reviewPath);
+    await expect(row).toContainText('corrected');
+    const altered = JSON.parse(fs.readFileSync(reviewPath, 'utf8'));
+    altered.schedule.rows[0].after = 123456;
+    await dialog.getByLabel('Open review JSON').setInputFiles({
+      name: 'changed-review.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(altered)),
+    });
+    await expect(dialog.getByRole('alert')).toContainText('quantity schedule has changed');
+    await expect(row).toContainText('corrected');
+    await row.getByRole('button', { name: 'Review STRUCTURAL · linear' }).click();
+    await editor.getByText('Decision history (1)').click();
+    await expect(editor).toContainText('Exclude 2.8 ft of temporary work.');
+    await expect(editor).toContainText('3 min');
+    await editor.getByRole('button', { name: 'Cancel' }).click();
     const packetDownload = page.waitForEvent('download');
     await dialog.getByRole('button', { name: 'Download review packet' }).click();
     const packet = await packetDownload;
@@ -359,7 +395,11 @@ test('library comparison keeps the active drawing and exports both forms of chan
     const review = JSON.parse(execFileSync('unzip', ['-p', packetPath, 'review.json'], { encoding: 'utf8' }));
     expect(review.schedule.before.filename).toBe(master.filename);
     expect(review.schedule.after.filename).toBe(revision.filename);
-    expect(review.actions).toEqual([]);
+    expect(review).toEqual(JSON.parse(fs.readFileSync(reviewPath, 'utf8')));
+    expect(review.actions).toHaveLength(1);
+    expect(review.actions[0]).toMatchObject({ decision: 'corrected', reviewer: 'Seeded estimator', minutes: 3, before: 295.28, after: 325.28 });
+    const csv = execFileSync('unzip', ['-p', packetPath, 'quantities.csv'], { encoding: 'utf8' });
+    expect(csv.split('\n').find(line => line.includes(review.actions[0].row_id))).toContain('"corrected",295.28,325.28,30.0');
     expect(review.schedule.rows.find(r => r.scope === 'STRUCTURAL' && r.category === 'linear').delta).toBe(32.8);
     for (const [entry, fixture] of [['before.dxf', 'master.dxf'], ['after.dxf', 'revision.dxf']]) {
       expect(execFileSync('unzip', ['-p', packetPath, entry]).equals(fs.readFileSync(path.join(issued, fixture)))).toBe(true);
