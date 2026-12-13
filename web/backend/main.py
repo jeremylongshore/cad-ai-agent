@@ -590,6 +590,7 @@ async def drawing_compliance_check(
 
         return {
             "profile": report.profile_name,
+            "review_reason": report.review_reason,
             "passed": report.passed,
             "score": report.score,
             "findings": [f.model_dump() for f in report.findings],
@@ -612,6 +613,7 @@ async def list_compliance_profiles():
             "name": p.name,
             "description": p.description,
             "enabled_categories": [c.value for c in p.enabled_categories],
+            "threshold_unit": p.threshold_unit,
         }
         for name, p in BUILTIN_PROFILES.items()
     }

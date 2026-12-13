@@ -36,7 +36,8 @@ class ComplianceHandler:
         if not isinstance(drawing_context, DrawingContext):
             drawing_context = DrawingContext(**drawing_context)
 
-        zones = zones_from_stage_context(context)
+        # Generic zone-stage results can span paper layouts and use native join units.
+        zones = None if context.get("zone_method") else zones_from_stage_context(context)
         profile = _detect_profile(prompt)
         report = check_compliance(drawing_context, profile=profile, zones=zones)
 
@@ -75,6 +76,12 @@ def _build_summary(report: ComplianceReport) -> str:
     if not report.checks_run and report.findings:
         return (
             f"Compliance check ({report.profile_name}): NOT RUN — {report.findings[0].description}"
+        )
+
+    if report.review_reason:
+        return (
+            f"Compliance check ({report.profile_name}): {report.violation_count} violation(s). "
+            f"{report.review_reason}"
         )
 
     status = "PASSED" if report.passed else f"FAILED — {report.violation_count} violation(s)"

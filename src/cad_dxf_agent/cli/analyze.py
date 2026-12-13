@@ -71,11 +71,12 @@ def _emit(report, *, title: str, as_json: bool) -> None:
 
 def cmd_compliance(args: Namespace) -> int:
     ctx = _load_context(args.dxf)
-    zones = detect_zones(ctx)
-    report = check_compliance(ctx, profile=args.profile, zones=zones)
+    report = check_compliance(ctx, profile=args.profile)
     _emit(report, title=f"Compliance ({args.profile})", as_json=args.json)
     # Non-zero exit when violations are present, so callers/CI can gate on it.
-    return 1 if report.violation_count > 0 else 0
+    if report.violation_count:
+        return 1
+    return 2 if report.review_reason else 0
 
 
 def cmd_health(args: Namespace) -> int:
