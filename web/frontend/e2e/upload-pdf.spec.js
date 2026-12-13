@@ -372,9 +372,16 @@ test('review printed text on the original PDF and match the revised sheet', { ta
   await dialog.getByRole('button', { name: 'Compare sheets' }).click();
   const matched = await matching;
   expect(matched.status()).toBe(200);
-  expect((await matched.json()).matches[0]).toMatchObject({ before: 'page:1', after: 'page:2', method: 'automatic' });
   await expect(dialog.getByText('page:1 → page:2')).toBeVisible();
   await dialog.getByText('Match evidence').click();
   await expect(dialog.locator('details[open]')).toContainText('sheet_number:s-101');
+  const saving = page.waitForEvent('download');
+  await dialog.getByRole('button', { name: 'Download sheet report' }).click();
+  const reportFile = info.outputPath('browser-created-label-match.json');
+  await (await saving).saveAs(reportFile);
+  const report = JSON.parse(await readFile(reportFile));
+  expect(report.matches[0]).toMatchObject({ before: 'page:1', after: 'page:2', method: 'automatic' });
+  expect(report.after.sheets[1].reviewed_labels).toHaveLength(2);
+  await info.attach('browser-created-label-match.json', { path: reportFile, contentType: 'application/json' });
   expect(errors).toEqual([]);
 });
