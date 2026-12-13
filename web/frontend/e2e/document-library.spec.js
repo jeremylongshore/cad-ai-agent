@@ -404,8 +404,38 @@ test('library comparison keeps the active drawing and exports both forms of chan
     for (const [entry, fixture] of [['before.dxf', 'master.dxf'], ['after.dxf', 'revision.dxf']]) {
       expect(execFileSync('unzip', ['-p', packetPath, entry]).equals(fs.readFileSync(path.join(issued, fixture)))).toBe(true);
     }
-    await page.screenshot({ path: testInfo.outputPath('quantity-schedule.png') });
-    await testInfo.attach('quantity-schedule.png', { path: testInfo.outputPath('quantity-schedule.png'), contentType: 'image/png' });
+    const originalViewport = page.viewportSize();
+    const quantity = dialog.getByRole('cell', { name: '19375.04', exact: true }).first();
+    for (const [width, height] of [[1280, 720], [390, 844]]) {
+      await page.setViewportSize({ width, height });
+      await dialog.getByRole('heading', { name: 'Quantity schedule' }).scrollIntoViewIfNeeded();
+      await expect(quantity).toBeAttached();
+      const lines = await quantity.evaluate(cell => {
+        const range = document.createRange();
+        range.selectNodeContents(cell);
+        return range.getClientRects().length;
+      });
+      expect(lines).toBe(1);
+      const scroll = dialog.locator('.quantity-schedule__scroll');
+      const fits = await scroll.evaluate(el => ({
+        left: el.getBoundingClientRect().left, right: el.getBoundingClientRect().right,
+        content: el.scrollWidth, visible: el.clientWidth,
+      }));
+      expect(fits.left).toBeGreaterThanOrEqual(0);
+      expect(fits.right).toBeLessThanOrEqual(width);
+      if (width === 390) {
+        expect(fits.content).toBeGreaterThan(fits.visible);
+        await scroll.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+        await expect(dialog.getByText('295.28 → 325.28 ft', { exact: true })).toBeInViewport();
+        await scroll.evaluate(el => { el.scrollLeft = 0; });
+      } else {
+        expect(fits.content).toBe(fits.visible);
+      }
+      const filename = `quantity-schedule-${width}.png`;
+      await page.screenshot({ path: testInfo.outputPath(filename) });
+      await testInfo.attach(filename, { path: testInfo.outputPath(filename), contentType: 'image/png' });
+    }
+    await page.setViewportSize(originalViewport);
     await dialog.getByRole('button', { name: 'Compare another pair' }).click();
     await dialog.getByLabel('Comparison type').selectOption('geometry');
     await dialog.getByRole('group', { name: 'Revision' }).getByRole('button', { name: copy.filename }).click();

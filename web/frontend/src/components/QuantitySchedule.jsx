@@ -111,7 +111,7 @@ export default function QuantitySchedule({ serialized, onReview, masterId, revis
       {row && <QuantityDecision key={row.row_id} row={row} history={review.actions.filter(action => action.row_id === rowId)}
         reviewer={reviewer} setReviewer={setReviewer} busy={busy} onRecord={action => apply('/review', { action })}
         onClose={() => setRowId(null)} />}
-      <p role="status">{dirty ? 'Recorded decisions have unsaved changes. Download the review JSON or packet to keep them.' : `${review.actions.length} recorded decisions`}</p>
+      <p role="status">{dirty ? 'Recorded decisions have unsaved changes. Download the review JSON or packet to keep them.' : `${review.actions.length} recorded ${review.actions.length === 1 ? 'decision' : 'decisions'}`}</p>
       <p>The review packet includes the original DXFs, quantities spreadsheet, PDF highlights and review JSON.</p>
       {error && <p role="alert">{error}</p>}
       <footer>
