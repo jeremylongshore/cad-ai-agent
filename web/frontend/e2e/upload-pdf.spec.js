@@ -1,6 +1,7 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
 import path from 'path';
+import { readFile } from 'node:fs/promises';
 
 const FIXTURES = path.resolve(import.meta.dirname, '..', '..', '..', 'tests', 'fixtures');
 
@@ -13,12 +14,12 @@ function pdfActions(panel, page, info) {
       await click('Add point');
     }
   };
-  const download = async (button, name) => {
+  const download = async (button, name, contentType = 'application/json') => {
     const event = page.waitForEvent('download');
     await click(button);
     const dest = info.outputPath(name);
     await (await event).saveAs(dest);
-    await info.attach(name, { path: dest, contentType: 'application/json' });
+    await info.attach(name, { path: dest, contentType });
   };
   return { click, trace, download };
 }
@@ -232,5 +233,80 @@ test('correct a routed PDF takeoff and export its ordered legs', { tag: '@seeded
   await click('Calculate route');
   await expect(panel.getByText('21.336 m total')).toBeVisible();
   await info.attach('pdf-route-browser-errors', { body: JSON.stringify(errors), contentType: 'application/json' });
+  expect(errors).toEqual([]);
+});
+
+test('reopen verified PDF quantities on the saved sheet and hand off a marked review', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  const saved = path.join(FIXTURES, 'pdf_review');
+  const slab = path.resolve(FIXTURES, '../../src/cad_dxf_agent/examples/slab');
+  await page.goto('/');
+  await page.getByTestId('file-upload-input').setInputFiles(path.join(slab, 'addendum.pdf'));
+  const panel = page.getByLabel('PDF source', { exact: true });
+  const { click, download, trace } = pdfActions(panel, page, info);
+  const number = panel.getByLabel('PDF page number');
+  const open = panel.getByLabel('Open measurement', { exact: true });
+  const verified = panel.getByText('Verified saved measurement · Page 2');
+  await expect(number).toHaveValue('1');
+  await expect(open).toBeDisabled();
+  await panel.getByLabel('Open calibration').setInputFiles(path.join(saved, 'calibration.json'));
+  await open.setInputFiles(path.join(saved, 'length.json'));
+  await expect(number).toHaveValue('2');
+  await expect(verified).toBeVisible();
+  const sheet = panel.getByRole('img', { name: 'Original PDF page 2 drawing preview' });
+  await expect(sheet.locator('circle')).toHaveCount(2);
+  await expect(sheet.locator('circle').last()).toHaveAttribute('cy', '280');
+  await expect(panel.getByText('32 ft', { exact: true })).toBeVisible();
+  await download('Save marked PDF', 'pdf-marked-review.pdf', 'application/pdf');
+  await download('Save measurement', 'pdf-reviewed-measurement.json');
+  await download('Save calibration', 'pdf-reviewed-calibration.json');
+  await info.attach('reviewed-original-sheet', { body: await page.screenshot(), contentType: 'image/png' });
+
+  const altered = JSON.parse(await readFile(path.join(saved, 'length.json'), 'utf8'));
+  altered.physical_length = 100;
+  await open.setInputFiles({ name: 'altered.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(altered)) });
+  await expect(panel.getByRole('alert')).toContainText('saved physical_length differs');
+  await expect(verified).toHaveCount(0);
+  await expect(panel.getByRole('button', { name: 'Save marked PDF' })).toHaveCount(0);
+
+  await open.setInputFiles(path.join(saved, 'route.json'));
+  await expect(panel.getByText('21.9456 m total')).toBeVisible();
+  await click('Edit route');
+  await expect(panel.getByLabel('Route unit')).toHaveValue('m');
+  await trace([[300, 120]]);
+  await click('Calculate route');
+  await expect(panel.getByText('31.6992 m total')).toBeVisible();
+  await expect(verified).toHaveCount(0);
+
+  await open.setInputFiles(path.join(saved, 'area.json'));
+  await expect(sheet.locator('polygon')).toHaveCount(3);
+  await click('Edit outlines');
+  await expect(panel.getByLabel('Area unit')).toHaveValue('m');
+  await panel.getByLabel('Outline', { exact: true }).selectOption('2');
+  await click('Remove opening');
+  await panel.getByLabel('Area unit').selectOption('ft');
+  await click('Calculate area');
+  await expect(panel.getByText('1200 ft² net')).toBeVisible();
+
+  // Navigating while verification is pending must leave the user on the chosen sheet.
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/pdf/review', async route => { await held; await route.continue(); }, { times: 1 });
+  const sent = page.waitForRequest(request => request.url().endsWith('/api/pdf/review'));
+  await open.setInputFiles(path.join(saved, 'length.json'));
+  await sent;
+  await click('Previous page');
+  const done = page.waitForResponse(response => response.url().endsWith('/api/pdf/review'));
+  release();
+  await done;
+  await expect(number).toHaveValue('1');
+  await expect(verified).toHaveCount(0);
+
+  await page.locator('.workspace__upload-bar input[type=file]').setInputFiles(path.join(slab, 'slab.pdf'));
+  await expect(open).toBeDisabled();
+  await panel.getByLabel('Open calibration').setInputFiles(path.join(saved, 'calibration.json'));
+  await expect(panel.getByRole('alert')).toContainText('different source revision');
+  await info.attach('pdf-review-browser-errors', { body: JSON.stringify(errors), contentType: 'application/json' });
   expect(errors).toEqual([]);
 });
