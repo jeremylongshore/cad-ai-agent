@@ -357,6 +357,34 @@ test('library comparison keeps the active drawing and exports both forms of chan
     await editor.getByLabel('Corrected after (ft)').fill('325.28');
     await editor.getByLabel('Reason for correction').fill('Exclude 2.8 ft of temporary work.');
     await editor.getByLabel('Minutes spent (optional)').fill('3');
+    const sources = editor.getByRole('region', { name: 'Source drawings', exact: true });
+    await page.route('**/api/documents/quantities/source-views', route => route.fulfill({
+      status: 503, json: { detail: 'Source rendering interrupted. Please retry.' },
+    }), { times: 1 });
+    await sources.getByRole('button', { name: 'Inspect source drawings' }).click();
+    await expect(sources.getByRole('alert')).toContainText('Source rendering interrupted');
+    const previewResponse = page.waitForResponse(res => res.url().endsWith('/api/documents/quantities/source-views') && res.ok());
+    await sources.getByRole('button', { name: 'Retry source drawings' }).click();
+    const views = await (await previewResponse).json();
+    for (const [side, value] of [['Before', views.before], ['After', views.after]]) {
+      await sources.getByRole('button', { name: side, exact: true }).click();
+      const img = sources.getByRole('img', { name: new RegExp(`^${side} model-space view of STRUCTURAL`) });
+      await expect.poll(() => img.evaluate(el => el.naturalWidth)).toBeGreaterThan(1200);
+      await expect(sources.locator('figcaption')).toContainText(side === 'Before' ? master.filename : revision.filename);
+      await expect(sources.locator('figcaption')).toContainText('Selected X [0, 60]');
+      expect(value.handles).toEqual(['59', '5A', '5B']);
+      await testInfo.attach(`structural-${side.toLowerCase()}.png`, { body: Buffer.from(value.png_base64, 'base64'), contentType: 'image/png' });
+    }
+    await sources.getByRole('button', { name: 'View actual size' }).click();
+    const drawing = sources.getByRole('region', { name: 'After drawing view' });
+    await expect.poll(() => drawing.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
+    await sources.getByRole('button', { name: 'Fit drawing' }).click();
+    await expect.poll(() => drawing.evaluate(el => el.scrollWidth === el.clientWidth)).toBe(true);
+    await sources.screenshot({ path: testInfo.outputPath('source-inspection.png') });
+    await testInfo.attach('source-inspection.png', { path: testInfo.outputPath('source-inspection.png'), contentType: 'image/png' });
+    await sources.getByRole('button', { name: 'Hide source drawings' }).click();
+    await expect(editor.getByLabel('Corrected after (ft)')).toHaveValue('325.28');
+    await expect(editor.getByLabel('Reason for correction')).toHaveValue('Exclude 2.8 ft of temporary work.');
     await editor.getByRole('button', { name: 'Record decision' }).click();
     await expect(row).toContainText('corrected');
     await expect(row).toContainText('295.28 → 325.28 ft');

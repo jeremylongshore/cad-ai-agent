@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import os
+from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from textwrap import shorten
+from threading import Lock
+from typing import TYPE_CHECKING
 
 import ezdxf
 from ezdxf import bbox
@@ -16,9 +20,22 @@ from ezdxf.math import BoundingBox
 from .takeoff_comparison import IncompleteLinearDelta, QuantityDelta, QuantitySource
 from .takeoff_review import QuantityReview, ReviewAction, reviewed_amounts, verified_source_drawings
 
+if TYPE_CHECKING:
+    from matplotlib.figure import Figure
 
-def _draw_source(
-    pdf,
+# Both output formats use Matplotlib's process-wide rc settings.
+_RENDER_LOCK = Lock()
+_RENDER_SETTINGS = {"text.parse_math": False, "text.usetex": False}
+
+
+@dataclass(frozen=True)
+class SourcePreview:
+    png: bytes
+    location: str
+    handles: list[str]
+
+
+def _source_figure(
     doc: Drawing,
     source: QuantitySource,
     row: QuantityDelta,
@@ -27,7 +44,7 @@ def _draw_source(
     *,
     before: bool,
     page_number: int | None = None,
-) -> None:
+) -> tuple[Figure, str, list[str]]:
     from ezdxf.addons.drawing import Frontend, RenderContext
     from ezdxf.addons.drawing.config import (
         BackgroundPolicy,
@@ -186,7 +203,29 @@ def _draw_source(
     page.text(0.07, 0.06, f"SHA-256 {source.sha256}", family="monospace", size=8)
     if page_number is not None:
         page.text(0.94, 0.025, f"Page {page_number}", ha="right", size=8)
-    pdf.savefig(page)
+    return page, location, handles
+
+
+def render_row_previews(
+    review: QuantityReview, row: QuantityDelta, first: Path, second: Path
+) -> tuple[SourcePreview, SourcePreview]:
+    """Draw a selected row from the same private DXFs used to verify its schedule."""
+    from matplotlib import rc_context
+
+    def preview(path: Path, source: QuantitySource, *, before: bool) -> SourcePreview:
+        page, location, handles = _source_figure(
+            ezdxf.readfile(path), source, row, review.schedule.version, action, before=before
+        )
+        with BytesIO() as output:
+            page.savefig(output, format="png", dpi=140)
+            return SourcePreview(output.getvalue(), location, handles)
+
+    action = review.latest().get(row.row_id)
+    with _RENDER_LOCK, rc_context(_RENDER_SETTINGS):
+        return (
+            preview(first, review.schedule.before, before=True),
+            preview(second, review.schedule.after, before=False),
+        )
 
 
 def _draw_index(
@@ -301,7 +340,7 @@ def render_source_highlights(
         if row_id is not None
         else [r for r in schedule.rows if r.status != "unchanged" or r.row_id in latest]
     )
-    with rc_context({"text.parse_math": False, "text.usetex": False}), PdfPages(staging) as pdf:
+    with _RENDER_LOCK, rc_context(_RENDER_SETTINGS), PdfPages(staging) as pdf:
         if row_id is None:
             _draw_index(pdf, review, rows, latest)
         if rows:
@@ -311,8 +350,7 @@ def render_source_highlights(
             )
             for row in rows:
                 for doc, source, is_before in sources:
-                    _draw_source(
-                        pdf,
+                    page, _, _ = _source_figure(
                         doc,
                         source,
                         row,
@@ -321,3 +359,4 @@ def render_source_highlights(
                         before=is_before,
                         page_number=pdf.get_pagecount() + 1 if row_id is None else None,
                     )
+                    pdf.savefig(page)

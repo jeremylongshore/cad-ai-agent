@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { measureLibraryPair, saveBlob } from '../lib/api';
 import QuantityDecision from './QuantityDecision';
+import QuantitySourceViews from './QuantitySourceViews';
 import './QuantitySchedule.css';
 
 const PAGE_SIZE = 15;
@@ -110,7 +111,15 @@ export default function QuantitySchedule({ serialized, onReview, masterId, revis
       )}
       {row && <QuantityDecision key={row.row_id} row={row} history={review.actions.filter(action => action.row_id === rowId)}
         reviewer={reviewer} setReviewer={setReviewer} busy={busy} onRecord={action => apply('/review', { action })}
-        onClose={() => setRowId(null)} />}
+        onClose={() => setRowId(null)}>
+        <QuantitySourceViews row={row} schedule={schedule} load={async () => {
+          const result = await measureLibraryPair(masterId, revisionId, schedule.unit, '/source-views', {
+            schedule_sha256: review.schedule_sha256, row_id: row.row_id,
+            ...(review.actions.length > 0 && { review_json: serialized }),
+          });
+          return JSON.parse(result);
+        }} />
+      </QuantityDecision>}
       <p role="status">{dirty ? 'Recorded decisions have unsaved changes. Download the review JSON or packet to keep them.' : `${review.actions.length} recorded ${review.actions.length === 1 ? 'decision' : 'decisions'}`}</p>
       <p>The review packet includes the original DXFs, quantities spreadsheet, PDF highlights and review JSON.</p>
       {error && <p role="alert">{error}</p>}
