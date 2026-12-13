@@ -7,6 +7,7 @@ import logging
 import sys
 
 from .. import __version__
+from . import REVIEW_TOLERANCE
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -22,23 +23,12 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     # --- diff ---
-    p_diff = sub.add_parser("diff", help="Compare two DXF files and show changes")
+    p_diff = sub.add_parser(
+        "diff", aliases=["compare"], help="Compare two DXF files and show changes"
+    )
     _add_input_args(p_diff)
     p_diff.add_argument("--output-dir", help="Directory for changelog and overlay files")
-    p_diff.add_argument(
-        "--tolerance", type=float, default=1.0, help="Coordinate tolerance (default: 1.0)"
-    )
-    _add_control_points_arg(p_diff)
-    _add_profile_arg(p_diff)
-
-    # hidden alias: compare
-    p_compare = sub.add_parser("compare")
-    _add_input_args(p_compare)
-    p_compare.add_argument("--output-dir", help="Directory for changelog and overlay files")
-    p_compare.add_argument(
-        "--tolerance", type=float, default=1.0, help="Coordinate tolerance (default: 1.0)"
-    )
-    _add_profile_arg(p_compare)
+    _add_comparison_args(p_diff, default_tolerance=REVIEW_TOLERANCE)
 
     # --- align ---
     p_align = sub.add_parser("align", help="Align two drawings and show transform")
@@ -52,7 +42,6 @@ def build_parser() -> argparse.ArgumentParser:
         default=5.0,
         help="Max RMS residual in master drawing units (default: 5.0)",
     )
-    _add_control_points_arg(p_align)
 
     # --- dry-run ---
     p_dryrun = sub.add_parser("dry-run", help="Show proposed ops without applying")
@@ -61,7 +50,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_dryrun.add_argument(
         "--confidence", type=float, default=0.3, help="Min confidence threshold (default: 0.3)"
     )
-    _add_profile_arg(p_dryrun)
+    _add_comparison_args(p_dryrun)
 
     # --- apply ---
     p_apply = sub.add_parser("apply", help="Apply revision changes to master")
@@ -72,7 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Request all pending changes. Low-confidence matches still require force approval.",
     )
-    _add_profile_arg(p_apply)
+    _add_comparison_args(p_apply)
 
     # --- bundle ---
     p_bundle = sub.add_parser("bundle", help="Full pipeline: compare, apply, export bundle")
@@ -86,37 +75,43 @@ def build_parser() -> argparse.ArgumentParser:
     p_bundle.add_argument(
         "--reviewer", help="Label the operator requesting pending changes with --approve-all."
     )
-    _add_profile_arg(p_bundle)
+    _add_comparison_args(p_bundle)
 
     # --- explain ---
     p_explain = sub.add_parser("explain", help="Generate human-readable changelog")
     _add_input_args(p_explain)
-    _add_profile_arg(p_explain)
+    _add_comparison_args(p_explain)
 
     return parser
 
 
 def _add_input_args(parser: argparse.ArgumentParser) -> None:
-    """Add the shared master/revision positional arguments."""
+    """Add both source drawings and their optional alignment points."""
     parser.add_argument("master", help="Path to master (original) DXF file")
     parser.add_argument("revision", help="Path to revision (modified) DXF file")
 
-
-def _add_profile_arg(parser: argparse.ArgumentParser) -> None:
-    """Add the --profile flag for comparison filtering."""
     parser.add_argument(
-        "--profile",
-        help='Comparison profile name (e.g. "structural", "all", or a saved custom profile)',
+        "--control-points",
+        nargs="+",
+        action="extend",
+        metavar="MX,MY:RX,RY",
+        help='Manual control points in the native units of each drawing, format: "mx,my:rx,ry"',
     )
 
 
-def _add_control_points_arg(parser: argparse.ArgumentParser) -> None:
-    """Add the --control-points flag for manual alignment."""
+def _add_comparison_args(
+    parser: argparse.ArgumentParser, *, default_tolerance: float | None = None
+) -> None:
+    """Add the comparison settings shared by review and delivery."""
     parser.add_argument(
-        "--control-points",
-        nargs="*",
-        metavar="MX,MY:RX,RY",
-        help='Manual control points in the native units of each drawing, format: "mx,my:rx,ry"',
+        "--tolerance",
+        type=float,
+        default=default_tolerance,
+        help="Coordinate tolerance in master drawing units",
+    )
+    parser.add_argument(
+        "--profile",
+        help='Comparison profile name (e.g. "structural", "all", or a saved custom profile)',
     )
 
 

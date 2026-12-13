@@ -242,6 +242,23 @@ class RevisionApplier:
             start = (points[0]["x"], points[0]["y"], points[0].get("z") or 0.0)
             end = (points[1]["x"], points[1]["y"], points[1].get("z") or 0.0)
             new_entity = self.msp.add_line(start, end, dxfattribs={"layer": layer})
+        elif entity_type == "CIRCLE" and len(points) == 1:
+            attrs = snapshot["attributes"]
+            radius = float(attrs["radius"])
+            if not math.isfinite(radius) or radius <= 0:
+                raise ValueError("Circle radius must be finite and positive.")
+            normal = attrs.get("extrusion", (0, 0, 1))
+            point = points[0]
+            center = OCS(normal).from_wcs((point["x"], point["y"], point.get("z") or 0.0))
+            new_entity = self.msp.add_circle(
+                center,
+                radius,
+                dxfattribs={
+                    "layer": layer,
+                    "extrusion": normal,
+                    "thickness": attrs.get("thickness", 0.0),
+                },
+            )
         elif polyline is not None:
             pts, attrs, closed = polyline
             new_entity = self.msp.add_lwpolyline(
@@ -331,6 +348,12 @@ class RevisionApplier:
                 new_points[1]["y"],
                 new_points[1].get("z", 0),
             )
+        elif dxf_type == "CIRCLE" and len(new_points) == 1:
+            point = new_points[0]
+            normal = op.forward.get("extrusion", entity.dxf.extrusion)
+            center = OCS(normal).from_wcs((point["x"], point["y"], point.get("z") or 0.0))
+            entity.dxf.extrusion = normal
+            entity.dxf.center = center
         elif dxf_type == "LWPOLYLINE":
             pts, attrs, closed = native_polyline(new_points, op.forward.get("polyline", {}), entity)
             entity.set_points(pts, format="xyseb")

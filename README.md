@@ -1011,12 +1011,16 @@ To trace a change, find the source handle in `review.operations`. Use its `op_id
 
 Browser decisions record the account ID from the session. Single-user local mode uses the shared `dev-user` identity. With the CLI, use `cad-revision bundle master.dxf revision.dxf --output-dir bundle --approve-all --reviewer "Shift B"` to label your batch decisions. The CLI label is self-reported. Automatic decisions have a confidence rule and no reviewer. Older bundles may omit the review details and output checksum.
 
-**Manual control points** (for drawings with large coordinate offsets):
+**Manual control points.** Enter each pair as `masterX,masterY:revisionX,revisionY`, using the native units of each drawing. Each CLI command reads the two drawings again. Pass the same points, profile and tolerance to each step. For example, in Bash or Zsh, reuse the picks from an inch master and a millimetre revision:
 
 ```bash
-cad-revision diff master.dxf revision.dxf \
-  --control-points "100,200:105,205" "300,400:305,405"
+points=(--control-points "0,0:50.8,0" "10,0:304.8,0")
+cad-revision diff master.dxf revision.dxf "${points[@]}"
+cad-revision dry-run master.dxf revision.dxf "${points[@]}"
+cad-revision bundle master.dxf revision.dxf "${points[@]}" --approve-all --output-dir ./bundle
 ```
+
+The same points work with `align`, `compare`, `explain` and `apply`. If a pair starts with a minus sign, attach it to the flag, for example `--control-points=-10,0:-203.2,0`. Repeat the flag to add more pairs. Anchored comparisons use a tolerance of 1 master drawing unit by default. Set `--tolerance` on each comparison command to review and deliver at a different precision. For a manually aligned bundle, `run_metadata.json` stores the points, units, tolerance and profile under `comparison_config`. The fitted transform is in `alignment_result.json`.
 
 ### Web App
 
