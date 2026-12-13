@@ -24,21 +24,31 @@ def _save_source(source: UploadFile, directory: Path, max_size: int) -> Path:
         raise HTTPException(422, "Source filename is invalid.")
     directory.mkdir()
     path = directory / name
+    _copy_upload(source, path, max_size)
+    return path
+
+
+def _copy_upload(source: UploadFile, path: Path, max_size: int) -> None:
     size = 0
     with path.open("xb") as target:
         while chunk := source.file.read(1024 * 1024):
             size += len(chunk)
             if size > max_size:
-                raise HTTPException(413, "Each source must be 25 MiB or smaller.")
+                raise HTTPException(413, "Each uploaded file must be 25 MiB or smaller.")
             target.write(chunk)
-    return path
 
 
-def compare_sources(before: UploadFile, after: UploadFile, pairs: str, max_size: int) -> Response:
+def compare_sources(
+    before: UploadFile,
+    after: UploadFile,
+    pairs: str | None,
+    max_size: int,
+    saved_report: UploadFile | None = None,
+) -> Response:
     try:
-        if len(pairs.encode()) > 65536:
+        if pairs is not None and len(pairs.encode()) > 65536:
             raise ValueError
-        decisions = _pairs.validate_json(pairs, strict=True)
+        decisions = _pairs.validate_json(pairs, strict=True) if pairs is not None else []
         if any(
             not locator.startswith(("layout:", "page:")) or "\x00" in locator
             for pair in decisions
@@ -66,6 +76,12 @@ def compare_sources(before: UploadFile, after: UploadFile, pairs: str, max_size:
                 "--output",
                 str(report),
             ]
+            if saved_report is not None:
+                saved = work / "saved.json"
+                _copy_upload(saved_report, saved, max_size)
+                args.extend(["--resume", str(saved)])
+                if pairs is not None and not decisions:
+                    args.append("--clear-pairs")
             for left, right in decisions:
                 args.extend(["--pair", left, right])
             # Isolate PDFium from other native renders in the web worker.
@@ -86,6 +102,19 @@ def compare_sources(before: UploadFile, after: UploadFile, pairs: str, max_size:
                 )
                 if detail.startswith(("unknown sheet in reviewed pair", "reviewed sheet pairs")):
                     raise HTTPException(422, detail)
+                if saved_report is not None:
+                    if detail.startswith(
+                        (
+                            "Saved report does not match",
+                            "Saved sheet evidence",
+                            "Unsupported sheet report version",
+                        )
+                    ):
+                        raise HTTPException(422, detail)
+                    raise HTTPException(
+                        422,
+                        "Check the saved report and both original drawings.",
+                    )
                 raise HTTPException(
                     422, "Could not read the sheet sets. Check that both drawings open."
                 )

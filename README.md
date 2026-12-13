@@ -101,7 +101,10 @@ then select **Compare sheets**. Inspect the evidence for automatic matches and t
 locators for unresolved sheets. Open either PDF to check the originals. Use **Confirm pair** to
 record a decision or **Undo pair** to restore automatic matching. **Download sheet report** saves
 both source manifests, SHA-256 hashes, accepted pairs and outstanding sheets. The comparison uses
-temporary uploads and works with an empty library. To apply reviewed PDF label sidecars, use the CLI.
+temporary uploads and works with an empty library. To continue a previous review, select both
+originals and the **Saved sheet report**, then choose **Verify and reopen report**. The workstation
+checks the source hashes and reproduces the sheet evidence before restoring the reviewer pairs.
+Renamed copies of the same drawings work. The report keeps the originally recorded filenames. To apply reviewed PDF label sidecars, use the CLI.
 
 Run `cad-analyze match-sheets before.pdf after.pdf` to see which pages correspond
 after a set is reordered. For two native DXFs, a shared drawing fingerprint and
@@ -115,7 +118,14 @@ review. [DXF header field reference](https://help.autodesk.com/cloudhelp/2026/EN
 cad-analyze match-sheets tests/fixtures/revision/clean_realworld/master.dxf tests/fixtures/revision/clean_realworld/revision.dxf
 cad-analyze match-sheets before.pdf after.pdf --before-label original-number.json --after-label revised-number.json --output matches.json
 cad-analyze match-sheets before.pdf revised.dxf --pair page:2 "layout:Roof plan" --json
+cad-analyze match-sheets before.pdf after.pdf --resume matches.json --json
 ```
+
+With `--resume`, the two source arguments must be in their original before/after order.
+The saved report supplies its reviewed PDF labels. To change decisions after verification,
+pass the complete revised list of `--pair` arguments, or use `--clear-pairs` to restore automatic
+matching. Use `--output new-report.json` to save a new copy. Verification checks the evidence
+against the drawings. Confirmed text and manual pair choices remain reviewer judgments.
 
 The JSON includes both source hashes and sheet manifests, each accepted pair, the
 basis for it, and unresolved sheets on each side. Equivalent printed content can

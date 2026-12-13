@@ -54,6 +54,7 @@ function ReviewDialog({ onClose }) {
   const dialog = useRef(null);
   const [before, setBefore] = useState(null);
   const [after, setAfter] = useState(null);
+  const [savedReport, setSavedReport] = useState(null);
   const [result, setResult] = useState(null);
   const report = result?.report;
   const [left, setLeft] = useState('');
@@ -84,7 +85,7 @@ function ReviewDialog({ onClose }) {
     setBusy(true);
     setError('');
     try {
-      setResult(await matchSheetSets(before, after, decisions));
+      setResult(await matchSheetSets(before, after, decisions, savedReport));
       setLeft('');
       setRight('');
     } catch (err) {
@@ -104,10 +105,17 @@ function ReviewDialog({ onClose }) {
       <Source label="Before" file={before} onChange={file => reset(setBefore, file)} busy={busy} />
       <Source label="After" file={after} onChange={file => reset(setAfter, file)} busy={busy} />
     </div>
-    {!report && <button className="btn btn--primary" disabled={busy || !before || !after} onClick={() => compare([])}>Compare sheets</button>}
+    <div hidden={Boolean(report)}>
+      <label>Saved sheet report (optional)
+        <input type="file" accept=".json,application/json" disabled={busy}
+          onChange={e => reset(setSavedReport, e.target.files[0] || null)} />
+      </label>
+    </div>
+    {!report && <button className="btn btn--primary" disabled={busy || !before || !after} onClick={() => compare()}>{savedReport ? 'Verify and reopen report' : 'Compare sheets'}</button>}
     {busy && <p role="status">Matching sheets…</p>}
     {error && <p role="alert">{error}</p>}
     {report && <>
+      {savedReport && <p role="status">Verified against both original drawings.</p>}
       <h3>Paired sheets ({report.matches.length})</h3>
       <p>{report.before_coverage.paired} of {report.before_coverage.total} before · {report.after_coverage.paired} of {report.after_coverage.total} after</p>
       <ul>{report.matches.map(pair => <li key={pair.before}>

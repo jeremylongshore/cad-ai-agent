@@ -361,10 +361,11 @@ async def get_user(request: Request) -> dict:
 def sheet_matches(
     before: UploadFile = File(...),
     after: UploadFile = File(...),
-    pairs: str = Form("[]"),
+    pairs: str | None = Form(None),
+    saved_report: UploadFile | None = File(None),
     user: dict = Depends(get_user),
 ) -> Response:
-    return compare_sources(before, after, pairs, MAX_UPLOAD_SIZE)
+    return compare_sources(before, after, pairs, MAX_UPLOAD_SIZE, saved_report)
 
 
 # ---------------------------------------------------------------------------

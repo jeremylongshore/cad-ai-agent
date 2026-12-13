@@ -415,11 +415,12 @@ export async function v2Apply(sessionId, planId) {
   return res.json();
 }
 
-export async function matchSheetSets(before, after, pairs) {
+export async function matchSheetSets(before, after, pairs, savedReport) {
   const body = new FormData();
   body.append('before', before);
   body.append('after', after);
-  body.append('pairs', JSON.stringify(pairs));
+  if (pairs !== undefined) body.append('pairs', JSON.stringify(pairs));
+  if (savedReport) body.append('saved_report', savedReport);
   const response = await request('/api/sheet-matches', { method: 'POST', body, _timeout: UPLOAD_TIMEOUT_MS });
   const file = await response.blob();
   return { file, report: JSON.parse(await file.text()) };

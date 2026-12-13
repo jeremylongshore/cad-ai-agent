@@ -357,3 +357,121 @@ def test_layout_manifest_without_title_fields_loads_without_inventing_evidence(t
     title = label(printed, tmp_path / "title.json", 1, "sheet_title", "Roof Plan")
     previous = build_manifest(printed, label_files=(title,))
     assert not match_sheets(previous, legacy).matches
+
+
+def test_resume_retains_labels_and_restores_or_replaces_reviewed_pairs(tmp_path):
+    before = pdf(tmp_path / "issued.pdf", ["FLOOR", "DETAIL"])
+    after = pdf(tmp_path / "revised.pdf", ["DETAIL B", "FLOOR B"])
+    before_title = label(before, tmp_path / "old-label", 1, "sheet_title", "FLOOR")
+    after_title = label(after, tmp_path / "new-label", 2, "sheet_title", "FLOOR")
+    saved = tmp_path / "review.json"
+    args = ["match-sheets", str(before), str(after)]
+    assert (
+        main(
+            [
+                *args,
+                "--before-label",
+                str(before_title),
+                "--after-label",
+                str(after_title),
+                "--pair",
+                "page:2",
+                "page:1",
+                "--output",
+                str(saved),
+            ]
+        )
+        == 0
+    )
+    original = saved.read_bytes()
+    before_title.unlink()
+    after_title.unlink()
+    moved = before.rename(tmp_path / "copy.pdf")
+    reopen = ["match-sheets", str(moved), str(after), "--resume", str(saved)]
+    output = tmp_path / "copy.json"
+    assert main([*reopen, "--output", str(output)]) == 0
+    assert output.read_bytes() == original
+    cleared = tmp_path / "cleared.json"
+    assert main([*reopen, "--clear-pairs", "--output", str(cleared)]) == 0
+    entries = json.loads(cleared.read_bytes())["matches"]
+    assert [(m["method"], m["evidence"]) for m in entries] == [("automatic", ["sheet_title:floor"])]
+    replaced = tmp_path / "replaced.json"
+    assert main([*reopen, "--pair", "page:2", "page:2", "--output", str(replaced)]) == 0
+    assert [(m["before"], m["after"]) for m in json.loads(replaced.read_bytes())["matches"]] == [
+        ("page:2", "page:2")
+    ]
+    assert saved.read_bytes() == original
+    assert main(["match-sheets", str(after), str(moved), "--resume", str(saved)]) == 2
+
+
+@pytest.mark.parametrize(
+    "change", ["coverage", "extra", "version", "transform", "evidence", "duplicate", "boolean"]
+)
+def test_resume_refuses_invalid_report_before_publishing_edits(tmp_path, change):
+    drawing = pdf(tmp_path / "drawing.pdf", ["DETAIL"])
+    report = match_sheets(build_manifest(drawing), build_manifest(drawing)).model_dump(mode="json")
+    if change == "coverage":
+        report["after_coverage"]["paired"] = 0
+    elif change == "extra":
+        report["before"]["sheets"][0]["other_evidence"] = 1
+    elif change == "version":
+        report["schema_version"] = 2
+    elif change == "boolean":
+        report["before"]["schema_version"] = True
+    elif change == "transform":
+        report["before"]["sheets"][0]["to_display"][0] = -1
+    elif change == "evidence":
+        report["matches"][0]["evidence"].clear()
+    saved = tmp_path / "edited.json"
+    encoded = json.dumps(report)
+    if change == "duplicate":
+        encoded = '{"matches": [],' + encoded[1:]
+    saved.write_text(encoded)
+    output = tmp_path / "output.json"
+    assert (
+        main(
+            [
+                "match-sheets",
+                str(drawing),
+                str(drawing),
+                "--resume",
+                str(saved),
+                "--clear-pairs",
+                "--output",
+                str(output),
+            ]
+        )
+        == 2
+    )
+    assert not output.exists()
+
+
+def test_reopen_old_dxf_report_adds_native_title_only_after_validating_prior_evidence(tmp_path):
+    # An early v1 report could only use printed PDF labels and layout records.
+    before = pdf(tmp_path / "plan.pdf", ["ROOF PLAN"])
+    title = label(before, tmp_path / "title.json", 1, "sheet_title", "ROOF PLAN")
+    old = build_manifest(before, label_files=(title,))
+    dxf = tmp_path / "roof.dxf"
+    doc = ezdxf.new()
+    doc.blocks.new("TITLE")
+    insert = doc.layouts.get("Layout1").add_blockref("TITLE", (0, 0))
+    insert.add_attrib("SHEET_TITLE", "ROOF PLAN")
+    doc.saveas(dxf)
+    layouts = build_manifest(dxf)
+    legacy_layouts = layouts.model_copy(deep=True)
+    for sheet in legacy_layouts.sheets:
+        sheet.sheet_title = None
+        sheet.sheet_title_candidates = []
+    historic = match_sheets(old, legacy_layouts).model_dump(mode="json")
+    assert historic["matches"] == []
+    for sheet in historic["after"]["sheets"]:
+        del sheet["sheet_title"], sheet["sheet_title_candidates"]
+    saved, refreshed = tmp_path / "historic.json", tmp_path / "refreshed.json"
+    saved.write_text(json.dumps(historic))
+    args = ["match-sheets", str(before), str(dxf), "--resume"]
+    assert main([*args, str(saved), "--output", str(refreshed)]) == 0
+    assert json.loads(refreshed.read_bytes()) == match_sheets(old, layouts).model_dump(mode="json")
+    assert main([*args, str(refreshed), "--json"]) == 0
+    historic["after_coverage"]["total"] = 50
+    saved.write_text(json.dumps(historic))
+    assert main([*args, str(saved), "--json"]) == 2
