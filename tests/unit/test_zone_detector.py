@@ -859,3 +859,50 @@ def test_saved_room_type_rules_and_current_geometry_agree_on_quantity(
     assert new.before_items[0].entity_handles == old.before_items[0].entity_handles
     assert f"text handles: {text.dxf.handle}" in new.before_items[0].notes
     assert "type basis" not in old.before_items[0].notes
+
+
+def test_mixed_open_walls_share_faces_in_world_coordinates(tmp_path):
+    doc = ezdxf.new(units=2)
+    m = doc.modelspace()
+    # An inverted OCS puts these two edges at positive WCS X and elevation +8.
+    corner = m.add_lwpolyline(
+        [(0, 0), (-20, 0), (-20, 10)], dxfattribs={"extrusion": (0, 0, -1), "elevation": -8}
+    )
+    top = m.add_polyline2d([(20, 10), (0, 10)], dxfattribs={"elevation": (0, 0, 8)})
+    left = m.add_line((0, 10, 8), (0, 0, 8))
+    divider = m.add_lwpolyline([(10, 0), (10, 10)], dxfattribs={"elevation": 8})
+    m.add_line((0, 10, 8), (-5, 15, 8))  # Endpoint-only contact supplies no boundary edge.
+    path = tmp_path / "partition.dxf"
+    doc.saveas(path)
+    result = detect_zones(load_dxf(path), tolerance=0.01)
+    assert result.total_area == pytest.approx(200)
+    a, b = sorted(result.zones, key=lambda z: z.centroid.x)
+    common = {e.dxf.handle for e in (corner, top, divider)}
+    assert set(a.source_handles) == common | {left.dxf.handle}
+    assert set(b.source_handles) == common
+    assert all(z.area == 100 and z.perimeter == 40 and z.centroid.z == 8 for z in (a, b))
+
+
+@pytest.mark.parametrize("case", ["gap", "floor", "layout", "tilt", "arc", "fitted"])
+def test_open_wall_cannot_complete_face_with_incompatible_geometry(tmp_path, case):
+    doc = ezdxf.new(units=2)
+    model = doc.modelspace()
+    model.add_line((0, 0), (12, 0))
+    model.add_line((12, 0), (12, 10))
+    model.add_line((12, 10), (0, 10))
+    where = doc.layout() if case == "layout" else model
+    if case == "fitted":
+        wall = where.add_polyline2d([(0, 10), (0, 0)])
+        wall.dxf.flags |= 2
+    else:
+        where.add_lwpolyline(
+            [(0, 10, 1 if case == "arc" else 0), (0, 1 if case == "gap" else 0, 0)],
+            format="xyb",
+            dxfattribs={
+                "elevation": 8 if case == "floor" else 0,
+                "extrusion": (0, 1, 1) if case == "tilt" else (0, 0, 1),
+            },
+        )
+    path = tmp_path / f"{case}.dxf"
+    doc.saveas(path)
+    assert detect_zones(load_dxf(path), tolerance=0.01).zone_count == 0

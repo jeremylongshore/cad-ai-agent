@@ -613,3 +613,36 @@ test('review an invalid room outline at its source', { tag: '@seeded-workstation
     }
   });
 });
+
+test('verify a room enlargement drawn with mixed wall paths', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  await withQuantityPair(page, 'mixed_wall_paths', async (dialog, seeds) => {
+    const area = dialog.getByRole('row').filter({ hasText: 'Room area at elevation 0 ft' });
+    await expect(area.getByRole('cell', { name: '100', exact: true })).toBeVisible();
+    await expect(area.getByRole('cell', { name: '120', exact: true })).toBeVisible();
+    await expect(area.getByRole('cell', { name: '+20', exact: true })).toBeVisible();
+    await area.getByRole('button', { name: /Review Room area/ }).click();
+    const form = dialog.getByRole('form', { name: 'Row decision' });
+    await form.getByRole('button', { name: 'Inspect source drawings' }).click();
+    await form.getByRole('button', { name: 'After', exact: true }).click();
+    await form.locator('figcaption summary').click();
+    for (const handle of ['2F', '30', '34']) await expect(form.locator('figcaption')).toContainText(handle);
+    await info.attach('mixed-wall-sources', { body: await page.screenshot(), contentType: 'image/png' });
+    await form.getByLabel('Decision', { exact: true }).selectOption('accepted');
+    await form.getByLabel('Reviewer', { exact: true }).fill('Seeded room reviewer');
+    await form.getByRole('button', { name: 'Record decision' }).click();
+    const download = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download review packet' }).click();
+    const target = info.outputPath('mixed-wall-review.zip');
+    await (await download).saveAs(target);
+    await info.attach('mixed-wall-review.zip', { path: target, contentType: 'application/zip' });
+    const review = JSON.parse(execFileSync('unzip', ['-p', target, 'review.json'], { encoding: 'utf8' }));
+    expect(review.schedule.version).toBe(12);
+    const row = review.schedule.rows.find(r => r.category === 'area');
+    expect([row.before, row.after, row.delta]).toEqual([100, 120, 20]);
+    expect(row.after_items[0].entity_handles).toEqual(['2F', '30', '34']);
+    expect(review.actions.map(a => [a.row_id, a.decision])).toEqual([[row.row_id, 'accepted']]);
+    for (const [entry, seed] of [['before.dxf', 'issued.dxf'], ['after.dxf', 'revised.dxf']]) {
+      expect(execFileSync('unzip', ['-p', target, entry]).equals(fs.readFileSync(path.join(seeds, seed)))).toBe(true);
+    }
+  });
+});

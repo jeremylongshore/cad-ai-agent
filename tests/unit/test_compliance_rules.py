@@ -1189,7 +1189,7 @@ def test_native_door_attributes_preserve_conflicts_for_physical_review(tmp_path)
 
 
 @pytest.mark.parametrize(("unit", "per_inch", "angle"), [(1, 1, 0), (2, 1 / 12, 45), (4, 25.4, 31)])
-@pytest.mark.parametrize("source", ["polyline", "walls"])
+@pytest.mark.parametrize("source", ["polyline", "walls", "mixed"])
 def test_rotated_corridor_measures_native_sides(tmp_path, unit, per_inch, angle, source):
     import math
 
@@ -1211,6 +1211,12 @@ def test_rotated_corridor_measures_native_sides(tmp_path, unit, per_inch, angle,
     attrs = {"layer": "A-WALL"}
     if source == "polyline":
         handles = [model.add_lwpolyline(points, close=True, dxfattribs=attrs).dxf.handle]
+    elif source == "mixed":
+        handles = [
+            model.add_lwpolyline(points[:3], dxfattribs=attrs).dxf.handle,
+            model.add_polyline2d(points[2:], dxfattribs=attrs).dxf.handle,
+            model.add_line(points[-1], points[0], dxfattribs=attrs).dxf.handle,
+        ]
     else:
         handles = [
             model.add_line(a, b, dxfattribs=attrs).dxf.handle
@@ -1265,7 +1271,8 @@ def test_unresolved_outline_marks_partial_report_for_review(outline):
     ("gap", "width", "severity"),
     [(0, 43.998, "violation"), (0, 44, "pass"), (0.001, 44, "warning")],
 )
-def test_wall_grid_cannot_change_threshold_decision(tmp_path, gap, width, severity):
+@pytest.mark.parametrize("open_path", [False, True])
+def test_wall_grid_cannot_change_threshold_decision(tmp_path, gap, width, severity, open_path):
     import ezdxf
 
     from cad_dxf_agent.core.compliance_rules import check_compliance
@@ -1279,7 +1286,10 @@ def test_wall_grid_cannot_change_threshold_decision(tmp_path, gap, width, severi
         ((180, width), (0, width)),
         ((0, width), (0, 0)),
     ]:
-        model.add_line(a, b, dxfattribs={"layer": "A-WALL"})
+        if open_path:
+            model.add_lwpolyline([a, b], dxfattribs={"layer": "A-WALL"})
+        else:
+            model.add_line(a, b, dxfattribs={"layer": "A-WALL"})
     model.add_text("CORRIDOR", dxfattribs={"insert": (50, 25)})
     path = tmp_path / "wall-loop.dxf"
     doc.saveas(path)
