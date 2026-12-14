@@ -63,6 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Native edit review and click-to-focus now use world positions for mirrored and inclined entities. Arc review includes both endpoints, elevation and the plane used for its angles.
+
 - CI and local checks now lint and format first-party Python across the repository, including workstation API, proxy and utility scripts.
 
 - Mirror proposals, apply receipts and DXF revision notes now identify the coordinate line used for the reflection.
