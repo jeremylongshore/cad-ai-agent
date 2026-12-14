@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from collections.abc import Iterator
 from contextlib import contextmanager
+from copy import copy
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
@@ -58,8 +59,58 @@ class SourcePreview:
     handles: list[str]
 
 
+class _SourceCanvas:
+    """An original drawing's vector layer and the axes shared by its row pages."""
+
+    def __init__(self, doc: Drawing) -> None:
+        from ezdxf.addons.drawing import Frontend, RenderContext
+        from ezdxf.addons.drawing.config import (
+            BackgroundPolicy,
+            ColorPolicy,
+            Configuration,
+            ImagePolicy,
+        )
+        from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
+        from matplotlib.figure import Figure
+
+        page = Figure(figsize=(11.7, 8.3), facecolor="white")
+        ax = page.add_axes((0.1, 0.286, 0.83, 0.50))
+        backend = MatplotlibBackend(ax, adjust_figure=False)
+        ctx = RenderContext(doc)
+        config = Configuration(
+            color_policy=ColorPolicy.CUSTOM,
+            custom_fg_color="#a8b1b5",
+            background_policy=BackgroundPolicy.WHITE,
+            image_policy=ImagePolicy.IGNORE,
+        )
+        Frontend(ctx, backend, config=config).draw_layout(doc.modelspace(), finalize=False)
+        self.doc = doc
+        self.page = page
+        self.ax = ax
+        self.backend = backend
+        self.context = ctx
+        self.highlight_config = config.with_changes(custom_fg_color="#ac300b", min_lineweight=2.5)
+        self.background = set(ax.get_children())
+        self.data_limits = ax.dataLim.frozen()
+        self.x_limits = ax.get_xlim()
+        self.y_limits = ax.get_ylim()
+        self.ignore_existing_limits = ax.ignore_existing_data_limits
+
+    def clear_row(self) -> None:
+        for artist in self.ax.get_children():
+            if artist not in self.background:
+                artist.remove()
+        for label in list(self.page.texts):
+            label.remove()
+        # Empty and point-only selections derive their zoom from the original view.
+        self.ax.dataLim = self.data_limits.frozen()
+        self.ax.set_xlim(self.x_limits)
+        self.ax.set_ylim(self.y_limits)
+        self.ax.ignore_existing_data_limits = self.ignore_existing_limits
+
+
 def _source_figure(
-    doc: Drawing,
+    canvas: _SourceCanvas,
     source: QuantitySource,
     row: QuantityDelta,
     version: int,
@@ -68,16 +119,9 @@ def _source_figure(
     before: bool,
     page_number: int | None = None,
 ) -> tuple[Figure, str, list[str]]:
-    from ezdxf.addons.drawing import Frontend, RenderContext
-    from ezdxf.addons.drawing.config import (
-        BackgroundPolicy,
-        ColorPolicy,
-        Configuration,
-        ImagePolicy,
-    )
-    from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
-    from matplotlib.figure import Figure
+    from ezdxf.addons.drawing import Frontend
 
+    doc = canvas.doc
     model = doc.modelspace()
     items = row.before_items if before else row.after_items
     handles = list(dict.fromkeys(h for item in items for h in item.entity_handles))
@@ -120,7 +164,7 @@ def _source_figure(
         elif not bounds.has_data:
             raise ValueError(f"{source.filename}: cannot locate geometry for handle {handle}")
 
-    page = Figure(figsize=(11.7, 8.3), facecolor="white")
+    page = canvas.page
     side = "Before" if before else "After"
     quantity = row.before if before else row.after
     amount = "Unavailable" if quantity is None else f"{quantity:,.2f} {row.unit}"
@@ -142,20 +186,11 @@ def _source_figure(
     )
     legend = "Source paths in red" if missing or invalid_rooms else "Contributors in red"
     page.text(0.94, 0.835, f"{legend}  ·  Context in gray", size=9, ha="right")
-    ax = page.add_axes((0.1, 0.286, 0.83, 0.50))
-    backend = MatplotlibBackend(ax, adjust_figure=False)
-    ctx = RenderContext(doc)
-    config = Configuration(
-        color_policy=ColorPolicy.CUSTOM,
-        custom_fg_color="#a8b1b5",
-        background_policy=BackgroundPolicy.WHITE,
-        image_policy=ImagePolicy.IGNORE,
-    )
-    Frontend(ctx, backend, config=config).draw_layout(model, finalize=False)
+    ax = canvas.ax
+    # Each row starts at the same drawing order, just above the background.
+    backend = copy(canvas.backend)
     if entities:
-        highlight = Frontend(
-            ctx, backend, config=config.with_changes(custom_fg_color="#ac300b", min_lineweight=2.5)
-        )
+        highlight = Frontend(canvas.context, backend, config=canvas.highlight_config)
         # Quantities include selected entities even if their source layer is hidden.
         highlight.push_property_override_function(
             lambda entity, properties: setattr(properties, "is_visible", True)
@@ -249,7 +284,12 @@ def render_row_previews(
 
     def preview(path: Path, source: QuantitySource, *, before: bool) -> SourcePreview:
         page, location, handles = _source_figure(
-            ezdxf.readfile(path), source, row, review.schedule.version, action, before=before
+            _SourceCanvas(ezdxf.readfile(path)),
+            source,
+            row,
+            review.schedule.version,
+            action,
+            before=before,
         )
         with BytesIO() as output:
             page.savefig(output, format="png", dpi=140)
@@ -379,13 +419,13 @@ def render_source_highlights(
             _draw_index(pdf, review, rows, latest)
         if rows:
             sources = (
-                (ezdxf.readfile(first), schedule.before, True),
-                (ezdxf.readfile(second), schedule.after, False),
+                (_SourceCanvas(ezdxf.readfile(first)), schedule.before, True),
+                (_SourceCanvas(ezdxf.readfile(second)), schedule.after, False),
             )
             for row in rows:
-                for doc, source, is_before in sources:
+                for canvas, source, is_before in sources:
                     page, _, _ = _source_figure(
-                        doc,
+                        canvas,
                         source,
                         row,
                         schedule.version,
@@ -394,3 +434,4 @@ def render_source_highlights(
                         page_number=pdf.get_pagecount() + 1 if row_id is None else None,
                     )
                     pdf.savefig(page)
+                    canvas.clear_row()

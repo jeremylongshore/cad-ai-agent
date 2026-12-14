@@ -81,6 +81,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Multi-row quantity review PDFs reuse each original drawing’s vector background. Large CNC drawings with repeated text now export faster.
+
 - Install the graphics libraries required by the Linux ODA converter in the hosted API image. Builds with a supplied converter now verify native DWG export and import as the API user.
 
 - Native DXF layer locks now protect geometry during edit review and apply. Reviewers can approve the unlocked portion of a mixed proposal.
