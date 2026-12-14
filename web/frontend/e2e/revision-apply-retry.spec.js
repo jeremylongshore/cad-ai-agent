@@ -53,7 +53,9 @@ test('recover the same native revision after the Apply response is lost', { tag:
     expect(first.review_token).toBe(reviewed.review_token);
     await route.abort('connectionreset');
   }, { times: 1 });
+  const dropped = page.waitForEvent('requestfailed', req => req.url().endsWith(applyPath));
   await apply.click();
+  await dropped;
   await expect(page.getByText(/Apply response unavailable/).first()).toBeVisible();
   const replay = page.waitForResponse(r => r.url().endsWith(applyPath));
   await apply.click();
@@ -122,7 +124,9 @@ test('recover a lost bulk decision and deliver only the latest reviewed widths',
     first = await response.json();
     await route.abort('failed');
   }, { times: 1 });
+  const dropped = page.waitForEvent('requestfailed', req => req.url().endsWith(path));
   await approve.click();
+  await dropped;
   await expect(page.getByText(/Decision response unavailable/)).toBeVisible();
   expect(submitted.review_token).toBe(comparison.review_token);
   expect(submitted.approvals).toHaveLength(2);
