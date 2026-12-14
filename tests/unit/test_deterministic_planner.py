@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from cad_dxf_agent.llm.deterministic_planner import deterministic_plan
 from cad_dxf_agent.models.ops_schema import OpType
 
@@ -93,12 +95,69 @@ class TestDeterministicFallback:
         result = deterministic_plan("delete all lines on the STRUCTURAL layer", SAMPLE_CONTEXT)
         assert result is None
 
-    def test_empty_context_returns_none(self):
+    def test_missing_handle_requires_clarification(self):
         result = deterministic_plan("delete entity A1", {"entities": []})
-        assert result is None
+        assert result.clarification_required and not result.operations
 
     def test_revision_label_set(self):
         result = deterministic_plan("delete entity A1", SAMPLE_CONTEXT)
         assert result is not None
         assert result.revision_label is not None
         assert "Deterministic" in result.revision_label
+
+
+@pytest.mark.parametrize(
+    "literal", ["delete entity A1", "compare revision; then move A1 by (2, 1)", "Bob's office"]
+)
+def test_quoted_command_words_are_label_data(literal):
+    result = deterministic_plan(f'change text of B2 to "{literal}"', SAMPLE_CONTEXT)
+    (edit,) = result.operations
+    assert edit.op_type == OpType.EDIT_TEXT and edit.target_handle == "B2"
+    assert edit.params == {"new_text": literal}
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "do not delete entity A1",
+        "never move B2 by (1,2)",
+        "show me how to delete entity A1",
+        "delete entity A1 if the wall is temporary",
+        "delete entity A1 then move A1 by (1,2)",
+        "move B2 by (3,4) then delete entity FFFF",
+        "move B2 by (4.2.1, 0)",
+        "change text of B2 to 'unfinished",
+        "move A1 by (1,2) and",
+        "change text of B2 to 'x' and 'delete entity A1'",
+    ],
+)
+def test_incomplete_or_conflicting_commands_never_leave_a_partial_plan(prompt):
+    result = deterministic_plan(prompt, SAMPLE_CONTEXT)
+    assert result.clarification_required and not result.operations
+
+
+def test_compound_move_text_and_delete_use_native_order_and_layout():
+    result = deterministic_plan(
+        "Please move A1 by (+.5, -2.), then change text of B2 to 'delete entity A1'; "
+        "delete entity C3.",
+        {
+            **SAMPLE_CONTEXT,
+            "entities": [{**e, "space": "Floor 2"} for e in SAMPLE_CONTEXT["entities"]],
+        },
+    )
+    assert [(o.op_type, o.target_handle, o.params) for o in result.operations] == [
+        (OpType.MOVE_ENTITY, "A1", {"dx": 0.5, "dy": -2}),
+        (OpType.EDIT_TEXT, "B2", {"new_text": "delete entity A1"}),
+        (OpType.DELETE_ENTITY, "C3", {}),
+    ]
+    assert all(o.target_space == "Floor 2" for o in result.operations)
+
+
+def test_selected_commands_and_literal_handle_do_not_escape_selection():
+    scope = {**SAMPLE_CONTEXT, "selected_handles": ["B2"]}
+    valid = deterministic_plan(
+        "change text of B2 to 'delete entity A1' and move selected by (1,2)", scope
+    )
+    assert [o.target_handle for o in valid.operations] == ["B2", "B2"]
+    invalid = deterministic_plan("move selected by (1,2) then delete entity A1", scope)
+    assert invalid.clarification_required and not invalid.operations

@@ -104,6 +104,8 @@ For the optional Gemini HTTP proxy, install `proxy/requirements.txt` into a sepa
 
 For Compose model configuration, verify the API receives the operator’s settings, the browser receives none of them, and an approved model-backed label edit reopens in the downloaded DXF.
 
+For direct handle edits, use a quoted label that contains a delete command. Check both planning routes, a negated follow-up, an out-of-selection command and the order of a compound edit. Approve the intended operations, reopen the native download and compare the label, geometry and untouched handles to the source.
+
 For named label edits, replay a proposal that accurately describes the wrong native label. Verify both planning routes leave it unapplied, duplicate labels require a selection, and the approved download changes only the requested handle.
 
 For model usage receipts, compare each counter to the provider replies across retries and validation corrections. Exercise partial counts and an explicitly reported zero, then open a fresh edit and verify its counters start over. Reopen an approved browser download and verify the changed handle. [Planner settings](README.md#plan-edits-with-a-local-model)

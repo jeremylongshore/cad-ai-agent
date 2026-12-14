@@ -464,3 +464,16 @@ class TestFromSettings:
         router = IntentRouter.from_settings()
         result = router.classify("move the wall")
         assert result.family == TaskFamily.EDIT_PLAN
+
+
+def test_quoted_edit_text_cannot_redirect_the_task_or_objective():
+    from cad_dxf_agent.llm.objective_classifier import ObjectiveClassifier
+    from cad_dxf_agent.models.objective_schema import RequestClass
+
+    prompt = 'change text of 200 to "compare revisions and estimate quantities"'
+    family = IntentRouter().classify(prompt).family
+    assert family == TaskFamily.EDIT_PLAN
+    assert (
+        ObjectiveClassifier().classify_with_family(prompt, family).request_class
+        == RequestClass.MODIFY
+    )
