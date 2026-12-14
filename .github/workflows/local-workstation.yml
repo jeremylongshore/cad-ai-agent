@@ -144,14 +144,9 @@ jobs:
             log=${name%-review}-verification.log
             mapfile -t packets < <(find web/frontend/test-results -name "$name.zip" -type f)
             test "${#packets[@]}" -eq 1
-            docker compose exec -T api python -c '
-          import io, subprocess, sys, tempfile, zipfile
-          with tempfile.TemporaryDirectory() as work, zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as packet:
-              for name in ("review.json", "before.dxf", "after.dxf"):
-                  packet.extract(name, work)
-              subprocess.run(["cad-analyze", "review-takeoff", "review.json", "--verify",
-                              "--before", "before.dxf", "--after", "after.dxf"], cwd=work, check=True)
-            ' < "${packets[0]}" 2>&1 | tee "$RUNNER_TEMP/workstation-evidence/$log"
+            docker compose cp "${packets[0]}" "api:/tmp/$name.zip"
+            docker compose exec -T api cad-analyze review-takeoff "/tmp/$name.zip" --verify \
+              2>&1 | tee "$RUNNER_TEMP/workstation-evidence/$log"
           done
       - name: Replay the browser PDF measurements with the installed CLI
         shell: bash

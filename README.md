@@ -665,11 +665,15 @@ The ZIP includes complete copies of both DXFs. The recipient can open
 highlighted changes, and read `review.json` for the recorded decisions, notes,
 original filenames and entity handles. Pending quantities and RFIs stay visible.
 The exporter checks both drawings and reproduces the saved measurement version
-before publishing the packet. After extracting it, the recipient can repeat the
-check offline, even when both original drawings had the same filename.
+before publishing the packet. Pass the received ZIP to the CLI to reproduce the
+measurements from the enclosed DXFs and compare the enclosed spreadsheet byte
+for byte with the recorded review. This works offline, including when both
+drawings originally had the same filename. The base CLI can list the rows,
+show a decision or export the verified CSV without unpacking the ZIP.
 
 ```bash
-cad-analyze review-takeoff review.json --verify --before before.dxf --after after.dxf
+cad-analyze review-takeoff bid-review.zip
+cad-analyze review-takeoff bid-review.zip --csv-file checked-bid.csv
 ```
 
 ### Run All Quality Checks
@@ -751,10 +755,10 @@ To review two saved drawings, open **Documents** (use **Info** if the sidebar is
 
 For a quantity handoff, select **Quantity schedule**, choose the measurement unit, and click **Measure quantities**. Expand a scope to see its DXF handles or expand a source filename to see excluded geometry. An unavailable measurement needs estimator review. Click **Pending** on a row to accept the measurement, correct both quantities, or raise an RFI. Enter the reviewer and, for a correction or RFI, a reason or question. Record minutes if you are timing the review. In the row editor, choose **Inspect source drawings** to see the contributing geometry in red on each original drawing. Switch between **Before** and **After**, or use **View actual size** to inspect the highlighted area. Each view lists its model-space coordinates and handles. The editor keeps your draft decision while you inspect the drawings. Click a reviewed row to inspect its decision history or reopen it.
 
-**Download review JSON** saves the recorded decisions. To resume, measure the same original pair in the same unit and choose **Open review JSON**. You can also open the JSON produced by the CLI for a matching schedule. **Download review packet** includes both original DXFs, the measured and reviewed spreadsheet, indexed PDF highlights, and the decision history. Extract the ZIP and run the following command in that folder to reproduce the schedule. Use `cad-analyze review-takeoff --help` to record approvals, corrections or RFIs.
+**Download review JSON** saves the recorded decisions. To resume, measure the same original pair in the same unit and choose **Open review JSON**. You can also open the JSON produced by the CLI for a matching schedule. **Download review packet** includes both original DXFs, the measured and reviewed spreadsheet, indexed PDF highlights, and the decision history. Open the downloaded ZIP directly with the following command to verify the included DXFs and spreadsheet. Use `cad-analyze review-takeoff --help` to record approvals, corrections or RFIs.
 
 ```bash
-cad-analyze review-takeoff review.json --verify --before before.dxf --after after.dxf
+cad-analyze review-takeoff quantity-review.zip
 ```
 
 Click along a line, polyline, circle or arc in the DXF viewer to select its outline. Other entity types use their insertion point where available. Zoom in to narrow the selection radius. At a crossing, choose the intended handle from the list of layers and layouts. With a selection active, enter `Move selected by (10, 0)` to move those entities ten drawing units along X, or `Delete selected` to propose their removal. Check the source handles in the preview. Choose **Clear** beside the selection tags before requesting an edit elsewhere. To refine an alignment, open **Compare**, upload the revision, and choose **Refine**. Click corresponding points on **Original** and **Revision**, then choose **Re-align**. Each marker uses its source drawing’s native coordinates. Translation and RMS residual are reported in master drawing units. Each point can correspond to one point on the other drawing. Repeating an identical pair counts once. If the workstation reports conflicting pairs, choose **Undo last pair** to correct the picks and **Re-align** to retry. The previous comparison stays available after a rejected alignment.

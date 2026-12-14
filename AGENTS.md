@@ -68,7 +68,7 @@ For quantity source views, check a real highlighted handle on each original and 
 
 For browser review changes, record a correction, download the review JSON, open it on a freshly measured pair and reconcile the corrected CSV against the original measured delta.
 
-For a quantity handoff, extract the review packet into a fresh directory, verify both included DXFs and reconcile the reviewed spreadsheet with the indexed PDF.
+For a quantity handoff, run the installed CLI on the unopened ZIP from a fresh directory. Compare its exported CSV with the delivery, check that modifying the spreadsheet prevents output, and reconcile reviewed rows with the indexed PDF.
 
 For quantity PDF exports, check the page references in the change index against both source pages. Include an unchanged row with a decision, a pending change and a schedule with no changes. Verify both source hashes in the exported document.
 
@@ -228,7 +228,7 @@ See the [project quickstart](README.md#quickstart) for installation and usage.
 
 ## Session handoff
 
-For library comparison changes, run the seeded workstation comparison in Playwright and verify the downloaded quantity packet against both included DXFs with `cad-analyze review-takeoff review.json --verify --before before.dxf --after after.dxf`.
+For library comparison changes, run the seeded workstation comparison in Playwright and verify the downloaded quantity packet with `cad-analyze review-takeoff quantity-review.zip`.
 
 For packaging changes, build the wheel from its source archive and run `python scripts/verify_dist.py dist`. Verify the installed office example from outside the checkout. Source archives must exclude local Beads data, caches and environment settings while retaining the example configuration.
 

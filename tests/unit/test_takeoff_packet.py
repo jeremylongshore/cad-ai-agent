@@ -113,6 +113,29 @@ def test_portable_packet_replays_historical_schedule_and_decisions(
     output = capsys.readouterr()
     assert "measurement version 6" in output.err
     assert output.out == (recipient / "quantities.csv").read_text(encoding="utf-8")
+    assert main(["review-takeoff", str(out), "--csv"]) == 0
+    direct = capsys.readouterr()
+    assert direct.out == output.out
+    assert "quantities.csv" in direct.err and "measurement version 6" in direct.err
+    saved_decision = tmp_path / "new-decision.json"
+    assert (
+        main(
+            [
+                "review-takeoff",
+                str(out),
+                "--row",
+                row.row_id,
+                "--reopen",
+                "--reviewer",
+                "Lee",
+                "--save",
+                str(saved_decision),
+            ]
+        )
+        == 0
+    )
+    assert load_review(saved_decision).actions[-1].decision == "reopened"
+    assert repeat.read_bytes() == out.read_bytes()
     rows = {r["Row ID"]: r for r in csv.DictReader(io.StringIO(output.out))}
     assert rows[row.row_id]["Reviewed delta"] == "13.0"
     assert rows[row.row_id]["Reviewer"] == "Ríos"
@@ -175,3 +198,49 @@ def test_render_error_keeps_partial_pdf_out_of_packet(project, tmp_path, capsys,
     assert packet(project, destination) == 2
     assert "failed to render" in capsys.readouterr().err
     assert not destination.exists()
+
+
+@pytest.mark.parametrize(
+    ("member", "change", "reason"),
+    [
+        ("before.dxf", "change", "source hash differs"),
+        ("after.dxf", "change", "source hash differs"),
+        ("quantities.csv", "change", "quantities.csv differs"),
+        ("review.json", "omit", "exactly one review.json"),
+        ("quantities.csv", "omit", "exactly one quantities.csv"),
+        ("before.dxf", "duplicate", "exactly one before.dxf"),
+    ],
+)
+def test_changed_quantity_packet_rejects_output(project, tmp_path, capsys, member, change, reason):
+    packet_path = tmp_path / "received.zip"
+    assert packet(project, packet_path) == 0
+    altered = tmp_path / "modified.zip"
+    with ZipFile(packet_path) as original, ZipFile(altered, "x") as output:
+        for name in original.namelist():
+            data = original.read(name)
+            if name == member:
+                if change == "change":
+                    data += b"\n"
+                elif change == "omit":
+                    continue
+                else:
+                    output.writestr(name, data)
+                    with pytest.warns(UserWarning, match="Duplicate"):
+                        output.writestr(name, data)
+                    continue
+            output.writestr(name, data)
+    capsys.readouterr()
+    dest = tmp_path / "checked.csv"
+    assert main(["review-takeoff", str(altered), "--csv-file", str(dest)]) == 2
+    error = capsys.readouterr()
+    assert reason in error.err and error.out == ""
+    assert not dest.exists()
+
+
+def test_quantity_packet_rejects_wrong_file_and_source_override(project, tmp_path, capsys):
+    bad = tmp_path / "bad.zip"
+    bad.write_bytes(b"not a ZIP")
+    assert main(["review-takeoff", str(bad)]) == 2
+    assert "Cannot read quantity packet" in capsys.readouterr().err
+    assert main(["review-takeoff", str(bad), "--before", str(project[1])]) == 2
+    assert "omit --before and --after" in capsys.readouterr().err
