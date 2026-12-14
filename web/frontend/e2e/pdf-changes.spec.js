@@ -27,6 +27,27 @@ async function tryReceivedPacket(page, info, packet, changeJson, csvPath) {
   const first = await listing;
   const ids = data => data.documents.map(d => d.doc_id).sort();
   const baseline = ids(await first.json());
+  // A recipient can verify the handoff directly from a fresh phone workstation.
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 568 });
+  const launch = page.getByRole('button', { name: 'Compare PDF quantities' });
+  await launch.focus();
+  await launch.press('Enter');
+  const mobile = page.getByRole('dialog', { name: 'Compare PDF quantities' });
+  await mobile.getByLabel('Comparison mode').selectOption('packet');
+  await mobile.getByLabel('PDF change ZIP').setInputFiles(packet);
+  await mobile.getByRole('button', { name: 'Verify review ZIP' }).click();
+  await expect(mobile.getByLabel('Verified quantity difference')).toHaveText('+60.00 ft²');
+  const exported = page.waitForEvent('download');
+  await mobile.getByRole('button', { name: 'Save change CSV' }).click();
+  const checked = info.outputPath('phone-recipient.csv');
+  await (await exported).saveAs(checked);
+  expect((await readFile(checked)).equals(csv)).toBe(true);
+  await info.attach('phone-recipient.csv', { path: checked });
+  await mobile.getByRole('button', { name: 'Close' }).click();
+  await expect(launch).toBeFocused();
+  await expect(page.getByRole('heading', { name: 'Upload a drawing for this session' })).toBeVisible();
+  await page.setViewportSize(viewport);
   await page.getByRole('button', { name: 'Open example office plan' }).click();
   await page.getByRole('button', { name: 'Info', exact: true }).click();
   await page.getByRole('button', { name: 'Compare PDF quantities' }).click();

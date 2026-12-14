@@ -104,6 +104,11 @@ function ChangeDialog({ onClose }) {
     return () => node.close();
   }, []);
 
+  function close() {
+    dialog.current.close();
+    onClose();
+  }
+
   function clearResult() { setResult(null); setError(''); }
   function choose(key, file) {
     clearResult();
@@ -130,8 +135,8 @@ function ChangeDialog({ onClose }) {
     }
   }
   return <dialog ref={dialog} className="sheet-review" aria-labelledby={titleId}
-    onCancel={event => { event.preventDefault(); onClose(); }}>
-    <header><h2 id={titleId}>Compare PDF quantities</h2><button className="btn btn--ghost btn--sm" onClick={onClose}>Close</button></header>
+    onCancel={event => { event.preventDefault(); close(); }}>
+    <header><h2 id={titleId}>Compare PDF quantities</h2><button className="btn btn--ghost btn--sm" onClick={close}>Close</button></header>
     <form onSubmit={compare} hidden={!!result}>
       <label>Comparison mode <select aria-label="Comparison mode" value={mode} disabled={busy}
         onChange={event => {

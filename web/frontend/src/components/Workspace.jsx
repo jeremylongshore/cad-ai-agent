@@ -118,12 +118,12 @@ export default function Workspace({ user, onSignOut }) {
   }, []);
 
   return (
-    <div className="page" style={{ height: '100vh', overflow: 'hidden' }}>
+    <div className="page workstation">
       <header className="site-header">
         <div className="container--wide site-header__inner" style={{ paddingInline: 'var(--space-4)' }}>
           <div className="site-header__logo">
             <div className="site-header__logo-icon" aria-hidden="true">I</div>
-            <span className="hide-mobile">IntentCAD</span>
+            <span>IntentCAD</span>
           </div>
           <div className="flex items-center gap-3">
             {sessionId && (
@@ -178,20 +178,24 @@ export default function Workspace({ user, onSignOut }) {
       )}
 
       {!sessionId ? (
-        <div style={{ display: 'flex', flex: 1, overflow: 'hidden', height: 'calc(100vh - 57px)' }}>
-          {/* Library sidebar on the empty state too */}
-          <aside
-            style={{
-              width: 240,
-              borderRight: '1px solid var(--border-default)',
-              background: 'var(--bg-primary)',
-              flexShrink: 0,
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-            }}
-            aria-label="Document library"
-          >
+        <div className="workstation-start">
+          <main className="workstation-start__drawing">
+            <div className="container container--narrow">
+              <h2 style={{ textAlign: 'center', marginBottom: 'var(--space-5)' }}>
+                Upload a drawing for this session
+              </h2>
+              <FileUpload onUpload={session.upload} loading={loading} />
+              <div className="workstation-start__example">
+                <button className="btn btn--secondary" onClick={session.openExample} disabled={loading}>
+                  Open example office plan
+                </button>
+              </div>
+              <p className="text-sm text-secondary" style={{ textAlign: 'center' }}>
+                To keep a DXF in your library, use Upload under Documents.
+              </p>
+            </div>
+          </main>
+          <aside className="workstation-start__library" aria-label="Document library">
             <DocumentLibrary
               documents={library.documents}
               listLoaded={library.listLoaded}
@@ -207,23 +211,6 @@ export default function Workspace({ user, onSignOut }) {
               onCompareOpen={library.documents.length >= 2 ? () => setCompareLibraryOpen(true) : null}
             />
           </aside>
-
-          <main className="flex items-center justify-center" style={{ flex: 1 }}>
-            <div className="container container--narrow">
-              <h2 style={{ textAlign: 'center', marginBottom: 'var(--space-5)' }}>
-                Upload a drawing for this session
-              </h2>
-              <FileUpload onUpload={session.upload} loading={loading} />
-              <div style={{ textAlign: 'center' }}>
-                <button className="btn btn--secondary" onClick={session.openExample} disabled={loading}>
-                  Open example office plan
-                </button>
-              </div>
-              <p className="text-sm text-secondary" style={{ textAlign: 'center' }}>
-                To keep a DXF in your library, use Upload under Documents.
-              </p>
-            </div>
-          </main>
         </div>
       ) : (
         <div className={`workspace${sidebarCollapsed ? ' workspace--sidebar-collapsed' : ''}`}>
@@ -239,6 +226,8 @@ export default function Workspace({ user, onSignOut }) {
                   <ActiveDrawingBadge filename={fileInfo.filename} />
                 )}
                 <button
+                  aria-expanded={!sidebarCollapsed}
+                  aria-controls="workspace-info"
                   className="btn btn--ghost btn--sm"
                   onClick={() => setSidebarCollapsed((c) => !c)}
                   title={sidebarCollapsed ? 'Show file info' : 'Hide file info'}
@@ -271,19 +260,8 @@ export default function Workspace({ user, onSignOut }) {
             )}
           </div>
 
-          <aside className="workspace__sidebar" aria-label="Document library and file information">
-            {/* Document library always visible in the sidebar.
-                Negative margins cancel the sidebar's padding so the library
-                can own its full-bleed layout (header border, scroll area, footer). */}
-            <div style={{
-              height: fileInfo ? '50%' : '100%',
-              minHeight: 0,
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-              margin: 'calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) 0',
-              borderBottom: fileInfo ? '1px solid var(--border-default)' : 'none',
-            }}>
+          <aside id="workspace-info" className="workspace__sidebar" aria-label="Document library and file information">
+            <div className={fileInfo ? 'workspace__library workspace__library--with-info' : 'workspace__library'}>
               <DocumentLibrary
                 documents={library.documents}
                 listLoaded={library.listLoaded}

@@ -33,3 +33,48 @@ test('open the example office, recover from a failed open, and summarize the pla
   await expect(page.getByRole('region', { name: 'Drawing summary' })).toContainText('6 entities');
   await expect(page.getByRole('region', { name: 'Drawing summary' })).toContainText('EXTERIOR');
 });
+
+test('open and use the workstation at phone and tablet sizes', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await page.goto('/');
+  const open = page.getByRole('button', { name: 'Open example office plan' });
+  const launch = page.getByRole('button', { name: 'Compare PDF quantities' });
+  async function fits(locator, width) {
+    await locator.scrollIntoViewIfNeeded();
+    const box = await locator.boundingBox();
+    expect(box.width).toBeGreaterThan(0);
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
+    await expect(locator).toBeInViewport();
+  }
+  for (const [width, height] of [[320, 568], [390, 844], [667, 375], [768, 1024], [1280, 800]]) {
+    await page.setViewportSize({ width, height });
+    for (const control of [page.getByTestId('file-upload-dropzone'), open, launch]) await fits(control, width);
+  }
+  await page.setViewportSize({ width: 320, height: 568 });
+  await open.click();
+  await expect(page.locator('.upload-bar-compact__filename')).toHaveText('office-issued.dxf');
+  const toggle = page.getByRole('button', { name: 'Info', exact: true });
+  await toggle.click();
+  await expect(page.getByRole('button', { name: 'Hide Info' })).toHaveAttribute('aria-expanded', 'true');
+  await fits(launch, 320);
+  await launch.click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'Hide Info' }).click();
+  for (const [width, height] of [[320, 568], [390, 844], [667, 375]]) {
+    await page.setViewportSize({ width, height });
+    for (const control of [page.locator('.upload-bar-compact__filename'), toggle,
+      page.getByRole('button', { name: 'Replace file' }), page.locator('.workspace__main'),
+      page.getByTestId('chat-textarea'), page.getByRole('button', { name: 'Send', exact: true })]) {
+      await fits(control, width);
+    }
+  }
+  await page.getByTestId('chat-textarea').fill('Summarize this drawing');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  const summary = page.getByRole('region', { name: 'Drawing summary' });
+  await expect(summary).toContainText('6 entities');
+  await expect(summary).toContainText('600 square feet');
+  await info.attach('phone-office-summary', { body: await page.screenshot(), contentType: 'image/png' });
+  expect(errors).toEqual([]);
+});

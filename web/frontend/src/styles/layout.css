@@ -138,6 +138,53 @@
 }
 
 /* Workspace layout — drawing-first: preview dominates center */
+.workstation {
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+.workstation-start {
+  display: grid;
+  grid-template: "library drawing" minmax(0, 1fr) / 240px minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+
+.workstation-start__drawing {
+  grid-area: drawing;
+  display: flex;
+  padding-block: var(--space-4);
+  overflow: auto;
+}
+
+.workstation-start__drawing > .container { margin-block: auto; }
+
+.workstation-start__example {
+  margin-top: var(--space-4);
+  text-align: center;
+}
+
+.workstation-start__library {
+  grid-area: library;
+  overflow: auto;
+  border-right: 1px solid var(--border-default);
+}
+
+.workspace__library {
+  height: 100%;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) 0;
+}
+
+.workspace__library--with-info {
+  height: 50%;
+  border-bottom: 1px solid var(--border-default);
+}
+
 .workspace {
   display: grid;
   grid-template-columns: 240px 1fr 340px;
@@ -251,4 +298,47 @@
   color: var(--text-tertiary);
   font-size: var(--text-xs);
   white-space: nowrap;
+}
+
+@media (max-width: 768px) {
+  .workstation-start,
+  .workspace {
+    display: flex;
+    flex: 1;
+    min-height: 0;
+    flex-direction: column;
+    overflow-y: auto;
+  }
+
+  .workstation-start__drawing {
+    flex: none;
+    padding-block: var(--space-5);
+  }
+
+  .workstation-start__library {
+    flex: none;
+    border-right: 0;
+    border-top: 1px solid var(--border-default);
+  }
+
+  .document-library__list { max-height: 50dvh; }
+
+  .workspace__upload-bar { flex: none; }
+  .upload-bar-compact { flex-wrap: wrap; }
+
+  .workspace__sidebar {
+    flex: none;
+    max-height: none;
+  }
+
+  .workspace__library { height: auto; }
+
+  .workspace__main { flex: 1 0 max(18rem, 42dvh); }
+
+  .workspace__chat {
+    flex: 1 0 max(16rem, 38dvh);
+    max-height: none;
+  }
+
+  .chat__textarea { min-width: 0; }
 }
