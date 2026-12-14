@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { test, expect } from '@playwright/test';
+import { dxfEntities } from './helpers/dxf-entities.js';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const applyPath = '/api/revision/apply';
@@ -78,16 +79,7 @@ test('recover the same native revision after the Apply response is lost', { tag:
     handle: '101', actual: { width_factor: 0.75 }, expected: { width_factor: 0.75 },
   });
   // Inspect the issued TEXT's own DXF group 41 independently of its verification receipt.
-  const lines = native.toString().replaceAll('\r', '').trimEnd().split('\n');
-  const entities = [];
-  let current;
-  for (let i = 0; i + 1 < lines.length; i += 2) {
-    const code = Number(lines[i]), value = lines[i + 1];
-    if (code === 0) {
-      current = { type: value };
-      entities.push(current);
-    } else if (current) current[code] = value;
-  }
+  const entities = dxfEntities(native);
   expect(entities.find(e => e.type === 'TEXT' && e[5] === '101')).toMatchObject({
     1: 'STA 10', 10: '2.0', 20: '3.0', 41: '0.75',
   });
@@ -180,16 +172,7 @@ test('recover a lost bulk decision and deliver only the latest reviewed widths',
   expect(decisions.find(d => d.op_id === op.op_id)).toMatchObject({ status: 'rejected', reviewer: { source: 'browser_session' } });
   const native = execFileSync('unzip', ['-p', packet, metadata.output_drawing.filename]);
   expect(sha(native)).toBe(metadata.output_drawing.sha256);
-  const pairs = native.toString().trimEnd().split(/\r?\n/);
-  const widths = new Map();
-  let type, handle;
-  for (let i = 0; i < pairs.length; i += 2) {
-    const code = Number(pairs[i]), value = pairs[i + 1];
-    if (code === 0) { type = value; handle = null; }
-    if (type !== 'TEXT') continue;
-    if (code === 5) { handle = value; widths.set(handle, 1); }
-    if (code === 41) widths.set(handle, Number(value));
-  }
+  const widths = dxfEntities(native).filter(e => e.type === 'TEXT').map(e => [e[5], Number(e[41] ?? 1)]);
   expect(Object.fromEntries(widths)).toEqual({ '101': 1, '102': 0.8 });
   await info.attach('decision-recovery.json', { body: JSON.stringify({ submitted, first, current, run, decisions }), contentType: 'application/json' });
   await info.attach('latest-reviewed.dxf', { body: native, contentType: 'application/dxf' });

@@ -2,6 +2,9 @@
 import { test, expect } from '@playwright/test';
 import path from 'path';
 import fs from 'fs';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { dxfEntities } from './helpers/dxf-entities.js';
 
 // Real DXF files from the project's test fixtures
 const PROJECT_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
@@ -143,7 +146,7 @@ test.describe('Revision Wizard', () => {
     console.log(`Apply succeeded: ${statusText}`);
   });
 
-  test('low-confidence text stays pending while eligible changes are approved', async ({ page }, testInfo) => {
+  test('keyboard decisions preserve weak text and deliver the approved line', { tag: '@seeded-workstation' }, async ({ page }, testInfo) => {
     const source = testInfo.outputPath('issued.dxf');
     const revision = testInfo.outputPath('revised.dxf');
     for (const [file, text] of [[source, 'AAA'], [revision, 'ZZZ']]) {
@@ -155,16 +158,83 @@ test.describe('Revision Wizard', () => {
       if (file === revision) groups.push(0, 'LINE', 5, '110', 8, '0', 10, 90, 20, 90, 11, 98, 21, 95);
       fs.writeFileSync(file, [...groups, 0, 'ENDSEC', 0, 'EOF', ''].join('\n'));
     }
+    const diff = page.waitForResponse(r => r.url().endsWith('/api/revision/diff'));
     await uploadMasterAndRevision(page, source, revision);
-    const weak = page.getByTestId('revision-op-item').filter({hasText: 'Low match confidence'});
+    const { ops } = await (await diff).json();
+    const weakIndex = ops.findIndex(op => op.requires_force);
+    expect(ops).toHaveLength(2);
+    expect(weakIndex).toBeGreaterThanOrEqual(0);
+    const otherIndex = 1 - weakIndex;
+    const rows = page.getByTestId('revision-op-item');
+    const weak = rows.nth(weakIndex);
+    const eligible = rows.nth(otherIndex);
     await expect(weak.getByText('50%')).toBeVisible();
     await expect(weak.getByRole('button', {name: 'Approve', exact: true})).toBeDisabled();
     await page.getByRole('button', {name: 'Approve eligible changes'}).click();
     await expect(page.getByText('1 pending', {exact: true})).toBeVisible();
-    await weak.getByRole('button', {name: 'Reject', exact: true}).click();
+
+    const decisions = [];
+    page.on('request', req => {
+      if (req.url().endsWith('/api/revision/approve')) decisions.push(req.postDataJSON().approvals);
+    });
+    async function decide(key, index, action) {
+      const response = page.waitForResponse(r => r.url().endsWith('/api/revision/approve'));
+      await page.keyboard.press(key);
+      const decision = await response;
+      const item = {op_id: ops[index].op_id, action};
+      expect(decision.request().postDataJSON().approvals).toEqual([item]);
+      expect(decision.ok()).toBe(true);
+      const pressed = action === 'approve' ? 'Approved' : 'Rejected';
+      await expect(rows.nth(index).getByRole('button', {name: pressed, exact: true})).toHaveAttribute('aria-pressed', 'true');
+    }
+    await rows.nth(0).focus();
+    if (weakIndex === 1) await page.keyboard.press('ArrowDown');
+    await expect(weak).toBeFocused();
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Tab');
+    await expect(weak.getByRole('button', {name: 'Reject', exact: true})).toBeFocused();
+    await decide('Enter', weakIndex, 'reject');
+    await decide('Space', weakIndex, 'reject');
+    await page.keyboard.press('Shift+Tab');
+    await expect(weak).toBeFocused();
+    await page.keyboard.press(otherIndex > weakIndex ? 'ArrowDown' : 'ArrowUp');
+    await expect(eligible).toBeFocused();
+    await decide('Enter', otherIndex, 'reject');
+    await decide('Space', otherIndex, 'approve');
+    await page.keyboard.press('Tab');
+    await expect(eligible.getByRole('button', {name: 'Approved', exact: true})).toBeFocused();
+    await decide('Space', otherIndex, 'approve');
+    await page.keyboard.press('Tab');
+    await decide('Enter', otherIndex, 'reject');
+    await decide('Space', otherIndex, 'reject');
+    await page.keyboard.press('Shift+Tab');
+    await decide('Enter', otherIndex, 'approve');
+    expect(decisions).toHaveLength(8);
+
+    const receipt = page.waitForResponse(r => r.url().endsWith('/api/revision/apply'));
     await page.getByRole('button', {name: 'Apply 1 Approved Change', exact: true}).click();
-    await expect(page.getByRole('button', {name: /Download Bundle/})).toBeVisible();
-    await expect(page.locator('.bundle-download__status')).toContainText('1 applied');
+    const run = await (await receipt).json();
+    await expect(page.locator('.bundle-download__status')).toContainText(run.run_id);
+    const file = page.waitForEvent('download');
+    await page.getByRole('button', {name: /Download Bundle/}).click();
+    const packet = testInfo.outputPath('keyboard-review.zip');
+    await (await file).saveAs(packet);
+    const bytes = fs.readFileSync(packet);
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(run.bundle_sha256);
+    const meta = JSON.parse(execFileSync('unzip', ['-p', packet, 'run_metadata.json'], {encoding: 'utf8'}));
+    expect(meta.review.approval_set.decisions).toEqual(expect.arrayContaining([
+      expect.objectContaining({op_id: ops[weakIndex].op_id, status: 'rejected'}),
+      expect.objectContaining({op_id: ops[otherIndex].op_id, status: 'approved'}),
+    ]));
+    const native = execFileSync('unzip', ['-p', packet, meta.output_drawing.filename]);
+    expect(createHash('sha256').update(native).digest('hex')).toBe(meta.output_drawing.sha256);
+    const entities = dxfEntities(native);
+    expect(entities.filter(e => e.type === 'TEXT')).toMatchObject([{5: '100', 1: 'AAA'}]);
+    expect(entities.filter(e => e.type === 'CIRCLE')).toHaveLength(4);
+    expect(entities.filter(e => e.type === 'LINE').map(e => [10, 20, 11, 21].map(code => Number(e[code]))))
+      .toEqual([[90, 90, 98, 95]]);
+    await testInfo.attach('keyboard-review.zip', {body: bytes, contentType: 'application/zip'});
+    await testInfo.attach('keyboard-decisions.json', {body: JSON.stringify({decisions, run}), contentType: 'application/json'});
   });
 
   test('download follows the displayed apply run and changing approvals clears it', async ({ page }) => {
