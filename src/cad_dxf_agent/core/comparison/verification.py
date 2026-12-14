@@ -6,9 +6,11 @@ import math
 from pathlib import Path
 
 import ezdxf
-from ezdxf.entities import MText
+from ezdxf.entities import MText, Text
 
 from ...models.comparison_schema import ApplyResult, RevisionOp, RevisionOpType
+from .annotation_width import annotation_width, widths_match
+from .annotations import capture_annotation
 
 
 def verify_annotations(path: Path, ops: list[RevisionOp], applied: ApplyResult) -> dict[str, dict]:
@@ -28,7 +30,10 @@ def verify_annotations(path: Path, ops: list[RevisionOp], applied: ApplyResult) 
             op.op_type == RevisionOpType.MODIFY_ATTRIBUTES
             and op.forward.keys() == op.reverse.keys()
         ):
-            if op.forward.keys() == {"char_height"}:
+            if op.forward.keys() == {"annotation_width"}:
+                field = "annotation_width"
+                kind = "TEXT" if "width_factor" in op.forward[field] else "MTEXT"
+            elif op.forward.keys() == {"char_height"}:
                 field, kind = "char_height", "MTEXT"
             elif op.forward.keys() == {"height"}:
                 field, kind = "height", "TEXT"
@@ -46,11 +51,10 @@ def verify_annotations(path: Path, ops: list[RevisionOp], applied: ApplyResult) 
 
     reports: dict[str, dict] = {}
     for row in checks.values():
-        key = (
-            "mtext_content_verification"
-            if row["field"] == "mtext_columns"
-            else "text_height_verification"
-        )
+        key = {
+            "mtext_columns": "mtext_content_verification",
+            "annotation_width": "text_width_verification",
+        }.get(row["field"], "text_height_verification")
         reports.setdefault(key, {"status": "verified", "checks": []})["checks"].append(row)
     if not reports:
         return reports
@@ -66,13 +70,18 @@ def verify_annotations(path: Path, ops: list[RevisionOp], applied: ApplyResult) 
         errors = []
         for row in report["checks"]:
             entity = saved.entitydb.get(row["handle"])
-            actual = None
+            actual: dict | list[str] | float | None = None
             if (
                 entity is not None
                 and entity.dxf.owner == owner
                 and entity.dxftype() == row["entity_type"]
             ):
-                if isinstance(entity, MText) and row["field"] == "mtext_columns":
+                if row["field"] == "annotation_width" and isinstance(entity, (Text, MText)):
+                    record = capture_annotation(entity)
+                    actual = annotation_width(
+                        row["entity_type"], record, len(record.get("columns", {}).get("linked", []))
+                    )
+                elif isinstance(entity, MText) and row["field"] == "mtext_columns":
                     actual = (
                         [entity.text, *(c.text for c in entity.columns.linked_columns)]
                         if entity.columns
@@ -81,7 +90,12 @@ def verify_annotations(path: Path, ops: list[RevisionOp], applied: ApplyResult) 
                 else:
                     actual = getattr(entity.dxf, row["field"])
             row["actual"] = actual
-            if row["field"] == "mtext_columns":
+            if row["field"] == "annotation_width":
+                if not isinstance(actual, dict) or not widths_match(actual, row["expected"]):
+                    errors.append(
+                        f"{row['entity_type']} {row['handle']} reopened with different widths"
+                    )
+            elif row["field"] == "mtext_columns":
                 if actual != row["expected"]:
                     errors.append(
                         f"MTEXT {row['handle']} reopened with different native column content"

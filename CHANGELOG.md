@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Review and verify TEXT width factors and MTEXT wrapping widths, including no-wrap transitions and compatible column widths and gutters.
+
 - Review inline MTEXT changes even when the wording is identical. Delivery reopens the saved DXF and checks the approved native text in each column.
 
 - Review TEXT and MTEXT base heights independently of wording and position. Before delivery, verify approved height edits by reopening the staged DXF. The revision bundle records the measured values or a failed verification.

@@ -175,10 +175,12 @@ def mtext_format_key(record: dict) -> list[str]:
             return token[0]
         return rf"\H{float(token[1]):.12g}{token[2]};"
 
-    return [
-        _HEIGHT_COMMAND.sub(normalize_height, text)
-        for text in _split_columns(mtext_columns(record))
-    ]
+    contents = mtext_columns(record)
+    if record.get("columns", {}).get("column_type") == ColumnType.DYNAMIC:
+        # Older DXFs can store empty linked placeholders for automatically flowed text.
+        while len(contents) > 1 and not contents[-1]:
+            contents.pop()
+    return [_HEIGHT_COMMAND.sub(normalize_height, text) for text in _split_columns(contents)]
 
 
 _FORMAT_COMMAND = re.compile(r"\\\\|\\([HhCcFfWwTtQqAaSp])[^;\\{}]*;|\\([LlOoKk])")
@@ -243,6 +245,11 @@ def mtext_edit_payload(record: dict, target: dict) -> dict:
             contents = parts
         elif target_parts == 1 and parts == contents:
             contents = [joined]
+    elif len(contents) != target_parts and layout.get("column_type") == ColumnType.DYNAMIC:
+        if target_parts == 1 and not any(contents[1:]):
+            contents = contents[:1]
+        elif len(contents) == 1 and not any(c["content"] for c in target_layout.get("linked", [])):
+            contents = [*contents, *([""] * (target_parts - 1))]
     return {
         "mtext_columns": contents,
         "mtext_layout": [layout.get("column_type"), layout.get("count")],
