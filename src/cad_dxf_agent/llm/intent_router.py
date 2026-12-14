@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, Field
 
+from cad_dxf_agent.llm.deterministic_planner import without_label_literals
 from cad_dxf_agent.models.response_schema import TaskFamily
 from cad_dxf_agent.otel import span as otel_span
 
@@ -248,7 +249,7 @@ class IntentRouter:
                 return result
 
             # Run heuristic rules in priority order
-            heuristic_result = self._heuristic_classify(stripped)
+            heuristic_result = self._heuristic_classify(without_label_literals(stripped))
 
             if (
                 heuristic_result is not None

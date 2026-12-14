@@ -2102,14 +2102,6 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                         session.context, selected_entities=targets or None
                     )
                     if targets:
-                        from cad_dxf_agent.llm.deterministic_planner import explicit_target_handle
-
-                        named = explicit_target_handle(body.prompt)
-                        if named and named not in handles:
-                            raise SelectionError(
-                                f"Handle {named} is outside your selection. Select it or clear "
-                                "the selection before requesting the edit."
-                            )
                         planner_context["selection_description"] = _augment_prompt_with_selection(
                             "", [{"handles": handles}], session.context
                         ).strip()

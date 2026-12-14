@@ -10,34 +10,42 @@ Returns None when the prompt doesn't match any pattern (fall through to LLM).
 
 from __future__ import annotations
 
-import logging
+import math
 import re
 
 from ..models.ops_schema import ChangeSet, EditOperation, OpType
 
-logger = logging.getLogger(__name__)
-
-# Patterns for deterministic operations
-_DELETE_PATTERN = re.compile(
-    r"delete\s+entity\s+([A-Fa-f0-9]+)\b",
-    re.IGNORECASE,
-)
-_MOVE_PATTERN = re.compile(
-    r"move\s+([A-Fa-f0-9]+)\s+by\s*\(\s*(-?[\d.]+)\s*,\s*(-?[\d.]+)\s*\)",
-    re.IGNORECASE,
-)
-_EDIT_TEXT_PATTERN = re.compile(
-    r"change\s+text\s+of\s+([A-Fa-f0-9]+)\s+to\s+['\"](.+?)['\"]",
-    re.IGNORECASE,
-)
-
-
+_HANDLE = r"[A-F0-9]+"
+_NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
 _SELECTION = r"(?:the\s+)?selected(?:\s+(?:entity|entities|objects?|items?))?"
-_NUMBER = r"([+-]?(?:\d+(?:\.\d*)?|\.\d+))"
-_SELECTED_DELETE = re.compile(rf"(?:delete|remove)\s+{_SELECTION}", re.IGNORECASE)
-_SELECTED_MOVE = re.compile(
-    rf"move\s+{_SELECTION}\s+by\s*\(\s*{_NUMBER}\s*,\s*{_NUMBER}\s*\)", re.IGNORECASE
+_DELETE = re.compile(
+    rf"(?:delete\s+entity\s+(?P<handle>{_HANDLE})|(?:delete|remove)\s+{_SELECTION})\b", re.I
 )
+_MOVE = re.compile(
+    rf"move\s+(?:(?P<handle>{_HANDLE})|{_SELECTION})\s+by\s*"
+    rf"\(\s*(?P<dx>{_NUMBER})\s*,\s*(?P<dy>{_NUMBER})\s*\)",
+    re.I,
+)
+_TEXT = re.compile(
+    rf"""\bchange\s+text\s+of\s+(?P<handle>{_HANDLE})\s+to\s+(?P<literal>"[^"\r\n]*"|'[^'\r\n]*')""",
+    re.I,
+)
+# A recognizable command embedded in other prose must not become a partial edit.
+_COMMAND_HINT = re.compile(
+    rf"\b(?:delete\s+entity\s+{_HANDLE}\b|(?:delete|remove)\s+{_SELECTION}\b|"
+    rf"move\s+(?:{_HANDLE}|{_SELECTION})\s+by\s*\(|change\s+text\s+of\s+{_HANDLE}\s+to\b)",
+    re.I,
+)
+_PREFIX = re.compile(r"^(?:please|now)\s+", re.I)
+_JOIN = re.compile(
+    r"\s*[,;]\s*(?:(?:and(?:\s+then)?|then)\s+)?|\s+(?:and(?:\s+then)?|then)\s+", re.I
+)
+_END = re.compile(r"(?:\s*,\s*please|\s+please)?\s*[.!]?", re.I)
+
+
+def without_label_literals(prompt: str) -> str:
+    """Keep replacement text from contributing unrelated routing keywords."""
+    return _TEXT.sub("change text", prompt)
 
 
 # Bound the grammar to one explicit rename. Compound edit instructions still go
@@ -104,93 +112,78 @@ def named_label_request(prompt: str, drawing: dict) -> ChangeSet | None:
     )
 
 
-def explicit_target_handle(prompt: str) -> str | None:
-    """Return the handle named by a supported explicit edit command."""
-    for pattern in (_DELETE_PATTERN, _MOVE_PATTERN, _EDIT_TEXT_PATTERN):
-        if match := pattern.search(prompt):
-            return match.group(1).upper()
-    return None
-
-
 def deterministic_plan(prompt: str, drawing_context: dict) -> ChangeSet | None:
-    """Try to produce a ChangeSet without calling the LLM.
+    """Plan a complete sequence of native handle edits in the order requested."""
+    if not _COMMAND_HINT.search(prompt):
+        return None
 
-    Returns a ChangeSet for obvious operations, or None if the prompt
-    doesn't match any deterministic pattern.
-    """
-    # Collect known handles from the drawing context
-    known_handles = {e["handle"] for e in drawing_context.get("entities", []) if "handle" in e}
+    def clarify(message: str) -> ChangeSet:
+        return ChangeSet(prompt=prompt, message=message, clarification_required=True)
 
-    selected = drawing_context.get("selected_handles", [])
-    command = prompt.strip()
-    move = _SELECTED_MOVE.fullmatch(command)
-    if move or _SELECTED_DELETE.fullmatch(command):
-        if not selected or any(handle not in known_handles for handle in selected):
-            return ChangeSet(prompt=prompt, message="Select the drawing entities to edit first.")
-        op_type = OpType.MOVE_ENTITY if move else OpType.DELETE_ENTITY
-        params = {"dx": float(move[1]), "dy": float(move[2])} if move else {}
-        return ChangeSet(
-            prompt=prompt,
-            operations=[
-                EditOperation(op_type=op_type, target_handle=handle, params=params)
-                for handle in selected
-            ],
-        )
+    entities = {
+        entity["handle"].upper(): entity
+        for entity in drawing_context.get("entities", [])
+        if entity.get("handle")
+    }
+    selected = [h.upper() for h in drawing_context.get("selected_handles", [])]
+    selected_set = set(selected)
+    deleted: set[str] = set()
+    operations: list[EditOperation] = []
+    command = _PREFIX.sub("", prompt.strip(), count=1)
+    position = 0
+    while True:
+        params: dict = {}
+        if match := _TEXT.match(command, position):
+            op_type = OpType.EDIT_TEXT
+            params = {"new_text": match["literal"][1:-1]}
+        elif match := _MOVE.match(command, position):
+            op_type = OpType.MOVE_ENTITY
+            params = {"dx": float(match["dx"]), "dy": float(match["dy"])}
+            if not all(math.isfinite(delta) for delta in params.values()):
+                return clarify("Enter finite drawing-unit offsets for the move.")
+        elif match := _DELETE.match(command, position):
+            op_type = OpType.DELETE_ENTITY
+        else:
+            break
 
-    # Try delete pattern
-    m = _DELETE_PATTERN.search(prompt)
-    if m:
-        handle = m.group(1).upper()
-        if handle in known_handles:
-            logger.info("Deterministic delete matched")
-            return ChangeSet(
-                prompt=prompt,
-                operations=[
-                    EditOperation(
-                        op_type=OpType.DELETE_ENTITY,
-                        target_handle=handle,
-                    )
-                ],
-                revision_label=f"Deterministic delete: {handle}",
+        handles = [match["handle"].upper()] if match["handle"] else selected
+        if not handles:
+            return clarify("Select the drawing entities to edit first.")
+        for handle in handles:
+            if selected_set and handle not in selected_set:
+                return clarify(
+                    f"Handle {handle} is outside your selection. Select it or clear the selection."
+                )
+            if handle not in entities:
+                return clarify(
+                    f"Select handle {handle} in the drawing or check the handle and retry."
+                )
+            if handle in deleted:
+                return clarify(
+                    f"Handle {handle} was deleted earlier in this request. Check the edit order."
+                )
+            entity = entities[handle]
+            operations.append(
+                EditOperation(
+                    op_type=op_type,
+                    target_handle=entity["handle"],
+                    target_space=entity.get("space", "Model"),
+                    params=params,
+                )
             )
+            if op_type == OpType.DELETE_ENTITY:
+                deleted.add(handle)
+        if _END.fullmatch(command, match.end()):
+            revision: str | None = f"Deterministic edit: {len(operations)} operations"
+            if position == 0:
+                revision = None
+                if match["handle"]:
+                    action = op_type.value.removesuffix("_entity")
+                    revision = f"Deterministic {action}: {operations[0].target_handle}"
+            return ChangeSet(prompt=prompt, operations=operations, revision_label=revision)
+        join = _JOIN.match(command, match.end())
+        if not join:
+            break
+        position = join.end()
 
-    # Try move pattern
-    m = _MOVE_PATTERN.search(prompt)
-    if m:
-        handle = m.group(1).upper()
-        dx = float(m.group(2))
-        dy = float(m.group(3))
-        if handle in known_handles:
-            logger.info("Deterministic move matched")
-            return ChangeSet(
-                prompt=prompt,
-                operations=[
-                    EditOperation(
-                        op_type=OpType.MOVE_ENTITY,
-                        target_handle=handle,
-                        params={"dx": dx, "dy": dy},
-                    )
-                ],
-                revision_label=f"Deterministic move: {handle}",
-            )
-
-    # Try edit text pattern
-    m = _EDIT_TEXT_PATTERN.search(prompt)
-    if m:
-        handle = m.group(1).upper()
-        new_text = m.group(2)
-        if handle in known_handles:
-            logger.info("Deterministic text edit matched")
-            return ChangeSet(
-                prompt=prompt,
-                operations=[
-                    EditOperation(
-                        op_type=OpType.EDIT_TEXT,
-                        target_handle=handle,
-                        params={"new_text": new_text},
-                    )
-                ],
-                revision_label=f"Deterministic edit_text: {handle}",
-            )
-
-    return None
+    return clarify("Enter a complete edit. Join commands with ‘then’, or submit them separately.")

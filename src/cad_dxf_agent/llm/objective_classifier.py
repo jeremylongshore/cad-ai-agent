@@ -17,6 +17,7 @@ import re
 import time
 from dataclasses import dataclass
 
+from cad_dxf_agent.llm.deterministic_planner import without_label_literals
 from cad_dxf_agent.models.cad_schema import DrawingContext
 from cad_dxf_agent.models.objective_schema import (
     ObjectiveClassification,
@@ -386,7 +387,7 @@ class ObjectiveClassifier:
         populate document_family on the result.
         """
         start = time.monotonic()
-        stripped = prompt.strip()
+        stripped = without_label_literals(prompt.strip())
 
         if not stripped:
             elapsed = (time.monotonic() - start) * 1000

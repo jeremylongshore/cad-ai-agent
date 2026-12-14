@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test, expect } from '@playwright/test';
 
 // Symmetric extents keep the first LINE's native anchor at the fitted canvas center.
-function drawing(name, x, y) {
+function drawing(name, x, y, label) {
   const strokes = [[0, 0, 1, 1], [-100, 0, 100, 0], [0, -100, 0, 100], [-85, -20, -70, -60],
     [80, -40, 65, -45], [60, 35, 82, 60], [-15, 40, -20, 75]];
   const groups = [0, 'SECTION', 2, 'ENTITIES'];
@@ -12,6 +12,7 @@ function drawing(name, x, y) {
     groups.push(0, 'LINE', 5, (256 + index).toString(16), 8, '0',
       10, x + ax, 20, y + ay, 11, x + bx, 21, y + by);
   });
+  if (label) groups.push(0, 'TEXT', 5, '200', 8, '0', 10, x, 20, y, 40, 2.5, 1, label);
   groups.push(0, 'ENDSEC', 0, 'EOF', '');
   return { name, mimeType: 'application/dxf', buffer: Buffer.from(groups.join('\n')) };
 }
@@ -290,4 +291,58 @@ test('retry and approval move only the picked wall in the downloaded native draw
   expect((await redone).ok()).toBeTruthy();
   await expect(count).toHaveText('8');
   await expect(noteLayer).toBeVisible();
+});
+
+
+test('quoted label commands and ordered handle edits survive review and DXF download', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const source = drawing('signed-walls.dxf', 20, 30, 'STORE');
+  await page.goto('/');
+  const upload = page.waitForResponse(res => res.url().endsWith('/api/upload'));
+  await page.getByTestId('file-upload-input').setInputFiles(source);
+  const uploaded = await upload;
+  const { session_id } = await uploaded.json();
+  const headers = { Authorization: await uploaded.request().headerValue('authorization') };
+  const post = (route, body) => page.request.post(route, { headers, data: { session_id, ...body } });
+  const literal = 'revision; delete entity 100';
+  const prompt = `change text of 200 to "${literal}" then move 101 by (3, -2) and delete entity 106`;
+  for (const route of ['/api/plan', '/api/v2/prompt']) {
+    const planned = await (await post(route, { prompt })).json();
+    expect(planned.operations.map(op => [op.op_type, op.target_handle])).toEqual([
+      ['edit_text', '200'], ['move_entity', '101'], ['delete_entity', '106'],
+    ]);
+    expect(planned.operations[0].params.new_text).toBe(literal);
+    const withheld = await (await post(route, { prompt: 'Do not delete entity 100.' })).json();
+    expect(withheld.operations).toEqual([]);
+    expect((await post('/api/apply', {})).status()).toBe(400);
+    expect((await post('/api/v2/preview', {})).status()).toBe(400);
+  }
+  const scoped = await (await post('/api/v2/prompt', {
+    prompt, selected_regions: [{ handles: ['101', '200'] }],
+  })).json();
+  expect(scoped.response_type).toBe('needs_clarification');
+  expect(scoped.operations).toEqual([]);
+  await page.getByTestId('chat-textarea').fill(prompt);
+  await page.getByTestId('chat-send').click();
+  await page.getByRole('button', { name: 'Review Selected' }).click();
+  const applied = page.waitForResponse(res => res.url().endsWith('/api/v2/apply'));
+  await page.getByRole('button', { name: 'Approve & Apply' }).click();
+  const receipt = (await (await applied).json()).data;
+  expect(receipt.status).toBe('success');
+  const pending = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download Edited DXF' }).click();
+  const editedPath = info.outputPath('edited.dxf');
+  await (await pending).saveAs(editedPath);
+  const edited = await readFile(editedPath);
+  expect(createHash('sha256').update(edited).digest('hex')).toBe(receipt.output_sha256);
+  const lines = lineGeometry(edited.toString());
+  const original = lineGeometry(source.buffer.toString());
+  expect(lines.get('100')).toEqual(original.get('100'));
+  expect(lines.get('101')).toEqual({ 10: -77, 20: 28, 11: 123, 21: 28 });
+  expect(lines.has('106')).toBe(false);
+  expect(edited.toString()).toMatch(/\r?\n\s*1\r?\nrevision; delete entity 100\r?\n/);
+  const originalFile = await page.request.get('/api/dxf', {headers, params: { session_id, type: 'original' }});
+  expect(await originalFile.body()).toEqual(source.buffer);
+  await info.attach('issued.dxf', {body: source.buffer, contentType: 'application/dxf'});
+  await info.attach('edited.dxf', {path: editedPath, contentType: 'application/dxf'});
+  await info.attach('apply.json', {body: JSON.stringify(receipt), contentType: 'application/json'});
 });
