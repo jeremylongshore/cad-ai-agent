@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Open a received PDF change ZIP in the self-hosted browser with one file selection. Verify both original sheets, inspect their recorded pages and export the reconciled spreadsheet.
 - Reopen a PDF quantity change ZIP directly with `cad-analyze review-pdf-change`. The CLI replays both original sheets at their recorded scales and reconciles the delivered spreadsheet before exporting the change.
 
 - Open a received DXF quantity review ZIP directly with `cad-analyze review-takeoff`. The CLI remeasures the included drawings and checks the delivered CSV against the recorded decisions before displaying or exporting rows.

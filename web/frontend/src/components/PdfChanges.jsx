@@ -92,10 +92,11 @@ function ChangeDialog({ onClose }) {
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const reopening = mode === 'reopen';
+  const packet = mode === 'packet';
+  const reopening = mode !== 'create';
   const common = ['before', 'after', 'before_calibration', 'after_calibration'];
   const required = common.concat(reopening ? ['saved_change'] : ['before_measurement', 'after_measurement']);
-  const ready = required.every(key => files[key]) && (reopening || !!scope.trim());
+  const ready = packet ? !!files.packet : required.every(key => files[key]) && (reopening || !!scope.trim());
 
   useEffect(() => {
     const node = dialog.current;
@@ -112,12 +113,16 @@ function ChangeDialog({ onClose }) {
     event.preventDefault();
     clearResult(); setBusy(true);
     try {
+      const packetReader = packet ? await import('../lib/pdfChangePacket') : null;
+      const inputs = packet ? await packetReader.readPdfChangePacket(files.packet) : files;
       const data = new FormData();
-      for (const key of required) data.append(key, files[key]);
+      for (const key of required) data.append(key, inputs[key]);
       if (!reopening) {
         data.append('scope', scope); data.append('unit', unit); data.append('decimals', decimals);
       }
-      setResult(await comparePdfQuantities(data));
+      const verified = await comparePdfQuantities(data);
+      if (packet) await packetReader.reconcileSpreadsheet(inputs.spreadsheet, verified.csv);
+      setResult({ ...verified, inputs });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -130,20 +135,23 @@ function ChangeDialog({ onClose }) {
     <form onSubmit={compare} hidden={!!result}>
       <label>Comparison mode <select aria-label="Comparison mode" value={mode} disabled={busy}
         onChange={event => {
-          clearResult(); setMode(event.target.value);
-          setFiles(current => Object.fromEntries(common.map(key => [key, current[key]])));
+          const next = event.target.value;
+          clearResult(); setMode(next);
+          setFiles(current => packet || next === 'packet' ? {} : Object.fromEntries(common.map(key => [key, current[key]])));
         }}>
-        <option value="create">Create a change</option><option value="reopen">Reopen a saved change</option>
+        <option value="create">Create a change</option><option value="packet">Open a review ZIP</option><option value="reopen">Reopen a saved change</option>
       </select></label>
-      {reopening && <EvidenceInput label="Saved change JSON" disabled={busy} onChange={file => choose('saved_change', file)} />}
-      <div className="sheet-review__columns">{sides.map(label => {
+      {packet && <label>PDF change ZIP<input type="file" accept=".zip,application/zip" disabled={busy}
+        onChange={event => choose('packet', event.target.files[0] || null)} /></label>}
+      {mode === 'reopen' && <EvidenceInput label="Saved change JSON" disabled={busy} onChange={file => choose('saved_change', file)} />}
+      {!packet && <div className="sheet-review__columns">{sides.map(label => {
         const side = label.toLowerCase();
         return <fieldset key={side}><legend>{label} revision</legend>
           <EvidenceInput label={label + ' PDF'} pdf disabled={busy} onChange={file => choose(side, file)} />
           <EvidenceInput label={label + ' calibration'} disabled={busy} onChange={file => choose(side + '_calibration', file)} />
           {!reopening && <EvidenceInput label={label + ' measurement'} disabled={busy} onChange={file => choose(side + '_measurement', file)} />}
         </fieldset>;
-      })}</div>
+      })}</div>}
       {!reopening && <>
         <label>Scope measured on both drawings<input value={scope} disabled={busy} maxLength={4096}
           onChange={event => { clearResult(); setScope(event.target.value); }} /></label>
@@ -154,11 +162,11 @@ function ChangeDialog({ onClose }) {
             onChange={event => { clearResult(); setDecimals(event.target.value); }}>{[0,1,2,3,4,5,6].map(n => <option key={n}>{n}</option>)}</select></label>
         </div>
       </>}
-      <button className="btn btn--primary" disabled={!ready || busy}>{reopening ? 'Verify saved change' : 'Calculate change'}</button>
+      <button className="btn btn--primary" disabled={!ready || busy}>{packet ? 'Verify review ZIP' : reopening ? 'Verify saved change' : 'Calculate change'}</button>
     </form>
     {busy && <p role="status">Verifying both revisions…</p>}
     {error && <p role="alert">{error}</p>}
-    {result && <ChangeResult result={result} files={files} onEdit={clearResult} />}
+    {result && <ChangeResult result={result} files={result.inputs} onEdit={clearResult} />}
   </dialog>;
 }
 

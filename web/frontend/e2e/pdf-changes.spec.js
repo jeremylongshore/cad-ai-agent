@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { BlobReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -7,7 +8,77 @@ const root = path.resolve(import.meta.dirname, '../../..');
 const slab = path.join(root, 'src/cad_dxf_agent/examples/slab');
 const records = path.join(root, 'tests/fixtures/pdf_review');
 
-test('compare verified slab quantities and reopen the signed difference on both originals', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+async function tryReceivedPacket(page, info, packet, changeJson, csvPath) {
+  const csv = await readFile(csvPath);
+  const different = csv.toString().replace(',60.00,', ',600.00,');
+  expect(different).not.toEqual(csv.toString());
+  const writer = new ZipWriter(new Uint8ArrayWriter());
+  for (const [name, value] of [
+    ['change.json', await readFile(changeJson)], ['change.csv', different],
+    ['before/source/slab.pdf', await readFile(path.join(slab, 'slab.pdf'))],
+    ['after/source/addendum.pdf', await readFile(path.join(slab, 'addendum.pdf'))],
+    ['before/calibration.json', await readFile(path.join(records, 'issued-calibration.json'))],
+    ['after/calibration.json', await readFile(path.join(records, 'calibration.json'))],
+  ]) await writer.add(name, new BlobReader(new Blob([value])));
+  const changed = Buffer.from(await writer.close());
+
+  const listing = page.waitForResponse(r => r.url().endsWith('/api/documents') && r.request().method() === 'GET');
+  await page.goto('/');
+  const first = await listing;
+  const ids = data => data.documents.map(d => d.doc_id).sort();
+  const baseline = ids(await first.json());
+  await page.getByRole('button', { name: 'Open example office plan' }).click();
+  await page.getByRole('button', { name: 'Info', exact: true }).click();
+  await page.getByRole('button', { name: 'Compare PDF quantities' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Compare PDF quantities' });
+  await dialog.getByLabel('Comparison mode').selectOption('packet');
+  await expect(dialog.locator('input[type=file]')).toHaveCount(1);
+  const pick = dialog.getByLabel('PDF change ZIP');
+  const verify = dialog.getByRole('button', { name: 'Verify review ZIP' });
+  for (const [name, buffer, message] of [
+    ['unreadable.zip', Buffer.from('Incomplete download'), 'Could not open the PDF change ZIP'],
+    ['changed.zip', changed, 'spreadsheet in this ZIP differs'],
+  ]) {
+    await pick.setInputFiles({ name, mimeType: 'application/zip', buffer });
+    await verify.click();
+    await expect(dialog.getByRole('alert')).toContainText(message);
+    await expect(dialog.getByRole('region', { name: 'Verified PDF quantity change' })).toHaveCount(0);
+    await expect(dialog.getByRole('button', { name: 'Save change CSV' })).toHaveCount(0);
+  }
+  await pick.setInputFiles(packet);
+  await verify.click();
+  const result = dialog.getByRole('region', { name: 'Verified PDF quantity change' });
+  await expect(result.getByLabel('Verified quantity difference')).toHaveText('+60.00 ft²');
+  for (const [name, number] of [['slab.pdf', 1], ['addendum.pdf', 2]]) {
+    const link = result.getByRole('link', { name: name + ' · page ' + number });
+    expect(await link.getAttribute('href')).toMatch(new RegExp('#page=' + number + '$'));
+    const source = await link.evaluate(async el => Array.from(new Uint8Array(await (await fetch(el.href)).arrayBuffer())));
+    const original = await readFile(path.join(slab, name));
+    expect(Buffer.from(source).equals(original)).toBe(true);
+    const row = result.getByRole('row').filter({ hasText: name });
+    await row.getByText('Source SHA-256').click();
+    await expect(row.getByText(createHash('sha256').update(original).digest('hex'))).toBeVisible();
+  }
+  await info.attach('recipient-verified-change', { body: await page.screenshot(), contentType: 'image/png' });
+  for (const [button, name, original] of [
+    ['Save change CSV', 'recipient.csv', csvPath], ['Save change JSON', 'recipient.json', changeJson],
+    ['Download review packet', 'recipient.zip', packet],
+  ]) {
+    const download = page.waitForEvent('download');
+    await result.getByRole('button', { name: button }).click();
+    const target = info.outputPath(name);
+    await (await download).saveAs(target);
+    expect((await readFile(target)).equals(await readFile(original))).toBe(true);
+    await info.attach(name, { path: target });
+  }
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(page.locator('.workspace__upload-bar')).toContainText('office-issued.dxf');
+  const authorization = await first.request().headerValue('authorization');
+  const after = await page.request.get(first.url(), { headers: authorization ? { Authorization: authorization } : {} });
+  expect(ids(await after.json())).toEqual(baseline);
+}
+
+test('compare verified slab quantities and reopen the signed difference on both originals', { tag: '@seeded-workstation' }, async ({ page, browser }, info) => {
   // This journey renders both revisions twice and reopens the saved comparison.
   test.slow();
   const errors = [];
@@ -84,7 +155,7 @@ test('compare verified slab quantities and reopen the signed difference on both 
     return target;
   };
   const saved = await download('Save change JSON', 'pdf-change.json', 'application/json');
-  await download('Save change CSV', 'pdf-change.csv', 'text/csv');
+  const csvPath = await download('Save change CSV', 'pdf-change.csv', 'text/csv');
   await click('Close');
   await open.click();
   await dialog.getByLabel('Comparison mode').selectOption('reopen');
@@ -113,6 +184,14 @@ test('compare verified slab quantities and reopen the signed difference on both 
   await expect(page.locator('.workspace__upload-bar')).toContainText('office-issued.dxf');
   const after = await page.request.get(first.url(), { headers: auth ? { Authorization: auth } : {} });
   expect(ids(await after.json())).toEqual(initialIds);
+  const recipient = await browser.newContext({ baseURL: new URL(page.url()).origin });
+  try {
+    const recipientPage = await recipient.newPage();
+    recipientPage.on('pageerror', error => errors.push(error.message));
+    await tryReceivedPacket(recipientPage, info, packet, saved, csvPath);
+  } finally {
+    await recipient.close();
+  }
   await info.attach('pdf-change-browser-errors', { body: JSON.stringify(errors), contentType: 'application/json' });
   expect(errors).toEqual([]);
 });
