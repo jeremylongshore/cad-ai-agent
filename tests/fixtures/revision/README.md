@@ -26,6 +26,8 @@ revision/
 
 The synthetic `partitioned_floors` pair has two levels at 0 ft and 12 ft. The issued plan uses feet and has one 200.008 × 10 ft floor outline at each level. The revised plan uses inches and divides each floor into 20 adjacent rooms. The last room upstairs extends by 1 ft along its 10 ft edge. The signed changes are 0 ft² downstairs and +10 ft² upstairs. The saved `v14.json` from the previous scorer records the historical −0.08 and +9.92 ft² results for replay testing.
 
+The synthetic `linear_rounding_tie` pair represents one 10.005-foot pipe, first drawn as one line in feet and then as eleven segments in millimeters. The version 16 schedule records a −0.01 ft delta. Version 17 publishes 10.00 ft for both.
+
 The synthetic `floor_rounding_tie` pair has a 1,100.285 ft² footprint, drawn in feet and then in three adjacent bays in inches. The archived version 15 JSON records a +0.01 ft² difference. A fresh comparison rounds both sides to 1,100.28 ft².
 
 ## Taxonomy

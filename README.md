@@ -568,6 +568,8 @@ cad-analyze compare-takeoff before.dxf after.dxf --unit ft --output evidence.jso
 Both drawings need known DXF units. They may use different units. The report compares
 model-space drawn lengths by layer, direct block placements by block name,
 and detected room area by floor elevation. A positive delta means the revision gained quantity.
+Version 17 totals the path lengths on each layer before converting and rounding. At a half hundredth it chooses the even hundredth when the uncertainty from drawing and conversion precision is narrower than 0.01 of the output unit. A 10.005-foot pipe therefore displays as 10.00 ft whether drawn as one line in feet or eleven in millimeters. Existing review packets use their recorded measurement version.
+
 Version 16 resolves half-hundredth floor areas consistently across drawing units. For example, 1,100.285 ft² rounds to 1,100.28 ft² and 1,100.295 ft² rounds to 1,100.30 ft². When the two neighboring representable area values straddle a rounding boundary, the schedule chooses the even hundredth. This rule applies only while that interval is narrower than 0.01 in the chosen area unit. Saved version 15 totals replay with their original rounding.
 
 Version 15 keeps each measured room’s area at full measurement precision in the schedule evidence. It sums those areas by floor, rounds each floor total to two decimal places in the requested unit, then subtracts the issued total from the revised total. For example, twenty rooms of 100.004 ft² each occupy 2,000.08 ft². Dividing a floor into those rooms leaves its area unchanged. Saved reviews made with version 14 or earlier still verify using their original rounding.

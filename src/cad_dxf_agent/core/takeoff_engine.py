@@ -12,7 +12,10 @@ from __future__ import annotations
 import math
 from collections import Counter
 from collections.abc import Callable
+from decimal import ROUND_HALF_EVEN, Decimal
+from functools import reduce
 from itertools import pairwise
+from operator import add
 
 from ezdxf.lldxf.validator import make_table_key
 from ezdxf.math import arc_angle_span_deg
@@ -81,6 +84,7 @@ def generate_takeoff(
     linear_types: frozenset[EntityType] = PATH_TYPES,
     spatial_lengths: bool = True,
     native_table_names: bool = True,
+    stable_linear_quantities: bool = True,
     round_room_areas: bool = True,
 ) -> TakeoffReport:
     """Generate a comprehensive takeoff report from a drawing.
@@ -92,6 +96,7 @@ def generate_takeoff(
         join_mm: Room boundary tolerance in millimeters. Defaults to 0.5 mm for physical
             reports or 0.5 drawing units for native reports.
         native_table_names: Use DXF table identity before rounding layer quantities.
+        stable_linear_quantities: Accumulate and round layer lengths using schedule version 17.
         round_room_areas: Round each room for standalone reports and historical schedules.
         full_evidence: Include every contributing linear handle in the report.
         spatial_lengths: Include elevation and ordinary 3D polylines (schedule version 4).
@@ -150,6 +155,7 @@ def generate_takeoff(
             full_evidence=full_evidence,
             linear_types=linear_types,
             spatial_lengths=spatial_lengths,
+            stable_linear_quantities=stable_linear_quantities,
             name_key=make_table_key if native_table_names else str.casefold,
         )
     )
@@ -254,6 +260,24 @@ def is_measured_path(
     return True
 
 
+def round_takeoff_quantity(native_total: float, *, factor: float = 1.0) -> Decimal:
+    """Resolve a midpoint to the even hundredth within the precision of a published total."""
+    total = native_total * factor
+    if math.ulp(total) < 0.005:
+        low = math.nextafter(native_total, -math.inf)
+        high = math.nextafter(native_total, math.inf)
+        if factor != 1.0:
+            # Conversion rounds a second time. Carry the native interval into the output unit.
+            low = math.nextafter(low * factor, -math.inf)
+            high = math.nextafter(high * factor, math.inf)
+        if high - low < 0.01:
+            lower, upper = round(low, 2), round(high, 2)
+            if lower != upper:
+                midpoint = (Decimal(str(lower)) + Decimal(str(upper))) / 2
+                return midpoint.quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)
+    return Decimal(str(round(total, 2)))
+
+
 def _measure_linear(
     context: DrawingContext,
     *,
@@ -262,13 +286,14 @@ def _measure_linear(
     full_evidence: bool = False,
     linear_types: frozenset[EntityType] = PATH_TYPES,
     spatial_lengths: bool = True,
+    stable_linear_quantities: bool = True,
     name_key: Callable[[str], str] = make_table_key,
 ) -> list[TakeoffItem]:
     """Measure each layer, retaining incomplete scopes and their source geometry."""
     items: list[TakeoffItem] = []
     missing: dict[str, list[UnmeasuredPath]] = {}
     partial: dict[str, list[TakeoffReportItem]] = {}
-    layer_lengths: dict[str, float] = {}
+    layer_lengths: dict[str, list[float]] = {}
     layer_handles: dict[str, list[str]] = {}
 
     # Allocate 0.0005 output units per layer before rounding its total to two
@@ -306,16 +331,21 @@ def _measure_linear(
         if length <= 0:
             continue
 
-        layer_lengths[entity.layer] = layer_lengths.get(entity.layer, 0) + length
+        layer_lengths.setdefault(entity.layer, []).append(length)
         layer_handles.setdefault(entity.layer, []).append(entity.handle)
 
-    for layer, total_length in sorted(layer_lengths.items()):
+    for layer, lengths in sorted(layer_lengths.items()):
+        if stable_linear_quantities:
+            quantity = float(round_takeoff_quantity(math.fsum(lengths), factor=factor))
+        else:
+            # Versions 1–16 added each path in source order.
+            quantity = round(reduce(add, lengths, 0.0) * factor, 2)
         handles = layer_handles.get(layer, [])
         key = name_key(layer)
         item = TakeoffReportItem(
             name=f"Linear on '{layer}'",
             category=TakeoffCategory.LINEAR,
-            quantity=round(total_length * factor, 2),
+            quantity=quantity,
             unit=unit or "drawing_units",
             source_layer=layer,
             entity_handles=handles if full_evidence or key in missing else handles[:20],

@@ -1,0 +1,75 @@
+{
+  "version": 16,
+  "unit": "ft",
+  "join_mm": 0.5,
+  "before": {
+    "filename": "issued.dxf",
+    "sha256": "acf95d31524b8efb22064dc1d713f3a953d105401c2d296f1c1ebeef613cd84f",
+    "layout": "Model",
+    "drawing_unit": "feet",
+    "excluded_paper_entities": 0,
+    "unmeasured_model_entities": {},
+    "unsupported_types_in_file": [],
+    "room_warnings": []
+  },
+  "after": {
+    "filename": "revised.dxf",
+    "sha256": "3b7abd56f994b6be5f898149736f09fb4768ae2516187ed3bdec19b2899e18d6",
+    "layout": "Model",
+    "drawing_unit": "millimeters",
+    "excluded_paper_entities": 0,
+    "unmeasured_model_entities": {},
+    "unsupported_types_in_file": [],
+    "room_warnings": []
+  },
+  "rows": [
+    {
+      "row_id": "05270ef5a6505094ca929f7b2112d765a23d387b0dc16d38488c288dcd895a51",
+      "category": "linear",
+      "scope": "PIPE",
+      "unit": "ft",
+      "before": 10.01,
+      "after": 10.0,
+      "delta": -0.01,
+      "status": "changed",
+      "before_items": [
+        {
+          "name": "Linear on 'PIPE'",
+          "category": "linear",
+          "quantity": 10.01,
+          "unit": "ft",
+          "source_layer": "PIPE",
+          "zone_id": null,
+          "entity_handles": [
+            "2F"
+          ],
+          "notes": "1 segment(s)"
+        }
+      ],
+      "after_items": [
+        {
+          "name": "Linear on 'PIPE'",
+          "category": "linear",
+          "quantity": 10.0,
+          "unit": "ft",
+          "source_layer": "PIPE",
+          "zone_id": null,
+          "entity_handles": [
+            "2F",
+            "30",
+            "31",
+            "32",
+            "33",
+            "34",
+            "35",
+            "36",
+            "37",
+            "38",
+            "39"
+          ],
+          "notes": "11 segment(s)"
+        }
+      ]
+    }
+  ]
+}
