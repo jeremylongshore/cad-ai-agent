@@ -3132,12 +3132,13 @@ def pdf_redline(
     slot: int | None = Form(None, ge=1),
     handle: str | None = Form(None, max_length=64),
     approved: UploadFile | None = File(None),
+    locate: bool = Form(False),
     user: dict = Depends(get_user),
 ):
     from .redline import review_native_edit
 
     source, _ = _session_pdf(session_id, user["uid"])
-    return review_native_edit(source, drawing, page, slot, handle, approved)
+    return review_native_edit(source, drawing, page, slot, handle, approved, locate=locate)
 
 
 @app.post("/api/pdf/label")

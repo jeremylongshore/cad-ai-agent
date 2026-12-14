@@ -58,47 +58,49 @@ def _region(api, annot, transform, frame: PageFrame) -> Rectangle | None:
 
 def read_page_markups(source: Path, number: int) -> PageMarkups:
     with open_pdf_page(source, number) as (frame, page):
-        import pypdfium2.raw as api
+        return page_markups(frame, page)
 
-        names = (
-            "Text",
-            "FreeText",
-            "Line",
-            "Square",
-            "Circle",
-            "Polygon",
-            "PolyLine",
-            "Highlight",
-            "Underline",
-            "Squiggly",
-            "StrikeOut",
-            "Stamp",
-            "Caret",
-            "Ink",
-            "Redact",
-        )
-        subtypes = {getattr(api, "FPDF_ANNOT_" + name.upper()): name for name in names}
-        transform = pdf_display_transform(page.get_bbox(), page.get_rotation())
-        markups = []
-        for index in range(api.FPDFPage_GetAnnotCount(page)):
-            annot = api.FPDFPage_GetAnnot(page, index)
-            if not annot:
-                continue
-            try:
-                subtype = subtypes.get(api.FPDFAnnot_GetSubtype(annot))
-                flags = api.FPDFAnnot_GetFlags(annot)
-                if subtype and not flags & (
-                    api.FPDF_ANNOT_FLAG_HIDDEN | api.FPDF_ANNOT_FLAG_NOVIEW
-                ):
-                    markups.append(
-                        PdfMarkup(
-                            slot=index + 1,
-                            subtype=subtype,
-                            author=_string(api, annot, b"T"),
-                            contents=_string(api, annot, b"Contents"),
-                            region=_region(api, annot, transform, frame),
-                        )
+
+def page_markups(frame: PageFrame, page) -> PageMarkups:
+    import pypdfium2.raw as api
+
+    names = (
+        "Text",
+        "FreeText",
+        "Line",
+        "Square",
+        "Circle",
+        "Polygon",
+        "PolyLine",
+        "Highlight",
+        "Underline",
+        "Squiggly",
+        "StrikeOut",
+        "Stamp",
+        "Caret",
+        "Ink",
+        "Redact",
+    )
+    subtypes = {getattr(api, "FPDF_ANNOT_" + name.upper()): name for name in names}
+    transform = pdf_display_transform(page.get_bbox(), page.get_rotation())
+    markups = []
+    for index in range(api.FPDFPage_GetAnnotCount(page)):
+        annot = api.FPDFPage_GetAnnot(page, index)
+        if not annot:
+            continue
+        try:
+            subtype = subtypes.get(api.FPDFAnnot_GetSubtype(annot))
+            flags = api.FPDFAnnot_GetFlags(annot)
+            if subtype and not flags & (api.FPDF_ANNOT_FLAG_HIDDEN | api.FPDF_ANNOT_FLAG_NOVIEW):
+                markups.append(
+                    PdfMarkup(
+                        slot=index + 1,
+                        subtype=subtype,
+                        author=_string(api, annot, b"T"),
+                        contents=_string(api, annot, b"Contents"),
+                        region=_region(api, annot, transform, frame),
                     )
-            finally:
-                api.FPDFPage_CloseAnnot(annot)
-        return PageMarkups(frame=frame, markups=markups)
+                )
+        finally:
+            api.FPDFPage_CloseAnnot(annot)
+    return PageMarkups(frame=frame, markups=markups)

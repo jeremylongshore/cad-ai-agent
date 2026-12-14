@@ -201,7 +201,20 @@ cad-analyze review-redline "$seed/comments.pdf" "$seed/issued.dxf" --approve sto
 
 The first command proposes renaming handle `32` from STORE to ARCHIVE. The second writes the new DXF and prints a receipt with its SHA-256 and affected handle. To resolve the duplicate TAG on the Detail layout, use `--page 2 --slot 2 --handle 39` when previewing. Exit status 0 means ready or applied, 1 means the markup needs review, and 2 indicates an input or replay error. Existing output files are preserved.
 
+### Locate a PDF comment in model coordinates
 
+With the comment selected and its native DXF open under **Native DXF edit**, choose **Locate comment in model**. Expand **Registration controls** to inspect each shared label, its native handle, and both sets of coordinates. **Save comment location** downloads the source hashes, the displayed PDF rectangle and its four native model corners. Location is read-only.
+
+The fit uses exact, unique plotted text labels and baseline-left native model-space `TEXT` in the XY plane. At least four distinct labels must span the view. Dropping any one label must predict its position within one displayed PDF page unit. The whole comment must lie inside the control polygon. Duplicate labels are listed and excluded. A scan, a drawing with too few labels, or views with conflicting scales can return **needs_review**. Check the registration against the intended viewport on multi-view sheets.
+
+To reproduce the included cropped, rotated sheet:
+
+```bash
+seed=tests/fixtures/revision/registration
+cad-analyze locate-redline "$seed/grid.pdf" "$seed/grid.dxf" --page 1 --slot 1 --save-report grid-location.json
+```
+
+The first corner is X 430, Y 1480 millimetres. Slot 2 straddles the grid boundary and returns review status (exit 1).
 
 A new working DXF carries its PDF import status when geometry is missing or coverage
 could not be assessed. Automatic whole-drawing takeoff then asks for source review.

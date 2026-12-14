@@ -515,3 +515,39 @@ test('resolve a duplicate PDF redline and approve its native DXF copy', { tag: '
   expect(texts.get('33')).toBe('TAG');
   expect(texts.get('32')).toBe('STORE');
 });
+
+test('locate a cropped PDF comment in the native model and abstain outside the grid', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const seed = path.join(FIXTURES, 'revision', 'registration');
+  const errors = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto('/');
+  await page.getByTestId('file-upload-input').setInputFiles(path.join(seed, 'grid.pdf'));
+  const panel = page.getByLabel('PDF source', { exact: true });
+  const { click, download } = pdfActions(panel, page, info);
+  await click('Review markups');
+  async function locate(comment) {
+    await panel.getByRole('listitem').filter({ hasText: comment }).getByRole('button', { name: 'Show on sheet' }).click();
+    await panel.getByLabel('Original DXF').setInputFiles(path.join(seed, 'grid.dxf'));
+    await click('Locate comment in model');
+  }
+  await locate('Check enclosed footing');
+  const location = panel.getByRole('region', { name: 'Native comment location' });
+  await expect(location).toContainText('4 shared control labels');
+  await location.getByText('Registration controls').click();
+  await expect(location).toContainText('Column A4 · 32 · sheet (130, 40) · model (140, 1500)');
+  await expect(location).toContainText('Duplicate labels excluded: OFFICE');
+  await download('Save comment location', 'grid-location.json');
+  const saved = JSON.parse(await readFile(info.outputPath('grid-location.json'), 'utf8'));
+  expect(saved.model_corners).toEqual([[430, 1480], [400, 1500], [420, 1530], [450, 1510]]);
+  expect(saved.markup.region).toEqual([60, 80, 70, 90]);
+  expect(saved.drawing_sha256).toBe(createHash('sha256').update(await readFile(path.join(seed, 'grid.dxf'))).digest('hex'));
+  await info.attach('grid model location', { body: await page.screenshot(), contentType: 'image/png' });
+  await locate('Check outside footing');
+  await expect(location).toContainText('whole comment must lie inside');
+  await download('Save comment location', 'grid-outside.json');
+  const outside = JSON.parse(await readFile(info.outputPath('grid-outside.json'), 'utf8'));
+  expect(outside.status).toBe('needs_review');
+  expect(outside.model_corners).toBeNull();
+  await expect(panel.getByRole('button', { name: 'Approve and download DXF' })).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

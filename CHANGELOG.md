@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Locate a PDF comment in native DXF model coordinates using shared plotted labels. The workstation and CLI report the control handles, held-out error and mapped corners, and flag comments outside the supported area.
+
 - Preview native DXF edits from PDF comments in the workstation or with `cad-analyze review-redline`. Review duplicate handles, verify the marked sheet and drawing, then approve a separate edited copy.
 
 - Read and locate native review comments on the original PDF sheet. Export the page’s comments and highlighted bounds from the workstation or with `cad-analyze pdf-markups`.

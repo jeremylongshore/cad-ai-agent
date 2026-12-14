@@ -22,3 +22,25 @@ def test_redline_session_scope_and_native_source(client, auth_user):
     )
     auth_user["uid"] = "different-cad-reviewer"
     assert client.post(url, data=params, files=files).status_code == 404
+
+
+def test_location_is_source_scoped_and_read_only(client, auth_user):
+    seed = Path(__file__).parents[1] / "fixtures/revision/registration"
+    pdf = (seed / "grid.pdf").read_bytes()
+    upload = client.post("/api/upload", files={"file": ("grid.pdf", pdf, "application/pdf")})
+    params = {"session_id": upload.json()["session_id"], "page": "1", "slot": "1", "locate": "true"}
+    files = {"drawing": ("grid.dxf", (seed / "grid.dxf").read_bytes())}
+    url = "/api/pdf/redline"
+    located = client.post(url, data=params, files=files)
+    assert located.status_code == 200 and located.json()["model_corners"][0] == [430, 1480]
+    assert client.post(url, data={**params, "handle": "32"}, files=files).status_code == 422
+    assert (
+        client.post(
+            url, data=params, files={**files, "approved": ("report.json", located.content)}
+        ).status_code
+        == 422
+    )
+    outside = client.post(url, data={**params, "slot": "2"}, files=files)
+    assert outside.status_code == 200 and outside.json()["model_corners"] is None
+    auth_user["uid"] = "other-reviewer"
+    assert client.post(url, data=params, files=files).status_code == 404

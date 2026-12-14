@@ -5,17 +5,20 @@ export default function NativeRedline({ sessionId, frame, markup }) {
   const [drawing, setDrawing] = useState(null);
   const [handle, setHandle] = useState('');
   const [preview, setPreview] = useState(null);
+  const [location, setLocation] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const live = useRef(false);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const report = preview?.report;
   const stem = drawing?.name.replace(/\.dxf$/i, '') + '-page-' + frame.page + '-mark-' + markup.slot;
-  async function review(apply) {
+  async function review(action) {
+    const apply = action === 'apply';
+    const locate = action === 'locate';
     setBusy(true);
     setError('');
     try {
-      const blob = await reviewNativeRedline(sessionId, drawing, frame.page, markup.slot, handle.trim(), apply && preview.blob);
+      const blob = await reviewNativeRedline(sessionId, drawing, frame.page, markup.slot, locate ? '' : handle.trim(), apply && preview.blob, locate);
       if (!live.current) return;
       if (apply) {
         saveBlob(blob, stem + '-edited.dxf');
@@ -25,7 +28,8 @@ export default function NativeRedline({ sessionId, frame, markup }) {
         if (data.frame.source_sha256 !== frame.source_sha256 || data.frame.page !== frame.page || data.markup.slot !== markup.slot) {
           throw new Error('The source markup changed. Reopen the PDF.');
         }
-        setPreview({ blob, report: data });
+        if (locate) setLocation({ blob, report: data });
+        else setPreview({ blob, report: data });
       }
     } catch (err) {
       if (live.current) setError(err.message);
@@ -37,12 +41,25 @@ export default function NativeRedline({ sessionId, frame, markup }) {
   return <fieldset>
     <legend>Native DXF edit</legend>
     <label>Original DXF <input type="file" accept=".dxf" disabled={busy} onChange={e => {
-      setDrawing(e.target.files[0] || null); selectHandle('');
+      setDrawing(e.target.files[0] || null); selectHandle(''); setLocation(null);
     }} /></label>
     {drawing && <div>
       <label>Target handle (optional) <input value={handle} disabled={busy} onChange={e => selectHandle(e.target.value)} /></label>
-      <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => review(false)}>Preview edit</button>
+      <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => review('preview')}>Preview edit</button>
+      <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => review('locate')}>Locate comment in model</button>
     </div>}
+    {location && <section aria-label="Native comment location">
+      <p>{location.report.message}</p>
+      <p>{location.report.controls.length} shared control labels
+        {location.report.max_held_out_error_page_units != null && ` · maximum held-out error ${location.report.max_held_out_error_page_units.toFixed(2)} page units`}</p>
+      {location.report.controls.length > 0 && <details><summary>Registration controls</summary>
+        <ul>{location.report.controls.map(c => <li key={c.handle}>{c.label} · {c.handle} · sheet ({c.page_xy.join(', ')}) · model ({c.model_xy.join(', ')}){c.held_out_error_page_units != null && ` · error ${c.held_out_error_page_units.toFixed(2)}`}</li>)}</ul>
+      </details>}
+      {location.report.duplicate_labels.length > 0 && <p>Duplicate labels excluded: {location.report.duplicate_labels.join(', ')}</p>}
+      {location.report.model_corners && <p>Model corners ({location.report.model_unit}): {location.report.model_corners.map(
+        ([x, y]) => `(${x.toFixed(2)}, ${y.toFixed(2)})`).join(' · ')}</p>}
+      <button className="btn btn--ghost btn--sm" onClick={() => saveBlob(location.blob, stem + '-location.json')}>Save comment location</button>
+    </section>}
     {report && <>
       {report.messages.map((message, i) => <p key={i}>{message}</p>)}
       {report.candidates.map(target => <p key={target.handle}>
@@ -53,7 +70,7 @@ export default function NativeRedline({ sessionId, frame, markup }) {
       {report.operation && <p>{describe(report.operation, report.model_unit)}</p>}
       <button className="btn btn--ghost btn--sm" onClick={() => saveBlob(preview.blob, stem + '-preview.json')}>Save edit preview</button>
       {report.status === 'ready' && <button className="btn btn--primary btn--sm" disabled={busy}
-        onClick={() => review(true)}>Approve and download DXF</button>}
+        onClick={() => review('apply')}>Approve and download DXF</button>}
     </>}
     {busy && <p role="status">Checking original drawings…</p>}
     {error && <p role="alert">{error}</p>}
