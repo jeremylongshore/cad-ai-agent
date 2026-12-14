@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 
@@ -38,6 +40,14 @@ class TestMainWindowStartup:
         win = MainWindow()
         assert "Entities: -" in win.lbl_entity_count.text()
         assert "Layers: -" in win.lbl_layer_count.text()
+
+    def test_editable_count_excludes_survey_control(self, qapp):
+        from cad_dxf_agent.ui.main_window import MainWindow
+
+        win = MainWindow()
+        win.open_drawing(Path(__file__).parents[1] / "fixtures/revision/locked-survey.dxf")
+        assert win.lbl_entity_count.text() == "Entities: 1/2"
+        win.close()
 
     def test_no_worker_on_init(self, qapp):
         from cad_dxf_agent.ui.main_window import MainWindow

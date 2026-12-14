@@ -1154,7 +1154,7 @@ Customize via environment variable:
 CAD_PROTECTED_LAYERS=TITLE,TITLEBLOCK,SEAL,REVISION,CUSTOM_LAYER
 ```
 
-The editor protects layers locked in the DXF as well as the configured layer names. An edit targeting a protected layer is blocked, including an insertion on that layer. If a proposal contains other edits, deselect the blocked operation and choose **Review Selected** to continue.
+The editor protects layers locked in the DXF as well as the configured layer names. An edit targeting a protected layer is blocked, including an insertion on that layer. If a proposal contains other edits, deselect the blocked operation and choose **Review Selected** in the browser or **Apply Selected** on the desktop.
 
 ## Observability (OpenTelemetry)
 

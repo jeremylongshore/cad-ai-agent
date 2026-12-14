@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import ezdxf
 import pytest
 
@@ -219,3 +221,36 @@ class TestGuiSemanticValidation:
         assert any("UPDATED" in t.upper() for t in edited["texts"]), (
             'Edited text should contain "UPDATED"'
         )
+
+
+@pytest.mark.gui
+def test_survey_selection_recovers_after_blocked_plan(qapp, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    from cad_dxf_agent.ui.main_window import MainWindow
+
+    source = Path(__file__).parents[1] / "fixtures/revision/locked-survey.dxf"
+    window = MainWindow()
+    window.open_drawing(source)
+    window.txt_prompt.setPlainText("move 31 by (8,0) then move 32 by (8,0)")
+    window.btn_plan.click()
+    assert window._worker.wait(WORKER_TIMEOUT_MS)
+    qapp.processEvents()
+    locked, editable = window._op_checkboxes
+    assert not window.btn_apply.isEnabled()
+    locked.setChecked(False)
+    assert window.btn_apply.isEnabled()
+    editable.setChecked(False)
+    assert not window.btn_apply.isEnabled()
+    editable.setChecked(True)
+    output = tmp_path / "reviewed.dxf"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(output), ""))
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: QMessageBox.Ok)
+    window.btn_apply.click()
+    assert window._worker.wait(WORKER_TIMEOUT_MS)
+    qapp.processEvents()
+    doc = ezdxf.readfile(output)
+    assert doc.layers.get("Survey Control").is_locked()
+    assert doc.entitydb["31"].dxf.start.x == 0
+    assert doc.entitydb["32"].dxf.start.x == 8
+    window.close()
