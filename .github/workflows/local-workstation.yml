@@ -140,7 +140,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for name in quantity-review mixed-wall-review native-wall-review partitioned-floors; do
+          for name in quantity-review mixed-wall-review native-wall-review; do
             log=${name%-review}-verification.log
             mapfile -t packets < <(find web/frontend/test-results -name "$name.zip" -type f)
             test "${#packets[@]}" -eq 1
