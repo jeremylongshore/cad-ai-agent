@@ -24,14 +24,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
         libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
         libxcb-cursor0 libxcb-xkb1 \
-    && ODA_SIZE=$(stat -c%s /tmp/oda.deb 2>/dev/null || echo 0) \
-    && if [ "$ODA_SIZE" -gt 1000000 ]; then \
-         echo "ODA package looks valid (${ODA_SIZE} bytes) — installing..." \
-         && (dpkg -i /tmp/oda.deb || apt-get install -f -y) \
-         && echo "ODA File Converter installed successfully"; \
-       else \
-         echo "WARNING: oda.deb missing or only ${ODA_SIZE} bytes (expected ~60MB)." \
-         && echo "Skipping ODA install — DWG uploads will return HTTP 422."; \
+    && if [ -f /tmp/oda.deb ]; then \
+         apt-get install -y --no-install-recommends \
+             libopengl0 libegl1 libglib2.0-0 libdbus-1-3 /tmp/oda.deb \
+         && command -v ODAFileConverter; \
        fi \
     && rm -f /tmp/oda.deb \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
@@ -47,6 +43,7 @@ COPY src/ ./src/
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY web/backend/ ./web/backend/
+COPY scripts/verify_oda_install.py ./scripts/verify_oda_install.py
 
 # ─── Runtime ──────────────────────────────────────────────────────────
 # Create XDG_RUNTIME_DIR so Qt6 doesn't emit stderr warnings
@@ -56,6 +53,7 @@ RUN mkdir -p /tmp/runtime-root \
     && chmod 700 /tmp/runtime-root
 
 USER app
+RUN if command -v ODAFileConverter >/dev/null; then python scripts/verify_oda_install.py; fi
 
 ENV PORT=8080
 EXPOSE 8080
