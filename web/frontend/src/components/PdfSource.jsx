@@ -193,7 +193,7 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration, i
     }
     const [[x1, y1], [x2, y2], a, b] = points;
     const record = { frame, viewport: [Math.min(x1,x2), Math.min(y1,y2), Math.max(x1,x2), Math.max(y1,y2)],
-      reference: [a,b], distance: Number(reference), unit };
+      reference: [a,b], distance: reference.trim(), unit };
     return submit('calibration', () => ({ calibration_json: JSON.stringify({
       schema_version: 1, viewports: [...(calibration?.viewports || []), record],
     }) }));
@@ -259,11 +259,11 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration, i
       </form>}
       {points.length > 0 && <output aria-label="Picked PDF coordinates">{points.map(([x,y]) => `(${Number(x.toFixed(2))}, ${Number(y.toFixed(2))})`).join(' · ')}</output>}
       {!pathMode && points.length > 0 && <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => { setPoints(points.slice(0,-1)); setError(''); }}>Undo point</button>}
-      {mode === 'scale' && <label>Known distance <input type="number" min="0" step="any" value={reference} disabled={busy} onChange={e => setReference(e.target.value)} /></label>}
+      {mode === 'scale' && <label>Known distance <input type="text" placeholder="12.5 or 12′-6 1/2″" value={reference} disabled={busy} onChange={e => setReference(e.target.value)} /></label>}
       {labelMode && ready && <PdfLabelReview sessionId={sessionId} frame={frame} points={points}
         busy={busy} setBusy={setBusy} save={label => saveEvidence(label, basename + '-page-' + page + '-' + label.field + '.json')} />}
       {!labelMode && <><UnitSelect label={unitLabel[mode]} value={unit} onChange={setUnit} disabled={busy} />
-      <button className="btn btn--primary btn--sm" disabled={busy || !ready || (mode === 'scale' && !(Number(reference) > 0))} onClick={confirm}>
+      <button className="btn btn--primary btn--sm" disabled={busy || !ready || (mode === 'scale' && !reference.trim())} onClick={confirm}>
         {confirmLabel[mode]}
       </button></>}
       <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => start(null)}>Cancel</button>

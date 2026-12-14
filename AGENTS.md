@@ -38,6 +38,8 @@ Save PDF evidence with the measurement command’s `--output` option. Exercise t
 For routed PDF lengths, verify each leg and the total through `measure-path-pdf`. Exercise undo and cancellation in the picker and a leg crossing a conflicting inset between vertices.
 
 For traced PDF areas, test a concave outline and a differently scaled inset entirely inside a deducted opening. Through `cad-analyze measure-area-pdf`, reconcile the gross area, individual deductions and net area in square feet and square metres. Verify the source page and calibration in the JSON and check that touching openings produce no quantity.
+For printed calibration dimensions, use `tests/fixtures/test_pdfs/architectural_opening.pdf`. Confirm the 12′-6 1/2″ reference as 150.5 in, measure the left opening as 1911.35 mm, and replay the exported measurement against the original PDF with the installed CLI.
+
 For the browser PDF ruler, open page 2 of the slab addendum, verify picks after rotating the view, measure the printed 32 ft depth and replay the downloaded evidence using the installed CLI. Check page reload, wrong-source calibration and conflicting viewports.
 
 For saved browser PDF evidence, start on page 1 of the addendum, reopen the CLI calibration and length, then inspect the 32 ft trace on page 2. Check both pages of the marked PDF for the original filename, page, quantity and source hash.

@@ -17,6 +17,7 @@ from ..core.pdf_measure import (
     measure_length,
     measure_path,
     open_pdf_page,
+    parse_reference_distance,
 )
 from ..core.sheet_manifest import save_sidecar
 from ..models.pdf_page import Point
@@ -161,6 +162,7 @@ def cmd_pdf_measure(args: Namespace) -> int:
     try:
         with open_pdf_page(args.source, args.page) as (frame, page):
             if args.command == "calibrate-pdf":
+                distance = parse_reference_distance(args.distance, args.unit)
                 x0, y0, x1, y1 = args.viewport or pick_pdf_points(
                     page, frame, "Select two opposite viewport corners"
                 )
@@ -172,7 +174,7 @@ def cmd_pdf_measure(args: Namespace) -> int:
                     frame=frame,
                     viewport=viewport,
                     reference=((x0, y0), (x1, y1)),
-                    distance=args.distance,
+                    distance=distance,
                     unit=args.unit,
                 )
                 existing = CalibrationSet.read(args.extend, frame).viewports if args.extend else []
@@ -260,7 +262,9 @@ def add_pdf_measure_commands(sub):
         "--extend", type=Path, help="Include viewports from an existing calibration file"
     )
     calibrate.add_argument(
-        "--distance", type=float, required=True, help="Known real-world reference length"
+        "--distance",
+        required=True,
+        help="Known length in --unit or a printed dimension such as 12′-6 1/2″",
     )
     calibrate.add_argument(
         "--output", type=Path, required=True, help="Write a new calibration JSON file"

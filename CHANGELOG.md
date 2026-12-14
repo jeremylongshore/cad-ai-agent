@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Calibrate a PDF detail from printed feet and fractional inches in the workstation or CLI. Saved calibrations contain the normalized numeric distance and can be replayed in another unit.
+
 - Review printed sheet labels directly on the original PDF in the workstation. Pick a region, use local OCR or type the text, and download a confirmed label for sheet matching.
 
 - Match changed PDF sheets in the workstation using reviewed sheet-number and title files. The downloaded report retains the printed regions and source hashes for CLI replay.
