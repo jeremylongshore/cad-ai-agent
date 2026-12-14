@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Enter a printed dimension such as `2 400 mm` when calibrating a PDF. The browser and CLI convert it to the selected reference unit and save the normalized scale.
+
 - Back up the running local drawing library with `cad-analyze backup-library`. The archive restores original drawings, saved edits and their history in a separate workstation. Recovered files carry the snapshot time.
 
 - Rotate, copy, scale and mirror selected entities or native handles with exact dimensions without a model. Rotations and scales accept explicit pivots, and reflections accept a horizontal or vertical coordinate equation.

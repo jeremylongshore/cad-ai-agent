@@ -206,6 +206,8 @@ cad-analyze calibrate-pdf drawing.pdf --page 1 --distance 12 --unit ft --output 
 cad-analyze measure-pdf drawing.pdf --page 1 --calibration plan.json --unit mm --json
 ```
 
+Enter a printed dimension with its unit symbol in **Known distance**, for example `2 400 mm`. With **m** selected, this saves as **2.4 m**. The CLI accepts the same label with `--distance "2 400 mm" --unit m`. Use `mm`, `cm`, `m`, `in`, `ft`, or `yd`. A period marks decimals and spaces can group thousands.
+
 Enter a printed architectural dimension directly in **Known distance** or pass it to
 the CLI as a quoted argument, for example `--distance '12′-6 1/2″' --unit in`.
 That reference saves as **150.5 in**. Straight foot and inch marks, typographic

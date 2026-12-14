@@ -264,7 +264,7 @@ def add_pdf_measure_commands(sub):
     calibrate.add_argument(
         "--distance",
         required=True,
-        help="Known length in --unit or a printed dimension such as 12′-6 1/2″",
+        help="Known length in --unit or a printed dimension such as 2 400 mm or 12′-6 1/2″",
     )
     calibrate.add_argument(
         "--output", type=Path, required=True, help="Write a new calibration JSON file"

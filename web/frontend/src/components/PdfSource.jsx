@@ -259,7 +259,7 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration, i
       </form>}
       {points.length > 0 && <output aria-label="Picked PDF coordinates">{points.map(([x,y]) => `(${Number(x.toFixed(2))}, ${Number(y.toFixed(2))})`).join(' · ')}</output>}
       {!pathMode && points.length > 0 && <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => { setPoints(points.slice(0,-1)); setError(''); }}>Undo point</button>}
-      {mode === 'scale' && <label>Known distance <input type="text" placeholder="12.5 or 12′-6 1/2″" value={reference} disabled={busy} onChange={e => setReference(e.target.value)} /></label>}
+      {mode === 'scale' && <label>Known distance <input type="text" placeholder="2 400 mm or 12′-6 1/2″" value={reference} disabled={busy} onChange={e => setReference(e.target.value)} /></label>}
       {labelMode && ready && <PdfLabelReview sessionId={sessionId} frame={frame} points={points}
         busy={busy} setBusy={setBusy} save={label => saveEvidence(label, basename + '-page-' + page + '-' + label.field + '.json')} />}
       {!labelMode && <><UnitSelect label={unitLabel[mode]} value={unit} onChange={setUnit} disabled={busy} />
