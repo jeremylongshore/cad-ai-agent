@@ -386,40 +386,53 @@ test('review printed text on the original PDF and match the revised sheet', { ta
   expect(errors).toEqual([]);
 });
 
-test('calibrate from a printed architectural dimension and reopen the metric opening', { tag: '@seeded-workstation' }, async ({ page }, info) => {
-  const source = path.join(FIXTURES, 'test_pdfs', 'architectural_opening.pdf');
-  await page.goto('/');
-  await page.getByTestId('file-upload-input').setInputFiles(source);
-  const panel = page.getByLabel('PDF source', { exact: true });
-  const { click, trace, download } = pdfActions(panel, page, info);
-  await click('Calibrate viewport');
-  await trace([[30, 48], [290, 210], [50, 84], [250, 84]]);
-  const input = panel.getByLabel('Known distance');
-  await panel.getByLabel('Reference unit').selectOption('in');
-  await input.fill('12′-6 1/0″');
-  await click('Confirm scale');
-  await expect(panel.getByRole('alert')).toContainText('Enter a positive distance');
-  await expect(panel.getByText('Page has no calibrated viewport')).toBeVisible();
-  await expect(panel.getByLabel('Picked PDF coordinates')).toContainText('(250, 84)');
-  await input.fill('12′-6 ½″');
-  await click('Confirm scale');
-  await expect(panel.getByText('1 calibrated viewport on this page')).toBeVisible();
-  await download('Save calibration', 'opening-calibration.json');
-  const scale = JSON.parse(await readFile(info.outputPath('opening-calibration.json'), 'utf8'));
-  expect(scale.viewports).toHaveLength(1);
-  expect(scale.viewports[0]).toMatchObject({ distance: 150.5, unit: 'in', reference: [[50, 84], [250, 84]] });
+for (const trial of [
+  {
+    name: 'calibrate from a printed architectural dimension and reopen the metric opening',
+    source: 'architectural_opening.pdf', unit: 'in', label: '12′-6 ½″',
+    invalid: '12′-6 1/0″', normalized: 150.5, measured: 1911.35,
+  },
+  {
+    name: 'calibrate a metric opening from its printed millimeter span',
+    source: 'metric_opening.pdf', unit: 'm', label: '2 400 mm',
+    invalid: '2,400 mm', normalized: 2.4, measured: 1200,
+  },
+]) {
+  test(trial.name, { tag: '@seeded-workstation' }, async ({ page }, info) => {
+    const source = path.join(FIXTURES, 'test_pdfs', trial.source);
+    await page.goto('/');
+    await page.getByTestId('file-upload-input').setInputFiles(source);
+    const panel = page.getByLabel('PDF source', { exact: true });
+    const { click, trace, download } = pdfActions(panel, page, info);
+    await click('Calibrate viewport');
+    await trace([[30, 48], [290, 210], [50, 84], [250, 84]]);
+    const input = panel.getByLabel('Known distance');
+    await panel.getByLabel('Reference unit').selectOption(trial.unit);
+    await input.fill(trial.invalid);
+    await click('Confirm scale');
+    await expect(panel.getByRole('alert')).toContainText('Enter a positive distance');
+    await expect(panel.getByText('Page has no calibrated viewport')).toBeVisible();
+    await expect(panel.getByLabel('Picked PDF coordinates')).toContainText('(250, 84)');
+    await input.fill(trial.label);
+    await click('Confirm scale');
+    await expect(panel.getByText('1 calibrated viewport on this page')).toBeVisible();
+    await download('Save calibration', 'opening-calibration.json');
+    const scale = JSON.parse(await readFile(info.outputPath('opening-calibration.json'), 'utf8'));
+    expect(scale.viewports).toHaveLength(1);
+    expect(scale.viewports[0]).toMatchObject({ distance: trial.normalized, unit: trial.unit, reference: [[50, 84], [250, 84]] });
 
-  await click('Measure length');
-  await trace([[50, 178], [150, 178]]);
-  await panel.getByLabel('Length unit').selectOption('mm');
-  await click('Calculate length');
-  await expect(panel.getByText('1911.35 mm', { exact: true })).toBeVisible();
-  await download('Save measurement', 'opening-measurement.json');
-  const measured = JSON.parse(await readFile(info.outputPath('opening-measurement.json'), 'utf8'));
-  expect(measured.calibrations).toEqual(scale.viewports);
-  expect(measured.physical_length).toBeCloseTo(1911.35, 8);
-  await panel.getByLabel('Open measurement').setInputFiles(info.outputPath('opening-measurement.json'));
-  await expect(panel.getByText('Verified saved measurement · Page 1')).toBeVisible();
-  await download('Save marked PDF', 'opening-review.pdf', 'application/pdf');
-  await info.attach('issued-opening.pdf', { path: source, contentType: 'application/pdf' });
-});
+    await click('Measure length');
+    await trace([[50, 178], [150, 178]]);
+    await panel.getByLabel('Length unit').selectOption('mm');
+    await click('Calculate length');
+    await expect(panel.getByText(trial.measured + ' mm', { exact: true })).toBeVisible();
+    await download('Save measurement', 'opening-measurement.json');
+    const measured = JSON.parse(await readFile(info.outputPath('opening-measurement.json'), 'utf8'));
+    expect(measured.calibrations).toEqual(scale.viewports);
+    expect(measured.physical_length).toBeCloseTo(trial.measured, 8);
+    await panel.getByLabel('Open measurement').setInputFiles(info.outputPath('opening-measurement.json'));
+    await expect(panel.getByText('Verified saved measurement · Page 1')).toBeVisible();
+    await download('Save marked PDF', 'opening-review.pdf', 'application/pdf');
+    await info.attach('issued-opening.pdf', { path: source, contentType: 'application/pdf' });
+  });
+}

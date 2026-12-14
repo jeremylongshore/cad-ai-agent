@@ -44,35 +44,62 @@ _DIMENSION = re.compile(
 _DIMENSION_MARKS = str.maketrans({"′": "'", "’": "'", "″": '"', "”": '"', "⁄": "/"})
 
 
+# Integer micrometers keep a printed decimal or fraction exact through unit conversion.
+_MICROMETERS = {
+    "mm": 1000,
+    "cm": 10_000,
+    "m": 1_000_000,
+    "in": 25_400,
+    "ft": 304_800,
+    "yd": 914_400,
+}
+_UNIT_SUFFIX = re.compile(r"(?:mm|cm|m|in|ft|yd)\Z")
+_GROUPED_DECIMAL = re.compile(r"[0-9]{1,3}(?:[ \u00a0\u2009\u202f][0-9]{3})+(?:\.[0-9]+)?")
+
+
+def _printed_distance(text: str, unit: Unit) -> float:
+    dimension = text.strip().translate(_DIMENSION_MARKS)
+    suffix = _UNIT_SUFFIX.search(dimension)
+    if suffix:
+        dimension = dimension[: suffix.start()].rstrip()
+        if _GROUPED_DECIMAL.fullmatch(dimension):
+            dimension = "".join(dimension.split())
+
+    # Expand only a terminal fraction so 6½ becomes 6 1/2, never 61/2.
+    dimension = re.sub(
+        r'([¼½¾⅐-⅞])(?=\s*"?$)',
+        lambda match: " " + unicodedata.normalize("NFKC", match[1]).replace("⁄", "/"),
+        dimension,
+    ).strip()
+    feet = _FEET.fullmatch(dimension)
+    if feet and not suffix:
+        return float(12 * Fraction(feet[1])) * conversion_factor(DrawingUnit.INCHES, UNITS[unit])
+
+    parts = _DIMENSION.fullmatch(dimension)
+    if not parts or (parts["feet"] and not parts["inch_mark"]):
+        raise ValueError("Invalid dimension")
+    amount = Fraction(parts["decimal"] or parts["fraction"]) + int(parts["whole"] or 0)
+    if suffix:
+        if parts["inch_mark"]:
+            raise ValueError("Conflicting dimension units")
+        return float(amount * _MICROMETERS[suffix[0]] / _MICROMETERS[unit])
+    if parts["inch_mark"]:
+        inches = amount + 12 * int(parts["feet"] or 0)
+        return float(inches) * conversion_factor(DrawingUnit.INCHES, UNITS[unit])
+    return float(amount)
+
+
 def parse_reference_distance(text: str, unit: Unit) -> float:
-    """Read a number or fraction in the selected unit, or convert a marked dimension."""
+    """Read a selected-unit quantity or convert a dimension with explicit drawing units."""
     try:
         distance = float(text)
     except ValueError:
-        dimension = text.strip().translate(_DIMENSION_MARKS)
-        # Expand only a terminal fraction so 6½ becomes 6 1/2, never 61/2.
-        dimension = re.sub(
-            r'([¼½¾⅐-⅞])(?=\s*"?$)',
-            lambda match: " " + unicodedata.normalize("NFKC", match[1]).replace("⁄", "/"),
-            dimension,
-        ).strip()
-        feet = _FEET.fullmatch(dimension)
-        parts = _DIMENSION.fullmatch(dimension)
         try:
-            factor = conversion_factor(DrawingUnit.INCHES, UNITS[unit])
-            if feet:
-                total = 12 * Fraction(feet[1])
-            elif parts and (parts["inch_mark"] or not parts["feet"]):
-                total = Fraction(parts["decimal"] or parts["fraction"])
-                total += 12 * int(parts["feet"] or 0) + int(parts["whole"] or 0)
-                if not parts["inch_mark"]:
-                    factor = 1.0
-            else:
-                raise ValueError
-            distance = float(total) * factor
+            distance = _printed_distance(text, unit)
         except (ValueError, ZeroDivisionError, OverflowError) as exc:
             raise ValueError(
-                "Enter a positive distance in the selected unit or a dimension such as 12′-6 1/2″."
+                "Enter a positive distance in the selected unit or a labelled dimension "
+                "such as 2 400 mm or 12′-6 1/2″."
             ) from exc
     if not math.isfinite(distance) or distance <= 0:
         raise ValueError("Reference distance must be positive and finite.")

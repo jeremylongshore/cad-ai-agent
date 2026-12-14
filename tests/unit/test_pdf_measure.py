@@ -158,6 +158,14 @@ def test_abstain(plans, tmp_path, capsys, line, page, message):
         ("1′-0″", "m", 0.3048),
         (".75″", "in", 0.75),
         ("1.4e2", "mm", 140),
+        ("2 400 mm", "m", 2.4),
+        ("240cm", "m", 2.4),
+        ("1\u202f200\u2009000.5 mm", "mm", 1200000.5),
+        ("2\u00a0400 mm", "cm", 240),
+        ("0.3048 m", "ft", 1),
+        ("1½ ft", "in", 18),
+        ("4-3/4 in", "mm", 120.65),
+        ("2 yd", "ft", 6),
     ],
 )
 def test_reference_dimension_in_selected_unit(text, unit, expected):
@@ -167,6 +175,17 @@ def test_reference_dimension_in_selected_unit(text, unit, expected):
 @pytest.mark.parametrize(
     "text",
     [
+        "2,400 mm",
+        "2 40 mm",
+        "1 ft 2 in",
+        "1′ in",
+        "5″ mm",
+        "1 m mm",
+        "1:100 m",
+        "1 1/0 mm",
+        "0 mm",
+        "2 Mm",
+        "4 mm²",
         "12′-6 1/0″",
         "12-6",
         "1/4″ = 1′-0″",
@@ -193,6 +212,15 @@ def test_printed_reference_exports_the_same_calibration_as_decimal(plans, tmp_pa
     assert calibrate(plans, decimal, distance=150.5, unit="in") == 0
     assert printed.read_bytes() == decimal.read_bytes()
     assert json.loads(printed.read_bytes())["viewports"][0]["distance"] == 150.5
+
+
+def test_metric_reference_is_identical_to_an_explicit_selected_unit_calibration(plans, tmp_path):
+    reference = tmp_path / "decimal.json"
+    assert calibrate(plans, reference, distance=2.4, unit="m") == 0
+    for i, label in enumerate(("2 400 mm", "240 cm", "2.4 m")):
+        actual = tmp_path / f"label-{i}.json"
+        assert calibrate(plans, actual, distance=label, unit="m") == 0
+        assert actual.read_bytes() == reference.read_bytes()
 
 
 def test_changed_source_stale_or_invalid_record_and_collision(plans, tmp_path, capsys):
