@@ -1320,7 +1320,6 @@ def _library_quantity_review(
     from ezdxf.lldxf.const import DXFError
 
     from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
-    from cad_dxf_agent.core.takeoff_review import schedule_digest
 
     names = _stage_quantity_originals(body, uid, work)
     try:
@@ -1334,7 +1333,7 @@ def _library_quantity_review(
     except (ValueError, DXFError) as exc:
         raise HTTPException(422, str(exc)) from exc
     schedule.before.filename, schedule.after.filename = names
-    return QuantityReview(schedule=schedule, schedule_sha256=schedule_digest(schedule))
+    return QuantityReview.from_schedule(schedule)
 
 
 @app.post("/api/documents/quantities")

@@ -449,6 +449,18 @@ test('library comparison keeps the active drawing and exports both forms of chan
     for (const [entry, fixture] of [['before.dxf', 'master.dxf'], ['after.dxf', 'revision.dxf']]) {
       expect(execFileSync('unzip', ['-p', packetPath, entry]).equals(fs.readFileSync(path.join(issued, fixture)))).toBe(true);
     }
+    const offlineTable = execFileSync('unzip', ['-p', packetPath, 'quantities.html'], { encoding: 'utf8' });
+    const offlinePage = await page.context().newPage();
+    try {
+      await offlinePage.setContent(offlineTable);
+      const corrected = offlinePage.getByRole('row').filter({ hasText: 'STRUCTURAL' });
+      await expect(corrected).toContainText('Exclude 2.8 ft of temporary work.');
+      await expect(corrected.getByRole('link', { name: 'Page 2', exact: true })).toHaveAttribute('href', 'changes.pdf#page=2');
+      await expect(corrected.getByRole('link', { name: 'Page 3', exact: true })).toHaveAttribute('href', 'changes.pdf#page=3');
+      await testInfo.attach('offline-quantity-table', { body: offlineTable, contentType: 'text/html' });
+    } finally {
+      await offlinePage.close();
+    }
     const originalViewport = page.viewportSize();
     const quantity = dialog.getByRole('cell', { name: '19375.04', exact: true }).first();
     for (const [width, height] of [[1280, 720], [390, 844]]) {

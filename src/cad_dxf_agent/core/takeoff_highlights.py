@@ -26,7 +26,13 @@ from .takeoff_comparison import (
     QuantitySource,
     RoomReviewSource,
 )
-from .takeoff_review import QuantityReview, ReviewAction, reviewed_amounts, verified_source_drawings
+from .takeoff_review import (
+    QuantityPageIndex,
+    QuantityReview,
+    ReviewAction,
+    reviewed_amounts,
+    verified_source_drawings,
+)
 
 if TYPE_CHECKING:
     from matplotlib.figure import Figure
@@ -304,12 +310,13 @@ def render_row_previews(
 
 
 def _draw_index(
-    pdf, review: QuantityReview, rows: list[QuantityDelta], latest: dict[str, ReviewAction]
+    pdf, review: QuantityReview, index: QuantityPageIndex, latest: dict[str, ReviewAction]
 ) -> None:
     from matplotlib.figure import Figure
 
-    per_page = 16
-    index_pages = max(1, (len(rows) + per_page - 1) // per_page)
+    rows = index.rows
+    per_page = index.rows_per_page
+    index_pages = index.index_pages
     schedule = review.schedule
     for sheet in range(index_pages):
         page = Figure(figsize=(11.7, 8.3), facecolor="white")
@@ -345,7 +352,7 @@ def _draw_index(
             action = latest.get(row.row_id)
             decision = action.decision if action and action.decision != "reopened" else "pending"
             _, _, reviewed = reviewed_amounts(row, action)
-            first = index_pages + 2 * i + 1
+            first = index.before_page(i)
             scope = " ".join(row.scope.split())
             page.text(0.07, y, scope if len(scope) <= 28 else scope[:27] + "…", size=9)
             page.text(0.33, y, row.row_id[:12], family="monospace", size=8)
@@ -409,14 +416,13 @@ def render_source_highlights(
         ) from exc
     schedule = review.schedule
     latest = review.latest()
-    rows = (
-        [review.find_row(row_id)]
-        if row_id is not None
-        else [r for r in schedule.rows if r.status != "unchanged" or r.row_id in latest]
-    )
     with _render_context(), PdfPages(staging, metadata={"CreationDate": None}) as pdf:
         if row_id is None:
-            _draw_index(pdf, review, rows, latest)
+            index = review.page_index()
+            _draw_index(pdf, review, index, latest)
+            rows = index.rows
+        else:
+            rows = [review.find_row(row_id)]
         if rows:
             sources = (
                 (_SourceCanvas(ezdxf.readfile(first)), schedule.before, True),
