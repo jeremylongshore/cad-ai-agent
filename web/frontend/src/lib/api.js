@@ -458,6 +458,21 @@ export async function matchSheetSets(before, after, pairs, savedReport, beforeLa
   return { file, report: JSON.parse(await file.text()) };
 }
 
+export async function reviewNativeRedline(sessionId, drawing, page, slot, handle, approved) {
+  const body = new FormData();
+  body.append('session_id', sessionId);
+  body.append('drawing', drawing);
+  if (approved) {
+    body.append('approved', approved, 'preview.json');
+  } else {
+    body.append('page', String(page));
+    body.append('slot', String(slot));
+    if (handle) body.append('handle', handle);
+  }
+  const res = await request('/api/pdf/redline', { method: 'POST', body, _timeout: UPLOAD_TIMEOUT_MS });
+  return res.blob();
+}
+
 export async function loadPdfMarkups(sessionId, page) {
   const res = await request(`/api/pdf/markups?session_id=${encodeURIComponent(sessionId)}&page=${page}`);
   return res.json();

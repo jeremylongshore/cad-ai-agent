@@ -474,3 +474,44 @@ test('locate native PDF review comments on their issued sheet', { tag: '@seeded-
   await expect(pump).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('resolve a duplicate PDF redline and approve its native DXF copy', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const seed = path.join(FIXTURES, 'revision', 'redline');
+  await page.goto('/');
+  await page.getByTestId('file-upload-input').setInputFiles(path.join(seed, 'comments.pdf'));
+  const panel = page.getByLabel('PDF source', { exact: true });
+  const { click, download } = pdfActions(panel, page, info);
+  await click('Next page');
+  await click('Review markups');
+  const mark = panel.getByRole('listitem').filter({ hasText: 'rename TAG to VENT' });
+  await mark.getByRole('button', { name: 'Show on sheet' }).click();
+  await panel.getByLabel('Original DXF').setInputFiles(path.join(seed, 'issued.dxf'));
+  await click('Preview edit');
+  await expect(panel.getByRole('button', { name: 'Choose 33' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Approve and download DXF' })).toHaveCount(0);
+  await click('Choose 39');
+  await click('Preview edit');
+  await expect(panel.getByText('Change label to “VENT”.')).toBeVisible();
+  await download('Save edit preview', 'redline-preview.json');
+  const saved = JSON.parse(await readFile(info.outputPath('redline-preview.json'), 'utf8'));
+  expect(saved.operation).toMatchObject({ target_handle: '39', target_space: 'Detail', params: { new_text: 'VENT' } });
+  expect(saved.markup).toMatchObject({ slot: 2, contents: 'rename TAG to VENT', region: [74, 33, 86, 53] });
+  expect(saved.drawing_sha256).toBe(createHash('sha256').update(await readFile(path.join(seed, 'issued.dxf'))).digest('hex'));
+  await info.attach('selected native target', { body: await page.screenshot(), contentType: 'image/png' });
+  await download('Approve and download DXF', 'redline-edited.dxf', 'application/dxf');
+  const dxf = await readFile(info.outputPath('redline-edited.dxf'), 'utf8');
+  const texts = new Map();
+  let fields = new Map();
+  const rows = dxf.trimEnd().split(/\r?\n/);
+  for (let i = 0; i < rows.length; i += 2) {
+    const code = Number(rows[i]), value = rows[i + 1];
+    if (code === 0) {
+      if (fields.get(0) === 'TEXT') texts.set(fields.get(5), fields.get(1));
+      fields = new Map();
+    }
+    fields.set(code, value);
+  }
+  expect(texts.get('39')).toBe('VENT');
+  expect(texts.get('33')).toBe('TAG');
+  expect(texts.get('32')).toBe('STORE');
+});

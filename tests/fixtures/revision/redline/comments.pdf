@@ -1,0 +1,79 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 240] /Resources << /Font << /F1 7 0 R >> >> /Contents 5 0 R >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 240] /Resources << /Font << /F1 7 0 R >> >> /Rotate 90 /CropBox [20 30 300 220] /Contents 6 0 R /Annots [8 0 R 9 0 R 10 0 R 11 0 R 12 0 R 13 0 R 14 0 R 15 0 R 16 0 R] >>
+endobj
+5 0 obj
+<< /Length 62 >>
+stream
+10 30 290 170 re S BT /F1 14 Tf 40 150 Td (Sheet index) Tj ET
+endstream
+endobj
+6 0 obj
+<< /Length 118 >>
+stream
+1 w 40 50 240 150 re S 40 90 m 180 90 l S 40 140 m 180 140 l S BT /F1 14 Tf 50 105 Td (STORE) Tj 100 0 Td (TAG) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+8 0 obj
+<< /Type /Annot /Subtype /Text /Rect [50 100 70 112] /T (CAD review) /Contents <72656e616d652053544f524520746f2041524348495645> >>
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /Text /Rect [53 104 73 116] /T (CAD review) /Contents <72656e616d652054414720746f2056454e54> >>
+endobj
+10 0 obj
+<< /Type /Annot /Subtype /Text /Rect [56 108 76 120] /T (CAD review) /Contents <6d6f76652033312062792028382c202d3329> >>
+endobj
+11 0 obj
+<< /Type /Annot /Subtype /Text /Rect [59 112 79 124] /T (CAD review) /Contents <616464206c696e652066726f6d2028352c20352920746f202832352c20313529206f6e206c617965722022506c616e22> >>
+endobj
+12 0 obj
+<< /Type /Annot /Subtype /Text /Rect [62 116 82 128] /T (CAD review) /Contents <6d6f76652033342062792028322c203029> >>
+endobj
+13 0 obj
+<< /Type /Annot /Subtype /Text /Rect [65 120 85 132] /T (CAD review) /Contents <4d6f76652070756d7020627920333030206d6d> >>
+endobj
+14 0 obj
+<< /Type /Annot /Subtype /Text /Rect [302 226 322 238] /T (CAD review) /Contents <72656e616d652053544f524520746f20564f4944> >>
+endobj
+15 0 obj
+<< /Type /Annot /Subtype /Text /Rect [71 128 91 140] /T (CAD review) /Contents <6368616e67652074657874206f6620333120746f202262616422> >>
+endobj
+16 0 obj
+<< /Type /Annot /Subtype /Text /Rect [74 132 94 144] /T (CAD review) /Contents <616464206c696e652066726f6d2028382c20312920746f2028322c203929206f6e206c61796572202253757276657920436f6e74726f6c22> >>
+endobj
+xref
+0 17
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000247 00000 n 
+0000000480 00000 n 
+0000000591 00000 n 
+0000000759 00000 n 
+0000000829 00000 n 
+0000000975 00000 n 
+0000001111 00000 n 
+0000001248 00000 n 
+0000001445 00000 n 
+0000001580 00000 n 
+0000001719 00000 n 
+0000001862 00000 n 
+0000002015 00000 n 
+trailer
+<< /Size 17 /Root 1 0 R >>
+startxref
+2228
+%%EOF

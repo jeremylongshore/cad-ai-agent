@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { loadPdfMarkups } from '../lib/api';
+import NativeRedline from './NativeRedline';
 
 export default function PdfMarkups({ sessionId, frame, selected, onSelect, onSave }) {
   const [list, setList] = useState(null);
@@ -28,6 +29,7 @@ export default function PdfMarkups({ sessionId, frame, selected, onSelect, onSav
         onClick={() => onSelect(selected?.slot === mark.slot ? null : mark)}>Show on sheet</button>
         : <span>No visible location on this sheet</span>}
     </li>)}</ul> : <p>No native review markups on this sheet.</p>}
+    {selected && <NativeRedline key={selected.slot} sessionId={sessionId} frame={frame} markup={selected} />}
     <button className="btn btn--ghost btn--sm" onClick={() => onSave(list)}>Save markup list</button>
   </section>;
 }
