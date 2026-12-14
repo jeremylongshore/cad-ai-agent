@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Sequence
 from contextlib import closing
 from ctypes import c_float, c_int, c_uint
 from pathlib import Path
-from typing import Literal
+from typing import Generic, Literal, TypeVar
 
 import ezdxf
 import numpy as np
@@ -30,20 +31,39 @@ class ControlLabel(BaseModel):
     held_out_error_page_units: float | None = None
 
 
-class RedlineLocation(BaseModel):
-    schema_version: Literal[1] = 1
+class ReviewerPoint(BaseModel):
+    page_xy: Point
+    model_xy: Point
+    held_out_error_page_units: float | None = None
+
+
+_Control = TypeVar("_Control", ControlLabel, ReviewerPoint)
+ControlPairs = list[tuple[Point, Point]]
+
+
+class _Location(BaseModel, Generic[_Control]):
+    schema_version: int
     frame: PageFrame
     markup: PdfMarkup
     drawing_sha256: str
     model_unit: str
     status: Literal["located", "needs_review"] = "needs_review"
-    controls: list[ControlLabel] = Field(default_factory=list)
+    controls: list[_Control] = Field(default_factory=list)
     duplicate_labels: list[str] = Field(default_factory=list)
     max_held_out_error_page_units: float | None = None
     model_corners: tuple[Point, Point, Point, Point] | None = None
     targets: list[FootprintTarget] = Field(default_factory=list)
     unreadable_target_handles: list[str] = Field(default_factory=list)
     message: str = ""
+
+
+class RedlineLocation(_Location[ControlLabel]):
+    schema_version: Literal[1] = 1
+
+
+class ManualLocation(_Location[ReviewerPoint]):
+    schema_version: Literal[2] = 2
+    registration_method: Literal["reviewer_points"] = "reviewer_points"
 
 
 def _page_labels(page, frame: PageFrame) -> dict[str, list[Point]]:
@@ -137,20 +157,40 @@ def _page_labels(page, frame: PageFrame) -> dict[str, list[Point]]:
     return labels
 
 
-def _fit(report: RedlineLocation) -> None:
-    if len(report.controls) < 4:
-        report.message = "Need four unique shared baseline labels in the PDF view and DXF model."
+def _fit(report: RedlineLocation | ManualLocation) -> None:
+    controls: Sequence[ControlLabel | ReviewerPoint] = report.controls
+    manual = isinstance(report, ManualLocation)
+    if manual and any(
+        not (0 <= c.page_xy[0] <= report.frame.width and 0 <= c.page_xy[1] <= report.frame.height)
+        for c in controls
+    ):
+        report.message = "Each reviewer point must be inside the displayed PDF crop."
         return
-    page = np.array([complex(x, -y) for x, y in (c.page_xy for c in report.controls)])
-    model = np.array([complex(*c.model_xy) for c in report.controls])
-    hull = MultiPoint([c.page_xy for c in report.controls]).convex_hull
+    if len(controls) < 4:
+        report.message = (
+            "Pair at least four distinct PDF and model points."
+            if manual
+            else "Need four unique shared baseline labels in the PDF view and DXF model."
+        )
+        return
+    page = np.array([complex(x, -y) for x, y in (c.page_xy for c in controls)])
+    model = np.array([complex(*c.model_xy) for c in controls])
+    hull = MultiPoint([c.page_xy for c in controls]).convex_hull
     if len(set(page)) != len(page) or len(set(model)) != len(model):
-        report.message = "Different labels share the same control position."
+        report.message = (
+            "Each reviewer point must have its own sheet and model position."
+            if manual
+            else "Different labels share the same control position."
+        )
         return
     left, top, right, bottom = hull.bounds
     diagonal_sq = (right - left) ** 2 + (bottom - top) ** 2
     if diagonal_sq < 16 or hull.area <= 0.01 * diagonal_sq:
-        report.message = "Control labels must span a two-dimensional area of the sheet."
+        report.message = (
+            "Reviewer points must span a two-dimensional area of the sheet."
+            if manual
+            else "Control labels must span a two-dimensional area of the sheet."
+        )
         return
 
     # Fit page = center + slope * (model - center) with page Y pointing up.
@@ -164,7 +204,11 @@ def _fit(report: RedlineLocation) -> None:
     model_hull = MultiPoint([(p.real, p.imag) for p in normalized]).convex_hull
     x0, y0, x1, y1 = model_hull.bounds
     if model_hull.area <= 0.01 * ((x1 - x0) ** 2 + (y1 - y0) ** 2):
-        report.message = "Control labels must span a two-dimensional area of the DXF model."
+        report.message = (
+            "Reviewer points must span a two-dimensional area of the DXF model."
+            if manual
+            else "Control labels must span a two-dimensional area of the DXF model."
+        )
         return
     slope = np.vdot(centered, page - page.mean()) / energy
     leverage = 1 / len(page) + np.abs(centered) ** 2 / energy
@@ -176,11 +220,15 @@ def _fit(report: RedlineLocation) -> None:
     if not np.isfinite(error):
         report.message = "Control label residuals exceed the numeric range."
         return
-    for control, residual in zip(report.controls, residuals, strict=True):
+    for control, residual in zip(controls, residuals, strict=True):
         control.held_out_error_page_units = float(residual)
     report.max_held_out_error_page_units = error
     if error > 1:
-        report.message = "Control labels disagree by more than one displayed page unit."
+        report.message = (
+            "Reviewer points disagree by more than one displayed page unit."
+            if manual
+            else "Control labels disagree by more than one displayed page unit."
+        )
         return
     region = report.markup.region
     if region is None or not hull.covers(box(*region)):
@@ -206,29 +254,52 @@ def _fit(report: RedlineLocation) -> None:
     report.message = "Comment corners mapped to model XY, clockwise from the displayed top left."
 
 
-def locate_redline(pdf: Path, drawing: Path, page_number: int, slot: int) -> RedlineLocation:
+def locate_redline(
+    pdf: Path, drawing: Path, page_number: int, slot: int, controls: ControlPairs | None = None
+) -> RedlineLocation | ManualLocation:
     if drawing.suffix.lower() != ".dxf":
         raise ValueError("Choose the original native DXF.")
     with drawing_snapshot(drawing) as (snapshot, digest):
-        return locate_redline_snapshot(pdf, snapshot, digest, page_number, slot)
+        return locate_redline_snapshot(pdf, snapshot, digest, page_number, slot, controls)
 
 
 def locate_redline_snapshot(
-    pdf: Path, snapshot: Path, digest: str, page_number: int, slot: int
-) -> RedlineLocation:
+    pdf: Path,
+    snapshot: Path,
+    digest: str,
+    page_number: int,
+    slot: int,
+    controls: ControlPairs | None = None,
+) -> RedlineLocation | ManualLocation:
     """Use the same immutable DXF bytes for registration, target membership and preview."""
     with open_pdf_page(pdf, page_number) as (frame, page):
         markup = next((m for m in page_markups(frame, page).markups if m.slot == slot), None)
         if markup is None:
             raise ValueError(f"Page {page_number} has no review markup at slot {slot}.")
-        plotted = _page_labels(page, frame)
+        plotted = _page_labels(page, frame) if controls is None else {}
     doc = ezdxf.readfile(snapshot)
-    report = RedlineLocation(
-        frame=frame,
-        markup=markup,
-        drawing_sha256=digest,
-        model_unit=drawing_unit_from_document(doc).name.lower(),
-    )
+    unit = drawing_unit_from_document(doc).name.lower()
+    report: RedlineLocation | ManualLocation
+    if controls is None:
+        report = RedlineLocation(frame=frame, markup=markup, drawing_sha256=digest, model_unit=unit)
+        _match_labels(doc, plotted, report)
+    else:
+        report = ManualLocation(
+            frame=frame,
+            markup=markup,
+            drawing_sha256=digest,
+            model_unit=unit,
+            controls=[ReviewerPoint(page_xy=p, model_xy=m) for p, m in controls],
+        )
+    _fit(report)
+    if report.model_corners:
+        report.targets, report.unreadable_target_handles = footprint_targets(
+            doc, report.model_corners
+        )
+    return report
+
+
+def _match_labels(doc, plotted, report: RedlineLocation) -> None:
     native = defaultdict(list)
     for entity in doc.modelspace().query("TEXT"):
         label = entity.dxf.text.rstrip()
@@ -254,9 +325,3 @@ def locate_redline_snapshot(
             report.controls.append(
                 ControlLabel(label=label, handle=handle, page_xy=plotted[label][0], model_xy=point)
             )
-    _fit(report)
-    if report.model_corners:
-        report.targets, report.unreadable_target_handles = footprint_targets(
-            doc, report.model_corners
-        )
-    return report

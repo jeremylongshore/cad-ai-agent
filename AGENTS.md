@@ -16,6 +16,8 @@ For PDF-to-model registration, use both comments in `tests/fixtures/revision/reg
 
 For selection under a registered PDF comment, use `tests/fixtures/revision/footprint`. Verify the four candidate handles, the protected survey response, and the approved pipe endpoints. Replay the browser preview with the installed CLI and reopen both DXF copies.
 
+For manual registration, use `piping-scan.pdf` in `tests/fixtures/revision/footprint`. Check automatic abstention, place corresponding sheet/model points, test reuse across comments, and replay the downloaded manual preview with the installed CLI. Verify the original DXF, the moved pipe endpoints and the locked survey.
+
 ## Working on a module
 
 Record the design, dependencies and acceptance checks in Beads before changing a module.

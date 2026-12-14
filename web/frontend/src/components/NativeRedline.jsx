@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { reviewNativeRedline, saveBlob } from '../lib/api';
 
-export default function NativeRedline({ sessionId, frame, markup }) {
-  const [drawing, setDrawing] = useState(null);
+import RegistrationPoints from './RegistrationPoints';
+
+export default function NativeRedline({ sessionId, frame, markup, pageUrl, setup, setSetup }) {
+  const { drawing, manual, controls } = setup;
   const [handle, setHandle] = useState('');
   const [registered, setRegistered] = useState(false);
   const [preview, setPreview] = useState(null);
@@ -19,7 +21,7 @@ export default function NativeRedline({ sessionId, frame, markup }) {
     setBusy(true);
     setError('');
     try {
-      const blob = await reviewNativeRedline(sessionId, drawing, frame.page, markup.slot, locate ? '' : handle.trim(), apply && preview.blob, locate, registered);
+      const blob = await reviewNativeRedline(sessionId, drawing, frame.page, markup.slot, locate ? '' : handle.trim(), apply && preview.blob, locate, registered, manual && (locate || registered) ? controls : []);
       if (!live.current) return;
       if (apply) {
         saveBlob(blob, stem + '-edited.dxf');
@@ -39,23 +41,31 @@ export default function NativeRedline({ sessionId, frame, markup }) {
     }
   }
   function selectHandle(value, fromLocation = false) { setHandle(value); setRegistered(fromLocation); setPreview(null); setError(''); }
+  function changeSetup(next) {
+    setSetup(next); selectHandle(''); setLocation(null);
+  }
   return <fieldset>
     <legend>Native DXF edit</legend>
     <label>Original DXF <input type="file" accept=".dxf" disabled={busy} onChange={e => {
-      setDrawing(e.target.files[0] || null); selectHandle(''); setLocation(null);
+      changeSetup({ drawing: e.target.files[0] || null, manual: false, controls: [] });
     }} /></label>
     {drawing && <div>
+      <p>Native source: {drawing.name}</p>
+      <label><input type="checkbox" disabled={busy} checked={manual}
+        onChange={e => changeSetup({ ...setup, manual: e.target.checked })} /> Pair sheet and model points manually</label>
+      {manual && <RegistrationPoints drawing={drawing} frame={frame} pageUrl={pageUrl} controls={controls} busy={busy}
+        onChange={next => changeSetup({ ...setup, controls: next })} />}
       <label>Target handle (optional) <input value={handle} disabled={busy} onChange={e => selectHandle(e.target.value)} /></label>
       {registered && <p>Handle {handle} selected from the registered comment.</p>}
       <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => review('preview')}>Preview edit</button>
-      <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => review('locate')}>Locate comment in model</button>
+      <button className="btn btn--ghost btn--sm" disabled={busy || (manual && !controls.length)} onClick={() => review('locate')}>Locate comment in model</button>
     </div>}
     {location && <section aria-label="Native comment location">
       <p>{location.report.message}</p>
-      <p>{location.report.controls.length} shared control labels
+      <p>{location.report.controls.length} {location.report.registration_method === 'reviewer_points' ? 'reviewer control points' : 'shared control labels'}
         {location.report.max_held_out_error_page_units != null && ` · maximum held-out error ${location.report.max_held_out_error_page_units.toFixed(2)} page units`}</p>
       {location.report.controls.length > 0 && <details><summary>Registration controls</summary>
-        <ul>{location.report.controls.map(c => <li key={c.handle}>{c.label} · {c.handle} · sheet ({c.page_xy.join(', ')}) · model ({c.model_xy.join(', ')}){c.held_out_error_page_units != null && ` · error ${c.held_out_error_page_units.toFixed(2)}`}</li>)}</ul>
+        <ul>{location.report.controls.map((c, index) => <li key={c.handle || index}>{c.handle ? c.label + ' · ' + c.handle : 'Pair ' + (index + 1)} · sheet ({c.page_xy.join(', ')}) · model ({c.model_xy.join(', ')}){c.held_out_error_page_units != null && ` · error ${c.held_out_error_page_units.toFixed(2)}`}</li>)}</ul>
       </details>}
       {location.report.duplicate_labels.length > 0 && <p>Duplicate labels excluded: {location.report.duplicate_labels.join(', ')}</p>}
       {location.report.model_corners && <p>Model corners ({location.report.model_unit}): {location.report.model_corners.map(

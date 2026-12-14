@@ -216,6 +216,20 @@ cad-analyze locate-redline "$seed/grid.pdf" "$seed/grid.dxf" --page 1 --slot 1 -
 
 The first corner is X 430, Y 1480 millimetres. Slot 2 straddles the grid boundary and returns review status (exit 1).
 
+**Register a scan or an unlabeled viewport.** Select a native PDF comment and the original DXF, then choose **Pair sheet and model points manually**. Pick a recognizable landmark in each view, or enter its displayed sheet X/Y and native model X/Y. Choose **Add point pair**. Use at least four distinct landmarks that surround the comment. Increase **Sheet zoom** to place a point more precisely. **Locate comment in model** reports how accurately the remaining pairs predict each point. Remove and replace a mispaired landmark before previewing an edit.
+
+The workstation reuses the paired points for other comments on that source page and DXF. Changing the native source clears them. Saved manual previews record the reviewer coordinates and both source hashes. The CLI rechecks the same fit, target membership and layer rules on approval. A consistent set of picks can still identify the wrong viewport, so inspect the matched geometry.
+
+To reproduce the scanned piping example from the command line:
+
+```bash
+seed=tests/fixtures/revision/footprint
+points=(--control 30,40:440,1300 --control 30,200:760,1780 --control 130,200:460,1980 --control 130,40:140,1500)
+cad-analyze locate-redline "$seed/piping-scan.pdf" "$seed/piping.dxf" --page 1 --slot 1 "${points[@]}"
+cad-analyze review-redline "$seed/piping-scan.pdf" "$seed/piping.dxf" --page 1 --slot 1 --registered-handle 3E "${points[@]}" --save-preview scan-move.json
+cad-analyze review-redline "$seed/piping-scan.pdf" "$seed/piping.dxf" --approve scan-move.json --output piping-from-scan.dxf
+```
+
 **Select geometry under the comment.** After locating a comment, inspect its native targets. The workstation lists visible model-space lines, circles, arcs, ellipses and ordinary polyline strokes that intersect the mapped rectangle in XY. Text and block references are listed by their insertion point. An enclosing circle or closed outline appears only if its stroke reaches the rectangle. Check the layer and handle when projections overlap.
 
 Choose **Select … from comment**, then **Preview edit**. The saved preview includes the registration and selected handle. **Approve and download DXF** rechecks both source files, the selection and the layer rules, then writes the edited copy. To try the same move in the CLI:

@@ -24,9 +24,16 @@ def review_native_edit(
     *,
     locate: bool = False,
     registered_handle: str | None = None,
+    controls: list[str] | None = None,
 ) -> Response:
     if Path(drawing.filename or "").suffix.lower() != ".dxf":
         raise HTTPException(422, "Choose the original native DXF.")
+    if controls and (approved is not None or not (locate or registered_handle is not None)):
+        raise HTTPException(422, "Reviewer points require a location or a registered selection.")
+    if controls and (len(controls) > 256 or any(len(c) > 256 for c in controls)):
+        raise HTTPException(
+            422, "Supply at most 256 coordinate pairs of up to 256 characters each."
+        )
     if registered_handle is not None and (handle is not None or locate or approved is not None):
         raise HTTPException(422, "Choose one handle for a registered preview.")
     if locate and (approved is not None or handle is not None):
@@ -60,6 +67,7 @@ def review_native_edit(
                     "--save-report" if locate else "--save-preview",
                     str(preview),
                 ]
+                args.extend("--control=" + c for c in controls or [])
                 if registered_handle is not None:
                     args.append("--registered-handle=" + registered_handle)
                 if handle:

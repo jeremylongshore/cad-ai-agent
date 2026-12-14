@@ -458,7 +458,7 @@ export async function matchSheetSets(before, after, pairs, savedReport, beforeLa
   return { file, report: JSON.parse(await file.text()) };
 }
 
-export async function reviewNativeRedline(sessionId, drawing, page, slot, handle, approved, locate = false, registered = false) {
+export async function reviewNativeRedline(sessionId, drawing, page, slot, handle, approved, locate = false, registered = false, controls = []) {
   const body = new FormData();
   body.append('session_id', sessionId);
   body.append('drawing', drawing);
@@ -469,6 +469,7 @@ export async function reviewNativeRedline(sessionId, drawing, page, slot, handle
     body.append('slot', String(slot));
     if (handle) body.append(registered ? 'registered_handle' : 'handle', handle);
     if (locate) body.append('locate', 'true');
+    for (const c of controls) body.append('control', c.page.join(',') + ':' + c.model.join(','));
   }
   const res = await request('/api/pdf/redline', { method: 'POST', body, _timeout: UPLOAD_TIMEOUT_MS });
   return res.blob();

@@ -596,3 +596,84 @@ test('choose intersecting native geometry for a registered redline and approve i
   expect(lines.get('3F')).toEqual([454, 1490, 400, 1526]);
   expect(errors).toEqual([]);
 });
+
+test('register a scanned piping sheet with reviewer points and replay a native move', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const seed = path.join(FIXTURES, 'revision', 'footprint');
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/');
+  await page.getByTestId('file-upload-input').setInputFiles(path.join(seed, 'piping-scan.pdf'));
+  const panel = page.getByLabel('PDF source', { exact: true });
+  const { click, download } = pdfActions(panel, page, info);
+  await click('Review markups');
+  const show = text => panel.getByRole('listitem').filter({ hasText: text }).getByRole('button', { name: 'Show on sheet' }).click();
+  await show('Move selected by (8, -3)');
+  await panel.getByLabel('Original DXF').setInputFiles(path.join(seed, 'piping.dxf'));
+  await click('Locate comment in model');
+  await expect(panel.getByText(/Need four unique shared baseline labels/)).toBeVisible({ timeout: 30000 });
+  await panel.getByLabel('Pair sheet and model points manually').check();
+  const picks = panel.getByRole('region', { name: 'Manual registration' });
+  async function exact(sheetX, sheetY, x, y) {
+    for (const [label, value] of [['Sheet X',sheetX],['Sheet Y',sheetY],['Model X',x],['Model Y',y]]) {
+      await picks.getByLabel(label, { exact: true }).fill(String(value));
+    }
+    await click('Add point pair');
+  }
+  await exact(30,40,440,1300);
+  await exact(30,200,760,1780);
+  await exact(130,200,460,1980);
+  const svg = picks.getByRole('img', { name: 'Pick a registration point on the PDF' });
+  await svg.click({ position: await svg.evaluate(el => {
+    const p = new DOMPoint(130,40).matrixTransform(el.getScreenCTM());
+    const rect = el.getBoundingClientRect();
+    return { x: p.x - rect.left - el.clientLeft, y: p.y - rect.top - el.clientTop };
+  }) });
+  expect(Math.abs(Number(await picks.getByLabel('Sheet X', { exact: true }).inputValue()) - 130)).toBeLessThan(1.5);
+  const canvas = picks.locator('canvas');
+  await expect(picks.locator('[title="Point 3"]')).toBeVisible();
+  const fourth = await canvas.evaluate(el => {
+    const viewer = el.closest('.dxf-viewer');
+    const pts = [1,2,3].map(i => {
+      const marker = viewer.querySelector('[title="Point ' + i + '"]');
+      return [parseFloat(marker.style.left), parseFloat(marker.style.top)];
+    });
+    return { x: pts[0][0] + pts[2][0] - pts[1][0], y: pts[0][1] + pts[2][1] - pts[1][1] };
+  });
+  await canvas.click({ position: fourth });
+  expect(Math.abs(Number(await picks.getByLabel('Model X', { exact: true }).inputValue()) - 140)).toBeLessThan(6);
+  await click('Add point pair');
+  await click('Locate comment in model');
+  await expect(panel.getByText('Comment corners mapped to model XY, clockwise from the displayed top left.')).toBeVisible({ timeout: 30000 });
+  await download('Save comment location', 'picked-location.json');
+  await click('Remove pair 4');
+  // Confirm the survey coordinates to remove screen-pixel rounding before approval.
+  await exact(130,40,140,1500);
+  await click('Locate comment in model');
+  await expect(panel.getByText(/4 reviewer control points/)).toBeVisible({ timeout: 30000 });
+  await download('Save comment location','manual-location.json');
+  await click('Select 3E from comment');
+  await click('Preview edit');
+  await download('Save edit preview','manual-preview.json');
+  const saved = JSON.parse(await readFile(info.outputPath('manual-preview.json'), 'utf8'));
+  expect(saved.schema_version).toBe(3);
+  expect(saved.registration.registration_method).toBe('reviewer_points');
+  expect(saved.registration.model_corners).toEqual([[430,1480],[400,1500],[420,1530],[450,1510]]);
+  await info.attach('manual registration and pipe selection', { body: await page.screenshot(), contentType: 'image/png' });
+  await download('Approve and download DXF','manual-edited.dxf','application/dxf');
+  await show('Move selected by (2, 0)');
+  await expect(picks.getByRole('listitem')).toHaveCount(4);
+  await click('Locate comment in model');
+  await click('Select 3E from comment');
+  await click('Preview edit');
+  await expect(panel.getByText('Move by X 2, Y 0 (millimeters).')).toBeVisible();
+  await click('Remove pair 4');
+  await expect(panel.getByRole('button', { name:'Approve and download DXF' })).toHaveCount(0);
+  await click('Locate comment in model');
+  await expect(panel.getByText('Pair at least four distinct PDF and model points.')).toBeVisible();
+  await panel.getByLabel('Original DXF').setInputFiles(path.join(FIXTURES, 'revision', 'registration', 'grid.dxf'));
+  await expect(panel.getByLabel('Pair sheet and model points manually')).not.toBeChecked();
+  await expect(panel.getByRole('region', { name: 'Native comment location' })).toHaveCount(0);
+  await panel.getByLabel('Pair sheet and model points manually').check();
+  await expect(picks.getByRole('listitem')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

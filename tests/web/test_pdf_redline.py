@@ -70,3 +70,35 @@ def test_registered_handle_requires_exclusive_selection(client, auth_user):
     )
     auth_user["uid"] = "different-reviewer"
     assert client.post("/api/pdf/redline", data=params, files=files).status_code == 404
+
+
+def test_manual_points_are_bound_to_registration_and_owner(client, auth_user):
+    seed = Path(__file__).parents[1] / "fixtures/revision/footprint"
+    uploaded = client.post(
+        "/api/upload",
+        files={"file": ("scan.pdf", (seed / "piping-scan.pdf").read_bytes(), "application/pdf")},
+    )
+    session = uploaded.json()["session_id"]
+    data = {
+        "session_id": session,
+        "page": "1",
+        "slot": "1",
+        "control": ["30,40:440,1300", "30,200:760,1780", "130,200:460,1980", "130,40:140,1500"],
+    }
+    files = {"drawing": ("piping.dxf", (seed / "piping.dxf").read_bytes())}
+    url = "/api/pdf/redline"
+    assert client.post(url, data={**data, "handle": "3E"}, files=files).status_code == 422
+    located = client.post(url, data={**data, "locate": "true"}, files=files)
+    assert located.status_code == 200 and located.json()["registration_method"] == "reviewer_points"
+    preview = client.post(url, data={**data, "registered_handle": "3E"}, files=files)
+    assert preview.status_code == 200 and preview.json()["schema_version"] == 3
+    accepted = {**files, "approved": ("approved.json", preview.content)}
+    assert (
+        client.post(
+            url, data={"session_id": session, "control": data["control"]}, files=accepted
+        ).status_code
+        == 422
+    )
+    assert client.post(url, data={"session_id": session}, files=accepted).status_code == 200
+    auth_user["uid"] = "unrelated-reviewer"
+    assert client.post(url, data={**data, "locate": "true"}, files=files).status_code == 404

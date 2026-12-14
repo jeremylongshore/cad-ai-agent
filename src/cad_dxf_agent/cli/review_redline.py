@@ -16,23 +16,29 @@ from ..core.dxf_reader import load_dxf
 from ..core.edit_engine import EditEngine
 from ..core.pdf_markups import PageMarkups, read_page_markups
 from ..core.plan_converter import drawing_digest
-from ..core.redline_location import locate_redline, locate_redline_snapshot
+from ..core.redline_location import ManualLocation, locate_redline, locate_redline_snapshot
 from ..core.sheet_manifest import drawing_snapshot, save_sidecar
-from ..llm.redline import RedlinePreview, RegisteredRedlinePreview, preview_redline
+from ..llm.redline import (
+    ManualRedlinePreview,
+    RedlinePreview,
+    RegisteredRedlinePreview,
+    preview_redline,
+)
 from ..models.config_schema import RuleConfig
 from ..settings import settings
+from .control_points import parse_control_points
 from .formatters import model_json
+
+Preview = ManualRedlinePreview | RegisteredRedlinePreview | RedlinePreview
 
 
 class AppliedRedline(BaseModel):
-    preview: RegisteredRedlinePreview | RedlinePreview
+    preview: Preview
     output_sha256: str
     affected_handle: str
 
 
-def _apply(
-    preview: RedlinePreview | RegisteredRedlinePreview, drawing: Path, output: Path
-) -> AppliedRedline:
+def _apply(preview: Preview, drawing: Path, output: Path) -> AppliedRedline:
     if preview.status != "ready" or preview.operation is None:
         raise ValueError("The markup needs review and has no approved operation to apply.")
     if output.suffix.lower() != ".dxf":
@@ -65,16 +71,20 @@ def run_review_redline(args: Namespace) -> int:
                     args.handle,
                     args.registered_handle,
                     args.save_preview,
+                    args.control,
                 )
             ):
                 raise ValueError(
                     "Use --approve PREVIEW with --output NEW.dxf and no other selection."
                 )
             saved = json.loads(args.approve.read_bytes())
-            previous: RegisteredRedlinePreview | RedlinePreview = TypeAdapter(
-                RegisteredRedlinePreview | RedlinePreview
-            ).validate_python(saved)
-            registered = isinstance(previous, RegisteredRedlinePreview)
+            previous: Preview = TypeAdapter(Preview).validate_python(saved)
+            registered = isinstance(previous, (ManualRedlinePreview, RegisteredRedlinePreview))
+            controls = (
+                [(c.page_xy, c.model_xy) for c in previous.registration.controls]
+                if isinstance(previous, ManualRedlinePreview)
+                else None
+            )
             page, slot, handle = previous.frame.page, previous.markup.slot, previous.selected_handle
         else:
             if args.page is None or args.slot is None or args.output:
@@ -82,6 +92,9 @@ def run_review_redline(args: Namespace) -> int:
                     "Preview requires --page and --slot. Use --approve to write a new DXF."
                 )
             registered = args.registered_handle is not None
+            controls = parse_control_points(args.control)
+            if controls is not None and not registered:
+                raise ValueError("Use --control with --registered-handle for a manual preview.")
             page, slot, handle = (
                 args.page,
                 args.slot,
@@ -89,7 +102,7 @@ def run_review_redline(args: Namespace) -> int:
             )
         with drawing_snapshot(args.drawing) as (snapshot, digest):
             location = (
-                locate_redline_snapshot(args.pdf, snapshot, digest, page, slot)
+                locate_redline_snapshot(args.pdf, snapshot, digest, page, slot, controls)
                 if registered
                 else None
             )
@@ -106,9 +119,11 @@ def run_review_redline(args: Namespace) -> int:
                 RuleConfig(protected_layers=settings.protected_layers),
                 handle,
             )
-            preview = (
-                RegisteredRedlinePreview.from_location(direct, location) if location else direct
-            )
+            preview: Preview = direct
+            if isinstance(location, ManualLocation):
+                preview = ManualRedlinePreview.from_location(direct, location)
+            elif location is not None:
+                preview = RegisteredRedlinePreview.from_location(direct, location)
             result: BaseModel = preview
             if args.approve:
                 if json.dumps(saved, sort_keys=True) != json.dumps(
@@ -129,7 +144,9 @@ def run_review_redline(args: Namespace) -> int:
 
 def run_locate_redline(args: Namespace) -> int:
     try:
-        report = locate_redline(args.pdf, args.drawing, args.page, args.slot)
+        report = locate_redline(
+            args.pdf, args.drawing, args.page, args.slot, parse_control_points(args.control)
+        )
         if args.save_report:
             save_sidecar(report, args.save_report)
         print(model_json(report))
@@ -172,3 +189,11 @@ def add_redline_command(sub) -> None:
         "--save-report", type=Path, help="Save the source-bound location to new JSON"
     )
     locate.set_defaults(handler=run_locate_redline)
+
+    for parser in (command, locate):
+        parser.add_argument(
+            "--control",
+            action="append",
+            metavar="PX,PY:MX,MY",
+            help="Pair displayed sheet XY with native model XY; repeat for each point",
+        )
