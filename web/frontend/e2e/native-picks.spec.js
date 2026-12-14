@@ -244,6 +244,24 @@ test('retry and approval move only the picked wall in the downloaded native draw
   }, 'data:image/png;base64,' + image.toString('base64'));
   // The survey has seven visible lines. An origin-anchored note reduced it to four ink pixels.
   expect(ink).toBeGreaterThan(100);
+  const dwgButton = page.getByRole('button', {name:'Download Edited DWG'});
+  if (process.env.E2E_ODA_CONFIGURED === '1') {
+    for (const attempt of [1, 2]) {
+      const pending = page.waitForEvent('download');
+      await dwgButton.click();
+      const dwg = await pending;
+      expect(dwg.suggestedFilename()).toBe('walls_edited.dwg');
+      const result = testInfo.outputPath(`edited-${attempt}.dwg`);
+      await dwg.saveAs(result);
+      expect((await readFile(result)).length).toBeGreaterThan(0);
+      await testInfo.attach(`edited-${attempt}.dwg`, {path:result, contentType:'application/octet-stream'});
+    }
+  } else {
+    const unavailable = page.waitForResponse(res => new URL(res.url()).searchParams.get('format') === 'dwg');
+    await dwgButton.click();
+    expect((await unavailable).status()).toBe(422);
+    await expect(page.getByText(/DWG export requires ODA File Converter on the server/)).toBeVisible();
+  }
   const download = page.waitForEvent('download');
   await page.getByRole('button', {name:'Download Edited DXF'}).click();
   const path = testInfo.outputPath('approved.dxf');

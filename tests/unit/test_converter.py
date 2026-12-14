@@ -81,16 +81,21 @@ class TestInvalidInputs:
 
 
 class TestDwgConversion:
-    """DWG conversion tests — skip if ODA not installed."""
+    """DWG converter discovery and error reporting."""
 
-    def test_dwg_without_oda_returns_error(self, tmp_path: Path):
+    def test_dwg_without_oda_returns_error(self, tmp_path: Path, monkeypatch):
         """Without ODA installed, should return a helpful error."""
+        from ezdxf.addons import odafc
+
+        monkeypatch.setattr(odafc, "is_installed", lambda: False)
         fake_dwg = tmp_path / "drawing.dwg"
         fake_dwg.write_bytes(b"\x00" * 100)  # fake DWG file
 
         result = convert_to_dxf(fake_dwg, output_dir=tmp_path)
         assert result.success is False
         assert "ODA File Converter not installed" in (result.error or "")
+        assert "EZDXF_CONFIG_FILE" in (result.error or "")
+        assert result.backend_available is False
 
 
 class TestPdfConversion:

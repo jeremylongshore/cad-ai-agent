@@ -59,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Download an edited DWG repeatedly from the workstation when the API has ODA File Converter installed. Each download uses its own output file. The setup guide now shows how to configure a custom converter installation for the desktop, CLI or API.
+
 - Equivalent DXF floor areas in different drawing units now agree at a two-decimal rounding midpoint when neighboring floating-point values straddle it. Saved version 15 schedules retain their issued results.
 
 - DXF revision schedules now total room areas on each floor before rounding. Subdividing a floor can change its wall length while its floor area stays unchanged. Previously issued schedules replay with their recorded totals.

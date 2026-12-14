@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 
@@ -27,6 +29,35 @@ class TestDownload:
         resp = client.get(f"/api/download?session_id={applied_session}")
         disposition = resp.headers.get("content-disposition", "")
         assert "test_edited.dxf" in disposition
+
+    def test_dwg_retry_uses_new_output_and_keeps_edited_dxf(
+        self, client, applied_session, monkeypatch
+    ):
+        from ezdxf.addons import odafc
+
+        params = {"session_id": applied_session, "format": "dwg"}
+        before = client.get("/api/download", params={"session_id": applied_session}).content
+        destinations = []
+
+        def export(doc, filename):
+            assert list(doc.modelspace())
+            path = Path(filename)
+            destinations.append(path)
+            with path.open("xb") as f:
+                f.write(f"adapter output {len(destinations)}".encode())
+            if len(destinations) == 2:
+                raise OSError("interrupted conversion")
+
+        monkeypatch.setattr(odafc, "export_dwg", export)
+        first = client.get("/api/download", params=params)
+        assert first.status_code == 200 and first.content == b"adapter output 1"
+        assert "test_edited.dwg" in first.headers["content-disposition"]
+        interrupted = client.get("/api/download", params=params)
+        assert interrupted.status_code == 422
+        assert client.get("/api/download", params=params).content == b"adapter output 3"
+        assert len({path.parent for path in destinations}) == 3
+        assert all(not path.parent.exists() for path in destinations)
+        assert client.get("/api/download", params={"session_id": applied_session}).content == before
 
     def test_download_no_edited_file(self, client, upload_dxf):
         """Download without applying first."""

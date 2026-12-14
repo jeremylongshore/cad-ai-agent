@@ -45,7 +45,6 @@ class Settings:
         self.log_level: str = os.getenv("CAD_LOG_LEVEL", "INFO")
 
         # Conversion (V2)
-        self.oda_path: str | None = os.getenv("CAD_ODA_PATH")  # auto-detected if None
         self.target_dxf_version: str = os.getenv("CAD_TARGET_DXF_VERSION", "R2010")
 
         # Vision pipeline (render DXF → PNG → Gemini vision → text description)

@@ -122,6 +122,8 @@ For a shared workspace, the operator hosts the frontend and API and supplies Fir
 Auth, Firestore and a Google Cloud Storage bucket. A provider-issued HTTPS hostname works. When changing hosted saves, exercise both legacy two-object records and the versioned progress object. Compare the downloaded DXF before and after an interrupted write and retry. Interleave a hosted access-time update and a deletion from different API workers and verify the deleted drawing stays hidden. Interrupt a paginated listing and verify list, usage and upload return HTTP 503. Retry in the sidebar and confirm the previous cards stay visible until the list recovers.
 [Shared hosting](README.md#host-the-browser-app-for-a-team)
 
+For DWG changes, exercise the configured converter using an absolute path with spaces and a fresh process. From one applied browser edit, request two DWG downloads, check the source geometry and test recovery to DXF when ODA is unavailable. Identify any adapter stand-in in the evidence. [DWG setup](README.md#optional-dwg-support)
+
 For desktop startup changes, test the frozen executable from outside the checkout with a drawing path containing spaces. Verify the editor title after opening and the original DXF hash. On Windows, verify the DXF and DWG Open with registrations, open the sample DXF in the installed editor, then uninstall and check that both registrations are removed and the source DXF is intact.
 
 ## Quick Reference

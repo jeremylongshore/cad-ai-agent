@@ -31,6 +31,19 @@ function RotateBar({ rotation, onRotate }) {
   );
 }
 
+function EditedDownloads({ loading, onDownload }) {
+  return (
+    <div className="flex gap-2">
+      {['dxf', 'dwg'].map(format => (
+        <button key={format} className="btn btn--secondary btn--full" disabled={loading}
+          onClick={() => onDownload(format)}>
+          Download Edited {format.toUpperCase()}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export default function PreviewPanel({
   previewUrls,
   sessionId,
@@ -804,13 +817,7 @@ export default function PreviewPanel({
               {structuredApplyResult.data?.warnings?.map((warning) => (
                 <p key={warning} role="status">{warning}</p>
               ))}
-              {structuredApplyResult.data?.output_path && <button
-                className="btn btn--secondary btn--full"
-                onClick={onDownload}
-                disabled={loading}
-              >
-                Download Edited DXF
-              </button>}
+              {structuredApplyResult.data?.output_path && <EditedDownloads loading={loading} onDownload={onDownload} />}
             </div>
           )}
         </div>
@@ -873,15 +880,7 @@ export default function PreviewPanel({
             </div>
           )}
 
-          {hasEdited && (
-            <button
-              className="btn btn--secondary btn--full"
-              onClick={onDownload}
-              disabled={loading}
-            >
-              Download Edited DXF
-            </button>
-          )}
+          {hasEdited && <EditedDownloads loading={loading} onDownload={onDownload} />}
         </div>
       )}
     </div>
