@@ -32,7 +32,7 @@ def test_tilted_rational_rail_and_archive_replay(tmp_path):
 
     result = compare_takeoff(*paths, unit="ft")
     [row] = result.rows
-    assert result.version == 13 and (row.before, row.after, row.delta) == (15.71, 18.85, 3.14)
+    assert result.version == 14 and (row.before, row.after, row.delta) == (15.71, 18.85, 3.14)
     assert row.before_items[0].entity_handles == handles[:1]
     assert row.after_items[0].entity_handles == handles[1:]
     assert (

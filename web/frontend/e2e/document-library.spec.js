@@ -672,7 +672,7 @@ for (const trial of [
       await (await download).saveAs(target);
       await info.attach(trial.name + '-review.zip', { path: target, contentType: 'application/zip' });
       const review = JSON.parse(execFileSync('unzip', ['-p', target, 'review.json'], { encoding: 'utf8' }));
-      expect(review.schedule.version).toBe(13);
+      expect(review.schedule.version).toBe(14);
       const row = review.schedule.rows.find(r => r.category === 'area');
       expect([row.before, row.after, row.delta]).toEqual(trial.quantities);
       expect(row.after_items[0].entity_handles).toEqual(trial.handles);
@@ -683,3 +683,33 @@ for (const trial of [
     });
   });
 }
+
+test('review material changes by their native DXF layer and symbol names', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  await withQuantityPair(page, 'table_names', async dialog => {
+    for (const [scope, category, before, after, delta] of [
+      ['Conduit', 'linear', '128.51', '128.51', '0'], ['Straße', 'linear', '10', '15', '+5'],
+      ['STRASSE', 'linear', '20', '15', '-5'], ['Maße', 'symbol', '1', '2', '+1'],
+      ['MASSE', 'symbol', '1', '0', '-1'], ['Valve', 'symbol', '2', '2', '0'],
+    ]) {
+      const row = dialog.getByRole('row').filter({ has: page.getByText(scope + ' · ' + category, { exact: true }) });
+      const cells = row.getByRole('cell');
+      await expect(cells.nth(1)).toHaveText(before);
+      await expect(cells.nth(2)).toHaveText(after);
+      await expect(cells.nth(3)).toHaveText(delta);
+    }
+    await info.attach('table-name-quantities', { body: await page.screenshot(), contentType: 'image/png' });
+    const accept = dialog.getByRole('button', { name: 'Review Straße · linear', exact: true });
+    await accept.click();
+    const form = dialog.getByRole('form', { name: 'Row decision' });
+    await form.getByLabel('Decision', { exact: true }).selectOption('accepted');
+    await form.getByLabel('Reviewer', { exact: true }).fill('Seeded quantity reviewer');
+    await form.getByRole('button', { name: 'Record decision' }).click();
+    await expect(accept).toHaveText('accepted');
+    await expect(dialog.getByRole('button', { name: 'Review STRASSE · linear', exact: true })).toHaveText('Pending');
+    const download = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download review packet' }).click();
+    const target = info.outputPath('table-names-review.zip');
+    await (await download).saveAs(target);
+    await info.attach('table-names-review.zip', { path: target, contentType: 'application/zip' });
+  });
+});

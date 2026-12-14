@@ -71,7 +71,7 @@ def test_signed_schedule_reconciles_mixed_units_and_evidence(tmp_path, capsys):
         assert source["excluded_paper_entities"] == 1
         assert source["unmeasured_model_entities"] == {"TEXT": 1}
     rows = {r["scope"]: r for r in data["rows"]}
-    assert data["version"] == 13
+    assert data["version"] == 14
     assert rows["0"]["before"] == rows["0"]["after"] == 1.57
     assert rows["WALLS"]["delta"] == 4 and rows["WALLS"]["before"] == 70
     assert rows["Room area at elevation 0 ft"]["delta"] == pytest.approx(20, abs=0.04)
@@ -398,7 +398,7 @@ def test_mixed_wall_revision_recovers_area_and_replays_original_schedule(tmp_pat
     assert main(["compare-takeoff", before, after, "--unit", "ft", "--output", str(out)]) == 0
     result = json.loads(out.read_bytes())
     row = next(row for row in result["rows"] if row["category"] == "area")
-    assert (result["version"], row["before"], row["after"], row["delta"]) == (13, 100, 120, 20)
+    assert (result["version"], row["before"], row["after"], row["delta"]) == (14, 100, 120, 20)
     assert row["after_items"][0]["entity_handles"] == ["2F", "30", "34"]
     for schedule, delta in ((out, "+20.00"), (seeds / "v11.json", "-100.00")):
         capsys.readouterr()
@@ -442,3 +442,65 @@ def test_native_wall_revisions_report_only_real_area_changes(tmp_path):
     drawing.saveas(widened)
     area = next(r for r in compare_takeoff(before, widened, unit="mm").rows if r.category == "area")
     assert (area.delta, area.status) == (10000020, "changed")
+
+
+def test_dxf_table_names_round_once_and_keep_distinct_material_rows(capsys):
+    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+
+    pair = Path(__file__).resolve().parents[1] / "fixtures/revision/table_names"
+    a, b = pair / "issued.dxf", pair / "revised.dxf"
+    quantities = {
+        "Conduit": (128.51, 128.51, 0),
+        "Straße": (10, 15, 5),
+        "STRASSE": (20, 15, -5),
+        "Valve": (2, 2, 0),
+        "Maße": (1, 2, 1),
+        "MASSE": (1, 0, -1),
+    }
+    current = compare_takeoff(a, b, unit="ft")
+    rows = {r.scope: r for r in current.rows}
+    assert {k: (r.before, r.after, r.delta) for k, r in rows.items()} == quantities
+    assert len({r.row_id for r in current.rows}) == len(quantities)
+    for reversed_row in compare_takeoff(b, a, unit="ft").rows:
+        assert reversed_row.row_id == rows[reversed_row.scope].row_id
+        assert reversed_row.delta == -rows[reversed_row.scope].delta
+
+    source = ezdxf.readfile(a).modelspace()
+    (conduit,) = rows["Conduit"].before_items
+    assert set(conduit.entity_handles) == {
+        e.dxf.handle for e in source.query("LINE") if e.dxf.layer.lower() == "conduit"
+    }
+    assert len(conduit.entity_handles) == 128
+    assert main(["takeoff", str(a), "--unit", "ft", "--json"]) == 0
+    items = json.loads(capsys.readouterr().out)["items"]
+    for category in ("linear", "symbol"):
+        found = [i for i in items if i["category"] == category]
+        assert len(found) == 3
+        for item in found:
+            name = item["name"] if category == "symbol" else item["source_layer"]
+            assert item["quantity"] == quantities[name][0]
+    assert any(i["source_layer"] == "Conduit" and i["quantity"] == 128 for i in items)
+    historical = compare_takeoff(a, b, unit="ft", version=13)
+    old = {r.scope: r for r in historical.rows}
+    assert len(old) == 4 and old["Conduit"].delta == 0.51
+    assert old["STRASSE"].delta == old["Maße"].delta == 0
+
+
+def test_unmeasured_paths_stay_with_their_native_layer(tmp_path):
+    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+
+    doc = ezdxf.new()
+    doc.units = ezdxf.units.FT
+    for layer in ("Straße", "STRASSE"):
+        doc.layers.new(layer)
+        doc.modelspace().add_line((0, 0), (12, 0), dxfattribs={"layer": layer.lower()})
+    before = tmp_path / "issued.dxf"
+    doc.saveas(before)
+    fit = doc.modelspace().add_spline([(1, 0), (2, 2), (4, 2)], dxfattribs={"layer": "straße"})
+    after = tmp_path / "revised.dxf"
+    doc.saveas(after)
+    rows = {r.scope: r for r in compare_takeoff(before, after, unit="ft").rows}
+    assert rows["STRASSE"].status == "unchanged" and rows["STRASSE"].after == 12
+    review = rows["Straße"]
+    assert review.status == "review" and review.after is None
+    assert [p.handle for p in review.after_unmeasured_paths] == [fit.dxf.handle]

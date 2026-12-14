@@ -218,6 +218,7 @@ def test_standalone_incomplete_linear_layers_keep_handles_and_export_blank(tmp_p
     result = json.loads(raw)
     rows = {r["source_layer"].casefold(): r for r in result["items"] if r["category"] == "linear"}
     assert set(rows) == {"rail", "curved", "control"}
+    assert rows["rail"]["source_layer"] == "Rail"
     assert rows["control"]["quantity"] == 9
     for key, handle in (("rail", spline.dxf.handle), ("curved", only.dxf.handle)):
         assert rows[key]["quantity"] is None and rows[key]["unit"] == "ft"
@@ -232,12 +233,13 @@ def test_standalone_incomplete_linear_layers_keep_handles_and_export_blank(tmp_p
         if r["Category"] == "linear"
     }
     assert code == 0 and table["control"]["Quantity"] == "9.00"
+    assert table["rail"]["Layer"] == "Rail"
     for key in ("rail", "curved"):
         assert table[key]["Quantity"] == "" and "1 SPLINE" in table[key]["Notes"]
     assert "Length unavailable" in capsys.readouterr().err
     code, raw = _run(["takeoff", path, "--unit", "ft"])
     assert code == 0 and "Length unavailable" in raw
-    assert "RAIL: Length unavailable" in capsys.readouterr().err
+    assert "Rail: Length unavailable" in capsys.readouterr().err
     code, raw = _run(["takeoff", path, "--json"])
     native = next(
         r
