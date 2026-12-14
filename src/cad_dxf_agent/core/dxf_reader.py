@@ -9,6 +9,7 @@ from typing import Any, cast
 
 import ezdxf
 from ezdxf.entities import Insert, Polyline, Spline, Text
+from ezdxf.layouts import Layout
 from ezdxf.lldxf.const import (
     POLYLINE_CURVE_FIT_VERTICES_ADDED,
     POLYLINE_SPLINE_FIT_VERTICES_ADDED,
@@ -181,6 +182,22 @@ def load_dxf(file_path: str | Path, *, crs: Any | None = None) -> DrawingContext
         span.set_attribute("cad.layouts.count", len(layout_infos))
 
         return ctx
+
+
+def read_entity_ref(doc: ezdxf.document.Drawing, handle: str | None) -> EntityRef | None:
+    """Read one entity's current native state, including its owning layout."""
+    if not handle:
+        return None
+    entity = doc.entitydb.get(handle)
+    if not isinstance(entity, ezdxf.entities.DXFGraphic) or not entity.is_alive:
+        return None
+    dxf_type = entity.dxftype()
+    if dxf_type not in SUPPORTED_TYPES:
+        return None
+    layout = entity.get_layout()
+    if not isinstance(layout, Layout):
+        return None
+    return _parse_entity(entity, dxf_type, space=layout.name)
 
 
 def _parse_entity(

@@ -2250,6 +2250,11 @@ async def v2_preview(body: V2PreviewRequest, user: dict = Depends(get_user)):
     except (KeyError, PermissionError) as e:
         raise HTTPException(status_code=404, detail=str(e)) from None
 
+    async with session_mgr.session_lock(body.session_id):
+        return await _preview_reviewed_edit(session, body, user["uid"])
+
+
+async def _preview_reviewed_edit(session: Session, body: V2PreviewRequest, actor: str):
     if session.edit_plan is None:
         raise HTTPException(status_code=400, detail="No edit plan in session. Send a prompt first.")
 
@@ -2258,6 +2263,7 @@ async def v2_preview(body: V2PreviewRequest, user: dict = Depends(get_user)):
     from cad_dxf_agent.models.apply_schema import AuditEvent
     from cad_dxf_agent.models.response_schema import AuditMetadata
 
+    plan = session.edit_plan
     if body.selected_ops is not None and session.changeset is not None:
         from cad_dxf_agent.core.plan_converter import changeset_to_plan
         from cad_dxf_agent.core.validators import validate_changeset
@@ -2278,11 +2284,13 @@ async def v2_preview(body: V2PreviewRequest, user: dict = Depends(get_user)):
             selected_plan.operation_indices = indices
             for action, op in zip(selected_plan.actions, selected.operations, strict=True):
                 action.rationale = _describe_op(op)
-            session.edit_plan = selected_plan
-            session.edit_approval = None
+            plan = selected_plan
 
     builder = EditPreviewBuilder(session.context)
-    preview = builder.build(session.edit_plan)
+    preview = await asyncio.to_thread(builder.build, plan, source_path=session.working_path or session.original_path)
+    if plan.plan_id != session.edit_plan.plan_id or preview.status == "blocked":
+        session.edit_approval = None
+    session.edit_plan = plan
     session.edit_preview = preview
 
     # Record audit event
@@ -2291,7 +2299,7 @@ async def v2_preview(body: V2PreviewRequest, user: dict = Depends(get_user)):
             event_type="preview_generated",
             plan_id=session.edit_plan.plan_id,
             preview_id=preview.preview_id,
-            actor=user["uid"],
+            actor=actor,
             details={"total_actions": preview.total_actions, "status": preview.status.value},
         ).model_dump()
     )
@@ -2328,6 +2336,10 @@ def _record_edit_approval(session: Session, body: V2ApproveRequest, actor: str):
 
     if session.edit_plan.plan_id != body.plan_id:
         raise HTTPException(status_code=400, detail="Plan ID mismatch.")
+    if body.approved and (
+        session.edit_plan.is_blocked or (session.edit_preview and session.edit_preview.status == "blocked")
+    ):
+        raise HTTPException(status_code=409, detail="The plan is blocked. Review a revised selection.")
 
     from cad_dxf_agent.models.apply_schema import ApprovalDecision, AuditEvent
 
@@ -2427,6 +2439,9 @@ async def _apply_reviewed_edit(session: Session, plan_id: str | None, actor: str
 
     if plan_id is not None and plan_id != session.edit_plan.plan_id:
         raise HTTPException(status_code=409, detail="The reviewed plan has been replaced.")
+
+    if session.edit_preview and session.edit_preview.status == "blocked" and not session.edit_plan.is_blocked:
+        raise HTTPException(status_code=409, detail=session.edit_preview.summary)
 
     if session.context is None:
         raise HTTPException(status_code=400, detail="No drawing context in session.")

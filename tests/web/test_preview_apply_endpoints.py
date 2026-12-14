@@ -558,3 +558,85 @@ def test_successive_edits_and_history_use_the_active_drawing(client, tmp_path, s
     assert labels() == ["ARCHIVE", "LOBBY"]
     assert preview(handles[1], "LAB")["operations"][0]["before_state"]["text"] == "LOBBY"
     assert client.get("/api/dxf", params={**sid, "type": "original"}).content == uploaded
+
+
+def test_failed_native_rehearsal_blocks_approval_and_recovers_on_new_selection(
+    client, upload_dxf, auth_user, monkeypatch
+):
+    from web.backend.main import session_mgr
+
+    from cad_dxf_agent.core.edit_engine import EditEngine
+    from cad_dxf_agent.models.ops_schema import AppliedChange
+
+    sid = {"session_id": upload_dxf[0]}
+    session = session_mgr.get(sid["session_id"], auth_user["uid"])
+    handle = session.context.entities[0].handle
+    prompt = f"move {handle} by (2,1) then move {handle} by (5,1)"
+    client.post("/api/v2/prompt", json={**sid, "prompt": prompt}).raise_for_status()
+    preview = client.post("/api/v2/preview", json=sid).json()
+    pid = preview["data"]["plan_id"]
+    client.post(
+        "/api/v2/approve", json={**sid, "plan_id": pid, "approved": True}
+    ).raise_for_status()
+    move = EditEngine._apply_move
+
+    def fail_second(engine, op):
+        if op.params["dx"] == 5:
+            return AppliedChange(operation=op, success=False, description="Native move failed")
+        return move(engine, op)
+
+    monkeypatch.setattr(EditEngine, "_apply_move", fail_second)
+    for _ in range(2):
+        blocked = client.post("/api/v2/preview", json=sid).json()
+        assert blocked["data"]["status"] == "blocked"
+        assert blocked["operations"][1]["after_state"] == {}
+        assert blocked["operations"][1]["blockers"] == ["Native move failed"]
+    assert session.edit_approval is None
+    assert (
+        client.post("/api/v2/approve", json={**sid, "plan_id": pid, "approved": True}).status_code
+        == 409
+    )
+    assert client.post("/api/v2/apply", json={**sid, "plan_id": pid}).status_code == 409
+    assert client.get("/api/download", params=sid).status_code == 404
+    recovered = client.post("/api/v2/preview", json={**sid, "selected_ops": [0]}).json()
+    assert recovered["data"]["status"] == "ready" and recovered["data"]["plan_id"] != pid
+
+
+def test_preview_keeps_health_responsive_and_same_session_clear_ordered(
+    client, upload_dxf, auth_user, monkeypatch
+):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from web.backend.main import session_mgr
+
+    from cad_dxf_agent.core.preview_builder import EditPreviewBuilder
+
+    sid = {"session_id": upload_dxf[0]}
+    session = session_mgr.get(sid["session_id"], auth_user["uid"])
+    handle = session.context.entities[0].handle
+    client.post(
+        "/api/v2/prompt", json={**sid, "prompt": f"move {handle} by (3,2)"}
+    ).raise_for_status()
+    build = EditPreviewBuilder.build
+    entered, release = Event(), Event()
+
+    def wait_during_rehearsal(builder, plan, **kwargs):
+        entered.set()
+        assert release.wait(10)
+        return build(builder, plan, **kwargs)
+
+    monkeypatch.setattr(EditPreviewBuilder, "build", wait_during_rehearsal)
+    with ThreadPoolExecutor(max_workers=3) as requests:
+        preview = requests.submit(client.post, "/api/v2/preview", json=sid)
+        try:
+            assert entered.wait(4)
+            clear = requests.submit(client.post, "/api/clear-history", json=sid)
+            health = requests.submit(client.get, "/api/health")
+            assert health.result(timeout=3).status_code == 200
+            assert not clear.done()
+        finally:
+            release.set()
+        assert preview.result(timeout=5).json()["data"]["status"] == "ready"
+        clear.result(timeout=5).raise_for_status()
+    assert session.edit_plan is None and session.edit_preview is None

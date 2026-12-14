@@ -514,3 +514,64 @@ def test_blocked_action_validation_status_forwarded() -> None:
     assert ap.validation_status == "blocked"
     assert "Entity is on a protected layer" in ap.blockers
     assert preview.blocked_count == 1
+
+
+def test_native_rehearsal_tracks_transform_copy_move_and_delete_without_writing(tmp_path):
+    import ezdxf
+
+    from cad_dxf_agent.core.dxf_reader import load_dxf
+    from cad_dxf_agent.core.plan_converter import drawing_digest
+
+    doc = ezdxf.new()
+    layout = doc.layouts.new("Level 2")
+    handle = layout.add_line((1, 2), (5, 2)).dxf.handle
+    path = tmp_path / "issued.dxf"
+    doc.saveas(path)
+    initial = drawing_digest(path)
+    ctx = load_dxf(path)
+    plan = make_plan(
+        source_sha256=initial,
+        actions=[
+            EditAction(action_type=op, target_handle=handle, target_space="Level 2", params=params)
+            for op, params in [
+                (EditActionType.SCALE_ENTITY, {"factor": 2, "cx": 0, "cy": 0}),
+                (EditActionType.COPY_ENTITY, {"dx": 8, "dy": 3}),
+                (EditActionType.MOVE_ENTITY, {"dx": 3, "dy": -1}),
+                (EditActionType.DELETE_ENTITY, {}),
+            ]
+        ],
+    )
+    preview = EditPreviewBuilder(ctx).build(plan, source_path=path)
+    assert preview.status == PreviewStatus.READY
+    scale, copy, move, delete = preview.actions
+    assert scale.after_state["end"]["x"] == 10
+    assert copy.before_state == scale.after_state
+    assert copy.after_state["position"] == {"x": 10, "y": 7}
+    assert move.before_state["position"] == {"x": 2, "y": 4}
+    assert move.after_state["position"] == delete.before_state["position"] == {"x": 5, "y": 3}
+    assert delete.after_state == {}
+    assert all(a.target_space == "Level 2" for a in preview.actions)
+    assert preview.actions == EditPreviewBuilder(ctx).build(plan, source_path=path).actions
+    assert drawing_digest(path) == initial
+    assert list(ezdxf.readfile(path).entitydb[handle].dxf.start) == [1, 2, 0]
+
+
+def test_native_preview_rejects_a_changed_or_unreadable_drawing(tmp_path):
+    import ezdxf
+
+    from cad_dxf_agent.core.dxf_reader import load_dxf
+    from cad_dxf_agent.core.plan_converter import drawing_digest
+
+    path = tmp_path / "issued.dxf"
+    doc = ezdxf.new()
+    line = doc.modelspace().add_line((0, 0), (4, 4))
+    doc.saveas(path)
+    plan = make_plan(actions=[move_action(line.dxf.handle)], source_sha256=drawing_digest(path))
+    builder = EditPreviewBuilder(load_dxf(path))
+    line.translate(3, 0, 0)
+    doc.saveas(path)
+    preview = builder.build(plan, source_path=path)
+    assert preview.status == PreviewStatus.BLOCKED and not preview.actions
+    assert "source drawing has changed" in preview.summary
+    path.unlink()
+    assert builder.build(plan, source_path=path).status == PreviewStatus.BLOCKED

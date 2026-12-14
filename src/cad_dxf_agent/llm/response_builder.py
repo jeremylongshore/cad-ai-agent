@@ -362,6 +362,7 @@ class ResponseBuilder:
                 "confidence": a.get("confidence"),
                 "risk_level": a.get("risk_level"),
                 "is_destructive": a.get("is_destructive", False),
+                "blockers": a.get("blockers", []),
                 "warnings": a.get("warnings", []),
             }
             for a in actions

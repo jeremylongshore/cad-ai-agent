@@ -61,6 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The workstation rehearses a selection on the current DXF before approval. Repeated moves and label edits now show the result of the preceding step. A native edit failure identifies the blocked action.
+
 - Native handle commands preserve quoted label text and plan compound edits in order. Negated instructions, incomplete commands and unavailable handles leave no partial edit for approval.
 
 - A single named label rename now checks the proposed handle and replacement against the drawing. Ambiguous labels prompt for a selection, and conflicting proposals leave the drawing untouched.

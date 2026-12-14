@@ -7,11 +7,20 @@ a typed EditPreview with per-action before/after diffs.
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
-from ..models.cad_schema import DrawingContext
+from ezdxf.lldxf.const import DXFError
+
+from ..models.cad_schema import DrawingContext, EntityRef
 from ..models.plan_schema import EditAction, EditActionType, EditPlan
 from ..models.preview_schema import ActionPreview, EditPreview, PreviewStatus
 from ..models.response_schema import RiskLevel
+from ..otel import get_tracer
+from .dxf_reader import read_entity_ref
+from .edit_engine import EditEngine
+from .plan_converter import drawing_digest, plan_to_changeset
+
+tracer = get_tracer(__name__)
 
 
 class EditPreviewBuilder:
@@ -19,10 +28,9 @@ class EditPreviewBuilder:
 
     def __init__(self, context: DrawingContext) -> None:
         self._context = context
-        self._index = context.index
 
-    def build(self, plan: EditPlan) -> EditPreview:
-        """Build a preview of what the plan will do."""
+    def build(self, plan: EditPlan, *, source_path: Path | None = None) -> EditPreview:
+        """Rehearse on a private native drawing when supplied, or summarize an in-memory plan."""
         start = time.monotonic()
 
         preview = EditPreview(
@@ -48,11 +56,35 @@ class EditPreviewBuilder:
             preview.preview_build_ms = (time.monotonic() - start) * 1000
             return preview
 
-        # Build per-action previews
-        action_previews: list[ActionPreview] = []
-        for action in plan.actions:
-            ap = self._build_action_preview(action)
-            action_previews.append(ap)
+        if source_path is None:
+            action_previews = [
+                self._build_action_preview(
+                    action,
+                    self._context.index.get_by_handle(action.target_handle)
+                    if action.target_handle
+                    else None,
+                )
+                for action in plan.actions
+            ]
+        else:
+            try:
+                if plan.source_sha256 and drawing_digest(source_path) != plan.source_sha256:
+                    preview.status = PreviewStatus.BLOCKED
+                    preview.summary = "The source drawing has changed. Request a new plan."
+                    preview.warnings = [preview.summary]
+                    preview.preview_build_ms = (time.monotonic() - start) * 1000
+                    return preview
+                with tracer.start_as_current_span("cad.rehearse_edit_preview") as span:
+                    span.set_attribute("cad.ops.count", len(plan.actions))
+                    action_previews = self._rehearse(plan, source_path)
+            except (OSError, DXFError):
+                preview.status = PreviewStatus.BLOCKED
+                preview.summary = (
+                    "Cannot read the current DXF. Reopen the drawing and request a new plan."
+                )
+                preview.warnings = [preview.summary]
+                preview.preview_build_ms = (time.monotonic() - start) * 1000
+                return preview
 
         preview.actions = action_previews
         preview.total_actions = len(action_previews)
@@ -81,16 +113,76 @@ class EditPreviewBuilder:
 
         # Summary
         preview.summary = self._build_summary(action_previews)
+        if preview.blocked_count:
+            preview.status = PreviewStatus.BLOCKED
+            preview.summary = "; ".join(
+                f"Action {index} ({ap.action_type}): {reason}"
+                for index, ap in enumerate(action_previews, 1)
+                for reason in ap.blockers
+            )
 
         preview.preview_build_ms = (time.monotonic() - start) * 1000
         return preview
 
-    def _build_action_preview(self, action: EditAction) -> ActionPreview:
-        """Build preview for a single action."""
-        entity = None
-        if action.target_handle:
-            entity = self._index.get_by_handle(action.target_handle)
+    def _rehearse(self, plan: EditPlan, source_path: Path) -> list[ActionPreview]:
+        engine = EditEngine(source_path)
+        changeset, action_indices = plan_to_changeset(plan, self._context)
+        previews = []
+        by_action = {action_indices[i]: op for i, op in enumerate(changeset.operations)}
+        for index, action in enumerate(plan.actions):
+            entity = read_entity_ref(engine.doc, action.target_handle)
+            preview = self._build_action_preview(action, entity)
+            previews.append(preview)
+            if index not in by_action:
+                break
+            result = engine.apply_operation(by_action[index])
+            if not result.success:
+                preview.after_state = {}
+                preview.validation_status = "blocked"
+                preview.blockers.append(result.description)
+                break
+            target = read_entity_ref(engine.doc, result.entity_handle)
+            if action.action_type == EditActionType.MOVE_ENTITY:
+                preview.after_state.pop("position", None)
+                if target and target.insert_point:
+                    preview.after_state["position"] = self._position(target)
+            elif action.action_type == EditActionType.EDIT_TEXT and target:
+                preview.after_state["text"] = target.text_content
+            elif action.action_type != EditActionType.DELETE_ENTITY:
+                preview.before_state.update(self._entity_state(entity))
+                preview.after_state.update(self._entity_state(target))
+        return previews
 
+    @staticmethod
+    def _position(entity: EntityRef) -> dict:
+        point = entity.insert_point
+        return {"x": point.x, "y": point.y} if point else {}
+
+    @classmethod
+    def _entity_state(cls, entity: EntityRef | None) -> dict:
+        if not entity:
+            return {}
+        state: dict = {
+            "entity_type": entity.entity_type.value,
+            "layer": entity.layer,
+            "space": entity.space,
+        }
+        if entity.insert_point:
+            state["position"] = cls._position(entity)
+        if entity.text_content is not None:
+            state["text"] = entity.text_content
+        if entity.geometry:
+            geometry = entity.geometry
+            for key in ("radius", "start_angle", "end_angle"):
+                value = getattr(geometry, key)
+                if value is not None:
+                    state[key] = value
+            if geometry.kind == "line" and geometry.points:
+                state["end"] = geometry.points[-1].model_dump(exclude_none=True)
+        return state
+
+    def _build_action_preview(self, action: EditAction, entity: EntityRef | None) -> ActionPreview:
+        """Build preview for one action using its state immediately before execution."""
         before: dict = {}
         after: dict = {}
         is_destructive = False
