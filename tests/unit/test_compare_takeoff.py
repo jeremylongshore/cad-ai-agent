@@ -71,7 +71,7 @@ def test_signed_schedule_reconciles_mixed_units_and_evidence(tmp_path, capsys):
         assert source["excluded_paper_entities"] == 1
         assert source["unmeasured_model_entities"] == {"TEXT": 1}
     rows = {r["scope"]: r for r in data["rows"]}
-    assert data["version"] == 14
+    assert data["version"] == 15
     assert rows["0"]["before"] == rows["0"]["after"] == 1.57
     assert rows["WALLS"]["delta"] == 4 and rows["WALLS"]["before"] == 70
     assert rows["Room area at elevation 0 ft"]["delta"] == pytest.approx(20, abs=0.04)
@@ -398,7 +398,7 @@ def test_mixed_wall_revision_recovers_area_and_replays_original_schedule(tmp_pat
     assert main(["compare-takeoff", before, after, "--unit", "ft", "--output", str(out)]) == 0
     result = json.loads(out.read_bytes())
     row = next(row for row in result["rows"] if row["category"] == "area")
-    assert (result["version"], row["before"], row["after"], row["delta"]) == (14, 100, 120, 20)
+    assert (result["version"], row["before"], row["after"], row["delta"]) == (15, 100, 120, 20)
     assert row["after_items"][0]["entity_handles"] == ["2F", "30", "34"]
     for schedule, delta in ((out, "+20.00"), (seeds / "v11.json", "-100.00")):
         capsys.readouterr()
@@ -504,3 +504,41 @@ def test_unmeasured_paths_stay_with_their_native_layer(tmp_path):
     review = rows["Straße"]
     assert review.status == "review" and review.after is None
     assert [p.handle for p in review.after_unmeasured_paths] == [fit.dxf.handle]
+
+
+def test_partitioned_floor_area_is_rounded_after_summing_rooms(capsys):
+    from cad_dxf_agent.core.takeoff_comparison import TakeoffComparison, compare_takeoff
+
+    seeds = Path(__file__).parents[1] / "fixtures/revision/partitioned_floors"
+    before, after = seeds / "issued.dxf", seeds / "revised.dxf"
+    old = TakeoffComparison.model_validate_json((seeds / "v14.json").read_bytes())
+    assert compare_takeoff(before, after, unit="ft", version=14) == old
+    assert [row.delta for row in old.rows if row.category == "area"] == [-0.08, 9.92]
+
+    for unit, expected in (("ft", (2000.08, 2010.08)), ("m", (185.81, 186.74))):
+        schedule = compare_takeoff(before, after, unit=unit)
+        ground, upper = (row for row in schedule.rows if row.category == "area")
+        assert (ground.before, ground.after, ground.delta, ground.status) == (
+            expected[0],
+            expected[0],
+            0,
+            "unchanged",
+        )
+        assert (upper.before, upper.after, upper.delta, upper.status) == (
+            *expected,
+            round(expected[1] - expected[0], 2),
+            "changed",
+        )
+        drawings = ezdxf.readfile(after).modelspace()
+        for level, row in ((0, ground), (144, upper)):
+            assert [item.entity_handles[0] for item in row.after_items] == [
+                e.dxf.handle for e in drawings if e.dxf.elevation == level
+            ]
+            assert len(row.after_items) == 20
+            assert round(math.fsum(item.quantity for item in row.after_items), 2) == row.after
+    # Standalone room line items retain the two-decimal display contract.
+    assert main(["takeoff", str(after), "--unit", "ft", "--json"]) == 0
+    standalone = json.loads(capsys.readouterr().out)
+    assert sorted(
+        item["quantity"] for item in standalone["items"] if item["category"] == "area"
+    ) == [*([100.0] * 39), 110.0]

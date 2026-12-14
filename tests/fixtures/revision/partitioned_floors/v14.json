@@ -1,0 +1,639 @@
+{
+  "version": 14,
+  "unit": "ft",
+  "join_mm": 0.5,
+  "before": {
+    "filename": "issued.dxf",
+    "sha256": "7ff55f408910f2afb4def9202c525f9d375dc062d174ab99d653e184dcff41f7",
+    "layout": "Model",
+    "drawing_unit": "feet",
+    "excluded_paper_entities": 0,
+    "unmeasured_model_entities": {},
+    "unsupported_types_in_file": [],
+    "room_warnings": []
+  },
+  "after": {
+    "filename": "revised.dxf",
+    "sha256": "f19e449b2ca451940afe7a299713887cf2ecdd189fab0853e062a8a55eac3f96",
+    "layout": "Model",
+    "drawing_unit": "inches",
+    "excluded_paper_entities": 0,
+    "unmeasured_model_entities": {},
+    "unsupported_types_in_file": [],
+    "room_warnings": []
+  },
+  "rows": [
+    {
+      "row_id": "9c3d1279d665a52b1f4425b785d50277e9791e60e7eb775b0a5431ba5ef74215",
+      "category": "area",
+      "scope": "Room area at elevation 0 ft",
+      "unit": "sq_ft",
+      "before": 2000.08,
+      "after": 2000.0,
+      "delta": -0.08,
+      "status": "changed",
+      "before_items": [
+        {
+          "name": "Hallway (5b4bdf33)",
+          "category": "area",
+          "quantity": 2000.08,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "5b4bdf33937f",
+          "entity_handles": [
+            "30"
+          ],
+          "notes": "Perimeter: 420.0 ft, floor elevation 0 ft, type basis: aspect_ratio"
+        }
+      ],
+      "after_items": [
+        {
+          "name": "Room (6c4b72c4)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "6c4b72c49b8c",
+          "entity_handles": [
+            "30"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (5e1ebeff)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "5e1ebeff9040",
+          "entity_handles": [
+            "31"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (4a8fd265)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "4a8fd2652937",
+          "entity_handles": [
+            "32"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (9a8f6456)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "9a8f64561edc",
+          "entity_handles": [
+            "33"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (017cbaa9)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "017cbaa9d7d2",
+          "entity_handles": [
+            "34"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (78429407)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "78429407c91c",
+          "entity_handles": [
+            "35"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (42b71dc5)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "42b71dc58c72",
+          "entity_handles": [
+            "36"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (8e9d3893)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "8e9d3893e5da",
+          "entity_handles": [
+            "37"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (70fbd753)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "70fbd7533350",
+          "entity_handles": [
+            "38"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (99e40bf0)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "99e40bf0a91f",
+          "entity_handles": [
+            "39"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (8c59ae0c)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "8c59ae0c7edd",
+          "entity_handles": [
+            "3A"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (7561eb0e)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "7561eb0eafd3",
+          "entity_handles": [
+            "3B"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (b9514c89)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "b9514c892f0d",
+          "entity_handles": [
+            "3C"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (cc10d3ab)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "cc10d3abbe6f",
+          "entity_handles": [
+            "3D"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (2092d7f8)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "2092d7f8eeca",
+          "entity_handles": [
+            "3E"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (6ca444b7)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "6ca444b7d3c5",
+          "entity_handles": [
+            "3F"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (52b9e124)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "52b9e124c6d1",
+          "entity_handles": [
+            "40"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (027227a5)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "027227a56343",
+          "entity_handles": [
+            "41"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (f76590f5)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "f76590f55edf",
+          "entity_handles": [
+            "42"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (2201a98b)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "2201a98b67e0",
+          "entity_handles": [
+            "43"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        }
+      ],
+      "floor_elevation_mm": 0.0
+    },
+    {
+      "row_id": "6659c1cd01311c810b31663af63a1a45b52c05ea258ee4b122d1892129d87cf0",
+      "category": "area",
+      "scope": "Room area at elevation 12 ft",
+      "unit": "sq_ft",
+      "before": 2000.08,
+      "after": 2010.0,
+      "delta": 9.92,
+      "status": "changed",
+      "before_items": [
+        {
+          "name": "Hallway (0d51ae10)",
+          "category": "area",
+          "quantity": 2000.08,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "0d51ae10b95d",
+          "entity_handles": [
+            "31"
+          ],
+          "notes": "Perimeter: 420.0 ft, floor elevation 12 ft, type basis: aspect_ratio"
+        }
+      ],
+      "after_items": [
+        {
+          "name": "Room (937d6a05)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "937d6a0583e5",
+          "entity_handles": [
+            "44"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (bada18c8)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "bada18c848e8",
+          "entity_handles": [
+            "45"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (8d894295)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "8d894295fa7b",
+          "entity_handles": [
+            "46"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (923d8b48)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "923d8b4865c9",
+          "entity_handles": [
+            "47"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (9c94a9cb)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "9c94a9cb9ee7",
+          "entity_handles": [
+            "48"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (58c2cb55)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "58c2cb552d39",
+          "entity_handles": [
+            "49"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (d8de0920)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "d8de0920f062",
+          "entity_handles": [
+            "4A"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (4e388004)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "4e38800434b5",
+          "entity_handles": [
+            "4B"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (ddbfc25e)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "ddbfc25e38d3",
+          "entity_handles": [
+            "4C"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (640d17af)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "640d17af0935",
+          "entity_handles": [
+            "4D"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (9811ee2c)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "9811ee2cf56c",
+          "entity_handles": [
+            "4E"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (065204f0)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "065204f05b03",
+          "entity_handles": [
+            "4F"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (95deffd8)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "95deffd8cf53",
+          "entity_handles": [
+            "50"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (ce3c3544)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "ce3c35441547",
+          "entity_handles": [
+            "51"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (20c61e35)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "20c61e35b151",
+          "entity_handles": [
+            "52"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (396ac85b)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "396ac85b1fc5",
+          "entity_handles": [
+            "53"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (226bf3eb)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "226bf3ebc40d",
+          "entity_handles": [
+            "54"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (4323aa30)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "4323aa300dfb",
+          "entity_handles": [
+            "55"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (bc624ce7)",
+          "category": "area",
+          "quantity": 100.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "bc624ce7e12d",
+          "entity_handles": [
+            "56"
+          ],
+          "notes": "Perimeter: 40.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Room (714686f3)",
+          "category": "area",
+          "quantity": 110.0,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "714686f36022",
+          "entity_handles": [
+            "57"
+          ],
+          "notes": "Perimeter: 42.0 ft, floor elevation 12 ft, type basis: area_sq_ft"
+        }
+      ],
+      "floor_elevation_mm": 3657.6
+    },
+    {
+      "row_id": "504c307a5a3b86bfbc3ffe1d974af030ec2fbe26e52f2fa21e39a61e46c2ef58",
+      "category": "linear",
+      "scope": "WALLS",
+      "unit": "ft",
+      "before": 840.03,
+      "after": 1602.03,
+      "delta": 762.0,
+      "status": "changed",
+      "before_items": [
+        {
+          "name": "Linear on 'WALLS'",
+          "category": "linear",
+          "quantity": 840.03,
+          "unit": "ft",
+          "source_layer": "WALLS",
+          "zone_id": null,
+          "entity_handles": [
+            "30",
+            "31"
+          ],
+          "notes": "2 segment(s)"
+        }
+      ],
+      "after_items": [
+        {
+          "name": "Linear on 'WALLS'",
+          "category": "linear",
+          "quantity": 1602.03,
+          "unit": "ft",
+          "source_layer": "WALLS",
+          "zone_id": null,
+          "entity_handles": [
+            "30",
+            "31",
+            "32",
+            "33",
+            "34",
+            "35",
+            "36",
+            "37",
+            "38",
+            "39",
+            "3A",
+            "3B",
+            "3C",
+            "3D",
+            "3E",
+            "3F",
+            "40",
+            "41",
+            "42",
+            "43",
+            "44",
+            "45",
+            "46",
+            "47",
+            "48",
+            "49",
+            "4A",
+            "4B",
+            "4C",
+            "4D",
+            "4E",
+            "4F",
+            "50",
+            "51",
+            "52",
+            "53",
+            "54",
+            "55",
+            "56",
+            "57"
+          ],
+          "notes": "40 segment(s)"
+        }
+      ]
+    }
+  ]
+}

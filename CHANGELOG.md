@@ -59,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- DXF revision schedules now total room areas on each floor before rounding. Subdividing a floor can change its wall length while its floor area stays unchanged. Previously issued schedules replay with their recorded totals.
+
 - Reopen an older DXF quantity review in the workstation using the original drawing pair, including renamed copies. Source highlights, decisions and downloaded packets retain the measurement version on which the estimator signed off.
 
 - The self-hosted Compose API now honors the configured chat model, endpoint, credentials and planner limits. The browser can review and apply edits from a model on its private Docker network.

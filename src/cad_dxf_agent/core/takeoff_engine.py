@@ -81,6 +81,7 @@ def generate_takeoff(
     linear_types: frozenset[EntityType] = PATH_TYPES,
     spatial_lengths: bool = True,
     native_table_names: bool = True,
+    round_room_areas: bool = True,
 ) -> TakeoffReport:
     """Generate a comprehensive takeoff report from a drawing.
 
@@ -91,6 +92,7 @@ def generate_takeoff(
         join_mm: Room boundary tolerance in millimeters. Defaults to 0.5 mm for physical
             reports or 0.5 drawing units for native reports.
         native_table_names: Use DXF table identity before rounding layer quantities.
+        round_room_areas: Round individual room quantities for a standalone report or legacy schedule.
         full_evidence: Include every contributing linear handle in the report.
         spatial_lengths: Include elevation and ordinary 3D polylines (schedule version 4).
         linear_types: Path types to measure when reproducing an earlier schedule.
@@ -153,7 +155,9 @@ def generate_takeoff(
     )
 
     # 3. Zone areas (room square footage)
-    items.extend(_measure_zone_areas(zones, factor=factor, unit=unit))
+    items.extend(
+        _measure_zone_areas(zones, factor=factor, unit=unit, round_room_areas=round_room_areas)
+    )
 
     # 4. Entity counts per layer
     items.extend(_count_by_layer(context))
@@ -345,7 +349,11 @@ def _measure_linear(
 
 
 def _measure_zone_areas(
-    zones: ZoneDetectionResult, *, factor: float = 1.0, unit: str | None = None
+    zones: ZoneDetectionResult,
+    *,
+    factor: float = 1.0,
+    unit: str | None = None,
+    round_room_areas: bool = True,
 ) -> list[TakeoffReportItem]:
     """Extract area measurements from detected zones."""
     items: list[TakeoffReportItem] = []
@@ -364,11 +372,12 @@ def _measure_zone_areas(
             notes += f", type basis: {zone.classification_basis}"
             if zone.label_handles:
                 notes += f" (text handles: {', '.join(zone.label_handles)})"
+        area = zone.area * factor**2
         items.append(
             TakeoffReportItem(
                 name=f"{zone_type.replace('_', ' ').title()} ({zone.zone_id[:8]})",
                 category=TakeoffCategory.AREA,
-                quantity=round(zone.area * factor**2, 2),
+                quantity=round(area, 2) if round_room_areas else area,
                 unit=f"sq_{unit or 'drawing_units'}",
                 zone_id=zone.zone_id,
                 entity_handles=zone.source_handles,

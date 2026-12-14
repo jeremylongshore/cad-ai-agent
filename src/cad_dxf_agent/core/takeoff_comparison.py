@@ -35,7 +35,7 @@ from .takeoff_engine import (
 from .units import conversion_factor
 from .zone_detector import detect_zones
 
-MeasurementVersion = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
+MeasurementVersion = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
 
 # Freeze the entities measured by each published schedule format for source verification.
 _V1_PATHS = frozenset({EntityType.LINE, EntityType.LWPOLYLINE})
@@ -56,6 +56,7 @@ _VERSION_PATHS: dict[MeasurementVersion, frozenset[EntityType]] = {
     12: _V6_PATHS | {EntityType.SPLINE},
     13: _V6_PATHS | {EntityType.SPLINE},
     14: _V6_PATHS | {EntityType.SPLINE},
+    15: _V6_PATHS | {EntityType.SPLINE},
 }
 
 DeltaStatus = Literal["added", "removed", "changed", "unchanged", "review"]
@@ -164,6 +165,7 @@ def _measure(
             linear_types=linear_types,
             spatial_lengths=spatial_lengths,
             native_table_names=version >= 14,
+            round_room_areas=version < 15,
         )
     except ValueError as exc:
         raise ValueError(f"{path.name}: {exc}") from exc
@@ -238,7 +240,11 @@ def _group(
     return groups
 
 
-def _sum(items: list[TakeoffReportItem]) -> Decimal:
+def _sum(items: list[TakeoffReportItem], version: MeasurementVersion) -> Decimal:
+    if version >= 15 and items and items[0].category == TakeoffCategory.AREA:
+        # Floor totals are the quantities issued to the reviewer. Round once on each side.
+        total = math.fsum(item.quantity for item in items)
+        return Decimal(str(round(total, 2)))
     return sum((Decimal(str(item.quantity)) for item in items), Decimal(0))
 
 
@@ -248,7 +254,7 @@ def compare_takeoff(
     *,
     unit: str,
     join_mm: float = DEFAULT_JOIN_MM,
-    version: MeasurementVersion = 14,
+    version: MeasurementVersion = 15,
 ) -> TakeoffComparison:
     first, before_items, before_missing, before_levels = _measure(before, unit, join_mm, version)
     second, after_items, after_missing, after_levels = _measure(after, unit, join_mm, version)
@@ -287,12 +293,12 @@ def compare_takeoff(
         old_value = (
             None
             if missing_left or category == TakeoffCategory.AREA and first.room_warnings
-            else _sum(left)
+            else _sum(left, version)
         )
         new_value = (
             None
             if missing_right or category == TakeoffCategory.AREA and second.room_warnings
-            else _sum(right)
+            else _sum(right, version)
         )
         diff = None if old_value is None or new_value is None else new_value - old_value
         status: DeltaStatus
