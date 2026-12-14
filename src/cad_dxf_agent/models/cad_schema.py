@@ -268,6 +268,13 @@ class EntityRef(BaseModel):
     attributes: dict[str, Any] = Field(default_factory=dict)
     text_geometry: TextGeometry | None = None
 
+    @property
+    def world_insert_point(self) -> Point2D | None:
+        """Return the anchor in the world coordinate system used by the viewer."""
+        if world := self.attributes.get("world_insert"):
+            return Point2D(x=world[0], y=world[1], z=world[2])
+        return self.insert_point
+
 
 class LayerRule(BaseModel):
     """Rule associated with a drawing layer."""

@@ -537,6 +537,7 @@ def _entity_bounds(entity, stroke_bounds=None) -> dict:
             "polyline",
             "circle",
             "arc",
+            "ellipse",
         )
     ):
         return {
@@ -545,7 +546,7 @@ def _entity_bounds(entity, stroke_bounds=None) -> dict:
             "maxX": stroke_bounds.extmax.x,
             "maxY": stroke_bounds.extmax.y,
         }
-    ip = entity.insert_point
+    ip = entity.world_insert_point
     x, y = (ip.x, ip.y) if ip else (0.0, 0.0)
     attrs = entity.attributes
     etype = entity.entity_type.value
@@ -654,7 +655,7 @@ def _pick_entities(session: Session, context: DrawingContext, req: EntitiesNearR
                 "space": e.space,
                 "distance": distance,
                 "insert_point": (
-                    {"x": e.insert_point.x, "y": e.insert_point.y} if e.insert_point else None
+                    {"x": point.x, "y": point.y} if (point := e.world_insert_point) else None
                 ),
                 "label": _entity_label(e),
                 "bounds": _entity_bounds(e, picker.bounds(e)),
@@ -3043,9 +3044,10 @@ async def compare(
 async def get_dxf_file(
     session_id: str = Query(...),
     render_type: str = Query("original", alias="type"),
+    plan_view: bool = False,
     user: dict = Depends(get_user),
 ):
-    """Serve raw DXF for client-side WebGL rendering."""
+    """Serve the native file, or an XY display copy for the workstation viewer."""
     try:
         session = session_mgr.get(session_id, user["uid"])
     except (KeyError, PermissionError) as e:
@@ -3061,6 +3063,14 @@ async def get_dxf_file(
 
     if path is None or not path.exists():
         raise HTTPException(status_code=404, detail=f"No {render_type} DXF available")
+
+    if plan_view:
+        from cad_dxf_agent.core.plan_view import projected_view
+
+        async with session_mgr.session_lock(session_id):
+            view = await asyncio.to_thread(projected_view, path, session.context)
+        if view is not None:
+            return Response(view, media_type="application/dxf")
 
     return FileResponse(
         path=str(path),

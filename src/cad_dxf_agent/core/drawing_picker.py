@@ -6,50 +6,103 @@ import math
 from collections.abc import Iterator, Sequence
 
 from ezdxf.math import (
+    OCS,
     BoundingBox2d,
     ConstructionArc,
     ConstructionCircle,
     ConstructionLine,
     Vec2,
+    Vec3,
     arc_angle_span_deg,
+    arc_angle_span_rad,
     bulge_to_arc,
 )
 from rtree.index import Index
 
 from ..models.cad_schema import EntityRef, GeometryKind
 from .polyline_geometry import polyline_segments
+from .projected_curve import ProjectedArc
 
-Stroke = ConstructionLine | ConstructionArc | ConstructionCircle
+Stroke = ConstructionLine | ConstructionArc | ConstructionCircle | ProjectedArc
 
 
-def _strokes(entity: EntityRef) -> Iterator[Stroke]:
+def _circular_stroke(
+    center: Vec2, radius: float, start: float, sweep: float, plane: OCS | None, elevation: float
+) -> Stroke:
+    if plane is not None:
+        center = Vec2(plane.to_wcs(Vec3(center.x, center.y, elevation)))
+        if plane.uz.x or plane.uz.y:
+            return ProjectedArc(
+                center, Vec2(plane.ux) * radius, Vec2(plane.uy) * radius, start, sweep
+            )
+        # A -Z circle maps local X to -X and reverses the sweep direction.
+        if plane.uz.z < 0:
+            start = math.pi - (start + sweep)
+    if sweep == math.tau:
+        return ConstructionCircle(center, radius)
+    return ConstructionArc(center, radius, math.degrees(start), math.degrees(start + sweep))
+
+
+def projected_strokes(entity: EntityRef) -> Iterator[Stroke]:
     geom = entity.geometry
+    attrs = entity.attributes
     if geom and geom.points:
-        anchor = Vec2(geom.points[0].x, geom.points[0].y)
-        if geom.kind in (GeometryKind.CIRCLE, GeometryKind.ARC) and geom.radius:
-            if geom.kind == GeometryKind.ARC:
-                start, end = geom.start_angle or 0.0, geom.end_angle or 0.0
-                if arc_angle_span_deg(start, end) < 360:
-                    yield ConstructionArc(anchor, geom.radius, start, end)
-                    return
-            yield ConstructionCircle(anchor, geom.radius)
+        first_point = geom.points[0]
+        anchor = Vec2(first_point.x, first_point.y)
+        if geom.kind == GeometryKind.LINE and len(geom.points) == 2:
+            endpoint = geom.points[1]
+            yield ConstructionLine(anchor, Vec2(endpoint.x, endpoint.y))
             return
+        if geom.kind in (GeometryKind.CIRCLE, GeometryKind.ARC) and geom.radius:
+            plane = OCS(attrs["curve_normal"]) if "curve_normal" in attrs else None
+            start = math.radians(geom.start_angle or 0.0)
+            sweep = (
+                math.tau
+                if geom.kind == GeometryKind.CIRCLE
+                else math.radians(
+                    arc_angle_span_deg(geom.start_angle or 0.0, geom.end_angle or 0.0)
+                )
+            )
+            yield _circular_stroke(anchor, geom.radius, start, sweep, plane, first_point.z or 0)
+            return
+        if geom.kind == GeometryKind.ELLIPSE and geom.major_axis and geom.ratio:
+            major = Vec3(geom.major_axis)
+            normal = Vec3(attrs.get("curve_normal", (0, 0, 1)))
+            minor = normal.cross(major)
+            if minor.magnitude:
+                minor = minor.normalize(major.magnitude * geom.ratio)
+                start = attrs.get("start_param", 0.0)
+                end = attrs.get("end_param", math.tau)
+                yield ProjectedArc(
+                    anchor, Vec2(major), Vec2(minor), start, arc_angle_span_rad(start, end)
+                )
+                return
         if geom.kind in (GeometryKind.LINE, GeometryKind.POLYLINE) and len(geom.points) >= 2:
-            bulges = entity.attributes.get("bulges", ())
+            bulges = attrs.get("bulges", ())
+            normal_value = attrs.get("lwpolyline_normal") or attrs.get("polyline_normal")
+            plane = OCS(normal_value) if normal_value else None
+            elevation = attrs.get("polyline_elevation", first_point.z or 0)
             for first, last, bulge in polyline_segments(geom.points, bulges, geom.closed):
                 a, b = Vec2(first.x, first.y), Vec2(last.x, last.y)
                 if bulge and a != b:
                     center, start, end, radius = bulge_to_arc(a, b, bulge)
-                    yield ConstructionArc(center, radius, math.degrees(start), math.degrees(end))
+                    yield _circular_stroke(
+                        center, radius, start, arc_angle_span_rad(start, end), plane, elevation
+                    )
                 else:
+                    if plane is not None:
+                        a = Vec2(plane.to_wcs(Vec3(a.x, a.y, elevation)))
+                        b = Vec2(plane.to_wcs(Vec3(b.x, b.y, elevation)))
                     yield ConstructionLine(a, b)
             return
-    if entity.insert_point is not None:
-        point = Vec2(entity.insert_point.x, entity.insert_point.y)
-        yield ConstructionLine(point, point)
+    if point := entity.world_insert_point:
+        anchor = Vec2(point.x, point.y)
+        yield ConstructionLine(anchor, anchor)
 
 
 def _distance(stroke: Stroke, point: Vec2) -> float:
+    if isinstance(stroke, ProjectedArc):
+        return stroke.distance(point)
     if isinstance(stroke, ConstructionLine):
         direction = stroke.end - stroke.start
         length2 = direction.dot(direction)
@@ -73,7 +126,7 @@ class DrawingPicker:
         entries = []
         for entity_index, entity in enumerate(entities):
             envelope = BoundingBox2d()
-            for stroke in _strokes(entity):
+            for stroke in projected_strokes(entity):
                 box = stroke.bounding_box
                 envelope.extend((box.extmin, box.extmax))
                 entries.append((len(self._strokes), (*box.extmin, *box.extmax), None))
@@ -90,12 +143,18 @@ class DrawingPicker:
     ) -> list[tuple[EntityRef, float]]:
         point = Vec2(x, y)
         distances: dict[int, float] = {}
-        for hit in self._index.intersection((x - radius, y - radius, x + radius, y + radius)):
+        # Trigonometric extrema and a queried native endpoint can differ by a few
+        # floating-point units. Keep boundary picks even at zero search radius.
+        roundoff = 4 * math.ulp(max(abs(x), abs(y), radius, 1.0))
+        reach = radius + roundoff
+        for hit in self._index.intersection((x - reach, y - reach, x + reach, y + reach)):
             i, stroke = self._strokes[hit]
             if space is not None and self.entities[i].space.casefold() != space.casefold():
                 continue
             distance = _distance(stroke, point)
-            if distance <= radius and distance < distances.get(i, math.inf):
+            if distance <= roundoff:
+                distance = 0.0
+            if distance <= reach and distance < distances.get(i, math.inf):
                 distances[i] = distance
         ordered = sorted(distances, key=lambda i: (distances[i], i))
         return [(self.entities[i], distances[i]) for i in ordered[:limit]]
