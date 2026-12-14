@@ -243,7 +243,24 @@ jobs:
           curl -fsS "$base/" | grep -F '<title>IntentCAD</title>'
           direct=$(curl -fsS -F "file=@$source" "$base/api/upload" | jq -er .session_id)
           curl -fsS "$base/api/render?type=original&session_id=$direct" -o "$RUNNER_TEMP/reference.png"
-          record=$(curl -fsS -F "file=@$source" "$base/api/documents" | jq -er .document.doc_id)
+          curl -fsS -F "file=@$source" "$base/api/documents" > "$RUNNER_TEMP/seed-document.json"
+          record=$(jq -er .document.doc_id "$RUNNER_TEMP/seed-document.json")
+          owner=$(jq -er .document.user_id "$RUNNER_TEMP/seed-document.json")
+          backup="$RUNNER_TEMP/workstation-evidence/library.tgz"
+          docker compose exec -T api cad-analyze backup-library --output - > "$backup"
+          curl -fsS "$base/api/health" > "$RUNNER_TEMP/workstation-evidence/health-after-backup.json"
+          docker compose run --rm --no-deps -T -e DOC="$record" -e OWNER="$owner" api sh -ec '
+            mkdir -m 700 /tmp/recovery
+            tar xzf - -C /tmp/recovery
+            exec "$@"
+          ' sh python -c '
+          import os, sys
+          from pathlib import Path
+          from cad_dxf_agent.core.local_document_store import LocalDocumentStore
+          db = LocalDocumentStore(Path("/tmp/recovery/library"))
+          sys.stdout.buffer.write(db.get_file_data(os.environ["OWNER"], os.environ["DOC"]))
+          ' < "$backup" > "$RUNNER_TEMP/from-backup.dxf"
+          cmp "$source" "$RUNNER_TEMP/from-backup.dxf"
           docker compose logs --no-color > "$RUNNER_TEMP/workstation-evidence/before-restart.log"
           docker compose down
           export CAD_BROWSER_PORT=8300

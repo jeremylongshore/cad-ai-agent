@@ -813,16 +813,14 @@ If a library drawing fails to open, the error identifies an unreadable DXF or un
 
 #### Back up or restore the Docker library
 
-In a POSIX shell, create a private backup directory and archive the stopped library. Keep the printed path for recovery.
+Open **Documents** at least once to initialize the library. Take a backup while the workstation is running. This saves committed original drawings, working revisions and their edit history in one SQLite snapshot. Changes made after the snapshot stay in the live library. Allow temporary disk space in the API container for one copy of the database.
 
 ```bash
 backup_dir=$(mktemp -d "$HOME/cad-library-backup.XXXXXX") &&
-  docker compose stop &&
-  docker compose run --rm --no-deps -T api tar czf - -C /home/app library > "$backup_dir/library.tgz.part" &&
+  docker compose exec -T api cad-analyze backup-library --output - > "$backup_dir/library.tgz.part" &&
   tar -tzf "$backup_dir/library.tgz.part" > /dev/null &&
   mv "$backup_dir/library.tgz.part" "$backup_dir/library.tgz" &&
   echo "$backup_dir/library.tgz"
-docker compose up -d
 ```
 
 To open that backup alongside the running workstation, use the same shell or set `backup_dir` to the saved directory. Choose an unused host port and a fresh Compose project name. The restore command below uses the base Compose file so a local volume override cannot redirect it into your existing library.
@@ -832,7 +830,7 @@ docker compose -f compose.yaml -p cad-restore run --rm --no-deps -T api sh -ec '
   CAD_BROWSER_PORT=3001 docker compose -f compose.yaml -p cad-restore up -d --build --wait
 ```
 
-Open `http://127.0.0.1:3001` to inspect the recovered drawings. The primary workstation continues serving its own library on its original port. The restore command requires an empty destination library. To stop the recovery workstation and retain its volume, run `docker compose -f compose.yaml -p cad-restore down`.
+Open `http://127.0.0.1:3001` to inspect the recovered drawings. The primary workstation continues serving its own library on its original port. This also restores archives made with the earlier stopped-workstation procedure. The restore command requires an empty destination library. To stop the recovery workstation and retain its volume, run `docker compose -f compose.yaml -p cad-restore down`.
 
 #### Run the frontend and API from source
 
@@ -853,7 +851,7 @@ npm ci
 VITE_DEV_AUTH=1 npm run dev
 ```
 
-The local library uses SQLite and one local identity. Keep this mode on localhost. To back it up, stop the API and copy the library directory. To restore that backup, start the API with `CAD_LOCAL_LIBRARY_DIR` pointing to the copied directory. Omitting that variable gives you a temporary in-memory library.
+The local library uses SQLite and one local identity. Keep this mode on localhost. To save a live backup from the same Python environment, run `cad-analyze backup-library --library-dir "$HOME/.local/share/cad-dxf-agent" --output library.tgz`. Choose a new filename for each backup. To restore, extract your archive into a fresh private directory and start the API with `CAD_LOCAL_LIBRARY_DIR` pointing to the extracted `library` subdirectory. Omitting that variable gives you a temporary in-memory library.
 
 To discard a library document’s saved edits through the workstation API, use `DELETE /api/documents/{doc_id}/work-progress`. A successful reset keeps the original DXF and clears the saved working revision and edit history. The next library open or reconnect starts from the original. A tab that already has the old edit can still download it until its temporary session expires. Further edits in that detached session are temporary. Open the document from the library to start saving edits to it again.
 

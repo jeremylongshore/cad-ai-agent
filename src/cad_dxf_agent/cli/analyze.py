@@ -270,12 +270,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     manifest.set_defaults(handler=cmd_manifest)
 
+    from .backup_library import run_backup_library
     from .compare_takeoff import add_compare_takeoff_command
     from .example import run_example
     from .match_sheets import add_match_sheets_command
     from .pdf_measure import add_pdf_measure_commands
     from .review_takeoff import add_review_takeoff_command
     from .sheet_label import add_sheet_label_command
+
+    backup = sub.add_parser(
+        "backup-library", help="Back up the running local SQLite drawing library"
+    )
+    backup.add_argument(
+        "--library-dir", type=Path, help="Library directory (default CAD_LOCAL_LIBRARY_DIR)"
+    )
+    backup.add_argument("--output", required=True, help="New .tgz archive path, or - for stdout")
+    backup.set_defaults(handler=run_backup_library)
 
     example = sub.add_parser("example", help="Try the included office DXFs or slab PDF")
     exports = example.add_mutually_exclusive_group()
