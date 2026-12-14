@@ -131,8 +131,12 @@ def packet_source_views(
 
 @packet_router.post("/csv", response_class=Response, responses={200: {"content": {"text/csv": {}}}})
 def packet_spreadsheet(source: ReceivedReview) -> Response:
+    return quantity_spreadsheet(source[0])
+
+
+def quantity_spreadsheet(review: QuantityReview) -> Response:
     stream = StringIO(newline="")
-    write_review_csv(source[0], stream)
+    write_review_csv(review, stream)
     return Response(
         stream.getvalue(),
         media_type="text/csv",

@@ -26,6 +26,7 @@ Routes:
     DELETE /api/documents/{id}        — Delete document
     POST /api/documents/{id}/load     — Load document into session (deduplicates)
     POST /api/documents/quantities    — Measure two original library DXFs
+    POST /api/documents/quantities/csv — Download all rows verified against the library originals
     POST /api/documents/quantities/source-views — Inspect both original locations for a quantity row
     POST /api/documents/quantities/packet — Download a verified quantity review
     POST /api/quantity-packets/review — Verify or continue a received native DXF review ZIP
@@ -98,7 +99,9 @@ from .revision_bundle import (  # noqa: E402
     seal_archive,
 )
 from .pdf_changes import PdfChangeFiles, compare_uploaded_quantities  # noqa: E402
-from .quantity_packets import QuantitySourceViews, packet_router, quantity_packet_response, quantity_source_views
+from .quantity_packets import (
+    QuantitySourceViews, packet_router, quantity_packet_response, quantity_source_views, quantity_spreadsheet,
+)
 from .workstation_uploads import MAX_UPLOAD_SIZE  # noqa: E402
 from .sheet_matching import compare_sources  # noqa: E402
 from .pdf_workstation import (  # noqa: E402
@@ -1313,6 +1316,14 @@ def review_library_quantities(body: LibraryDecisionRequest, user: dict = Depends
             return review.record(body.action)
         except ValidationError as exc:
             raise HTTPException(422, exc.errors(include_input=False)[0]["msg"]) from exc
+
+
+@app.post("/api/documents/quantities/csv", response_class=Response, responses={200: {"content": {"text/csv": {}}}})
+def library_quantity_csv(body: LibraryReviewSource, user: dict = Depends(get_user)) -> Response:
+    """Reproduce the entire reviewed spreadsheet against both owned library originals."""
+    with TemporaryDirectory(prefix="cad-library-csv-") as directory:
+        review = _bound_library_review(body, user["uid"], Path(directory))
+        return quantity_spreadsheet(review)
 
 
 @app.post("/api/documents/quantities/source-views")

@@ -440,3 +440,45 @@ def test_saved_review_replays_original_rules_and_binds_both_owned_sources(
         },
     )
     assert mismatch.status_code == 409 and "do not reproduce" in mismatch.json()["detail"]
+
+
+@pytest.mark.web
+def test_library_csv_verifies_complete_historical_review(client, _use_inmemory_doc_store):
+    from zipfile import ZipFile
+
+    root = Path(__file__).parents[1] / "fixtures/revision/table_names"
+    store = _use_inmemory_doc_store
+    before = store.save_document(
+        "test-user-123", "before-copy.dxf", (root / "issued.dxf").read_bytes()
+    )
+    after = store.save_document(
+        "test-user-123", "after-copy.dxf", (root / "revised.dxf").read_bytes()
+    )
+    foreign = store.save_document(
+        "another-user", "after-copy.dxf", (root / "revised.dxf").read_bytes()
+    )
+    with ZipFile(root / "sender-v13.zip") as packet:
+        evidence = packet.read("review.json").decode()
+        expected = packet.read("quantities.csv")
+    body = {
+        "master_doc_id": before.doc_id,
+        "revision_doc_id": after.doc_id,
+        "unit": "ft",
+        "schedule_sha256": json.loads(evidence)["schedule_sha256"],
+        "review_json": evidence,
+    }
+    route = "/api/documents/quantities/csv"
+    csv = client.post(route, json=body)
+    assert csv.status_code == 200 and csv.content == expected
+    assert csv.headers["content-type"].startswith("text/csv")
+    for update, status in [
+        ({"unit": "m"}, 409),
+        ({"schedule_sha256": "0" * 64}, 409),
+        ({"master_doc_id": after.doc_id, "revision_doc_id": before.doc_id}, 409),
+        ({"revision_doc_id": foreign.doc_id}, 404),
+    ]:
+        response = client.post(route, json={**body, **update})
+        assert (
+            response.status_code == status
+            and response.headers["content-type"] == "application/json"
+        )
