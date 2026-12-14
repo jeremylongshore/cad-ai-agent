@@ -5,6 +5,13 @@ import QuantitySourceViews from './QuantitySourceViews';
 import './QuantitySchedule.css';
 
 const PAGE_SIZE = 15;
+const EMPTY_FILTERS = { query: '', measurement: '', decision: '' };
+const MEASUREMENTS = { added: 'Added', removed: 'Removed', changed: 'Changed', unchanged: 'Unchanged', review: 'Needs measurement review' };
+const DECISIONS = { pending: 'Pending', accepted: 'Accepted', corrected: 'Corrected', rfi: 'RFI' };
+
+function reviewState(action) {
+  return !action || action.decision === 'reopened' ? 'pending' : action.decision;
+}
 
 function SourceDetails({ source }) {
   return (
@@ -43,10 +50,25 @@ export default function QuantitySchedule({ serialized, onReview, requestReview, 
   const [rowId, setRowId] = useState(null);
   const [reviewer, setReviewer] = useState('');
   const { schedule } = review;
+  const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [page, setPage] = useState(0);
+  const matches = useMemo(() => {
+    const query = filters.query.trim().toLowerCase();
+    return schedule.rows.filter(item =>
+      (!filters.measurement || item.status === filters.measurement) &&
+      (!filters.decision || reviewState(latest.get(item.row_id)) === filters.decision) &&
+      (!query || item.scope.toLowerCase().includes(query) || item.row_id.startsWith(query)));
+  }, [filters, schedule.rows, latest]);
+  const filtered = Boolean(filters.query.trim() || filters.measurement || filters.decision);
+  const currentPage = Math.min(page, Math.max(0, Math.ceil(matches.length / PAGE_SIZE) - 1));
   const row = schedule.rows.find(item => item.row_id === rowId);
   const [error, setError] = useState('');
-  const start = page * PAGE_SIZE;
+  const start = currentPage * PAGE_SIZE;
+
+  function changeFilters(next) {
+    setFilters(next);
+    setPage(0);
+  }
 
   async function apply(operation, { action, file } = {}) {
     if (file && !canLeave()) return;
@@ -67,7 +89,7 @@ export default function QuantitySchedule({ serialized, onReview, requestReview, 
       } else {
         onReview(result);
         setRowId(null);
-        if (file) setPage(0);
+        if (file) changeFilters(EMPTY_FILTERS);
       }
       setDirty(Boolean(action));
     } catch (err) {
@@ -89,15 +111,32 @@ export default function QuantitySchedule({ serialized, onReview, requestReview, 
       <p>Measurement version {schedule.version}</p>
       <SourceDetails source={schedule.before} />
       <SourceDetails source={schedule.after} />
+      {schedule.rows.length > 0 && <fieldset className="quantity-schedule__filters" disabled={busy}>
+        <legend>Find schedule rows</legend>
+        <label>Scope or row ID<input type="search" value={filters.query}
+          onChange={event => changeFilters({ ...filters, query: event.target.value })} /></label>
+        <label>Measurement status<select aria-label="Measurement status" value={filters.measurement}
+          onChange={event => changeFilters({ ...filters, measurement: event.target.value })}>
+          <option value="">All measurements</option>
+          {Object.entries(MEASUREMENTS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
+        <label>Review status<select aria-label="Review status" value={filters.decision}
+          onChange={event => changeFilters({ ...filters, decision: event.target.value })}>
+          <option value="">All decisions</option>
+          {Object.entries(DECISIONS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select></label>
+        {filtered && <button className="btn btn--ghost btn--sm" onClick={() => changeFilters(EMPTY_FILTERS)}>Clear filters</button>}
+      </fieldset>}
       {schedule.rows.length ? (
         <div className="quantity-schedule__scroll">
           <table>
-            <caption>Model-space quantities · {schedule.rows.length} rows</caption>
+            <caption aria-live="polite">Model-space quantities · {filtered && (matches.length + ' of ')}{schedule.rows.length} rows</caption>
             <thead><tr>{['Scope', 'Unit', 'Before', 'After', 'Change', 'Status', 'Review'].map(column => <th scope="col" key={column}>{column}</th>)}</tr></thead>
-            <tbody>{schedule.rows.slice(start, start + PAGE_SIZE).map(row => (
+            <tbody>{matches.length === 0 && <tr><td colSpan={7}>No matching rows.</td></tr>}{matches.slice(start, start + PAGE_SIZE).map(row => (
               <tr key={row.row_id}>
                 <th scope="row"><details>
                   <summary>{row.scope} · {row.category}</summary>
+                  <p>Row ID <code>{row.row_id}</code></p>
                   <Handles label="Before" items={row.before_items} missing={row.before_unmeasured_paths} boundaries={row.category === 'area' ? schedule.before.unresolved_boundaries : undefined} />
                   <Handles label="After" items={row.after_items} missing={row.after_unmeasured_paths} boundaries={row.category === 'area' ? schedule.after.unresolved_boundaries : undefined} />
                 </details></th>
@@ -105,7 +144,7 @@ export default function QuantitySchedule({ serialized, onReview, requestReview, 
                 <td>{row.delta > 0 ? '+' : ''}{row.delta ?? 'Unavailable'}</td><td>{row.status}</td>
                 <td>
                   <button className="btn btn--ghost btn--sm" disabled={busy} aria-label={`Review ${row.scope} · ${row.category}`} onClick={() => { setRowId(row.row_id); setError(''); }}>
-                    {latest.get(row.row_id)?.decision || 'Pending'}
+                    {reviewState(latest.get(row.row_id)) === 'pending' ? 'Pending' : latest.get(row.row_id).decision}
                   </button>
                   {latest.get(row.row_id)?.decision === 'corrected' && <div>{latest.get(row.row_id).before} → {latest.get(row.row_id).after} {row.unit}</div>}
                 </td>
@@ -114,11 +153,11 @@ export default function QuantitySchedule({ serialized, onReview, requestReview, 
           </table>
         </div>
       ) : <p>No quantity rows were measured. See source coverage for exclusions.</p>}
-      {schedule.rows.length > PAGE_SIZE && (
+      {matches.length > PAGE_SIZE && (
         <nav aria-label="Quantity schedule pages">
-          <button className="btn btn--ghost btn--sm" disabled={busy || page === 0} onClick={() => setPage(page - 1)}>Previous</button>
-          <span>{start + 1}–{Math.min(start + PAGE_SIZE, schedule.rows.length)} of {schedule.rows.length}</span>
-          <button className="btn btn--ghost btn--sm" disabled={busy || start + PAGE_SIZE >= schedule.rows.length} onClick={() => setPage(page + 1)}>Next</button>
+          <button className="btn btn--ghost btn--sm" disabled={busy || currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button>
+          <span>{start + 1}–{Math.min(start + PAGE_SIZE, matches.length)} of {matches.length}</span>
+          <button className="btn btn--ghost btn--sm" disabled={busy || start + PAGE_SIZE >= matches.length} onClick={() => setPage(currentPage + 1)}>Next</button>
         </nav>
       )}
       {row && <QuantityDecision key={row.row_id} row={row} history={review.actions.filter(action => action.row_id === rowId)}
@@ -135,9 +174,10 @@ export default function QuantitySchedule({ serialized, onReview, requestReview, 
       <p role="status">{dirty ? 'Recorded decisions have unsaved changes. Download the review JSON or packet to keep them.' : `${review.actions.length} recorded ${review.actions.length === 1 ? 'decision' : 'decisions'}`}</p>
       <p>The review packet includes the original DXFs, quantities spreadsheet, PDF highlights and review JSON.</p>
       {error && <p role="alert">{error}</p>}
+      {filtered && <p>CSV and packet downloads include all {schedule.rows.length} rows.</p>}
       <footer>
         <button className="btn btn--primary btn--sm" disabled={busy} onClick={() => apply('/packet')}>Download review packet</button>
-        {packetMode && <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => apply('/csv')}>Download verified CSV</button>}
+        <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => apply('/csv')}>Download verified CSV</button>
         <button className="btn btn--ghost btn--sm" disabled={busy} onClick={saveReview}>Download review JSON</button>
         <label className="quantity-schedule__file">Open review JSON
           <input type="file" accept=".json,application/json" disabled={busy} onChange={e => {

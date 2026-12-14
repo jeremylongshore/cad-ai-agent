@@ -342,7 +342,7 @@ export async function measureLibraryPair(masterDocId, revisionDocId, unit, opera
     _timeout: UPLOAD_TIMEOUT_MS,
   });
   // Preserve the canonical numeric representation when saving and reopening review JSON.
-  return operation === '/packet' ? res.blob() : res.text();
+  return operation === '/packet' || operation === '/csv' ? res.blob() : res.text();
 }
 
 export async function reviewQuantityPacket(packet, operation, evidence = {}) {
