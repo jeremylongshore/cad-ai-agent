@@ -129,7 +129,7 @@ export default function PreviewPanel({
 
   // Auto-focus first op when diff loads (a11y: cad-du8.7)
   useEffect(() => {
-    if (revisionOps && revisionOps.length > 0 && focusedOpIndex === -1) {
+    if (revisionOps && revisionOps.length > 0 && (focusedOpIndex < 0 || focusedOpIndex >= revisionOps.length)) {
       setFocusedOpIndex(0);
     }
   }, [revisionOps, focusedOpIndex]);
@@ -156,24 +156,24 @@ export default function PreviewPanel({
   };
 
   // Keyboard navigation for review list (cad-du8.7)
-  const handleOpsKeyDown = useCallback((e) => {
-    if (!revisionOps || revisionOps.length === 0) return;
+  const handleOpsKeyDown = (e, index, op) => {
+    // A focused button owns its native Enter and Space activation.
+    if (e.target !== e.currentTarget) return;
 
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setFocusedOpIndex((prev) => Math.min(prev + 1, revisionOps.length - 1));
+      setFocusedOpIndex(Math.min(index + 1, revisionOps.length - 1));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setFocusedOpIndex((prev) => Math.max(prev - 1, 0));
-    } else if ((e.key === 'Enter' || e.key === ' ') && focusedOpIndex >= 0) {
+      setFocusedOpIndex(Math.max(index - 1, 0));
+    } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      const op = revisionOps[focusedOpIndex];
-      if (op && onRevisionApproveOp) {
+      if (!loading && !e.repeat && onRevisionApproveOp) {
         if (isOpApproved(op)) onRevisionApproveOp(op.op_id, 'reject');
         else if (!op.requires_force) onRevisionApproveOp(op.op_id, 'approve');
       }
     }
-  }, [revisionOps, focusedOpIndex, onRevisionApproveOp]);
+  };
 
   // Focus the active op item when focusedOpIndex changes
   useEffect(() => {
@@ -607,7 +607,6 @@ export default function PreviewPanel({
                 ref={opsListRef}
                 role="list"
                 aria-label="Revision operations"
-                onKeyDown={handleOpsKeyDown}
               >
                 {revisionOps.map((op, i) => {
                   const isApproved = isOpApproved(op);
@@ -617,6 +616,7 @@ export default function PreviewPanel({
                     <div
                       key={op.op_id}
                       role="listitem"
+                      onKeyDown={e => handleOpsKeyDown(e, i, op)}
                       tabIndex={isFocused ? 0 : -1}
                       className={`revision-op-item${isFocused ? ' revision-op-item--focused' : ''}`}
                       data-testid="revision-op-item"

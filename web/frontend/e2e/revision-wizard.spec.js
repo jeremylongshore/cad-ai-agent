@@ -2,6 +2,9 @@
 import { test, expect } from '@playwright/test';
 import path from 'path';
 import fs from 'fs';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { dxfEntities } from './helpers/dxf-entities.js';
 
 // Real DXF files from the project's test fixtures
 const PROJECT_ROOT = path.resolve(import.meta.dirname, '..', '..', '..');
@@ -143,7 +146,7 @@ test.describe('Revision Wizard', () => {
     console.log(`Apply succeeded: ${statusText}`);
   });
 
-  test('low-confidence text stays pending while eligible changes are approved', async ({ page }, testInfo) => {
+  test('keyboard decisions preserve weak text and deliver the approved line', { tag: '@seeded-workstation' }, async ({ page }, testInfo) => {
     const source = testInfo.outputPath('issued.dxf');
     const revision = testInfo.outputPath('revised.dxf');
     for (const [file, text] of [[source, 'AAA'], [revision, 'ZZZ']]) {
@@ -155,20 +158,104 @@ test.describe('Revision Wizard', () => {
       if (file === revision) groups.push(0, 'LINE', 5, '110', 8, '0', 10, 90, 20, 90, 11, 98, 21, 95);
       fs.writeFileSync(file, [...groups, 0, 'ENDSEC', 0, 'EOF', ''].join('\n'));
     }
+    const diff = page.waitForResponse(r => r.url().endsWith('/api/revision/diff'));
     await uploadMasterAndRevision(page, source, revision);
-    const weak = page.getByTestId('revision-op-item').filter({hasText: 'Low match confidence'});
+    const { ops } = await (await diff).json();
+    const weakIndex = ops.findIndex(op => op.requires_force);
+    expect(ops).toHaveLength(2);
+    expect(weakIndex).toBeGreaterThanOrEqual(0);
+    const otherIndex = 1 - weakIndex;
+    const rows = page.getByTestId('revision-op-item');
+    const weak = rows.nth(weakIndex);
+    const eligible = rows.nth(otherIndex);
     await expect(weak.getByText('50%')).toBeVisible();
     await expect(weak.getByRole('button', {name: 'Approve', exact: true})).toBeDisabled();
     await page.getByRole('button', {name: 'Approve eligible changes'}).click();
     await expect(page.getByText('1 pending', {exact: true})).toBeVisible();
-    await weak.getByRole('button', {name: 'Reject', exact: true}).click();
+
+    const decisions = [];
+    page.on('request', req => {
+      if (req.url().endsWith('/api/revision/approve')) decisions.push(req.postDataJSON().approvals);
+    });
+    async function decide(key, index, action) {
+      const response = page.waitForResponse(r => r.url().endsWith('/api/revision/approve'));
+      await page.keyboard.press(key);
+      const decision = await response;
+      const item = {op_id: ops[index].op_id, action};
+      expect(decision.request().postDataJSON().approvals).toEqual([item]);
+      expect(decision.ok()).toBe(true);
+      const pressed = action === 'approve' ? 'Approved' : 'Rejected';
+      await expect(rows.nth(index).getByRole('button', {name: pressed, exact: true})).toHaveAttribute('aria-pressed', 'true');
+    }
+    await rows.nth(0).focus();
+    if (weakIndex === 1) await page.keyboard.press('ArrowDown');
+    await expect(weak).toBeFocused();
+    await page.keyboard.press('Space');
+    await page.keyboard.press('Tab');
+    await expect(weak.getByRole('button', {name: 'Reject', exact: true})).toBeFocused();
+    await decide('Enter', weakIndex, 'reject');
+    await decide('Space', weakIndex, 'reject');
+    await page.keyboard.press('Shift+Tab');
+    await expect(weak).toBeFocused();
+    await page.keyboard.press(otherIndex > weakIndex ? 'ArrowDown' : 'ArrowUp');
+    await expect(eligible).toBeFocused();
+    await decide('Enter', otherIndex, 'reject');
+    await decide('Space', otherIndex, 'approve');
+    await page.keyboard.press('Tab');
+    await expect(eligible.getByRole('button', {name: 'Approved', exact: true})).toBeFocused();
+    await decide('Space', otherIndex, 'approve');
+    await page.keyboard.press('Tab');
+    await decide('Enter', otherIndex, 'reject');
+    await decide('Space', otherIndex, 'reject');
+    await page.keyboard.press('Shift+Tab');
+    await decide('Enter', otherIndex, 'approve');
+    expect(decisions).toHaveLength(8);
+
+    const receipt = page.waitForResponse(r => r.url().endsWith('/api/revision/apply'));
     await page.getByRole('button', {name: 'Apply 1 Approved Change', exact: true}).click();
-    await expect(page.getByRole('button', {name: /Download Bundle/})).toBeVisible();
-    await expect(page.locator('.bundle-download__status')).toContainText('1 applied');
+    const run = await (await receipt).json();
+    await expect(page.locator('.bundle-download__status')).toContainText(run.run_id);
+    const file = page.waitForEvent('download');
+    await page.getByRole('button', {name: /Download Bundle/}).click();
+    const packet = testInfo.outputPath('keyboard-review.zip');
+    await (await file).saveAs(packet);
+    const bytes = fs.readFileSync(packet);
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(run.bundle_sha256);
+    const meta = JSON.parse(execFileSync('unzip', ['-p', packet, 'run_metadata.json'], {encoding: 'utf8'}));
+    expect(meta.review.approval_set.decisions).toEqual(expect.arrayContaining([
+      expect.objectContaining({op_id: ops[weakIndex].op_id, status: 'rejected'}),
+      expect.objectContaining({op_id: ops[otherIndex].op_id, status: 'approved'}),
+    ]));
+    const native = execFileSync('unzip', ['-p', packet, meta.output_drawing.filename]);
+    expect(createHash('sha256').update(native).digest('hex')).toBe(meta.output_drawing.sha256);
+    const entities = dxfEntities(native);
+    expect(entities.filter(e => e.type === 'TEXT')).toMatchObject([{5: '100', 1: 'AAA'}]);
+    expect(entities.filter(e => e.type === 'CIRCLE')).toHaveLength(4);
+    expect(entities.filter(e => e.type === 'LINE').map(e => [10, 20, 11, 21].map(code => Number(e[code]))))
+      .toEqual([[90, 90, 98, 95]]);
+    await testInfo.attach('keyboard-review.zip', {body: bytes, contentType: 'application/zip'});
+    await testInfo.attach('keyboard-decisions.json', {body: JSON.stringify({decisions, run}), contentType: 'application/json'});
   });
 
-  test('download follows the displayed apply run and changing approvals clears it', async ({ page }) => {
-    await uploadMasterAndRevision(page, 'r2000_blocks.dxf', 'r2000_revision.dxf');
+  test('download follows the displayed partial run and changing approvals clears it', { tag: '@seeded-workstation' }, async ({ page }, testInfo) => {
+    const source = testInfo.outputPath('master.dxf');
+    const revision = testInfo.outputPath('revision.dxf');
+    for (const file of [source, revision]) {
+      const groups = [];
+      // The added supplier reference needs its external file. The adjacent 3D line is self-contained.
+      if (file === revision) groups.push(0, 'SECTION', 2, 'BLOCKS',
+        0, 'BLOCK', 8, '0', 2, 'SUPPLIER', 70, 4, 10, 0, 20, 0, 30, 0, 3, 'SUPPLIER',
+        1, 'supplier.dxf', 0, 'ENDBLK', 8, '0', 0, 'ENDSEC');
+      groups.push(0, 'SECTION', 2, 'ENTITIES');
+      for (const [i, x] of [0, 20, 60].entries()) {
+        groups.push(0, 'LINE', 5, (256 + i).toString(16), 8, '0', 10, x, 20, 0, 11, x, 21, 10);
+      }
+      if (file === revision) groups.push(
+        0, 'INSERT', 5, '110', 8, '0', 2, 'SUPPLIER', 10, 90, 20, 80,
+        0, 'LINE', 5, '111', 8, 'FIELD-LINES', 10, 50, 20, 60, 30, -3, 11, 64, 21, 60, 31, 10);
+      fs.writeFileSync(file, [...groups, 0, 'ENDSEC', 0, 'EOF', ''].join('\n'));
+    }
+    await uploadMasterAndRevision(page, source, revision);
     await page.getByRole('button', {name: 'Approve All', exact: true}).click();
     const apply = page.getByRole('button', {name: /Apply.*Approved Change/});
     const previousRuns = [];
@@ -184,8 +271,17 @@ test.describe('Revision Wizard', () => {
       expect(new URL(response.url()).searchParams.get('run_id')).toBe(run.run_id);
       const download = await file;
       expect(download.suggestedFilename()).toBe(`revision-${run.run_id}.zip`);
-      const archive = fs.readFileSync(await download.path());
-      expect(run.apply_outcome).toBe('partial');
+      const packet = testInfo.outputPath(`partial-${run.run_id}.zip`);
+      await download.saveAs(packet);
+      const archive = fs.readFileSync(packet);
+      expect(run).toMatchObject({apply_outcome: 'partial', success_count: 1, failure_count: 1});
+      const native = execFileSync('unzip', ['-p', packet, `master.partial.${run.run_id}.dxf`]);
+      const entities = dxfEntities(native);
+      const fieldLine = entities.filter(e => e.type === 'LINE' && e[8] === 'FIELD-LINES');
+      expect(fieldLine.map(e => [10, 20, 30, 11, 21, 31].map(code => Number(e[code]))))
+        .toEqual([[50, 60, -3, 64, 60, 10]]);
+      expect(entities.some(e => e.type === 'INSERT')).toBe(false);
+      await testInfo.attach(`partial-${run.run_id}.zip`, {body: archive, contentType: 'application/zip'});
       await expect(page.locator('.bundle-download__hint')).toContainText('partial drawing');
       expect(archive.includes(Buffer.from(`master.partial.${run.run_id}.dxf`))).toBeTruthy();
       expect(archive.includes(Buffer.from('master.updated.'))).toBeFalsy();
