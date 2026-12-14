@@ -9,7 +9,7 @@ import ezdxf
 import pytest
 from fpdf import FPDF
 from scripts.check_revision_corpus import digest
-from scripts.score_revision_run import main
+from scripts.score_revision_run import main, timing
 
 from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
 
@@ -372,3 +372,71 @@ def test_pooled_quantity_error_by_unit_and_partial_coverage(batch, capsys):
     assert partial["ft"]["weighted_absolute_percentage_error"] is None
     assert Decimal(partial["ft"]["comparable_absolute_error"]) == Decimal("0.5")
     assert partial["m"] == metrics["m"]
+
+
+def test_compare_matched_review_times_through_cli(batch):
+    manifest, candidate = batch
+    baseline = deepcopy(candidate)
+    baseline["system"] = "seeded baseline"
+    rail, sheet = baseline["pairs"]
+    baseline["pairs"].reverse()
+    rail.update(elapsed_seconds=50, overhead_seconds=7)
+    sheet.update(elapsed_seconds=60, overhead_seconds=10)
+
+    def compare(name, expected_exit):
+        path = write_json(manifest.parent / "baseline.json", baseline)
+        args = arguments(manifest, candidate) + ["--baseline-run", str(path)]
+        proc = subprocess.run(
+            [sys.executable, "-m", "scripts.score_revision_run", *args],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == expected_exit, proc.stderr
+        report = json.loads(proc.stdout)
+        write_json(manifest.parent / f"{name}-report.json", report)
+        assert report["baseline"]["run_sha256"] == digest(path)
+        assert report["candidate"]["run_sha256"] == digest(manifest.parent / "run.json")
+        return report
+
+    clean = compare("clean", 0)
+    both = clean["paired_timing"]["both_correct"]
+    assert both == clean["paired_timing"]["both_attempted"]
+    assert both["elapsed_seconds_saved"] == {"n": 2, "median": -5, "p90": 20}
+    assert both["overhead_seconds_saved"] == {"n": 2, "median": -1.5, "p90": 2}
+    assert clean["paired_timing"]["expected_pairs"] == 2
+
+    # A fast but incorrect baseline must stay visible without entering correct-job timings.
+    rail.update(elapsed_seconds=0, overhead_seconds=0)
+    rail["findings"][0]["quantity"]["unit"] = "m"
+    failed = compare("wrong-unit", 1)
+    assert failed["baseline"]["overall"]["errors"] == {"wrong_unit": 1}
+    assert failed["candidate"]["status"] == "passed" and failed["status"] == "failed"
+    times = failed["paired_timing"]
+    assert times["both_attempted"]["elapsed_seconds_saved"]["n"] == 2
+    assert times["both_correct"]["elapsed_seconds_saved"] == {"n": 1, "median": -30, "p90": -30}
+    assert times["pairs"][0]["baseline_status"] == "failed"
+
+    # The baseline skips the sheet; the candidate skips the rail.
+    baseline["pairs"].remove(sheet)
+    candidate["pairs"].pop(0)
+    missing = compare("disjoint", 1)["paired_timing"]
+    assert [(p["candidate_status"], p["baseline_status"]) for p in missing["pairs"]] == [
+        ("missing", "failed"),
+        ("passed", "missing"),
+    ]
+    assert all(p["elapsed_seconds_saved"] is None for p in missing["pairs"])
+    assert missing["both_correct"] == missing["both_attempted"]
+    assert missing["both_correct"]["elapsed_seconds_saved"] == {"n": 0, "median": None, "p90": None}
+
+
+@pytest.mark.parametrize("field,value", [("split", "blind"), ("manifest_sha256", "0" * 64)])
+def test_mismatched_baseline_invalidates_comparison(batch, capsys, field, value):
+    manifest, run = batch
+    baseline = write_json(manifest.parent / "other.json", {**run, field: value})
+    assert main([*arguments(manifest, run), "--baseline-run", str(baseline)]) == 2
+    assert json.loads(capsys.readouterr().out)["status"] == "invalid"
+
+
+def test_median_of_opposite_signed_time_savings_remains_finite():
+    assert timing([-1.7e308, 1.7e308]) == {"n": 2, "median": 0, "p90": 1.7e308}

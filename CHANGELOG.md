@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Compare two revision review workflows on the same drawing pairs. The benchmark reports time saved on correctly completed jobs and shows where either workflow missed a job or made an error.
+
 - Find DXF quantity rows by scope or the row ID printed in an issued PDF or CSV. Filter the schedule by measurement and review status, then download the complete verified spreadsheet directly from the library. Reopened rows return to Pending and retain their history.
 
 - Open a received DXF quantity ZIP from Documents, verify its spreadsheet and source drawings, inspect both highlighted locations, and return a corrected review or RFI with the sender’s decisions intact.
