@@ -896,7 +896,7 @@ work in the browser when you set them on the API server before starting it.
 The adapter sends the request, conversation history and a structured drawing summary including
 drawing units, entity handles, layers, positions and text to the configured endpoint. It connects directly to that endpoint and omits the local DXF path,
 raw file and rendered image. With the desktop app or API backend and model server on the same machine, the loopback URL keeps
-the exchange local.
+the exchange local. For a single named rename such as `Rename the room label STORE to ARCHIVE. Leave OFFICE as drawn.`, the workstation checks the proposed handle and replacement against the native text. If multiple labels read STORE, select one and repeat the request. Use quotes around names with spaces.
 
 **Docker Compose workstation.** Put the following in `.env` beside `compose.yaml` to use an existing Ollama container with the model installed:
 

@@ -335,3 +335,96 @@ def test_usage_recovers_after_unusable_reply_and_resets_between_edits(post, monk
         "output_tokens": None,
         "output_reports": 0,
     }
+
+
+@pytest.mark.parametrize("mistake", ["protected-label", "replacement", "extra", "delete"])
+def test_named_rename_withholds_a_conflicting_model_proposal(post, mistake):
+    drawing = {
+        "entities": [
+            {"type": "MTEXT", "handle": "2F", "text": "STORE"},
+            {"type": "TEXT", "handle": "30", "text": "OFFICE"},
+        ]
+    }
+    target, source = ("30", "OFFICE") if mistake == "protected-label" else ("2F", "STORE")
+    replacement = "STORAGE" if mistake == "replacement" else "ARCHIVE"
+    operations = [
+        {
+            "op_type": "edit_text",
+            "target_handle": target,
+            "params": {"current_text": source, "new_text": replacement},
+        }
+    ]
+    delete = {"op_type": "delete_entity", "target_handle": "30", "params": {}}
+    if mistake == "extra":
+        operations.append(delete)
+    if mistake == "delete":
+        operations = [delete]
+    post.return_value = _completion(operations, {"prompt_tokens": 596, "completion_tokens": 31})
+    result = run_planner("Rename the room label STORE to ARCHIVE. Leave OFFICE as drawn.", drawing)
+    assert not result.operations
+    assert "Select the intended label" in result.message
+    assert result.planner_trace.token_usage.output_tokens == 31
+
+
+def test_duplicate_label_needs_selection_even_when_one_is_in_another_layout(post):
+    drawing = {
+        "entities": [
+            {"type": "TEXT", "handle": "2F", "text": "Store 1", "space": "Model"},
+            {"type": "MTEXT", "handle": "30", "text": "Store 1", "space": "Floor 2"},
+        ]
+    }
+    prompt = 'Rename "Store 1" to "Archive 1".'
+    result = run_planner(prompt, drawing)
+    assert not result.operations and "Select" in result.message
+    post.assert_not_called()
+    drawing["selected_handles"] = ["30"]
+    post.return_value = _completion(
+        [
+            {
+                "op_type": "edit_text",
+                "target_handle": "30",
+                "params": {"current_text": "Store 1", "new_text": "Archive 1"},
+            }
+        ]
+    )
+    result = run_planner(prompt, drawing)
+    (op,) = result.operations
+    assert (op.target_handle, op.target_space, op.params) == (
+        "30",
+        "Floor 2",
+        {"new_text": "Archive 1"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("prompt", "drawing"),
+    [
+        ("Rename STORE to ARCHIVE", {"entities": []}),
+        ("Rename STORE to ARCHIVE. Leave STORE unchanged.", {}),
+        (
+            "Rename STORE to ARCHIVE",
+            {
+                "entities_truncated": True,
+                "entities": [{"type": "TEXT", "handle": "2F", "text": "STORE"}],
+            },
+        ),
+    ],
+)
+def test_unresolved_named_rename_asks_before_calling_provider(post, prompt, drawing):
+    result = run_planner(prompt, drawing)
+    assert not result.operations and result.message
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Rename STORE to ARCHIVE and move OFFICE to the right",
+        "Rename it to ARCHIVE",
+        "Rename the text label to UPDATED",
+    ],
+)
+def test_other_rename_requests_use_the_regular_planner(post, prompt):
+    post.return_value = _completion([])
+    run_planner(prompt, {})
+    post.assert_called_once()
