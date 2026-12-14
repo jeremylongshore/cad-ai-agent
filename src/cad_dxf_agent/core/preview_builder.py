@@ -20,7 +20,6 @@ from .dxf_reader import read_entity_ref
 from .edit_engine import EditEngine
 from .plan_converter import drawing_digest, plan_to_changeset
 
-
 tracer = get_tracer(__name__)
 
 
