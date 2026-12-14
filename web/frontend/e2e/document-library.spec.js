@@ -593,8 +593,8 @@ test('review offsetting room-area changes on different floors', { tag: '@seeded-
     await editor.getByLabel('Decision', { exact: true }).selectOption('accepted');
     await editor.getByLabel('Reviewer', { exact: true }).fill('Seeded floor reviewer');
     await editor.getByRole('button', { name: 'Record decision' }).click();
-    await expect(upper.getByRole('button', { name: /Review Room area/ })).toHaveText('accepted');
-    await expect(ground.getByRole('button', { name: /Review Room area/ })).toHaveText('Pending');
+    await expect(upper.getByRole('button', { name: /Review Enclosed area/ })).toHaveText('accepted');
+    await expect(ground.getByRole('button', { name: /Review Enclosed area/ })).toHaveText('Pending');
     await info.attach('floor-deltas', { body: await page.screenshot(), contentType: 'image/png' });
     const download = page.waitForEvent('download');
     await dialog.getByRole('button', { name: 'Download review packet' }).click();
@@ -719,7 +719,7 @@ for (const trial of [
       await expect(cells.nth(4)).toHaveText(trial.status);
       await area.locator('summary').click();
       await expect(area.getByText(/measured on native wall coordinates/)).toBeVisible();
-      await area.getByRole('button', { name: /Review Room area/ }).click();
+      await area.getByRole('button', { name: /Review Enclosed area/ }).click();
       const form = dialog.getByRole('form', { name: 'Row decision' });
       await form.getByRole('button', { name: 'Inspect source drawings' }).click();
       await form.getByRole('button', { name: 'After', exact: true }).click();
