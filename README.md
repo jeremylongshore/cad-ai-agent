@@ -384,7 +384,13 @@ Choose **Download review packet** in the verified browser result, or pass `--out
 
 With the same software, rendering settings, input files and review data, repeated PDF and DXF quantity packet exports have the same SHA-256. Use the ZIP checksum to check a repeat delivery. To verify what was measured, replay the evidence inside.
 
-Extract the ZIP and open `before/marked.pdf` and `after/marked.pdf` to inspect the traces. From the extracted folder, the command in `README.txt` verifies both traces and writes a new CSV you can compare with `change.csv`. You can also choose **Reopen a saved change** in the workstation and select the extracted JSON, drawings, and calibration files.
+Pass the received ZIP to a PDF-enabled CLI to verify both original sheets, their calibrations and the delivered spreadsheet in one command. The CLI replays each trace at its recorded page and scale and compares the reproduced CSV byte for byte with `change.csv` before writing output.
+
+```bash
+cad-analyze review-pdf-change pdf-change.zip --output verified-change.csv
+```
+
+To inspect the marks, open `before/marked.pdf` and `after/marked.pdf` in the archive. For a loose JSON handoff, supply both drawings and calibrations as below. These same files also work with **Reopen a saved change** in the workstation.
 
 ```bash
 cad-analyze review-pdf-change slab-change.json \

@@ -1,11 +1,31 @@
-"""Publish a reproducible ZIP of drawing evidence without overwriting a delivery."""
+"""Read named drawing evidence and publish reproducible handoff ZIPs."""
 
+import lzma
 import os
 import shutil
-from collections.abc import Mapping
+import zlib
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
+from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile, ZipInfo
+
+
+@contextmanager
+def read_packet(path: Path) -> Iterator[ZipFile]:
+    try:
+        with ZipFile(path) as archive:
+            yield archive
+    except (BadZipFile, RuntimeError, EOFError, zlib.error, lzma.LZMAError) as exc:
+        raise ValueError(f"Cannot read quantity packet: {exc}") from exc
+
+
+def copy_packet_member(archive: ZipFile, name: str, destination: Path) -> None:
+    """Copy one unambiguous member to a destination chosen by the reader."""
+    if archive.namelist().count(name) != 1:
+        raise ValueError(f"Quantity packet must contain exactly one {name}")
+    with archive.open(name) as source, destination.open("xb") as dest:
+        shutil.copyfileobj(source, dest)
 
 
 def publish_packet(output: Path, members: Mapping[str, Path | bytes]) -> None:

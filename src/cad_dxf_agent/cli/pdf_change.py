@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import filecmp
 import shutil
 import sys
 from argparse import Namespace
@@ -20,7 +21,7 @@ from ..core.pdf_measure import (
 from ..core.pdf_quantity_change import PdfQuantityChange, compare_pdf_measurements
 from ..core.sheet_manifest import new_text_output, save_sidecar
 from .formatters import model_json, spreadsheet_text
-from .packet import publish_packet
+from .packet import copy_packet_member, publish_packet, read_packet
 
 
 def _save_change(change: PdfQuantityChange, output: Path, before: Path, after: Path) -> None:
@@ -71,8 +72,14 @@ Each revision folder includes its original drawing in source/, full calibration
 in calibration.json, and a two-page marked.pdf with the sheet and trace detail.
 The marks preserve the units of the original measurement.
 
-Extract the whole packet into an empty folder. From there, replay with a
-PDF-enabled installation of cad-analyze (POSIX shell):
+To verify the received quantities and spreadsheet with a PDF-enabled CLI, pass
+the ZIP filename directly, for example:
+
+cad-analyze review-pdf-change pdf-change.zip --output replay.csv
+
+To inspect the marked pages, open before/marked.pdf and after/marked.pdf.
+If working with extracted files, you can also replay them from the packet
+folder (POSIX shell):
 
 cad-analyze review-pdf-change change.json \\
   --before-source before/source/* --before-calibration before/calibration.json \\
@@ -81,6 +88,45 @@ cad-analyze review-pdf-change change.json \\
 
 Compare replay.csv with change.csv. On other shells supply each PDF's path.
 """
+
+
+def _portable_source_name(name: str) -> bool:
+    return (
+        bool(name)
+        and not name.startswith(".")
+        and not any(ord(c) < 32 or c in '<>:"/\\|?*' for c in name)
+        and not PureWindowsPath(name).is_reserved()
+    )
+
+
+def _packet_inputs(args: Namespace, root: Path) -> Namespace:
+    inputs = vars(args).copy()
+    with read_packet(args.change) as archive:
+        inputs["change"] = root / "change.json"
+        for name in ("change.json", "change.csv"):
+            copy_packet_member(archive, name, root / name)
+        for side in ("before", "after"):
+            prefix = f"{side}/source/"
+            names = [
+                entry.filename[len(prefix) :]
+                for entry in archive.infolist()
+                if entry.filename.startswith(prefix) and not entry.is_dir()
+            ]
+            if (
+                len(names) != 1
+                or not _portable_source_name(names[0])
+                or Path(names[0]).suffix.lower() != ".pdf"
+            ):
+                raise ValueError(f"PDF change packet requires one PDF filename in {prefix}")
+            folder = root / side
+            source = folder / "source" / names[0]
+            source.parent.mkdir(parents=True)
+            scale = folder / "calibration.json"
+            copy_packet_member(archive, prefix + source.name, source)
+            copy_packet_member(archive, f"{side}/calibration.json", scale)
+            inputs[side + "_source"] = source
+            inputs[side + "_calibration"] = scale
+    return Namespace(**inputs)
 
 
 def _export_packet(change: PdfQuantityChange, args: Namespace) -> None:
@@ -100,11 +146,7 @@ def _export_packet(change: PdfQuantityChange, args: Namespace) -> None:
             (folder / "source").mkdir(parents=True)
             # Keep paths portable when a POSIX filename contains a Windows separator or device.
             name = source.name
-            if (
-                any(ord(c) < 32 or c in '<>:"/\\|?*' for c in name)
-                or name.startswith(".")
-                or PureWindowsPath(name).is_reserved()
-            ):
+            if not _portable_source_name(name):
                 name = side + ".pdf"
             drawing = folder / "source" / name
             calibration = folder / "calibration.json"
@@ -122,43 +164,74 @@ def _export_packet(change: PdfQuantityChange, args: Namespace) -> None:
         publish_packet(output, members)
 
 
+def _compare_and_export(args: Namespace, delivered_csv: Path | None = None) -> None:
+    saved = None
+    if args.command == "review-pdf-change":
+        saved = PdfQuantityChange.model_validate(read_evidence_json(args.change))
+        unit = saved.unit.removesuffix("2")
+        if unit not in UNITS:
+            raise ValueError("unknown comparison unit")
+        before, after, scope, decimals = saved.before, saved.after, saved.scope, saved.decimals
+    else:
+        before, after = read_measurement(args.before), read_measurement(args.after)
+        scope, decimals, unit = args.scope, args.decimals, args.unit
+    change = compare_pdf_measurements(
+        before,
+        after,
+        before_source=args.before_source,
+        after_source=args.after_source,
+        before_calibration=args.before_calibration,
+        after_calibration=args.after_calibration,
+        unit=cast(Unit, unit),
+        scope=scope,
+        decimals=decimals,
+    )
+    if saved is not None and saved != change:
+        raise ValueError("saved quantity change differs from the source-verified comparison")
+    if delivered_csv is not None:
+        reproduced = delivered_csv.with_name("reproduced.csv")
+        _save_change(change, reproduced, args.before_source, args.after_source)
+        if not filecmp.cmp(reproduced, delivered_csv, shallow=False):
+            raise ValueError("Delivered change.csv differs from the source-verified PDF quantities")
+    if args.output and args.output.suffix.lower() == ".zip":
+        _export_packet(change, args)
+    elif args.output:
+        _save_change(change, args.output, args.before_source, args.after_source)
+    if args.json:
+        print(model_json(change))
+    else:
+        prefix = "Verified " if saved is not None else ""
+        print(
+            f"{prefix}{change.before_quantity} -> {change.after_quantity} {change.unit} "
+            f"(change {change.delta:+f} {change.unit})"
+        )
+
+
 def cmd_pdf_change(args: Namespace) -> int:
     try:
-        saved = None
         if args.command == "review-pdf-change":
-            saved = PdfQuantityChange.model_validate(read_evidence_json(args.change))
-            unit = saved.unit.removesuffix("2")
-            if unit not in UNITS:
-                raise ValueError("unknown comparison unit")
-            before, after, scope, decimals = saved.before, saved.after, saved.scope, saved.decimals
-        else:
-            before, after = read_measurement(args.before), read_measurement(args.after)
-            scope, decimals, unit = args.scope, args.decimals, args.unit
-        change = compare_pdf_measurements(
-            before,
-            after,
-            before_source=args.before_source,
-            after_source=args.after_source,
-            before_calibration=args.before_calibration,
-            after_calibration=args.after_calibration,
-            unit=cast(Unit, unit),
-            scope=scope,
-            decimals=decimals,
-        )
-        if saved is not None and saved != change:
-            raise ValueError("saved quantity change differs from the source-verified comparison")
-        if args.output and args.output.suffix.lower() == ".zip":
-            _export_packet(change, args)
-        elif args.output:
-            _save_change(change, args.output, args.before_source, args.after_source)
-        if args.json:
-            print(model_json(change))
-        else:
-            prefix = "Verified " if saved is not None else ""
-            print(
-                f"{prefix}{change.before_quantity} -> {change.after_quantity} {change.unit} "
-                f"(change {change.delta:+f} {change.unit})"
+            sources = (
+                args.before_source,
+                args.before_calibration,
+                args.after_source,
+                args.after_calibration,
             )
+            if args.change.suffix.lower() == ".zip":
+                if any(sources):
+                    raise ValueError(
+                        "A PDF change ZIP supplies both originals and calibrations; "
+                        "omit external source and calibration options"
+                    )
+                with TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    _compare_and_export(_packet_inputs(args, root), root / "change.csv")
+                return 0
+            if not all(sources):
+                raise ValueError(
+                    "A change JSON requires --before-source, --before-calibration, "
+                    "--after-source and --after-calibration"
+                )
+        _compare_and_export(args)
     except (ValueError, OSError, ImportError, ArithmeticError) as exc:
         print(f"cad-analyze: {exc}", file=sys.stderr)
         return 2
@@ -189,17 +262,22 @@ def add_pdf_change_commands(sub):
         "review-pdf-change",
         help="Replay a saved PDF quantity change from both original PDFs and calibration files",
     )
-    review.add_argument("change", type=Path, help="Comparison JSON from compare-pdf-measurements")
+    review.add_argument(
+        "change", type=Path, help="Saved comparison JSON or PDF quantity change ZIP"
+    )
     for parser in (compare, review):
         for side in ("before", "after"):
             parser.add_argument(
-                f"--{side}-source", type=Path, required=True, help=f"Original {side} PDF"
+                f"--{side}-source",
+                type=Path,
+                required=parser is compare,
+                help=f"Original {side} PDF for loose evidence files",
             )
             parser.add_argument(
                 f"--{side}-calibration",
                 type=Path,
-                required=True,
-                help=f"Complete {side} calibration JSON",
+                required=parser is compare,
+                help=f"Complete {side} calibration JSON for loose evidence files",
             )
         parser.add_argument(
             "--json", action="store_true", help="Print the full comparison evidence"
