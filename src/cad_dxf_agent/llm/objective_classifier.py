@@ -17,7 +17,7 @@ import re
 import time
 from dataclasses import dataclass
 
-from cad_dxf_agent.llm.deterministic_planner import without_label_literals
+from cad_dxf_agent.llm.deterministic_planner import COPY_OR_MIRROR_COMMAND, without_label_literals
 from cad_dxf_agent.models.cad_schema import DrawingContext
 from cad_dxf_agent.models.objective_schema import (
     ObjectiveClassification,
@@ -105,6 +105,7 @@ _CLASS_RULES: list[_ClassRule] = [
             r"\bedit\b",
             r"\bmodify\b",
             r"\brelocate\b",
+            COPY_OR_MIRROR_COMMAND,
             r"\brotate\b",
         ),
     ),

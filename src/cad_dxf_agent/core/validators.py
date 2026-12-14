@@ -224,7 +224,9 @@ def _validate_scale(
         return
 
     if factor < 0:
-        result.add_warning("Negative scale factor will mirror the entity", index_pos)
+        result.add_warning(
+            "Negative scale factor reverses both planar offsets about the center", index_pos
+        )
 
 
 def _validate_mirror(

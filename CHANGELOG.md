@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Rotate, copy, scale and mirror selected entities or native handles with exact dimensions without a model. Rotations and scales accept explicit pivots, and reflections accept a horizontal or vertical coordinate equation.
+
 - Model-backed edit proposals now show provider-reported input and output tokens across retries and validation corrections, including how many requests supplied each count.
 
 - Compare two revision review workflows on the same drawing pairs. The benchmark reports time saved on correctly completed jobs and shows where either workflow missed a job or made an error.
@@ -60,6 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Match a reviewed PDF sheet title to an explicit DXF `SHEET_TITLE` attribute, even when a sheet was renumbered. The sheet inventory displays native titles and the matcher flags duplicate or conflicting titles for review.
 
 ### Fixed
+
+- Mirror proposals, apply receipts and DXF revision notes now identify the coordinate line used for the reflection.
 
 - The workstation rehearses a selection on the current DXF before approval. Repeated moves and label edits now show the result of the preceding step. A native edit failure identifies the blocked action.
 

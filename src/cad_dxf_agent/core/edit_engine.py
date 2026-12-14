@@ -12,6 +12,7 @@ from ezdxf.math import Matrix44
 from ..models.ops_schema import AppliedChange, ChangeSet, EditOperation, OpType
 from ..otel import get_tracer
 from .dxf_writer import save_dxf_document
+from .transform_description import describe_transform
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
@@ -242,7 +243,7 @@ class EditEngine:
                 operation=op,
                 success=True,
                 entity_handle=op.target_handle,
-                description=f"Rotated entity {op.target_handle} by {angle}° around ({cx}, {cy})",
+                description=describe_transform(op, f"entity {op.target_handle}", completed=True),
             )
         except Exception as e:
             return AppliedChange(operation=op, success=False, description=f"Rotate failed: {e}")
@@ -266,7 +267,7 @@ class EditEngine:
                 operation=op,
                 success=True,
                 entity_handle=new_entity.dxf.handle,
-                description=f"Copied entity {op.target_handle} with offset ({dx}, {dy})",
+                description=describe_transform(op, f"entity {op.target_handle}", completed=True),
             )
         except KeyError:
             return AppliedChange(
@@ -299,7 +300,7 @@ class EditEngine:
                 operation=op,
                 success=True,
                 entity_handle=op.target_handle,
-                description=f"Scaled entity {op.target_handle} by {factor}x around ({cx}, {cy})",
+                description=describe_transform(op, f"entity {op.target_handle}", completed=True),
             )
         except Exception as e:
             return AppliedChange(operation=op, success=False, description=f"Scale failed: {e}")
@@ -341,7 +342,7 @@ class EditEngine:
                 operation=op,
                 success=True,
                 entity_handle=op.target_handle,
-                description=f"Mirrored entity {op.target_handle} across {axis}={value}",
+                description=describe_transform(op, f"entity {op.target_handle}", completed=True),
             )
         except Exception as e:
             return AppliedChange(operation=op, success=False, description=f"Mirror failed: {e}")

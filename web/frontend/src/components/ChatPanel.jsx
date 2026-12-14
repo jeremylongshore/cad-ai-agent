@@ -10,6 +10,13 @@ const SUGGESTIONS = [
   'Add a column mark at grid B3',
 ];
 
+const TRANSFORM_TEMPLATES = {
+  Copy: 'copy selected by (10, 0)',
+  Rotate: 'rotate selected by 90 degrees about (0, 0)',
+  Scale: 'scale selected by 2 about (0, 0)',
+  Mirror: 'mirror selected across x=0',
+};
+
 /** Phased text shown during LLM wait */
 const LOADING_PHASES = [
   { after: 0, text: 'Analyzing drawing...' },
@@ -361,6 +368,21 @@ export default function ChatPanel({
           {selectedEntities.length > 8 && (
             <span className="entity-tag entity-tag--overflow" data-testid="entity-tag-overflow">+{selectedEntities.length - 8} more</span>
           )}
+          <select
+            aria-label="Use a transform template for the selection"
+            className="btn btn--secondary btn--xs"
+            disabled={loading || disabled}
+            value=""
+            onChange={event => {
+              setInput(event.target.value);
+              textareaRef.current?.focus();
+            }}
+          >
+            <option value="" disabled>Transform selection…</option>
+            {Object.entries(TRANSFORM_TEMPLATES).map(([name, command]) => (
+              <option key={name} value={command}>{name}</option>
+            ))}
+          </select>
           <button type="button" className="btn btn--ghost btn--xs" data-testid="clear-selection" onClick={onClearSelection}>Clear</button>
         </div>
       )}

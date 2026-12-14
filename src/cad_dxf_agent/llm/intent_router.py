@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, Field
 
-from cad_dxf_agent.llm.deterministic_planner import without_label_literals
+from cad_dxf_agent.llm.deterministic_planner import COPY_OR_MIRROR_COMMAND, without_label_literals
 from cad_dxf_agent.models.response_schema import TaskFamily
 from cad_dxf_agent.otel import span as otel_span
 
@@ -84,6 +84,7 @@ _RULES: list[HeuristicRule] = [
             r"\bmodify\b",
             r"\bedit\b",
             r"\bupdate\b",
+            COPY_OR_MIRROR_COMMAND,
             r"\brotate\b",
             r"\bscale\b",
         ),
