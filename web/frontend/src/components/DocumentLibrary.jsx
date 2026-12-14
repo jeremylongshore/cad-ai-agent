@@ -119,7 +119,7 @@ export default function DocumentLibrary({
       )}
 
       {/* Document list */}
-      <div style={{
+      <div className="document-library__list" style={{
         flex: 1,
         overflowY: 'auto',
         padding: 'var(--space-2) var(--space-2)',

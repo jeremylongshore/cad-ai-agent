@@ -63,7 +63,7 @@ export default function FileUpload({ onUpload, loading }) {
         role="button"
         tabIndex={loading ? -1 : 0}
         aria-disabled={loading}
-        aria-label="Upload a DXF or PDF file"
+        aria-label="Upload a DXF, DWG or PDF file"
         onKeyDown={(e) => { if (!loading && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); inputRef.current?.click(); } }}
       >
         {loading ? (
@@ -91,9 +91,6 @@ export default function FileUpload({ onUpload, loading }) {
           aria-hidden="true"
         />
       </div>
-      <p className="upload-zone__hint">
-        Accepts .dxf, .dwg, and .pdf files.
-      </p>
       {error && <p className="input-group__error mt-2" role="alert">{error}</p>}
     </div>
   );
