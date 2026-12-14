@@ -73,6 +73,7 @@ class ChangeSet(BaseModel):
         default=None,
         description="Optional message from the LLM (e.g. explanation when no ops are returned)",
     )
+    clarification_required: bool = Field(default=False, exclude=True)
     planner_trace: Any = Field(default=None, exclude=True)
 
     @property

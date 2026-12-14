@@ -40,6 +40,70 @@ _SELECTED_MOVE = re.compile(
 )
 
 
+# Bound the grammar to one explicit rename. Compound edit instructions still go
+# through the regular planner. Quotes allow spaces and punctuation in CAD labels.
+_LABEL = r"""(?:"[^"\n]+"|'[^'\n]+'|[\w-]+)"""
+_NAMED_RENAME = re.compile(
+    rf"rename\s+(?:the\s+)?(?:(?:room|column|text)\s+label\s+|(?:text|label)\s+)?"
+    rf"(?P<source>{_LABEL})\s+to\s+(?P<new>{_LABEL})"
+    rf"(?:[.,;]\s*leave\s+(?P<keep>{_LABEL})\s+(?:as\s+drawn|unchanged))?[.!]?",
+    re.IGNORECASE,
+)
+
+
+def named_label_request(prompt: str, drawing: dict) -> ChangeSet | None:
+    """Resolve the one native label that a single explicit rename can affect."""
+    match = _NAMED_RENAME.fullmatch(prompt.strip())
+    # A bare pronoun or noun can refer to a selection or an earlier chat turn.
+    if not match or match["source"].casefold() in {
+        "it",
+        "this",
+        "that",
+        "selected",
+        "label",
+        "text",
+    }:
+        return None
+
+    def literal(group: str) -> str:
+        value = match[group]
+        return value[1:-1] if value.startswith(('"', "'")) else value
+
+    source = literal("source")
+    if match["keep"] and literal("keep") == source:
+        return ChangeSet(
+            clarification_required=True,
+            prompt=prompt,
+            message=f'Clarify whether to rename or keep "{source}".',
+        )
+    selected = set(drawing.get("selected_handles", []))
+    matches = [
+        entity
+        for entity in drawing.get("entities", [])
+        if entity.get("type") in {"TEXT", "MTEXT"}
+        and entity.get("text") == source
+        and entity.get("handle")
+        and (not selected or entity["handle"] in selected)
+    ]
+    if len(matches) != 1 or drawing.get("entities_truncated"):
+        return ChangeSet(
+            prompt=prompt,
+            clarification_required=True,
+            message=f'Select the intended "{source}" label in the drawing and retry the rename.',
+        )
+    return ChangeSet(
+        prompt=prompt,
+        operations=[
+            EditOperation(
+                op_type=OpType.EDIT_TEXT,
+                target_handle=matches[0]["handle"],
+                target_space=matches[0].get("space", "Model"),
+                params={"new_text": literal("new")},
+            )
+        ],
+    )
+
+
 def explicit_target_handle(prompt: str) -> str | None:
     """Return the handle named by a supported explicit edit command."""
     for pattern in (_DELETE_PATTERN, _MOVE_PATTERN, _EDIT_TEXT_PATTERN):

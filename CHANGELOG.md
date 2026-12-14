@@ -61,6 +61,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A single named label rename now checks the proposed handle and replacement against the drawing. Ambiguous labels prompt for a selection, and conflicting proposals leave the drawing untouched.
+
 - Users can keep working on other drawings while the API converts a DWG. Overlapping DWG requests share one converter per API worker, and queued exports preserve the requested revision.
 
 - Download an edited DWG repeatedly from the workstation when the API has ODA File Converter installed. Each download uses its own output file. The setup guide now shows how to configure a custom converter installation for the desktop, CLI or API.

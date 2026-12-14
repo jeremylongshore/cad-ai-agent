@@ -1670,7 +1670,7 @@ async def _plan_legacy_edit(session: Session, prompt: str):
         if len(session.conversation_history) > MAX_CONVERSATION_HISTORY:
             session.conversation_history = session.conversation_history[-MAX_CONVERSATION_HISTORY:]
 
-        session.changeset = changeset
+        session.changeset = None if changeset.clarification_required else changeset
         usage = changeset.planner_trace.token_usage if changeset.planner_trace else None
         return {
             **({"token_usage": usage.model_dump()} if usage else {}),
@@ -2130,6 +2130,11 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                     if changeset.planner_trace:
                         audit.token_usage = changeset.planner_trace.token_usage
                     audit.llm_time_ms = (_time.monotonic() - llm_start) * 1000
+                    if changeset.clarification_required:
+                        audit.total_request_time_ms = (_time.monotonic() - total_start) * 1000
+                        return _enrich(ResponseBuilder.needs_clarification(
+                            message=changeset.message, family=TaskFamily.EDIT_PLAN, audit=audit,
+                        ).model_dump())
                     if targets:
                         by_handle = {entity.handle: entity for entity in targets}
                         for op in changeset.operations:

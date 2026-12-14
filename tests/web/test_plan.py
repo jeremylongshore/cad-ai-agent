@@ -249,3 +249,33 @@ def test_chat_budget_preserves_drawing_and_allows_next_edit(
     assert "CAD_LLM_JOB_OUTPUT_TOKENS" in failed.json()["detail"]
     assert client.post("/api/apply", json=sid).status_code == 400
     client.post(endpoint, json=body).raise_for_status()
+
+
+@pytest.mark.web
+@pytest.mark.parametrize("route", ["/api/plan", "/api/v2/prompt"])
+def test_unresolved_named_rename_clears_previous_review(client, upload_dxf, auth_user, route):
+    from web.backend.main import session_mgr
+
+    sid, _ = upload_dxf
+    session = session_mgr.get(sid, auth_user["uid"])
+    handle = session.context.entities[0].handle
+    before = session.original_path.read_bytes()
+    previous = client.post(
+        "/api/v2/prompt", json={"session_id": sid, "prompt": f"move {handle} by (1, 2)"}
+    )
+    assert previous.status_code == 200 and session.edit_plan
+    plan_id = session.edit_plan.plan_id
+    response = client.post(
+        route, json={"session_id": sid, "prompt": "Rename label MISSING to ARCHIVE"}
+    )
+    assert response.status_code == 200
+    data = response.json()
+    assert not data["operations"] and "Select" in data["message"]
+    if route == "/api/v2/prompt":
+        assert data["response_type"] == "needs_clarification"
+    assert session.changeset is None and session.edit_plan is None
+    assert (
+        client.post("/api/v2/apply", json={"session_id": sid, "plan_id": plan_id}).status_code
+        == 400
+    )
+    assert session.original_path.read_bytes() == before

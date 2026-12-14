@@ -251,9 +251,14 @@ def run_planner(
         PlannerRetryExhaustedError: If all retry attempts fail.
     """
     with tracer.start_as_current_span("cad.run_planner") as span:
-        from .deterministic_planner import deterministic_plan
+        from .deterministic_planner import deterministic_plan, named_label_request
 
-        det_result = deterministic_plan(prompt, drawing_context)
+        rename = named_label_request(prompt, drawing_context)
+        det_result = None
+        if rename is None:
+            det_result = deterministic_plan(prompt, drawing_context)
+        elif rename.clarification_required or drawing_context.get("selected_handles"):
+            det_result = rename
         if det_result is not None:
             span.set_attribute("cad.mode", "deterministic")
             span.set_attribute("cad.ops.count", det_result.op_count)
@@ -330,6 +335,23 @@ def run_planner(
                             )
                             _remaining_seconds(deadline, timeout)
 
+                    # Always use the original request, even after a corrective model turn.
+                    if rename and changeset.operations:
+                        expected = rename.operations[0]
+                        if len(changeset.operations) == 1 and (
+                            changeset.operations[0].op_type == expected.op_type
+                            and changeset.operations[0].target_handle == expected.target_handle
+                            and changeset.operations[0].params == expected.params
+                        ):
+                            changeset.operations = [expected]
+                        else:
+                            changeset = ChangeSet(
+                                prompt=prompt,
+                                clarification_required=True,
+                                message="The proposal did not match the requested label rename. "
+                                "Select the intended label and retry.",
+                                planner_trace=changeset.planner_trace,
+                            )
                     span.set_attribute("cad.ops.count", changeset.op_count)
                     return changeset
                 except (PlannerTimeoutError, PlannerOutputBudgetError):
