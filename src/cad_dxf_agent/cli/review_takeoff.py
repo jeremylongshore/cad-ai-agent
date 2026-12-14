@@ -10,108 +10,127 @@ from ezdxf.lldxf.const import DXFError
 
 from ..core.sheet_manifest import new_text_output, save_sidecar
 from ..core.takeoff_review import (
+    QuantityReview,
     ReviewAction,
     load_review,
     reviewed_amounts,
     verified_source_drawings,
 )
 from .formatters import model_json
-from .takeoff_exports import export_review_packet, write_review_csv
+from .takeoff_exports import export_review_packet, open_quantity_packet, write_review_csv
 
 
 def _run(args: argparse.Namespace) -> int:
     try:
-        review = load_review(args.schedule)
-        row = review.find_row(args.row) if args.row is not None else None
-        if args.pdf or args.pdf_changes or args.packet:
-            if (args.pdf_changes or args.packet) and row is not None:
-                raise ValueError("Use --pdf for one row or omit --row for a whole-schedule export")
-            if (args.pdf_changes or args.packet) and not (args.before and args.after):
-                raise ValueError("Whole-schedule exports require both --before and --after")
-            if args.pdf and (row is None or not args.before or not args.after):
-                raise ValueError("PDF highlights require --row, --before and --after")
-            if any(
-                v is not None
-                for v in (
-                    args.decision,
-                    args.correct,
-                    args.rfi,
-                    args.reviewer,
-                    args.minutes,
-                    args.note,
-                    args.save,
-                )
-            ):
-                raise ValueError("Save decisions in a review before exporting it")
-            if args.packet:
-                export_review_packet(review, args.before, args.after, args.packet)
-                print("Saved verified quantity review packet.")
-                return 0
-            from ..core.takeoff_highlights import export_highlight_pdf
-
-            output = args.pdf or args.pdf_changes
-            export_highlight_pdf(
-                review, args.before, args.after, output, row_id=row.row_id if row else None
-            )
-            print(f"Saved {output}")
-            return 0
-        if args.csv_file and args.save:
-            raise ValueError("Save the JSON review first, then export it with --csv-file")
-        if args.verify and not (args.before and args.after):
-            raise ValueError("--verify requires both --before and --after")
-        if not args.verify and (args.before or args.after):
-            raise ValueError("Use --verify or --pdf with the source drawings")
-        if args.decision or args.correct is not None or args.rfi is not None:
-            if row is None or not args.reviewer:
-                raise ValueError("Supply --row and --reviewer when recording a decision")
-            if not args.save and not args.json:
-                raise ValueError("Use --save or --json to keep the complete review")
-            if args.rfi is not None and args.note:
-                raise ValueError("Put the full question in --rfi")
-            decision = args.decision
-            note = args.note or ""
-            before = after = None
-            if args.correct is not None:
-                decision = "corrected"
-                before, after = args.correct
-            elif args.rfi is not None:
-                decision = "rfi"
-                note = args.rfi
-            review = review.record(
-                ReviewAction(
-                    row_id=row.row_id,
-                    decision=decision,
-                    reviewer=args.reviewer,
-                    note=note,
-                    before=before,
-                    after=after,
-                    minutes=args.minutes,
-                )
-            )
-        elif args.reviewer is not None or args.note is not None or args.minutes is not None:
-            raise ValueError("Reviewer, note and minutes require a decision")
-        if args.verify:
-            with verified_source_drawings(review, args.before, args.after):
-                incomplete = sum(row.status == "review" for row in review.schedule.rows)
-                count = len(review.schedule.rows)
-                summary = f"all {count} measured rows"
-                if incomplete:
-                    summary = f"{count} schedule rows, {incomplete} with unavailable quantities"
-                print(
-                    f"Verified both DXFs and {summary} "
-                    f"(measurement version {review.schedule.version}).",
-                    file=sys.stderr,
-                )
-        if args.csv_file:
-            with new_text_output(args.csv_file) as stream:
-                write_review_csv(review, stream)
-            print(f"Saved {args.csv_file}")
-            return 0
-        if args.save:
-            save_sidecar(review, args.save)
+        if args.schedule.suffix.lower() == ".zip":
+            if args.before or args.after:
+                raise ValueError("A quantity packet supplies both DXFs; omit --before and --after")
+            with open_quantity_packet(args.schedule) as (review, before, after):
+                return _review(args, review, before, after, packet=True)
+        return _review(args, load_review(args.schedule), args.before, args.after)
     except (ValueError, OSError, DXFError) as exc:
         print(f"cad-analyze: {exc}", file=sys.stderr)
         return 2
+
+
+def _review(
+    args: argparse.Namespace,
+    review: QuantityReview,
+    source_before: Path | None,
+    source_after: Path | None,
+    *,
+    packet: bool = False,
+) -> int:
+    verify = packet or args.verify
+    row = review.find_row(args.row) if args.row is not None else None
+    if args.pdf or args.pdf_changes or args.packet:
+        if (args.pdf_changes or args.packet) and row is not None:
+            raise ValueError("Use --pdf for one row or omit --row for a whole-schedule export")
+        if not source_before or not source_after:
+            if args.pdf:
+                raise ValueError("PDF highlights require --row, --before and --after")
+            raise ValueError("Whole-schedule exports require both --before and --after")
+        if args.pdf and row is None:
+            raise ValueError("PDF highlights require --row, --before and --after")
+        if any(
+            v is not None
+            for v in (
+                args.decision,
+                args.correct,
+                args.rfi,
+                args.reviewer,
+                args.minutes,
+                args.note,
+                args.save,
+            )
+        ):
+            raise ValueError("Save decisions in a review before exporting it")
+        if args.packet:
+            export_review_packet(review, source_before, source_after, args.packet)
+            print("Saved verified quantity review packet.")
+            return 0
+        from ..core.takeoff_highlights import export_highlight_pdf
+
+        output = args.pdf or args.pdf_changes
+        export_highlight_pdf(
+            review, source_before, source_after, output, row_id=row.row_id if row else None
+        )
+        print(f"Saved {output}")
+        return 0
+    if args.csv_file and args.save:
+        raise ValueError("Save the JSON review first, then export it with --csv-file")
+    if not verify and (source_before or source_after):
+        raise ValueError("Use --verify or --pdf with the source drawings")
+    if args.decision or args.correct is not None or args.rfi is not None:
+        if row is None or not args.reviewer:
+            raise ValueError("Supply --row and --reviewer when recording a decision")
+        if not args.save and not args.json:
+            raise ValueError("Use --save or --json to keep the complete review")
+        if args.rfi is not None and args.note:
+            raise ValueError("Put the full question in --rfi")
+        decision = args.decision
+        note = args.note or ""
+        before = after = None
+        if args.correct is not None:
+            decision = "corrected"
+            before, after = args.correct
+        elif args.rfi is not None:
+            decision = "rfi"
+            note = args.rfi
+        review = review.record(
+            ReviewAction(
+                row_id=row.row_id,
+                decision=decision,
+                reviewer=args.reviewer,
+                note=note,
+                before=before,
+                after=after,
+                minutes=args.minutes,
+            )
+        )
+    elif args.reviewer is not None or args.note is not None or args.minutes is not None:
+        raise ValueError("Reviewer, note and minutes require a decision")
+    if verify:
+        if not source_before or not source_after:
+            raise ValueError("--verify requires both --before and --after")
+        with verified_source_drawings(review, source_before, source_after):
+            incomplete = sum(row.status == "review" for row in review.schedule.rows)
+            count = len(review.schedule.rows)
+            summary = f"all {count} measured rows"
+            if incomplete:
+                summary = f"{count} schedule rows, {incomplete} with unavailable quantities"
+            evidence = "both DXFs, quantities.csv and" if packet else "both DXFs and"
+            print(
+                f"Verified {evidence} {summary} (measurement version {review.schedule.version}).",
+                file=sys.stderr,
+            )
+    if args.csv_file:
+        with new_text_output(args.csv_file) as stream:
+            write_review_csv(review, stream)
+        print(f"Saved {args.csv_file}")
+        return 0
+    if args.save:
+        save_sidecar(review, args.save)
     if args.csv:
         write_review_csv(review, sys.stdout)
     elif args.json:
@@ -137,7 +156,11 @@ def add_review_takeoff_command(sub) -> None:
     parser = sub.add_parser(
         "review-takeoff", help="Record estimator decisions on a quantity schedule"
     )
-    parser.add_argument("schedule", type=Path, help="Original compare-takeoff JSON or saved review")
+    parser.add_argument(
+        "schedule",
+        type=Path,
+        help="Original schedule JSON, saved review JSON, or quantity review ZIP",
+    )
     parser.add_argument("--row", help="Stable row ID or unique prefix")
     actions = parser.add_mutually_exclusive_group()
     actions.add_argument("--accept", dest="decision", action="store_const", const="accepted")

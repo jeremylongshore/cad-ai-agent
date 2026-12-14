@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 import csv
+import filecmp
+import shutil
+import zlib
+from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TextIO
+from zipfile import BadZipFile, ZipFile
 
 from ..core.takeoff_review import QuantityReview, reviewed_amounts, verified_source_drawings
 from .formatters import spreadsheet_text
@@ -64,6 +71,31 @@ def write_review_csv(review: QuantityReview, stream: TextIO) -> None:
         )
 
 
+@contextmanager
+def open_quantity_packet(path: Path) -> Iterator[tuple[QuantityReview, Path, Path]]:
+    """Stage only the quantity evidence and reconcile the delivered spreadsheet."""
+    with TemporaryDirectory() as directory:
+        root = Path(directory)
+        try:
+            with ZipFile(path) as archive:
+                names = Counter(archive.namelist())
+                for name in ("review.json", "before.dxf", "after.dxf", "quantities.csv"):
+                    if names[name] != 1:
+                        raise ValueError(f"Quantity packet must contain exactly one {name}")
+                    with archive.open(name) as source, (root / name).open("xb") as dest:
+                        shutil.copyfileobj(source, dest)
+        except (BadZipFile, RuntimeError, EOFError, zlib.error) as exc:
+            raise ValueError(f"Cannot read quantity packet: {exc}") from exc
+
+        review = QuantityReview.model_validate_json((root / "review.json").read_bytes())
+        regenerated = root / "reproduced.csv"
+        with regenerated.open("x", encoding="utf-8", newline="") as stream:
+            write_review_csv(review, stream)
+        if not filecmp.cmp(regenerated, root / "quantities.csv", shallow=False):
+            raise ValueError("Delivered quantities.csv differs from the recorded quantity review")
+        yield review, root / "before.dxf", root / "after.dxf"
+
+
 _PACKET_GUIDE = """Quantity review
 
 Start with quantities.csv for all measured and reviewed rows. Match a row ID
@@ -72,8 +104,13 @@ The review.json file contains the original schedule, contributing DXF handles, e
 geometry and the history of corrections, RFIs and sign-off.
 
 The included before.dxf and after.dxf are the source drawings. Their original
-names and SHA-256 hashes are recorded in review.json. To reproduce the measured
-schedule, extract all files, open a terminal in this folder and run:
+names and SHA-256 hashes are recorded in review.json. From a terminal, pass the
+received ZIP filename directly to the installed CLI, for example:
+
+cad-analyze review-takeoff quantity-review.zip
+
+The CLI verifies both drawings and the delivered spreadsheet before listing the
+review. To verify the measurements using extracted files, run:
 
 cad-analyze review-takeoff review.json --verify --before before.dxf --after after.dxf
 
