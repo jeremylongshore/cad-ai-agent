@@ -71,12 +71,12 @@ def test_signed_schedule_reconciles_mixed_units_and_evidence(tmp_path, capsys):
         assert source["excluded_paper_entities"] == 1
         assert source["unmeasured_model_entities"] == {"TEXT": 1}
     rows = {r["scope"]: r for r in data["rows"]}
-    assert data["version"] == 17
+    assert data["version"] == 19
     assert rows["0"]["before"] == rows["0"]["after"] == 1.57
     assert rows["WALLS"]["delta"] == 4 and rows["WALLS"]["before"] == 70
-    assert rows["Room area at elevation 0 ft"]["delta"] == pytest.approx(20, abs=0.04)
-    assert rows["Room area at elevation 0 ft"]["before"] == pytest.approx(200, abs=0.04)
-    assert len(rows["Room area at elevation 0 ft"]["before_items"]) == 2
+    assert rows["Enclosed area at elevation 0 ft"]["delta"] == pytest.approx(20, abs=0.04)
+    assert rows["Enclosed area at elevation 0 ft"]["before"] == pytest.approx(200, abs=0.04)
+    assert len(rows["Enclosed area at elevation 0 ft"]["before_items"]) == 2
     assert rows["PIPE"]["status"] == "unchanged"
     assert len(rows["PIPE"]["before_items"][0]["entity_handles"]) == 25
     assert rows["VALVE"]["delta"] == 1
@@ -343,8 +343,8 @@ def test_offsetting_floor_changes_keep_source_handles_units_and_historical_revie
         csv.DictReader(io.StringIO(_call(capsys, before, after, "--unit", "ft", "--csv").out))
     )
     assert [(r["Scope"], float(r["Delta"])) for r in csv_rows if r["Category"] == "area"] == [
-        ("Room area at elevation 0 ft", 20),
-        ("Room area at elevation 12 ft", -20),
+        ("Enclosed area at elevation 0 ft", 20),
+        ("Enclosed area at elevation 12 ft", -20),
     ]
     legacy = compare_takeoff(before, after, unit="ft", version=9)
     (old,) = [r for r in legacy.rows if r.category == "area"]
@@ -398,7 +398,7 @@ def test_mixed_wall_revision_recovers_area_and_replays_original_schedule(tmp_pat
     assert main(["compare-takeoff", before, after, "--unit", "ft", "--output", str(out)]) == 0
     result = json.loads(out.read_bytes())
     row = next(row for row in result["rows"] if row["category"] == "area")
-    assert (result["version"], row["before"], row["after"], row["delta"]) == (17, 100, 120, 20)
+    assert (result["version"], row["before"], row["after"], row["delta"]) == (19, 100, 120, 20)
     assert row["after_items"][0]["entity_handles"] == ["2F", "30", "34"]
     for schedule, delta in ((out, "+20.00"), (seeds / "v11.json", "-100.00")):
         capsys.readouterr()
@@ -671,7 +671,7 @@ def test_confirmed_baseline_replays_with_native_revision_and_csv_evidence(tmp_pa
     schedule = tmp_path / "schedule.json"
     _call(capsys, before, after, *args, "--output", str(schedule))
     data = json.loads(schedule.read_bytes())
-    assert data["version"] == 18
+    assert data["version"] == 19
     assert data["before"]["unit_confirmation"] == {"basis": basis, "unit": "mm"}
     assert data["before"]["sha256"] == digest and "unit_confirmation" not in data["after"]
     assert data["rows"][0]["delta"] == 0.2

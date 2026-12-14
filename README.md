@@ -637,9 +637,12 @@ cad-analyze compare-takeoff before.dxf after.dxf --unit ft --before-unit mm \
   --before-unit-basis "Dimension A-12 reads 2400 mm across 2400 model units" --output evidence.json
 ```
 
-Use `--after-unit` and `--after-unit-basis` for a unitless revision. The version 18 schedule records the confirmation against the original file hash and reapplies it when verifying a review packet. Both files can keep their original units. The report compares
+Use `--after-unit` and `--after-unit-basis` for a unitless revision. The schedule records the confirmation against the original file hash and reapplies it when verifying a review packet. Both files can keep their original units. The report compares
 model-space drawn lengths by layer, direct block placements by block name,
-and detected room area by floor elevation. A positive delta means the revision gained quantity.
+and enclosed model-space area by elevation. A positive delta means the revision gained quantity.
+
+Version 19 measures closed horizontal outlines assembled from native LINE and ARC entities. It keeps the original handles and uses the circular arcs for area and perimeter. Inspect the source drawing to establish whether the outline represents a room, panel or other object. Open or branching mixed paths and overlapping enclosures require review. Saved schedules through version 18 replay with their original measurements.
+
 Version 17 totals the path lengths on each layer before converting and rounding. At a half hundredth it chooses the even hundredth when the uncertainty from drawing and conversion precision is narrower than 0.01 of the output unit. A 10.005-foot pipe therefore displays as 10.00 ft whether drawn as one line in feet or eleven in millimeters. Existing review packets use their recorded measurement version.
 
 Version 16 resolves half-hundredth floor areas consistently across drawing units. For example, 1,100.285 ft² rounds to 1,100.28 ft² and 1,100.295 ft² rounds to 1,100.30 ft². When the two neighboring representable area values straddle a rounding boundary, the schedule chooses the even hundredth. This rule applies only while that interval is narrower than 0.01 in the chosen area unit. Saved version 15 totals replay with their original rounding.

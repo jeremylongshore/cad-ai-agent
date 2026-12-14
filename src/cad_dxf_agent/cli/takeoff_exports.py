@@ -20,7 +20,7 @@ from .quantity_table import source_page_numbers, source_targets, write_quantity_
 def source_unit_columns(schedule: TakeoffComparison) -> tuple[list[str], list[str]]:
     headers: list[str] = []
     values: list[str] = []
-    if schedule.version == 18:
+    if any(isinstance(source, ConfirmedUnitSource) for source in (schedule.before, schedule.after)):
         for label, source in (("Before", schedule.before), ("After", schedule.after)):
             headers.extend([f"{label} source unit", f"{label} unit basis"])
             basis = (
