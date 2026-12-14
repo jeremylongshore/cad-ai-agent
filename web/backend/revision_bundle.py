@@ -101,28 +101,34 @@ def open_archive(
         return run_id, recovered
 
 
-class RevisionApplyConflict(ValueError):
+class RevisionApplyConflictError(ValueError):
     """A replay cannot safely return or publish a result for this intent."""
+
+
+# Compatibility with callers that import the original exception name.
+RevisionApplyConflict = RevisionApplyConflictError
 
 
 def apply_attempt(session: Session, key: str) -> RevisionApplyAttempt:
     """Reserve a new intent, or validate the prior intent and its sealed delivery."""
     token = session.revision_review_token
     if token is None:
-        raise RevisionApplyConflict("Compare and review the drawings before applying.")
+        raise RevisionApplyConflictError("Compare and review the drawings before applying.")
     attempt = session.revision_apply_attempts.get(key)
     if attempt is None:
         attempt = RevisionApplyAttempt(token, session.bundle_dir)
         session.revision_apply_attempts[key] = attempt
         return attempt
     if attempt.review_token != token:
-        raise RevisionApplyConflict("The revision review changed. Review the current changes.")
+        raise RevisionApplyConflictError("The revision review changed. Review the current changes.")
     if attempt.response is None:
         if attempt.previous_bundle != session.bundle_dir:
-            raise RevisionApplyConflict("A newer Apply superseded this request.")
+            raise RevisionApplyConflictError("A newer Apply superseded this request.")
         return attempt
     if not session.bundle_dir or str(session.bundle_dir) != attempt.response["bundle_dir"]:
-        raise RevisionApplyConflict("A newer Apply superseded this run. Review the current run.")
+        raise RevisionApplyConflictError(
+            "A newer Apply superseded this run. Review the current run."
+        )
     try:
         run_id, stream = open_archive(
             session.bundle_dir, session.original_path, session.revision_path, session.bundle_sha256
@@ -131,7 +137,7 @@ def apply_attempt(session: Session, key: str) -> RevisionApplyAttempt:
         if run_id != attempt.response["run_id"]:
             raise ValueError("Unexpected published run")
     except (OSError, ValueError, KeyError, TypeError, BadZipFile) as exc:
-        raise RevisionApplyConflict(
+        raise RevisionApplyConflictError(
             "The verified bundle is unavailable. Start a new Apply."
         ) from exc
     return attempt

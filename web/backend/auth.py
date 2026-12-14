@@ -21,6 +21,7 @@ def is_dev_mode() -> bool:
     """
     return os.getenv("CAD_WEB_DEV_MODE", "").strip().lower() in ("1", "true", "yes")
 
+
 # License cache: {uid: (active: bool, timestamp: float)}
 _license_cache: dict[str, tuple[bool, float]] = {}
 _LICENSE_CACHE_TTL = 300  # 5 minutes
@@ -36,6 +37,7 @@ _TENANT_CACHE_TTL = 600  # 10 minutes — tenants rarely change
 # Allowlist cache: {email: (allowed: bool, timestamp: float)}
 _allowlist_cache: dict[str, tuple[bool, float]] = {}
 _ALLOWLIST_CACHE_TTL = 300  # 5 minutes
+
 
 # Lazy-init firebase admin
 def _init_firebase():

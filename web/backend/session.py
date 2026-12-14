@@ -79,7 +79,9 @@ class Session:
     # Only the immediately preceding version and ordered decisions can be replayed.
     last_revision_decision: tuple[str, tuple[tuple[str, str], ...]] | None = None
     revision_review_token: str | None = None
-    revision_apply_attempts: dict[str, RevisionApplyAttempt] = field(default_factory=dict, repr=False)
+    revision_apply_attempts: dict[str, RevisionApplyAttempt] = field(
+        default_factory=dict, repr=False
+    )
     # EPIC-CAD-08: Structured edit plan preview + apply state
     edit_plan: object | None = None
     edit_preview: object | None = None

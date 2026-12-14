@@ -1,5 +1,7 @@
 # Agent Instructions
 
+Run `make lint format-check` from the repository root to check first-party Python, including the web backend, proxy and scripts. The vendored audit harness has its own integrity check, `bash scripts/audit-harness verify`.
+
 This project uses **bd** (beads) for issue tracking. Run `bd prime` to load the current workflow and `bd ready` to see available work.
 
 ## Working on a module

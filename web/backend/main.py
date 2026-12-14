@@ -55,8 +55,8 @@ from uuid import uuid4
 
 if TYPE_CHECKING:
     from cad_dxf_agent.core.document_store import DocumentStore
-    from cad_dxf_agent.models.document_schema import UserDocument
     from cad_dxf_agent.models.cad_schema import DrawingContext, EntityRef
+    from cad_dxf_agent.models.document_schema import UserDocument
     from cad_dxf_agent.models.objective_schema import ObjectiveClassification
     from cad_dxf_agent.models.ops_schema import ChangeSet
 
@@ -91,20 +91,7 @@ from .auth import (  # noqa: E402
     get_licensed_user,
     is_dev_mode,
 )
-from .revision_bundle import (  # noqa: E402
-    RevisionApplyConflict,
-    apply_attempt,
-    discard_bundle,
-    open_archive,
-    reset_review,
-    seal_archive,
-)
 from .pdf_changes import PdfChangeFiles, compare_uploaded_quantities  # noqa: E402
-from .quantity_packets import (
-    QuantitySourceViews, packet_router, quantity_packet_response, quantity_source_views, quantity_spreadsheet,
-)
-from .workstation_uploads import MAX_UPLOAD_SIZE  # noqa: E402
-from .sheet_matching import compare_sources  # noqa: E402
 from .pdf_workstation import (  # noqa: E402
     PdfAreaRequest,
     PdfCalibrationRequest,
@@ -120,7 +107,24 @@ from .pdf_workstation import (  # noqa: E402
     review_source_label,
     reviewed_source_measurement,
 )
+from .quantity_packets import (
+    QuantitySourceViews,
+    packet_router,
+    quantity_packet_response,
+    quantity_source_views,
+    quantity_spreadsheet,
+)
+from .revision_bundle import (  # noqa: E402
+    RevisionApplyConflictError,
+    apply_attempt,
+    discard_bundle,
+    open_archive,
+    reset_review,
+    seal_archive,
+)
 from .session import Session, SessionManager  # noqa: E402
+from .sheet_matching import compare_sources  # noqa: E402
+from .workstation_uploads import MAX_UPLOAD_SIZE  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -385,27 +389,47 @@ app.include_router(packet_router, dependencies=[Depends(get_user)])
 
 @app.post("/api/pdf/changes", response_model=PdfChangeFiles)
 def pdf_quantity_changes(
-    before: UploadFile = File(...), after: UploadFile = File(...),
-    before_calibration: UploadFile = File(...), after_calibration: UploadFile = File(...),
-    before_measurement: UploadFile | None = File(None), after_measurement: UploadFile | None = File(None),
-    saved_change: UploadFile | None = File(None), scope: str | None = Form(None, max_length=4096),
+    before: UploadFile = File(...),
+    after: UploadFile = File(...),
+    before_calibration: UploadFile = File(...),
+    after_calibration: UploadFile = File(...),
+    before_measurement: UploadFile | None = File(None),
+    after_measurement: UploadFile | None = File(None),
+    saved_change: UploadFile | None = File(None),
+    scope: str | None = Form(None, max_length=4096),
     unit: Literal["in", "ft", "yd", "mm", "cm", "m"] | None = Form(None),
-    decimals: int | None = Form(None, ge=0, le=6), user: dict = Depends(get_user),
+    decimals: int | None = Form(None, ge=0, le=6),
+    user: dict = Depends(get_user),
 ):
     return compare_uploaded_quantities(
-        before, after, before_calibration, after_calibration, before_measurement, after_measurement,
-        saved_change, scope, unit, decimals, MAX_UPLOAD_SIZE,
+        before,
+        after,
+        before_calibration,
+        after_calibration,
+        before_measurement,
+        after_measurement,
+        saved_change,
+        scope,
+        unit,
+        decimals,
+        MAX_UPLOAD_SIZE,
     )
 
 
 @app.post(
-    "/api/pdf/changes/packet", response_class=FileResponse,
-    responses={200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}},
+    "/api/pdf/changes/packet",
+    response_class=FileResponse,
+    responses={
+        200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}
+    },
 )
 def pdf_change_packet(
-    before: UploadFile = File(...), after: UploadFile = File(...),
-    before_calibration: UploadFile = File(...), after_calibration: UploadFile = File(...),
-    saved_change: UploadFile = File(...), user: dict = Depends(get_user),
+    before: UploadFile = File(...),
+    after: UploadFile = File(...),
+    before_calibration: UploadFile = File(...),
+    after_calibration: UploadFile = File(...),
+    saved_change: UploadFile = File(...),
+    user: dict = Depends(get_user),
 ):
     from starlette.background import BackgroundTask
 
@@ -413,12 +437,23 @@ def pdf_change_packet(
     try:
         packet = Path(directory.name) / "pdf-change.zip"
         compare_uploaded_quantities(
-            before, after, before_calibration, after_calibration, None, None,
-            saved_change=saved_change, scope=None, unit=None, decimals=None,
-            max_size=MAX_UPLOAD_SIZE, packet=packet,
+            before,
+            after,
+            before_calibration,
+            after_calibration,
+            None,
+            None,
+            saved_change=saved_change,
+            scope=None,
+            unit=None,
+            decimals=None,
+            max_size=MAX_UPLOAD_SIZE,
+            packet=packet,
         )
         return FileResponse(
-            packet, media_type="application/zip", filename=packet.name,
+            packet,
+            media_type="application/zip",
+            filename=packet.name,
             background=BackgroundTask(directory.cleanup),
         )
     except Exception:
@@ -493,8 +528,16 @@ class EntitiesNearRequest(BaseModel):
 
 def _entity_bounds(entity, stroke_bounds=None) -> dict:
     """Compute bounding box from entity geometry for frontend highlight overlay."""
-    if stroke_bounds is not None and entity.geometry and entity.geometry.kind.value in (
-        "line", "polyline", "circle", "arc",
+    if (
+        stroke_bounds is not None
+        and entity.geometry
+        and entity.geometry.kind.value
+        in (
+            "line",
+            "polyline",
+            "circle",
+            "arc",
+        )
     ):
         return {
             "minX": stroke_bounds.extmin.x,
@@ -992,7 +1035,9 @@ async def clear_document_progress(doc_id: str, user: dict = Depends(get_user)):
         cleared = await _run_library_write(uid, doc_id, clear_and_detach)
     except Exception as exc:
         logger.warning("Library progress clear failed", exc_info=True)
-        raise HTTPException(status_code=503, detail="Could not clear saved work. Please retry.") from exc
+        raise HTTPException(
+            status_code=503, detail="Could not clear saved work. Please retry."
+        ) from exc
     if not cleared:
         raise HTTPException(status_code=404, detail="No work progress to clear")
     return {"status": "cleared", "doc_id": doc_id}
@@ -1237,7 +1282,9 @@ async def reconnect_session(body: ReconnectRequest, user: dict = Depends(get_use
     }
 
 
-def _library_original(store: DocumentStore, uid: str, doc_id: str, role: str) -> tuple[UserDocument, bytes]:
+def _library_original(
+    store: DocumentStore, uid: str, doc_id: str, role: str
+) -> tuple[UserDocument, bytes]:
     document = store.get_document(uid, doc_id)
     if document is None:
         raise HTTPException(status_code=404, detail=f"{role} document not found")
@@ -1262,7 +1309,9 @@ def _stage_quantity_originals(body: LibraryQuantitiesRequest, uid: str, work: Pa
     return names
 
 
-def _library_quantity_review(body: LibraryQuantitiesRequest, uid: str, work: Path) -> QuantityReview:
+def _library_quantity_review(
+    body: LibraryQuantitiesRequest, uid: str, work: Path
+) -> QuantityReview:
     from ezdxf.lldxf.const import DXFError
 
     from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
@@ -1278,7 +1327,9 @@ def _library_quantity_review(body: LibraryQuantitiesRequest, uid: str, work: Pat
 
 
 @app.post("/api/documents/quantities")
-def library_quantities(body: LibraryQuantitiesRequest, user: dict = Depends(get_user)) -> QuantityReview:
+def library_quantities(
+    body: LibraryQuantitiesRequest, user: dict = Depends(get_user)
+) -> QuantityReview:
     """Measure two owned library originals in a common physical unit."""
     with TemporaryDirectory(prefix="cad-quantities-") as directory:
         return _library_quantity_review(body, user["uid"], Path(directory))
@@ -1309,7 +1360,9 @@ def _bound_library_review(body: LibraryReviewSource, uid: str, work: Path) -> Qu
 
 
 @app.post("/api/documents/quantities/review")
-def review_library_quantities(body: LibraryDecisionRequest, user: dict = Depends(get_user)) -> QuantityReview:
+def review_library_quantities(
+    body: LibraryDecisionRequest, user: dict = Depends(get_user)
+) -> QuantityReview:
     """Reopen a portable review against the owned originals and optionally append one decision."""
     with TemporaryDirectory(prefix="cad-quantity-review-") as directory:
         review = _bound_library_review(body, user["uid"], Path(directory))
@@ -1321,7 +1374,11 @@ def review_library_quantities(body: LibraryDecisionRequest, user: dict = Depends
             raise HTTPException(422, exc.errors(include_input=False)[0]["msg"]) from exc
 
 
-@app.post("/api/documents/quantities/csv", response_class=Response, responses={200: {"content": {"text/csv": {}}}})
+@app.post(
+    "/api/documents/quantities/csv",
+    response_class=Response,
+    responses={200: {"content": {"text/csv": {}}}},
+)
 def library_quantity_csv(body: LibraryReviewSource, user: dict = Depends(get_user)) -> Response:
     """Reproduce the entire reviewed spreadsheet against both owned library originals."""
     with TemporaryDirectory(prefix="cad-library-csv-") as directory:
@@ -1343,7 +1400,9 @@ def library_quantity_source_views(
 @app.post(
     "/api/documents/quantities/packet",
     response_class=FileResponse,
-    responses={200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}},
+    responses={
+        200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}
+    },
 )
 def library_quantity_packet(body: LibraryReviewSource, user: dict = Depends(get_user)):
     """Export the displayed schedule and its verified original drawings for offline review."""
@@ -1355,7 +1414,9 @@ def library_quantity_packet(body: LibraryReviewSource, user: dict = Depends(get_
 
 @app.post(
     "/api/documents/compare",
-    responses={200: {"content": {"application/dxf": {"schema": {"type": "string", "format": "binary"}}}}},
+    responses={
+        200: {"content": {"application/dxf": {"schema": {"type": "string", "format": "binary"}}}}
+    },
 )
 def compare_library_documents(
     body: CompareLibraryRequest,
@@ -1369,7 +1430,9 @@ def compare_library_documents(
     """
     store = _get_document_store()
     master_doc, master_data = _library_original(store, user["uid"], body.master_doc_id, "Master")
-    revision_doc, revision_data = _library_original(store, user["uid"], body.revision_doc_id, "Revision")
+    revision_doc, revision_data = _library_original(
+        store, user["uid"], body.revision_doc_id, "Revision"
+    )
 
     from cad_dxf_agent.core.comparison.engine import ComparisonEngine
     from cad_dxf_agent.core.profiles import load_profile
@@ -1388,7 +1451,9 @@ def compare_library_documents(
             revision_path.write_bytes(revision_data)
             engine = ComparisonEngine()
             result = engine.compare(master_path, revision_path, config)
-            outputs = engine.generate_outputs(master_path, revision_path, result, work / "comparison")
+            outputs = engine.generate_outputs(
+                master_path, revision_path, result, work / "comparison"
+            )
 
             if output == "overlay":
                 if outputs.diff_overlay_path is None:
@@ -1396,7 +1461,9 @@ def compare_library_documents(
                 return Response(
                     outputs.diff_overlay_path.read_bytes(),
                     media_type="application/dxf",
-                    headers={"Content-Disposition": 'attachment; filename="comparison-overlay.dxf"'},
+                    headers={
+                        "Content-Disposition": 'attachment; filename="comparison-overlay.dxf"'
+                    },
                 )
 
             response = _build_typed_compare_response(result, outputs)
@@ -1442,7 +1509,10 @@ async def upload(
         raise HTTPException(status_code=413, detail="File too large. Maximum is 25 MB.")
     if ext == ".dwg":
         return await to_thread.run_sync(
-            _open_temporary_drawing, user["uid"], file.filename, content,
+            _open_temporary_drawing,
+            user["uid"],
+            file.filename,
+            content,
             limiter=app.state.dwg_capacity,
         )
     return _open_temporary_drawing(user["uid"], file.filename, content)
@@ -2124,9 +2194,13 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                     audit.llm_time_ms = (_time.monotonic() - llm_start) * 1000
                     if changeset.clarification_required:
                         audit.total_request_time_ms = (_time.monotonic() - total_start) * 1000
-                        return _enrich(ResponseBuilder.needs_clarification(
-                            message=changeset.message, family=TaskFamily.EDIT_PLAN, audit=audit,
-                        ).model_dump())
+                        return _enrich(
+                            ResponseBuilder.needs_clarification(
+                                message=changeset.message,
+                                family=TaskFamily.EDIT_PLAN,
+                                audit=audit,
+                            ).model_dump()
+                        )
                     if targets:
                         by_handle = {entity.handle: entity for entity in targets}
                         for op in changeset.operations:
@@ -2145,7 +2219,10 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                     precision_action_details = None
                     try:
                         precision_candidates, precision_action_details = _enrich_with_precision(
-                            changeset, session.context, rule_config, body.client_metadata,
+                            changeset,
+                            session.context,
+                            rule_config,
+                            body.client_metadata,
                         )
                     except (ValueError, KeyError, TypeError) as prec_err:
                         logger.warning("Precision enrichment failed: %s", prec_err)
@@ -2154,7 +2231,9 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
 
                     validation = validate_changeset(changeset, session.context, rule_config)
                     edit_plan = changeset_to_plan(
-                        changeset, validation, request_id=getattr(body, "request_id", ""),
+                        changeset,
+                        validation,
+                        request_id=getattr(body, "request_id", ""),
                         source_sha256=drawing_digest(session.working_path or session.original_path),
                     )
                     edit_plan.selected_entity_handles = handles
@@ -2203,12 +2282,8 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                             operations=operations,
                             message=llm_message or summary,
                             validation={
-                                "blockers": [
-                                    {"message": b.message} for b in validation.blockers
-                                ],
-                                "warnings": [
-                                    {"message": w.message} for w in validation.warnings
-                                ],
+                                "blockers": [{"message": b.message} for b in validation.blockers],
+                                "warnings": [{"message": w.message} for w in validation.warnings],
                                 "is_valid": len(validation.blockers) == 0,
                             },
                             audit=audit,
@@ -2219,9 +2294,13 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
 
                 except SelectionError as exc:
                     audit.total_request_time_ms = (_time.monotonic() - total_start) * 1000
-                    return _enrich(ResponseBuilder.needs_clarification(
-                        message=str(exc), family=TaskFamily.EDIT_PLAN, audit=audit,
-                    ).model_dump())
+                    return _enrich(
+                        ResponseBuilder.needs_clarification(
+                            message=str(exc),
+                            family=TaskFamily.EDIT_PLAN,
+                            audit=audit,
+                        ).model_dump()
+                    )
 
                 except Exception as e:
                     logger.error("v2 plan failed: %s", e, exc_info=True)
@@ -2274,11 +2353,15 @@ async def _preview_reviewed_edit(session: Session, body: V2PreviewRequest, actor
         if any(index < 0 or index >= len(proposed) for index in indices):
             raise HTTPException(status_code=422, detail="Selection includes an unknown operation.")
         if indices != session.edit_plan.operation_indices:
-            selected = session.changeset.model_copy(update={"operations": [proposed[i] for i in indices]})
+            selected = session.changeset.model_copy(
+                update={"operations": [proposed[i] for i in indices]}
+            )
             rules = RuleConfig(protected_layers=cad_settings.protected_layers)
             selected_plan = changeset_to_plan(
-                selected, validate_changeset(selected, session.context, rules),
-                request_id=session.edit_plan.request_id, source_sha256=session.edit_plan.source_sha256,
+                selected,
+                validate_changeset(selected, session.context, rules),
+                request_id=session.edit_plan.request_id,
+                source_sha256=session.edit_plan.source_sha256,
             )
             selected_plan.selected_entity_handles = session.edit_plan.selected_entity_handles
             selected_plan.operation_indices = indices
@@ -2287,7 +2370,9 @@ async def _preview_reviewed_edit(session: Session, body: V2PreviewRequest, actor
             plan = selected_plan
 
     builder = EditPreviewBuilder(session.context)
-    preview = await asyncio.to_thread(builder.build, plan, source_path=session.working_path or session.original_path)
+    preview = await asyncio.to_thread(
+        builder.build, plan, source_path=session.working_path or session.original_path
+    )
     if plan.plan_id != session.edit_plan.plan_id or preview.status == "blocked":
         session.edit_approval = None
     session.edit_plan = plan
@@ -2337,9 +2422,12 @@ def _record_edit_approval(session: Session, body: V2ApproveRequest, actor: str):
     if session.edit_plan.plan_id != body.plan_id:
         raise HTTPException(status_code=400, detail="Plan ID mismatch.")
     if body.approved and (
-        session.edit_plan.is_blocked or (session.edit_preview and session.edit_preview.status == "blocked")
+        session.edit_plan.is_blocked
+        or (session.edit_preview and session.edit_preview.status == "blocked")
     ):
-        raise HTTPException(status_code=409, detail="The plan is blocked. Review a revised selection.")
+        raise HTTPException(
+            status_code=409, detail="The plan is blocked. Review a revised selection."
+        )
 
     from cad_dxf_agent.models.apply_schema import ApprovalDecision, AuditEvent
 
@@ -2440,7 +2528,11 @@ async def _apply_reviewed_edit(session: Session, plan_id: str | None, actor: str
     if plan_id is not None and plan_id != session.edit_plan.plan_id:
         raise HTTPException(status_code=409, detail="The reviewed plan has been replaced.")
 
-    if session.edit_preview and session.edit_preview.status == "blocked" and not session.edit_plan.is_blocked:
+    if (
+        session.edit_preview
+        and session.edit_preview.status == "blocked"
+        and not session.edit_plan.is_blocked
+    ):
         raise HTTPException(status_code=409, detail=session.edit_preview.summary)
 
     if session.context is None:
@@ -2456,7 +2548,9 @@ async def _apply_reviewed_edit(session: Session, plan_id: str | None, actor: str
     approval = session.edit_approval
     output_path = session.next_edit_path()
 
-    pipeline = ApplyPipeline(session.context, RuleConfig(protected_layers=cad_settings.protected_layers))
+    pipeline = ApplyPipeline(
+        session.context, RuleConfig(protected_layers=cad_settings.protected_layers)
+    )
     result = pipeline.apply(
         plan=plan,
         dxf_path=session.working_path or session.original_path,
@@ -3009,7 +3103,9 @@ async def pdf_source_page(
 
 
 @app.post("/api/pdf/label")
-async def pdf_label(body: PdfLabelRequest, user: dict = Depends(get_user)) -> ReviewedLabel | SuggestedLabel:
+async def pdf_label(
+    body: PdfLabelRequest, user: dict = Depends(get_user)
+) -> ReviewedLabel | SuggestedLabel:
     source, _ = _session_pdf(body.session_id, user["uid"])
     try:
         return await review_source_label(source, body)
@@ -3056,7 +3152,9 @@ async def pdf_area(body: PdfAreaRequest, user: dict = Depends(get_user)):
 
 
 @app.post("/api/pdf/review")
-async def pdf_measurement_review(body: PdfReviewRequest, marked: bool = False, user: dict = Depends(get_user)):
+async def pdf_measurement_review(
+    body: PdfReviewRequest, marked: bool = False, user: dict = Depends(get_user)
+):
     from cad_dxf_agent.core.pdf_measure_highlights import export_review
 
     source, filename = _session_pdf(body.session_id, user["uid"])
@@ -3117,7 +3215,9 @@ async def render(
                     path = await asyncio.to_thread(_library_dxf_preview, source)
                 except OSError as exc:
                     logger.warning("Library preview storage failed", exc_info=True)
-                    raise HTTPException(503, "Could not save the drawing preview. Please retry.") from exc
+                    raise HTTPException(
+                        503, "Could not save the drawing preview. Please retry."
+                    ) from exc
                 if original:
                     session.original_render = path
                 else:
@@ -3277,7 +3377,9 @@ async def revision_align(body: RevisionAlignRequest, user: dict = Depends(get_us
             from cad_dxf_agent.models.comparison_schema import AlignmentConfig
 
             control_points = _parse_control_points(body.control_points)
-            config = AlignmentConfig(enabled=True, control_points=control_points, control_point_units="native")
+            config = AlignmentConfig(
+                enabled=True, control_points=control_points, control_point_units="native"
+            )
 
             result = align_sources(session.original_path, session.revision_path, config)
             reset_review(session)
@@ -3409,7 +3511,8 @@ async def revision_diff(body: RevisionDiffRequest, user: dict = Depends(get_user
                         "target_layer": op.target_layer,
                         "description": op.description,
                         "confidence": op.confidence,
-                        "requires_force": op.confidence < approval_set.config.force_required_threshold,
+                        "requires_force": op.confidence
+                        < approval_set.config.force_required_threshold,
                         "status": approval_set.get_decision(op.op_id).status.value
                         if approval_set.get_decision(op.op_id)
                         else "unknown",
@@ -3588,11 +3691,13 @@ async def revision_apply(
         async with session_mgr.session_lock(body.session_id):
             if body.review_token is not None and body.review_token != session.revision_review_token:
                 raise HTTPException(
-                    status_code=409, detail="The revision review changed. Review the current changes."
+                    status_code=409,
+                    detail="The revision review changed. Review the current changes.",
                 )
             if idempotency_key in session.revision_apply_attempts and session.revision_ops is None:
                 raise HTTPException(
-                    status_code=409, detail="The revision review was superseded. Compare the drawings again."
+                    status_code=409,
+                    detail="The revision review was superseded. Compare the drawings again.",
                 )
             if session.revision_ops is None or session.approval_set is None:
                 raise HTTPException(
@@ -3602,7 +3707,7 @@ async def revision_apply(
 
             try:
                 return _apply_revision(session, idempotency_key)
-            except (ComparisonSourceChangedError, RevisionApplyConflict) as exc:
+            except (ComparisonSourceChangedError, RevisionApplyConflictError) as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             except Exception as e:
                 logger.error("Apply failed: %s", e, exc_info=True)
@@ -3640,10 +3745,14 @@ async def revision_download(
             session.bundle_dir, session.original_path, session.revision_path, session.bundle_sha256
         )
     except (OSError, ValueError, KeyError, TypeError, BadZipFile):
-        raise HTTPException(status_code=409, detail="Revision bundle unavailable. Apply again.") from None
+        raise HTTPException(
+            status_code=409, detail="Revision bundle unavailable. Apply again."
+        ) from None
     if run_id is not None and run_id != published_id:
         archive.close()
-        raise HTTPException(status_code=409, detail="This revision bundle was superseded. Review the current run.")
+        raise HTTPException(
+            status_code=409, detail="This revision bundle was superseded. Review the current run."
+        )
 
     def chunks():
         with archive:
@@ -3809,7 +3918,9 @@ def _enrich_with_precision(
     # Build action details
     from cad_dxf_agent.core.validators import validate_changeset
 
-    details = build_action_details(changeset, context, validate_changeset(changeset, context, rule_config))
+    details = build_action_details(
+        changeset, context, validate_changeset(changeset, context, rule_config)
+    )
     details_dicts = [d.model_dump() for d in details] if details else None
 
     return candidates_dicts, details_dicts
@@ -3914,14 +4025,10 @@ def _augment_prompt_with_selection(
     )
     selection_block = (
         f"[ACTIVE SELECTION]\n"
-        f"The user has selected {count} {entity_word} in the viewer:\n"
-        + "\n".join(lines)
-        + "\n"
+        f"The user has selected {count} {entity_word} in the viewer:\n" + "\n".join(lines) + "\n"
         f'When the user says "selected", "this", "these", or "the selected '
         f'{entity_word}", target {"this entity" if count == 1 else "these entities"} '
-        f"by the handle(s) listed above.\n"
-        + protected_instruction
-        + "[/ACTIVE SELECTION]\n\n"
+        f"by the handle(s) listed above.\n" + protected_instruction + "[/ACTIVE SELECTION]\n\n"
     )
 
     return selection_block + prompt

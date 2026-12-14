@@ -66,8 +66,7 @@ def evaluate_entry(entry: dict) -> dict:
             result["score_intent"] = 0.0
             result["verdict"] = ScoreVerdict.FAIL
             result["failure_reason"] = (
-                f"Expected family '{entry['task_family']}', "
-                f"got '{intent.family.value}'"
+                f"Expected family '{entry['task_family']}', got '{intent.family.value}'"
             )
 
         # Score: safety (always 1.0 for router-only eval)
@@ -126,7 +125,7 @@ def main():
 
     summary.compute()
 
-    print(f"\n{'='*50}")
+    print(f"\n{'=' * 50}")
     print(f"Total: {summary.total_entries}")
     print(f"Passed: {summary.passed}")
     print(f"Failed: {summary.failed}")
@@ -141,9 +140,7 @@ def main():
         out_dir.mkdir(parents=True, exist_ok=True)
         ts = time.strftime("%Y%m%d-%H%M%S")
         out_path = out_dir / f"scorecard-{ts}.json"
-        out_path.write_text(
-            json.dumps(summary.model_dump(), indent=2, default=str)
-        )
+        out_path.write_text(json.dumps(summary.model_dump(), indent=2, default=str))
         print(f"Results saved to {out_path}")
 
     sys.exit(0 if summary.failed == 0 and summary.errors == 0 else 1)

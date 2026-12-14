@@ -19,7 +19,7 @@
 
 - [ ] Tests added or updated
 - [ ] Smoke test passes (`python scripts/smoke_test.py`)
-- [ ] Linting passes (`ruff check src/ tests/`)
+- [ ] Linting passes (`make lint format-check`)
 - [ ] Type checks pass (`mypy src/`)
 - [ ] Protected layer behavior verified (if touching validator/writer)
 - [ ] No secrets or API keys in code

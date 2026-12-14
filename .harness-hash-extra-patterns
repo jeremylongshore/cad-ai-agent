@@ -12,3 +12,6 @@
 .audit-harness/scripts/*.sh
 .audit-harness/scripts/*.py
 scripts/audit-harness
+
+# CI delegates first-party lint and format checks to these Make targets.
+Makefile

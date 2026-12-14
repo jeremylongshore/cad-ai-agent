@@ -12,7 +12,7 @@
 
 1. Record the module plan and acceptance criteria in Beads, then create a feature branch from the intended PR base.
 2. Make your changes
-3. Run linting: `ruff check src/ tests/`
+3. Run linting: `make lint format-check`
 4. Run type checks: `mypy src/`
 5. Run tests: `pytest`
 6. Commit with a subject describing the change and a body explaining the reason and verification.
