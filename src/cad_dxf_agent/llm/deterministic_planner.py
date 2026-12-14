@@ -174,10 +174,12 @@ def deterministic_plan(prompt: str, drawing_context: dict) -> ChangeSet | None:
             if op_type == OpType.DELETE_ENTITY:
                 deleted.add(handle)
         if _END.fullmatch(command, match.end()):
-            revision = f"Deterministic edit: {len(operations)} operations"
-            if len(operations) == 1:
-                first = operations[0]
-                revision = f"Deterministic {first.op_type.value}: {first.target_handle}"
+            revision: str | None = f"Deterministic edit: {len(operations)} operations"
+            if position == 0:
+                revision = None
+                if match["handle"]:
+                    action = op_type.value.removesuffix("_entity")
+                    revision = f"Deterministic {action}: {operations[0].target_handle}"
             return ChangeSet(prompt=prompt, operations=operations, revision_label=revision)
         join = _JOIN.match(command, match.end())
         if not join:

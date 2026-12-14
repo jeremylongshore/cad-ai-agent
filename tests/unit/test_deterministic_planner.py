@@ -103,7 +103,7 @@ class TestDeterministicFallback:
         result = deterministic_plan("delete entity A1", SAMPLE_CONTEXT)
         assert result is not None
         assert result.revision_label is not None
-        assert "Deterministic" in result.revision_label
+        assert result.revision_label == "Deterministic delete: A1"
 
 
 @pytest.mark.parametrize(
@@ -159,5 +159,6 @@ def test_selected_commands_and_literal_handle_do_not_escape_selection():
         "change text of B2 to 'delete entity A1' and move selected by (1,2)", scope
     )
     assert [o.target_handle for o in valid.operations] == ["B2", "B2"]
+    assert deterministic_plan("move selected by (1,2)", scope).revision_label is None
     invalid = deterministic_plan("move selected by (1,2) then delete entity A1", scope)
     assert invalid.clarification_required and not invalid.operations
