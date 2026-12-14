@@ -92,7 +92,7 @@ def generate_takeoff(
         join_mm: Room boundary tolerance in millimeters. Defaults to 0.5 mm for physical
             reports or 0.5 drawing units for native reports.
         native_table_names: Use DXF table identity before rounding layer quantities.
-        round_room_areas: Round individual room quantities for a standalone report or legacy schedule.
+        round_room_areas: Round each room for standalone reports and historical schedules.
         full_evidence: Include every contributing linear handle in the report.
         spatial_lengths: Include elevation and ordinary 3D polylines (schedule version 4).
         linear_types: Path types to measure when reproducing an earlier schedule.
