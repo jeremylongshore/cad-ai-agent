@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 from pathlib import Path
+from typing import Any
 
 import ezdxf
 from ezdxf.math import Matrix44
@@ -83,7 +84,16 @@ class EditEngine:
             OpType.ADD_TEXT: self._apply_add_text,
         }
         handler = handlers.get(op.op_type)
-        if handler is None:
+        layer = op.creation_layer
+        if layer is None and op.target_handle:
+            target = self._find_entity(op.target_handle)
+            if target is not None and target.is_alive:
+                layer = getattr(target.dxf, "layer", None)
+        if layer and layer in self.doc.layers and self.doc.layers.get(layer).is_locked():
+            result = AppliedChange(
+                operation=op, success=False, description=f"DXF layer is locked: {layer}"
+            )
+        elif handler is None:
             result = AppliedChange(
                 operation=op, success=False, description=f"Unknown op type: {op.op_type}"
             )
@@ -352,7 +362,7 @@ class EditEngine:
     def _apply_add_line(self, op: EditOperation) -> AppliedChange:
         start = op.params.get("start", {})
         end = op.params.get("end", {})
-        layer = op.params.get("layer") or op.target_layer
+        layer = op.creation_layer
 
         try:
             layout = self._get_layout(op.target_space)
@@ -386,7 +396,7 @@ class EditEngine:
     def _apply_add_polyline(self, op: EditOperation) -> AppliedChange:
         points = op.params.get("points", [])
         closed = op.params.get("closed", False)
-        layer = op.params.get("layer") or op.target_layer
+        layer = op.creation_layer
 
         try:
             layout = self._get_layout(op.target_space)
@@ -416,7 +426,7 @@ class EditEngine:
     def _apply_add_circle(self, op: EditOperation) -> AppliedChange:
         center = op.params.get("center", {})
         radius = op.params.get("radius", 1.0)
-        layer = op.params.get("layer") or op.target_layer
+        layer = op.creation_layer
 
         try:
             layout = self._get_layout(op.target_space)
@@ -451,7 +461,7 @@ class EditEngine:
         radius = op.params.get("radius", 1.0)
         start_angle = op.params.get("start_angle", 0)
         end_angle = op.params.get("end_angle", 90)
-        layer = op.params.get("layer") or op.target_layer
+        layer = op.creation_layer
 
         try:
             layout = self._get_layout(op.target_space)
@@ -489,12 +499,12 @@ class EditEngine:
         insert = op.params.get("insert", {})
         height = op.params.get("height", 2.5)
         rotation = op.params.get("rotation", 0)
-        layer = op.params.get("layer") or op.target_layer
+        layer = op.creation_layer
         text_type = op.params.get("text_type", "TEXT")
 
         try:
             layout = self._get_layout(op.target_space)
-            attribs = {}
+            attribs: dict[str, Any] = {}
             if layer:
                 attribs["layer"] = layer
 

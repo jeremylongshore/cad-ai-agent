@@ -86,11 +86,9 @@ def plan_to_changeset(
         if action.validation.status == PlanValidationStatus.BLOCKED:
             continue
 
-        op = _convert_action(action, context)
-        if op is not None:
-            op_idx = len(operations)
-            operations.append(op)
-            action_index_map[op_idx] = action_idx
+        op = action_to_operation(action, context)
+        action_index_map[len(operations)] = action_idx
+        operations.append(op)
 
     changeset = ChangeSet(
         operations=operations,
@@ -99,10 +97,10 @@ def plan_to_changeset(
     return changeset, action_index_map
 
 
-def _convert_action(
+def action_to_operation(
     action: EditAction,
     context: DrawingContext | None,
-) -> EditOperation | None:
+) -> EditOperation:
     """Convert a single EditAction to an EditOperation."""
     op_type = (
         OpType.ADD_BLOCK

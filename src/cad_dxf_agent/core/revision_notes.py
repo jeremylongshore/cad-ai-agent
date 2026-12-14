@@ -94,6 +94,8 @@ def insert_revision_note(
                 target = doc.modelspace()
 
         # Ensure the notes layer exists
+        if config.layer_name in doc.layers and doc.layers.get(config.layer_name).is_locked():
+            raise ValueError(f"Revision note layer is locked: {config.layer_name}")
         if config.layer_name not in doc.layers:
             doc.layers.add(config.layer_name, color=7)
 

@@ -747,3 +747,41 @@ test(
     await info.attach('tilted-plan.dxf', { body: await plan.body(), contentType: 'application/dxf' });
   },
 );
+
+test('retain locked survey control while approving an adjacent edit', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const seed = path.resolve(import.meta.dirname, '../../../tests/fixtures/revision/locked-survey.dxf');
+  const original = await readFile(seed);
+  await page.goto('/');
+  const upload = page.waitForResponse(r => r.url().endsWith('/api/upload'));
+  await page.getByTestId('file-upload-input').setInputFiles(seed);
+  const uploaded = await upload;
+  const { session_id } = await uploaded.json();
+  const headers = { Authorization: await uploaded.request().headerValue('authorization') };
+  const prompt = page.getByTestId('chat-textarea');
+  const planned = page.waitForResponse(r => r.url().endsWith('/api/v2/prompt'));
+  await prompt.fill('move 31 by (8,0) then move 32 by (8,0)');
+  await page.getByTestId('chat-send').click();
+  const plan = await (await planned).json();
+  expect(plan.validation.blockers).toEqual([{ message: 'Cannot edit entity on protected layer: Survey Control' }]);
+  await info.attach('survey-plan.json', { body: JSON.stringify(plan), contentType: 'application/json' });
+  const blocked = await page.request.post('/api/apply', { headers, data: { session_id, selected_ops: [0, 1] } });
+  expect(blocked.status()).toBe(422);
+  expect(await blocked.text()).toContain('Survey Control');
+  const issued = await page.request.get('/api/dxf', { headers, params: { session_id, type: 'original' } });
+  expect(await issued.body()).toEqual(original);
+  await page.locator('.op-item__checkbox').first().uncheck();
+  await page.getByRole('button', { name: 'Review Selected' }).click();
+  const applied = page.waitForResponse(r => r.url().endsWith('/api/v2/apply'));
+  await page.getByRole('button', { name: 'Approve & Apply' }).click();
+  const receipt = (await (await applied).json()).data;
+  expect(receipt.success_count).toBe(1);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download Edited DXF' }).click();
+  const output = info.outputPath('survey-reviewed.dxf');
+  await (await download).saveAs(output);
+  const edited = await readFile(output);
+  expect(createHash('sha256').update(edited).digest('hex')).toBe(receipt.output_sha256);
+  expect(lineGeometry(edited.toString()).get('31')).toEqual(lineGeometry(original.toString()).get('31'));
+  expect(lineGeometry(edited.toString()).get('32')).toEqual({10: 8, 20: 10, 11: 28, 21: 10});
+  await info.attach('survey-reviewed.dxf', { path: output, contentType: 'application/dxf' });
+});

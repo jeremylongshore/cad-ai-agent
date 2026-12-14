@@ -4006,7 +4006,9 @@ def _augment_prompt_with_selection(
         handles = handles[:MAX_SELECTION_ENTITIES]
 
     entity_map = {h: context.index.get_by_handle(h) for h in handles}
-    protected = {layer.upper() for layer in cad_settings.protected_layers}
+    protected = {
+        layer.upper() for layer in context.get_protected_layers(cad_settings.protected_layers)
+    }
 
     has_protected = any(
         entity_map.get(h) and entity_map[h].layer.upper() in protected for h in handles
