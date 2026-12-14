@@ -1040,6 +1040,10 @@ Open `diff_overlay.dxf` in your CAD viewer and toggle `AI_ADDED`, `AI_REMOVED`, 
 
 For `cad-revision apply`, choose an output DXF separate from both input drawings. For `diff`, `dry-run`, and `bundle`, choose an output directory whose report and overlay filenames are distinct from both inputs. The CLI checks file identity, including links, before it publishes the generated files. Concurrent publishers to the same directory may receive a reservation error. Retry when the other export finishes. If its process was killed during publication, verify it has stopped and inspect the delivered files before removing the empty `.cad-revision-publishing` directory and rerunning the export.
 
+If the browser loses the response to Apply, click **Apply** again. Within the same live session and review, the retry recovers the original receipt and byte-identical ZIP, including a diagnostic or partial result. After a confirmed response, choosing **Review decisions** and applying again starts a new run.
+
+API clients can send an `Idempotency-Key` header to `POST /api/revision/apply`. Reuse the same key for retries of a single action. Include the `review_token` returned by the latest diff or approval in the JSON body to bind the first attempt to the review you saw. A keyed receipt includes the review token and the ZIP’s `bundle_sha256`. A superseded key, changed review or source, or unavailable verified ZIP returns HTTP 409. Start a fresh review when the source or decisions change. An unkeyed Apply creates a fresh run. Keys live with the running session.
+
 After applying reviewed changes in the browser, download the ZIP for the displayed run ID. A partial run includes a partial drawing and the operation receipt. A run where every approved operation failed includes the receipt and comparison reports. Choose **Review decisions** to return to the operation list. Changing the revision, alignment or approvals requires a new apply before downloading. Sessions created by older versions can recover matching receipts and their run-specific drawing; apply again to regenerate the full archive.
 
 The web revision workflow is a 5-step wizard in the **Compare** tab:

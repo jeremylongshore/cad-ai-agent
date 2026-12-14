@@ -464,6 +464,169 @@ class TestRevisionApply:
 
         return session_id
 
+    def test_concurrent_keyed_requests_publish_once(
+        self, client, session_ready_to_apply, monkeypatch
+    ):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from web.backend import main as backend
+
+        body = {"session_id": session_ready_to_apply}
+        headers = {"Idempotency-Key": "same-intent"}
+        sealed = []
+        seal = backend.seal_archive
+
+        def count_publications(directory):
+            sealed.append(directory)
+            seal(directory)
+
+        monkeypatch.setattr(backend, "seal_archive", count_publications)
+
+        def apply(_):
+            response = client.post("/api/revision/apply", json=body, headers=headers)
+            assert response.status_code == 200
+            return response.json()
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            runs = list(pool.map(apply, range(4)))
+        assert all(run == runs[0] for run in runs) and len(sealed) == 1
+        query = {**body, "run_id": runs[0]["run_id"]}
+        archive = client.get("/api/revision/download", params=query)
+        assert archive.status_code == 200
+        assert archive.content == (sealed[0] / "revision_bundle.zip").read_bytes()
+        assert hashlib.sha256(archive.content).hexdigest() == runs[0]["bundle_sha256"]
+
+    @pytest.mark.parametrize("new_headers", [{}, {"Idempotency-Key": "new-intent"}])
+    def test_new_apply_supersedes_old_key(self, client, session_ready_to_apply, new_headers):
+        body = {"session_id": session_ready_to_apply}
+        old_key = {"Idempotency-Key": "previous-intent"}
+        first = client.post("/api/revision/apply", json=body, headers=old_key).json()
+        second = client.post("/api/revision/apply", json=body, headers=new_headers).json()
+        assert first["run_id"] != second["run_id"]
+        conflict = client.post("/api/revision/apply", json=body, headers=old_key)
+        assert conflict.status_code == 409 and "superseded" in conflict.json()["detail"]
+        assert (
+            client.get(
+                "/api/revision/download", params={**body, "run_id": second["run_id"]}
+            ).status_code
+            == 200
+        )
+
+    def test_stale_review_rejects_first_apply_and_replay(self, client, session_ready_to_apply):
+        body = {"session_id": session_ready_to_apply}
+        diff = client.post("/api/revision/diff", json=body).json()
+        op = diff["ops"][0]["op_id"]
+        choice = client.post(
+            "/api/revision/approve", json={**body, "approvals": [{"op_id": op, "action": "reject"}]}
+        ).json()
+        assert choice["review_token"] != diff["review_token"]
+        key = {"Idempotency-Key": "approval"}
+        assert (
+            client.post(
+                "/api/revision/apply",
+                json={**body, "review_token": diff["review_token"]},
+                headers=key,
+            ).status_code
+            == 409
+        )
+        run = client.post(
+            "/api/revision/apply",
+            json={**body, "review_token": choice["review_token"]},
+            headers=key,
+        )
+        assert run.status_code == 200
+        assert client.post("/api/revision/diff", json=body).status_code == 200
+        assert client.post("/api/revision/apply", json=body, headers=key).status_code == 409
+        assert not Path(run.json()["bundle_dir"]).exists()
+
+    @pytest.mark.parametrize("problem", ["altered", "missing", "master", "revision"])
+    def test_replay_checks_the_sources_and_sealed_bytes(
+        self, client, session_ready_to_apply, problem
+    ):
+        from web.backend.main import session_mgr
+
+        body = {"session_id": session_ready_to_apply}
+        key = {"Idempotency-Key": "recover"}
+        first = client.post("/api/revision/apply", json=body, headers=key).json()
+        archive = Path(first["bundle_dir"]) / "revision_bundle.zip"
+        session = session_mgr._sessions[session_ready_to_apply]
+        if problem == "missing":
+            archive.unlink()
+        elif problem == "altered":
+            # Still a readable ZIP with the original metadata and run ID.
+            with archive.open("ab") as stream:
+                stream.write(b"changed after publication")
+        else:
+            source = session.original_path if problem == "master" else session.revision_path
+            with source.open("ab") as stream:
+                stream.write(b"changed after review")
+        response = client.post("/api/revision/apply", json=body, headers=key)
+        assert response.status_code == 409
+        assert session.apply_result.run_id == first["run_id"]
+        if problem in ("missing", "altered"):
+            assert (
+                client.get(
+                    "/api/revision/download", params={**body, "run_id": first["run_id"]}
+                ).status_code
+                == 409
+            )
+
+    def test_retry_after_interrupted_publication(self, client, session_ready_to_apply, monkeypatch):
+        from web.backend import main as backend
+
+        body = {"session_id": session_ready_to_apply}
+        key = {"Idempotency-Key": "interrupted"}
+        prior = client.post("/api/revision/apply", json=body).json()
+        seal = backend.seal_archive
+
+        def interrupt(_):
+            raise OSError("simulated interruption")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(backend, "seal_archive", interrupt)
+            assert client.post("/api/revision/apply", json=body, headers=key).status_code == 500
+        assert backend.seal_archive is seal
+        assert (
+            client.get(
+                "/api/revision/download", params={**body, "run_id": prior["run_id"]}
+            ).status_code
+            == 200
+        )
+        recovered = client.post("/api/revision/apply", json=body, headers=key)
+        assert recovered.status_code == 200
+        assert client.post("/api/revision/apply", json=body, headers=key).json() == recovered.json()
+
+    def test_key_scoped_to_session_and_owner(self, client, session_ready_to_apply):
+        from web.backend import main as backend
+
+        body = {"session_id": session_ready_to_apply}
+        key = {"Idempotency-Key": "shared-key"}
+        original = client.post("/api/revision/apply", json=body, headers=key).json()
+        first_session = backend.session_mgr._sessions[session_ready_to_apply]
+        owner = backend.app.dependency_overrides[backend.get_user]
+        backend.app.dependency_overrides[backend.get_user] = lambda: {"uid": "second-tester"}
+        try:
+            assert client.post("/api/revision/apply", json=body, headers=key).status_code == 404
+            second = client.post(
+                "/api/upload",
+                files={"file": ("another.dxf", first_session.original_path.read_bytes())},
+            ).json()
+            sid = second["session_id"]
+            assert (
+                client.post(
+                    "/api/revision/upload",
+                    params={"session_id": sid},
+                    files={"file": ("revision.dxf", first_session.revision_path.read_bytes())},
+                ).status_code
+                == 200
+            )
+            assert client.post("/api/revision/diff", json={"session_id": sid}).status_code == 200
+            other = client.post("/api/revision/apply", json={"session_id": sid}, headers=key)
+            assert other.status_code == 200 and other.json()["run_id"] != original["run_id"]
+        finally:
+            backend.app.dependency_overrides[backend.get_user] = owner
+        assert client.post("/api/revision/apply", json=body, headers=key).json() == original
+
     def test_repeat_apply_downloads_only_the_named_run(
         self, client, session_ready_to_apply, tmp_path
     ):
@@ -921,8 +1084,11 @@ def test_zip_labels_failed_and_partial_drawings(client, tmp_path, partial):
     assert (
         client.post("/api/revision/approve", json={**body, "approvals": changes}).status_code == 200
     )
-    run = client.post("/api/revision/apply", json=body).json()
+    headers = {"Idempotency-Key": "recover-diagnostics"}
+    run = client.post("/api/revision/apply", json=body, headers=headers).json()
     assert run["apply_outcome"] == ("partial" if partial else "failed")
+    replay = client.post("/api/revision/apply", json=body, headers=headers)
+    assert replay.status_code == 200 and replay.json() == run
     response = client.get("/api/revision/download", params={**body, "run_id": run["run_id"]})
     assert response.status_code == 200
     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:

@@ -31,6 +31,15 @@ logger = logging.getLogger(__name__)
 
 
 @dataclass
+class RevisionApplyAttempt:
+    """Bind one key to its review and publication state for the lifetime of the session."""
+
+    review_token: str
+    previous_bundle: Path | None
+    response: dict | None = None
+
+
+@dataclass
 class Session:
     """A user editing session tied to one uploaded file.
 
@@ -65,6 +74,9 @@ class Session:
     approval_set: object | None = None  # ApprovalSet
     apply_result: object | None = None  # ApplyResult
     bundle_dir: Path | None = None
+    bundle_sha256: str | None = None
+    revision_review_token: str | None = None
+    revision_apply_attempts: dict[str, RevisionApplyAttempt] = field(default_factory=dict, repr=False)
     # EPIC-CAD-08: Structured edit plan preview + apply state
     edit_plan: object | None = None
     edit_preview: object | None = None
