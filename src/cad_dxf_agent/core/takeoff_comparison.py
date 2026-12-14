@@ -37,7 +37,7 @@ from .takeoff_engine import (
 from .units import conversion_factor
 from .zone_detector import detect_zones
 
-MeasurementVersion = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
+MeasurementVersion = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
 
 # Freeze the entities measured by each published schedule format for source verification.
 _V1_PATHS = frozenset({EntityType.LINE, EntityType.LWPOLYLINE})
@@ -62,6 +62,7 @@ _VERSION_PATHS: dict[MeasurementVersion, frozenset[EntityType]] = {
     16: _V6_PATHS | {EntityType.SPLINE},
     17: _V6_PATHS | {EntityType.SPLINE},
     18: _V6_PATHS | {EntityType.SPLINE},
+    19: _V6_PATHS | {EntityType.SPLINE},
 }
 
 DeltaStatus = Literal["added", "removed", "changed", "unchanged", "review"]
@@ -186,6 +187,7 @@ def _measure(
             validate_room_boundaries=version >= 11,
             join_open_polylines=version >= 12,
             measure_native_walls=version >= 13,
+            trace_native_arcs=version >= 19,
         )
         report = generate_takeoff(
             model,
@@ -299,9 +301,9 @@ def compare_takeoff(
 ) -> TakeoffComparison:
     confirmed = before_confirmation is not None or after_confirmation is not None
     if version is None:
-        version = 18 if confirmed else 17
-    if (version == 18) != confirmed:
-        raise ValueError("Source unit confirmations require measurement version 18")
+        version = 19
+    if version < 19 and (version == 18) != confirmed:
+        raise ValueError("Source unit confirmations require measurement version 18 or later")
     first, before_items, before_missing, before_levels = _measure(
         before, unit, join_mm, version, before_confirmation
     )
@@ -333,9 +335,12 @@ def compare_takeoff(
         )
         example = right or left
         scope = _scope(example[0]) if example else "Detected room area"
+        if category == TakeoffCategory.AREA and version >= 19:
+            scope = "Enclosed area"
         if isinstance(key, float):
             display_z = key * conversion_factor(DrawingUnit.MILLIMETERS, TAKEOFF_UNITS[unit])
-            scope = f"Room area at elevation {display_z:.12g} {unit}"
+            prefix = "Enclosed area" if version >= 19 else "Room area"
+            scope = f"{prefix} at elevation {display_z:.12g} {unit}"
         quantity_unit = example[0].unit if example else f"sq_{unit}"
         if missing_right or missing_left:
             scope = (missing_right or missing_left)[0].layer

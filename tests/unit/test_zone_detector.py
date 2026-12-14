@@ -699,8 +699,8 @@ def test_stacked_floors_have_independent_topology_overlaps_and_labels(tmp_path):
     # Convert both floor elevations and quantities to the schedule units.
     floors = [r for r in compare_takeoff(path, path, unit="in").rows if r.category.value == "area"]
     assert [(r.scope, r.before, r.delta) for r in floors] == [
-        ("Room area at elevation 0 in", 3600, 0),
-        ("Room area at elevation 96 in", 3600, 0),
+        ("Enclosed area at elevation 0 in", 3600, 0),
+        ("Enclosed area at elevation 96 in", 3600, 0),
     ]
     assert {i.notes for row in floors for i in row.before_items} == {
         "Perimeter: 240.0 in, floor elevation 0 in, measured on native wall coordinates, "

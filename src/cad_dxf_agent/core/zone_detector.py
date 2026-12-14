@@ -1,8 +1,9 @@
 """Zone detector — finds enclosed spaces in architectural drawings.
 
-Deterministic (no LLM). Two detection strategies:
+Deterministic (no LLM). Detection strategies:
 1. Closed planar polyline extraction — entities where first vertex ≈ last vertex
-2. Polygonization of straight wall segments, grouped by drawing space and elevation
+2. Native curved outlines assembled from connected lines and arcs
+3. Polygonization of straight wall segments, grouped by drawing space and elevation
 
 Each detected zone gets area (shoelace formula), perimeter, centroid,
 and a type inferred from interior labels, proportions or physical area.
@@ -35,6 +36,7 @@ from cad_dxf_agent.models.zone_schema import (
     ZoneDetectionResult,
 )
 
+from .curved_boundaries import curved_boundaries
 from .entity_geometry import entity_is_closed, entity_points
 from .polyline_geometry import polyline_area, polyline_boundary, polyline_length
 from .units import conversion_factor, zone_area_unit
@@ -67,6 +69,7 @@ def detect_zones(
     validate_room_boundaries: bool = True,
     join_open_polylines: bool = True,
     measure_native_walls: bool = True,
+    trace_native_arcs: bool = True,
 ) -> ZoneDetectionResult:
     """Detect enclosed zones/rooms from drawing geometry.
 
@@ -128,7 +131,10 @@ def detect_zones(
     )
     zones.extend(polyline_zones)
 
-    # Strategy 2: trace connected straight walls within each plane
+    if trace_native_arcs and not replay_legacy_schedule:
+        zones.extend(curved_boundaries(context.entities, structural_layers, tolerance, unresolved))
+
+    # Trace connected straight walls within each plane
     warnings = [
         f"{item.layout}: invalid {item.entity_type.value} room boundary {item.handle} at elevation "
         f"{item.elevation:g} ({item.reason}). Check the source outline before using room area."

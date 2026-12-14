@@ -9,7 +9,7 @@ The issued office is a 30 by 20 ft rectangle with two outlet block placements. T
 | EXTERIOR | 100 ft | 100 ft | 0 ft |
 | PARTITIONS | 0 ft | 20 ft | +20 ft |
 | OUTLET | 2 ea | 3 ea | +1 ea |
-| Room area at elevation 0 ft | 600 sq ft | 600 sq ft | 0 sq ft |
+| Enclosed area at elevation 0 ft | 600 sq ft | 600 sq ft | 0 sq ft |
 
 From the extracted directory, use the installed CLI to reproduce the measurement and record a review.
 
