@@ -237,8 +237,25 @@ test.describe('Revision Wizard', () => {
     await testInfo.attach('keyboard-decisions.json', {body: JSON.stringify({decisions, run}), contentType: 'application/json'});
   });
 
-  test('download follows the displayed apply run and changing approvals clears it', async ({ page }) => {
-    await uploadMasterAndRevision(page, 'r2000_blocks.dxf', 'r2000_revision.dxf');
+  test('download follows the displayed partial run and changing approvals clears it', { tag: '@seeded-workstation' }, async ({ page }, testInfo) => {
+    const source = testInfo.outputPath('master.dxf');
+    const revision = testInfo.outputPath('revision.dxf');
+    for (const file of [source, revision]) {
+      const groups = [];
+      // The added supplier reference needs its external file. The adjacent 3D line is self-contained.
+      if (file === revision) groups.push(0, 'SECTION', 2, 'BLOCKS',
+        0, 'BLOCK', 8, '0', 2, 'SUPPLIER', 70, 4, 10, 0, 20, 0, 30, 0, 3, 'SUPPLIER',
+        1, 'supplier.dxf', 0, 'ENDBLK', 8, '0', 0, 'ENDSEC');
+      groups.push(0, 'SECTION', 2, 'ENTITIES');
+      for (const [i, x] of [0, 20, 60].entries()) {
+        groups.push(0, 'LINE', 5, (256 + i).toString(16), 8, '0', 10, x, 20, 0, 11, x, 21, 10);
+      }
+      if (file === revision) groups.push(
+        0, 'INSERT', 5, '110', 8, '0', 2, 'SUPPLIER', 10, 90, 20, 80,
+        0, 'LINE', 5, '111', 8, 'FIELD-LINES', 10, 50, 20, 60, 30, -3, 11, 64, 21, 60, 31, 10);
+      fs.writeFileSync(file, [...groups, 0, 'ENDSEC', 0, 'EOF', ''].join('\n'));
+    }
+    await uploadMasterAndRevision(page, source, revision);
     await page.getByRole('button', {name: 'Approve All', exact: true}).click();
     const apply = page.getByRole('button', {name: /Apply.*Approved Change/});
     const previousRuns = [];
@@ -254,8 +271,17 @@ test.describe('Revision Wizard', () => {
       expect(new URL(response.url()).searchParams.get('run_id')).toBe(run.run_id);
       const download = await file;
       expect(download.suggestedFilename()).toBe(`revision-${run.run_id}.zip`);
-      const archive = fs.readFileSync(await download.path());
-      expect(run.apply_outcome).toBe('partial');
+      const packet = testInfo.outputPath(`partial-${run.run_id}.zip`);
+      await download.saveAs(packet);
+      const archive = fs.readFileSync(packet);
+      expect(run).toMatchObject({apply_outcome: 'partial', success_count: 1, failure_count: 1});
+      const native = execFileSync('unzip', ['-p', packet, `master.partial.${run.run_id}.dxf`]);
+      const entities = dxfEntities(native);
+      const fieldLine = entities.filter(e => e.type === 'LINE' && e[8] === 'FIELD-LINES');
+      expect(fieldLine.map(e => [10, 20, 30, 11, 21, 31].map(code => Number(e[code]))))
+        .toEqual([[50, 60, -3, 64, 60, 10]]);
+      expect(entities.some(e => e.type === 'INSERT')).toBe(false);
+      await testInfo.attach(`partial-${run.run_id}.zip`, {body: archive, contentType: 'application/zip'});
       await expect(page.locator('.bundle-download__hint')).toContainText('partial drawing');
       expect(archive.includes(Buffer.from(`master.partial.${run.run_id}.dxf`))).toBeTruthy();
       expect(archive.includes(Buffer.from('master.updated.'))).toBeFalsy();
