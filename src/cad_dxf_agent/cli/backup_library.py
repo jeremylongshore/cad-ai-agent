@@ -15,14 +15,18 @@ from ..core.local_document_store import LIBRARY_DATABASE, snapshot_local_library
 
 
 def _archive(snapshot: Path, output: BinaryIO) -> None:
+    snapshot_stat = snapshot.stat()
+    snapshot_time = int(snapshot_stat.st_mtime)
     with tarfile.open(fileobj=output, mode="w|gz") as archive:
         directory = tarfile.TarInfo("library")
         directory.type = tarfile.DIRTYPE
         directory.mode = 0o700
+        directory.mtime = snapshot_time
         archive.addfile(directory)
         database = tarfile.TarInfo(f"library/{LIBRARY_DATABASE}")
         database.mode = 0o600
-        database.size = snapshot.stat().st_size
+        database.mtime = snapshot_time
+        database.size = snapshot_stat.st_size
         with snapshot.open("rb") as data:
             archive.addfile(database, data)
 
