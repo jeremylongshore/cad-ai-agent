@@ -630,7 +630,14 @@ cad-analyze compare-takeoff before.dxf after.dxf --unit ft --output changes.csv
 cad-analyze compare-takeoff before.dxf after.dxf --unit ft --output evidence.json
 ```
 
-Both drawings need known DXF units. They may use different units. The report compares
+Each drawing needs a known physical unit. If its DXF header omits the unit or declares it unitless, choose **Confirm source units** in the library comparison and enter the dimension or drawing note you checked. For example, if a dimension marked 2400 mm spans 2400 model units in the baseline and the revision declares its own unit, run:
+
+```bash
+cad-analyze compare-takeoff before.dxf after.dxf --unit ft --before-unit mm \
+  --before-unit-basis "Dimension A-12 reads 2400 mm across 2400 model units" --output evidence.json
+```
+
+Use `--after-unit` and `--after-unit-basis` for a unitless revision. The version 18 schedule records the confirmation against the original file hash and reapplies it when verifying a review packet. Both files can keep their original units. The report compares
 model-space drawn lengths by layer, direct block placements by block name,
 and detected room area by floor elevation. A positive delta means the revision gained quantity.
 Version 17 totals the path lengths on each layer before converting and rounding. At a half hundredth it chooses the even hundredth when the uncertainty from drawing and conversion precision is narrower than 0.01 of the output unit. A 10.005-foot pipe therefore displays as 10.00 ft whether drawn as one line in feet or eleven in millimeters. Existing review packets use their recorded measurement version.

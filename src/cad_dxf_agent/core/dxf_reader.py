@@ -165,7 +165,7 @@ def load_dxf(file_path: str | Path, *, crs: Any | None = None) -> DrawingContext
             metadata={
                 "dxf_version": doc.dxfversion,
                 "encoding": doc.encoding,
-                "insunits": int(drawing_unit),
+                "insunits": doc.header.get("$INSUNITS", 0),
                 "unit_name": drawing_unit.name.lower(),
                 "crs": resolved_crs.definition if resolved_crs is not None else None,
                 "crs_source": resolved_crs.source.value if resolved_crs is not None else None,

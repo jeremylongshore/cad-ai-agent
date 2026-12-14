@@ -654,3 +654,75 @@ def test_small_contributions_survive_large_first_segment(tmp_path):
         paths.append(path)
     (row,) = compare_takeoff(*paths, unit="ft").rows
     assert (row.before, row.after, row.delta) == (100000.01, 100000.01, 0)
+
+
+def test_confirmed_baseline_replays_with_native_revision_and_csv_evidence(tmp_path, capsys):
+    from cad_dxf_agent.core.takeoff_review import load_review, verified_source_drawings
+
+    before, after = tmp_path / "issued.dxf", tmp_path / "revised.dxf"
+    for path, unit, length in ((before, 0, 1000), (after, ezdxf.units.M, 1.2)):
+        doc = ezdxf.new()
+        doc.units = unit
+        doc.modelspace().add_line((0, 0), (length, 0))
+        doc.saveas(path)
+    digest = hashlib.sha256(before.read_bytes()).hexdigest()
+    basis = "= dimension A1 reads 1000 mm across 1000 model units"
+    args = ["--unit", "m", "--before-unit", "mm", "--before-unit-basis", basis]
+    schedule = tmp_path / "schedule.json"
+    _call(capsys, before, after, *args, "--output", str(schedule))
+    data = json.loads(schedule.read_bytes())
+    assert data["version"] == 18
+    assert data["before"]["unit_confirmation"] == {"basis": basis, "unit": "mm"}
+    assert data["before"]["sha256"] == digest and "unit_confirmation" not in data["after"]
+    assert data["rows"][0]["delta"] == 0.2
+    review = load_review(schedule)
+    with verified_source_drawings(review, before, after):
+        pass
+    row = next(csv.DictReader(io.StringIO(_call(capsys, before, after, *args, "--csv").out)))
+    assert row["Before unit basis"] == "'" + basis and row["After unit basis"] == "DXF $INSUNITS"
+    assert hashlib.sha256(before.read_bytes()).hexdigest() == digest
+    before.write_bytes(after.read_bytes())
+    with (
+        pytest.raises(ValueError, match="source hash differs"),
+        verified_source_drawings(review, before, after),
+    ):
+        pass
+
+
+@pytest.mark.parametrize(
+    ("header", "pdf", "basis", "expected"),
+    [
+        (4, False, "ruler", "missing or zero"),
+        (99, False, "ruler", "missing or zero"),
+        (0, True, "ruler", "PDF extraction scope"),
+        (0, False, "   ", "both --before-unit"),
+    ],
+)
+def test_confirmation_cannot_replace_declared_units_or_pdf_calibration(
+    tmp_path, capsys, header, pdf, basis, expected
+):
+    path = tmp_path / "drawing.dxf"
+    doc = ezdxf.new()
+    doc.header["$INSUNITS"] = header
+    if pdf:
+        doc.ezdxf_metadata()[PDF_IMPORT_SCOPE_KEY] = "partial"
+    doc.saveas(path)
+    assert (
+        main(
+            [
+                "compare-takeoff",
+                str(path),
+                str(path),
+                "--unit",
+                "m",
+                "--before-unit",
+                "mm",
+                "--before-unit-basis",
+                basis,
+                "--json",
+            ]
+        )
+        == 2
+    )
+    result = capsys.readouterr()
+    assert expected in result.err and not result.out
