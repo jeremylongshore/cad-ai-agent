@@ -8,16 +8,17 @@ from contextlib import ExitStack
 from pathlib import Path
 from tempfile import SpooledTemporaryFile
 from typing import BinaryIO
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, BadZipFile, ZipFile
 
 from cad_dxf_agent.models.comparison_schema import ApplyResult
 
-from .session import Session
+from .session import RevisionApplyAttempt, Session
 
 
 def discard_bundle(session: Session) -> None:
     previous = session.bundle_dir
     session.bundle_dir = None
+    session.bundle_sha256 = None
     session.apply_result = None
     if (
         previous
@@ -29,6 +30,7 @@ def discard_bundle(session: Session) -> None:
 
 def reset_review(session: Session) -> None:
     discard_bundle(session)
+    session.revision_review_token = None
     session.revision_ops = None
     session.approval_set = None
     session.comparison_result = None
@@ -45,11 +47,17 @@ def seal_archive(directory: Path) -> None:
             archive.write(member, member.name)
 
 
-def open_archive(directory: Path, master: Path, revision: Path | None) -> tuple[str, BinaryIO]:
+def open_archive(
+    directory: Path, master: Path, revision: Path | None, expected_sha256: str | None = None
+) -> tuple[str, BinaryIO]:
     archive_path = directory / "revision_bundle.zip"
     if directory.name.startswith("revision-bundle-"):
         stream = archive_path.open("rb")
         try:
+            if expected_sha256 is not None:
+                if hashlib.file_digest(stream, "sha256").hexdigest() != expected_sha256:
+                    raise ValueError("The verified archive changed.")
+                stream.seek(0)
             with ZipFile(stream) as archive:
                 run_id = json.loads(archive.read("run_metadata.json"))["run_id"]
             stream.seek(0)
@@ -89,3 +97,39 @@ def open_archive(directory: Path, master: Path, revision: Path | None) -> tuple[
         recovered.seek(0)
         cleanup.pop_all()  # The streaming response now owns the open archive.
         return run_id, recovered
+
+
+class RevisionApplyConflict(ValueError):
+    """A replay cannot safely return or publish a result for this intent."""
+
+
+def apply_attempt(session: Session, key: str) -> RevisionApplyAttempt:
+    """Reserve a new intent, or validate the prior intent and its sealed delivery."""
+    token = session.revision_review_token
+    if token is None:
+        raise RevisionApplyConflict("Compare and review the drawings before applying.")
+    attempt = session.revision_apply_attempts.get(key)
+    if attempt is None:
+        attempt = RevisionApplyAttempt(token, session.bundle_dir)
+        session.revision_apply_attempts[key] = attempt
+        return attempt
+    if attempt.review_token != token:
+        raise RevisionApplyConflict("The revision review changed. Review the current changes.")
+    if attempt.response is None:
+        if attempt.previous_bundle != session.bundle_dir:
+            raise RevisionApplyConflict("A newer Apply superseded this request.")
+        return attempt
+    if not session.bundle_dir or str(session.bundle_dir) != attempt.response["bundle_dir"]:
+        raise RevisionApplyConflict("A newer Apply superseded this run. Review the current run.")
+    try:
+        run_id, stream = open_archive(
+            session.bundle_dir, session.original_path, session.revision_path, session.bundle_sha256
+        )
+        stream.close()
+        if run_id != attempt.response["run_id"]:
+            raise ValueError("Unexpected published run")
+    except (OSError, ValueError, KeyError, TypeError, BadZipFile) as exc:
+        raise RevisionApplyConflict(
+            "The verified bundle is unavailable. Start a new Apply."
+        ) from exc
+    return attempt

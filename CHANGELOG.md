@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Retry a revision Apply after a lost browser response and recover its original verified ZIP and receipt. API clients can bind the request to the reviewed decisions and reuse an idempotency key.
+
 - Review and verify TEXT width factors and MTEXT wrapping widths, including no-wrap transitions and compatible column widths and gutters.
 
 - Review inline MTEXT changes even when the wording is identical. Delivery reopens the saved DXF and checks the approved native text in each column.

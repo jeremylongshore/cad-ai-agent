@@ -49,7 +49,8 @@ from importlib.resources import files
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
+from uuid import uuid4
 
 if TYPE_CHECKING:
     from cad_dxf_agent.core.document_store import DocumentStore
@@ -58,7 +59,7 @@ if TYPE_CHECKING:
     from cad_dxf_agent.models.objective_schema import ObjectiveClassification
     from cad_dxf_agent.models.ops_schema import ChangeSet
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field, FiniteFloat, ValidationError
@@ -88,7 +89,14 @@ from .auth import (  # noqa: E402
     get_licensed_user,
     is_dev_mode,
 )
-from .revision_bundle import discard_bundle, open_archive, reset_review, seal_archive  # noqa: E402
+from .revision_bundle import (  # noqa: E402
+    RevisionApplyConflict,
+    apply_attempt,
+    discard_bundle,
+    open_archive,
+    reset_review,
+    seal_archive,
+)
 from .pdf_changes import PdfChangeFiles, compare_uploaded_quantities  # noqa: E402
 from .sheet_matching import compare_sources  # noqa: E402
 from .pdf_workstation import (  # noqa: E402
@@ -304,6 +312,7 @@ class RevisionApproveRequest(BaseModel):
 
 class RevisionApplyRequest(BaseModel):
     session_id: str
+    review_token: str | None = None
 
 
 class V2PreviewRequest(BaseModel):
@@ -3376,7 +3385,9 @@ async def revision_diff(body: RevisionDiffRequest, user: dict = Depends(get_user
             session.comparison_changelog = outputs.changelog
             session.diff_overlay_path = outputs.diff_overlay_path
 
+            session.revision_review_token = uuid4().hex
             diff_response: dict = {
+                "review_token": session.revision_review_token,
                 "summary": result.summary,
                 "total_changes": result.total_changes,
                 "changelog": outputs.changelog.to_json(),
@@ -3451,7 +3462,9 @@ async def revision_approve(body: RevisionApproveRequest, user: dict = Depends(ge
             if body.approvals:
                 discard_bundle(session)
                 session.approval_set = approval_set
+                session.revision_review_token = uuid4().hex
             return {
+                "review_token": session.revision_review_token,
                 "ops": [
                     {"op_id": d.op_id, "status": d.status.value} for d in approval_set.decisions
                 ],
@@ -3467,8 +3480,68 @@ async def revision_approve(body: RevisionApproveRequest, user: dict = Depends(ge
             raise HTTPException(status_code=500, detail="Approve failed") from None
 
 
+def _apply_revision(session: Session, idempotency_key: str | None) -> dict:
+    """Apply or replay while holding the session mutation lock."""
+    import ezdxf
+
+    from cad_dxf_agent.core.comparison.applier import RevisionApplier
+    from cad_dxf_agent.core.comparison.bundle import export_bundle
+    from cad_dxf_agent.core.plan_converter import drawing_digest
+
+    expected_sources = session.comparison_result.source_sha256
+    source_hashes(session.original_path, session.revision_path, expected_sources)
+    attempt = apply_attempt(session, idempotency_key) if idempotency_key else None
+    if attempt and attempt.response is not None:
+        source_hashes(session.original_path, session.revision_path, expected_sources)
+        return attempt.response
+    master_doc = ezdxf.readfile(str(session.original_path))
+    applier = RevisionApplier(master_doc)
+    apply_result = applier.apply(session.revision_ops, session.approval_set)
+    bundle_dir = Path(mkdtemp(prefix="revision-bundle-", dir=session.original_path.parent))
+    try:
+        bundle = export_bundle(
+            master_path=session.original_path,
+            revision_path=session.revision_path,
+            comparison_result=session.comparison_result,
+            apply_result=apply_result,
+            ops=session.revision_ops,
+            approval_set=session.approval_set,
+            updated_doc=master_doc,
+            output_dir=bundle_dir,
+        )
+        seal_archive(bundle_dir)
+        digest = drawing_digest(bundle_dir / "revision_bundle.zip") if attempt else None
+        source_hashes(session.original_path, session.revision_path, expected_sources)
+    except BaseException:
+        shutil.rmtree(bundle_dir, ignore_errors=True)
+        raise
+    discard_bundle(session)
+    session.apply_result = apply_result
+    session.bundle_dir = bundle_dir
+
+    response = {
+        "run_id": apply_result.run_id,
+        "success_count": apply_result.success_count,
+        "failure_count": apply_result.failure_count,
+        "bundle_dir": str(bundle.bundle_dir),
+        "apply_outcome": bundle.metadata["apply_outcome"],
+    }
+
+    if attempt:
+        response.update(review_token=attempt.review_token, bundle_sha256=digest)
+        attempt.response = response
+        session.bundle_sha256 = digest
+    return response
+
+
 @app.post("/api/revision/apply")
-async def revision_apply(body: RevisionApplyRequest, user: dict = Depends(get_user)):
+async def revision_apply(
+    body: RevisionApplyRequest,
+    user: dict = Depends(get_user),
+    idempotency_key: Annotated[
+        str | None, Header(alias="Idempotency-Key", min_length=1, max_length=256, pattern=r"\S")
+    ] = None,
+):
     """Apply approved revision ops and generate a bundle."""
     with otel_span("cad.web.revision.apply", {"cad.web.session_id": body.session_id}):
         try:
@@ -3476,60 +3549,31 @@ async def revision_apply(body: RevisionApplyRequest, user: dict = Depends(get_us
         except (KeyError, PermissionError) as e:
             raise HTTPException(status_code=404, detail=str(e)) from None
 
-        if session.revision_ops is None or session.approval_set is None:
-            raise HTTPException(
-                status_code=400,
-                detail="No revision ops. Run /api/revision/diff first.",
-            )
-
-        try:
-            import ezdxf
-
-            from cad_dxf_agent.core.comparison.applier import RevisionApplier
-            from cad_dxf_agent.core.comparison.bundle import export_bundle
-
-            expected_sources = session.comparison_result.source_sha256
-            source_hashes(session.original_path, session.revision_path, expected_sources)
-            master_doc = ezdxf.readfile(str(session.original_path))
-            applier = RevisionApplier(master_doc)
-            apply_result = applier.apply(session.revision_ops, session.approval_set)
-            bundle_dir = Path(mkdtemp(prefix="revision-bundle-", dir=session.original_path.parent))
-            try:
-                bundle = export_bundle(
-                    master_path=session.original_path,
-                    revision_path=session.revision_path,
-                    comparison_result=session.comparison_result,
-                    apply_result=apply_result,
-                    ops=session.revision_ops,
-                    approval_set=session.approval_set,
-                    updated_doc=master_doc,
-                    output_dir=bundle_dir,
+        async with session_mgr.session_lock(body.session_id):
+            if body.review_token is not None and body.review_token != session.revision_review_token:
+                raise HTTPException(
+                    status_code=409, detail="The revision review changed. Review the current changes."
                 )
-                seal_archive(bundle_dir)
-                source_hashes(session.original_path, session.revision_path, expected_sources)
-            except BaseException:
-                shutil.rmtree(bundle_dir, ignore_errors=True)
-                raise
-            discard_bundle(session)
-            session.apply_result = apply_result
-            session.bundle_dir = bundle_dir
+            if idempotency_key in session.revision_apply_attempts and session.revision_ops is None:
+                raise HTTPException(
+                    status_code=409, detail="The revision review was superseded. Compare the drawings again."
+                )
+            if session.revision_ops is None or session.approval_set is None:
+                raise HTTPException(
+                    status_code=400,
+                    detail="No revision ops. Run /api/revision/diff first.",
+                )
 
-            return {
-                "run_id": apply_result.run_id,
-                "success_count": apply_result.success_count,
-                "failure_count": apply_result.failure_count,
-                "bundle_dir": str(bundle.bundle_dir),
-                "apply_outcome": bundle.metadata["apply_outcome"],
-            }
-
-        except ComparisonSourceChangedError as exc:
-            raise HTTPException(status_code=409, detail=str(exc)) from exc
-        except Exception as e:
-            logger.error("Apply failed: %s", e, exc_info=True)
-            raise HTTPException(
-                status_code=500,
-                detail="Apply failed",
-            ) from None
+            try:
+                return _apply_revision(session, idempotency_key)
+            except (ComparisonSourceChangedError, RevisionApplyConflict) as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+            except Exception as e:
+                logger.error("Apply failed: %s", e, exc_info=True)
+                raise HTTPException(
+                    status_code=500,
+                    detail="Apply failed",
+                ) from None
 
 
 @app.get("/api/revision/download")
@@ -3556,7 +3600,9 @@ async def revision_download(
         )
 
     try:
-        published_id, archive = open_archive(session.bundle_dir, session.original_path, session.revision_path)
+        published_id, archive = open_archive(
+            session.bundle_dir, session.original_path, session.revision_path, session.bundle_sha256
+        )
     except (OSError, ValueError, KeyError, TypeError, BadZipFile):
         raise HTTPException(status_code=409, detail="Revision bundle unavailable. Apply again.") from None
     if run_id is not None and run_id != published_id:

@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useRef } from 'react';
 import {
   uploadFile, openOfficeExample, v2Prompt, applyChanges, downloadFile, getRenderBlob, getDxfBlob,
   clearHistory, getEditHistory, restoreEdit, compareFiles, revisionUpload, revisionAlign, revisionDiff,
@@ -31,6 +31,7 @@ export function useSession() {
   const [previewUrls, setPreviewUrls] = useState({ original: null, edited: null });
   const [dxfUrls, setDxfUrls] = useState({ original: null, edited: null, comparison: null });
   const [comparisonResult, setComparisonResult] = useState(null);
+  const applyReview = useRef(null);
   const [revisionOps, setRevisionOps] = useState(null);
   const [revisionApplyResult, setRevisionApplyResult] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -92,6 +93,7 @@ export function useSession() {
     setHistory(null);
     setRevisionApplyResult(null);
     setRevisionFile(null);
+    applyReview.current = null;
     setRevisionOps(null);
     setComparisonResult(null);
     setAlignmentResult(null);
@@ -409,6 +411,7 @@ export function useSession() {
       await revisionUpload(sessionId, file);
       setRevisionFile(file.name);
       setRevisionApplyResult(null);
+      applyReview.current = null;
       setRevisionOps(null);
       setComparisonResult(null);
       setAlignmentResult(null);
@@ -434,6 +437,7 @@ export function useSession() {
       // Auto-run diff with profile
       const diffData = await revisionDiff(sessionId, profile);
       setComparisonResult(diffData);
+      applyReview.current = { sessionId, token: diffData.review_token, key: null };
       setRevisionOps(diffData.ops || []);
       setDiffSummary(diffData.diff_summary || null);
       setWizardStep(3);
@@ -477,6 +481,7 @@ export function useSession() {
     setError(null);
     try {
       const data = await revisionApprove(sessionId, [{ op_id: opId, action }]);
+      applyReview.current = { sessionId, token: data.review_token, key: null };
       setRevisionApplyResult(null);
       // Update local ops state
       setRevisionOps((prev) =>
@@ -503,6 +508,7 @@ export function useSession() {
         .map((op) => ({ op_id: op.op_id, action }));
       if (approvals.length === 0) return;
       const data = await revisionApprove(sessionId, approvals);
+      applyReview.current = { sessionId, token: data.review_token, key: null };
       setRevisionApplyResult(null);
       setRevisionOps((prev) =>
         prev.map((op) => {
@@ -516,19 +522,28 @@ export function useSession() {
   }, [sessionId, revisionOps]);
 
   const handleRevisionApply = useCallback(async () => {
-    if (!sessionId) return;
+    const review = applyReview.current;
+    if (!review || review.sessionId !== sessionId) return;
+    review.key ??= crypto.randomUUID();
     setLoading(true);
     setError(null);
     try {
-      const data = await revisionApply(sessionId);
+      const data = await revisionApply(sessionId, review.token, review.key);
+      if (applyReview.current !== review) return;
+      review.key = null;
       setRevisionApplyResult(data);
       const failMsg = data.failure_count > 0 ? ` (${data.failure_count} failed)` : '';
       setMessages((prev) => [...prev,
         msg('system', `Revision run ${data.run_id}: ${data.success_count} applied${failMsg}.`),
       ]);
     } catch (err) {
-      setError(err.message);
-      setMessages((prev) => [...prev, msg('error', `Apply failed: ${err.message}`)]);
+      if (applyReview.current !== review) return;
+      if (err.status === 409) review.key = null;
+      const message = !err.status && review.token
+        ? `Apply response unavailable. Click Apply again to recover this run. ${err.message}`
+        : err.message;
+      setError(message);
+      setMessages((prev) => [...prev, msg('error', message)]);
     } finally {
       setLoading(false);
     }
@@ -541,6 +556,7 @@ export function useSession() {
     try {
       const alignData = await revisionAlign(sessionId, controlPointStrings);
       setRevisionApplyResult(null);
+      applyReview.current = null;
       setRevisionOps(null);
       setComparisonResult(null);
       setWizardStep(2);
@@ -552,6 +568,7 @@ export function useSession() {
       // Re-run diff with new alignment
       const diffData = await revisionDiff(sessionId);
       setComparisonResult(diffData);
+      applyReview.current = { sessionId, token: diffData.review_token, key: null };
       setRevisionOps(diffData.ops || []);
       setDiffSummary(diffData.diff_summary || null);
       setWizardStep(3);
@@ -734,6 +751,7 @@ export function useSession() {
     setPreviewUrls({ original: null, edited: null, comparison: null });
     setDxfUrls({ original: null, edited: null, comparison: null });
     setComparisonResult(null);
+    applyReview.current = null;
     setRevisionOps(null);
     setRevisionApplyResult(null);
     setError(null);

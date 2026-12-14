@@ -256,11 +256,11 @@ export async function revisionApprove(sessionId, approvals) {
   return res.json();
 }
 
-export async function revisionApply(sessionId) {
+export async function revisionApply(sessionId, reviewToken, key) {
   const res = await request('/api/revision/apply', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: sessionId }),
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: JSON.stringify({ session_id: sessionId, review_token: reviewToken }),
   });
   return res.json();
 }
