@@ -30,7 +30,7 @@ def _source_cells(row: QuantityDelta, page: int | None) -> str:
             detail = ""
             if handles:
                 detail = (
-                    f"<details><summary>{len(handles)} model handles</summary>"
+                    f"<details><summary>Model handles ({len(handles)})</summary>"
                     f"<code>{escape(', '.join(handles))}</code></details>"
                 )
             cells.append(f'<td><a href="{target}">{target}</a>{detail}</td>')

@@ -275,7 +275,7 @@ def test_html_escapes_review_text_and_relinks_unchanged_accepted_row(project):
     (row,) = schedule.rows
     stream = io.StringIO()
     write_quantity_html(review, stream)
-    assert "model handles" in stream.getvalue() and "#page=" not in stream.getvalue()
+    assert "Model handles (1)" in stream.getvalue() and "#page=" not in stream.getvalue()
     review = review.record(
         ReviewAction(row_id=row.row_id, decision="accepted", reviewer="A & B", note="<quoted>")
     )
