@@ -1,0 +1,60 @@
+%PDF-1.7
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 2 /Kids [3 0 R 4 0 R] >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 240] /Resources << >> /Contents 5 0 R /Annots [6 0 R] >>
+endobj
+4 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 320 240] /Resources << >> /Contents 5 0 R /CropBox [20 30 300 220] /Rotate 90 /Annots [7 0 R 8 0 R 9 0 R 10 0 R 11 0 R 12 0 R] >>
+endobj
+5 0 obj
+<< /Length 40 >>
+stream
+2 w 30 40 180 140 re S 60 70 40 40 re S
+endstream
+endobj
+6 0 obj
+<< /Type /Annot /Subtype /Text /Rect [20 50 32 62] /Contents (Check drawing index) >>
+endobj
+7 0 obj
+<< /Type /Annot /Subtype /Text /Rect [60 70 100 110] /T (Estimator) /Contents (Move pump P-12 by 300 mm) >>
+endobj
+8 0 obj
+<< /Type /Annot /Subtype /Link /Rect [60 70 100 110] /Contents (Navigation link) >>
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /Square /Rect [10 20 40 50] /Contents <feff005600e9007200690066006900650072002000d800380030> >>
+endobj
+10 0 obj
+<< /Type /Annot /Subtype /Text /Rect [70 80 90 100] /F 2 /Contents (Hidden note) >>
+endobj
+11 0 obj
+<< /Type /Annot /Subtype /Text /Rect [70 80 90 100] /F 32 /Contents (Print only) >>
+endobj
+12 0 obj
+<< /Type /Annot /Subtype /Text /Rect [310 230 319 239] /Contents (Outside the issued crop) >>
+endobj
+xref
+0 13
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000121 00000 n 
+0000000241 00000 n 
+0000000430 00000 n 
+0000000519 00000 n 
+0000000620 00000 n 
+0000000743 00000 n 
+0000000842 00000 n 
+0000000978 00000 n 
+0000001078 00000 n 
+0000001178 00000 n 
+trailer
+<< /Size 13 /Root 1 0 R >>
+startxref
+1288
+%%EOF

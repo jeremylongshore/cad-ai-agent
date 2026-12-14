@@ -136,6 +136,18 @@ def cmd_zones(args: Namespace) -> int:
     return 0
 
 
+def cmd_pdf_markups(args: Namespace) -> int:
+    from ..core.pdf_markups import read_page_markups
+
+    try:
+        report = read_page_markups(args.source, args.page)
+    except (OSError, ValueError) as exc:
+        print(f"cad-analyze: {exc}", file=sys.stderr)
+        return 2
+    print(model_json(report))
+    return 0
+
+
 def cmd_manifest(args: Namespace) -> int:
     from ..core.sheet_manifest import build_manifest, save_manifest
 
@@ -299,6 +311,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     exports.add_argument("--pdf-sheet", type=Path, help="Save the dimensioned slab as a new PDF")
     example.set_defaults(handler=run_example)
+
+    markups = sub.add_parser("pdf-markups", help="Read native PDF review comments as JSON")
+    markups.add_argument("source", type=Path)
+    markups.add_argument("--page", type=int, required=True)
+    markups.set_defaults(handler=cmd_pdf_markups)
 
     add_compare_takeoff_command(sub)
     add_match_sheets_command(sub)

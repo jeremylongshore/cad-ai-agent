@@ -1,6 +1,7 @@
 // @ts-check
 import { test, expect } from '@playwright/test';
 import path from 'path';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 
 const FIXTURES = path.resolve(import.meta.dirname, '..', '..', '..', 'tests', 'fixtures');
@@ -436,3 +437,40 @@ for (const trial of [
     await info.attach('issued-opening.pdf', { path: source, contentType: 'application/pdf' });
   });
 }
+
+test('locate native PDF review comments on their issued sheet', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const seed = path.join(FIXTURES, 'test_pdfs', 'marked-pump-room.pdf');
+  const errors = [];
+  page.on('pageerror', err => errors.push(err.message));
+  await page.goto('/');
+  await page.getByTestId('file-upload-input').setInputFiles(seed);
+  const panel = page.getByLabel('PDF source', { exact: true });
+  const { click, download } = pdfActions(panel, page, info);
+  await click('Next page');
+  await page.route('**/api/pdf/markups?**', route => route.fulfill({ status: 503, json: { detail: 'Markup request interrupted.' } }), { times: 1 });
+  await click('Review markups');
+  await expect(panel.getByRole('alert')).toHaveText('Markup request interrupted.');
+  await click('Retry markups');
+  const pump = panel.getByRole('listitem').filter({ hasText: 'Move pump P-12 by 300 mm' });
+  await expect(pump).toContainText('Estimator');
+  await pump.getByRole('button', { name: 'Show on sheet' }).click();
+  const region = panel.locator('rect[aria-label="Selected markup"]');
+  for (const attr of ['x', 'y', 'width', 'height']) await expect(region).toHaveAttribute(attr, '40');
+  await expect(panel.getByText('Vérifier Ø80')).toBeVisible();
+  await expect(panel.getByText('No visible location on this sheet')).toBeVisible();
+  await expect(panel.getByRole('listitem')).toHaveCount(3);
+  await info.attach('selected-pump-markup', { body: await page.screenshot(), contentType: 'image/png' });
+  await download('Save markup list', 'pump-page-2.json');
+  const saved = JSON.parse(await readFile(info.outputPath('pump-page-2.json'), 'utf8'));
+  expect(saved.frame).toMatchObject({ page: 2, width: 190, height: 280,
+    source_sha256: createHash('sha256').update(await readFile(seed)).digest('hex') });
+  expect(saved.markups.map(({ slot, region }) => [slot, region])).toEqual([
+    [1, [40, 40, 80, 80]], [3, [0, 0, 20, 20]], [6, null],
+  ]);
+  await click('Previous page');
+  await click('Review markups');
+  await expect(panel.getByText('Check drawing index')).toBeVisible();
+  await expect(region).toHaveCount(0);
+  await expect(pump).toHaveCount(0);
+  expect(errors).toEqual([]);
+});

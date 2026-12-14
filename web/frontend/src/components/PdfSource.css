@@ -26,3 +26,7 @@
 .pdf-ruler__area-result ul { margin:0; padding-inline-start:1.25rem; }
 .pdf-ruler__point.is-selected { fill:#bd3c12; }
 .pdf-ruler__legs { max-height:8rem; overflow:auto; margin:0; padding-inline-start:1.5rem; }
+.pdf-ruler__markups ul { padding-inline-start:1.5rem; max-height:16rem; overflow:auto; }
+.pdf-ruler__markups li { margin-block:.5rem; overflow-wrap:anywhere; }
+.pdf-ruler__markups li p { white-space:pre-wrap; margin-block:.25rem; }
+.pdf-ruler__markup-region { fill:rgba(255,185,30,.24); stroke:#a44700; stroke-width:3; vector-effect:non-scaling-stroke; pointer-events:none; }

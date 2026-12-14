@@ -458,6 +458,11 @@ export async function matchSheetSets(before, after, pairs, savedReport, beforeLa
   return { file, report: JSON.parse(await file.text()) };
 }
 
+export async function loadPdfMarkups(sessionId, page) {
+  const res = await request(`/api/pdf/markups?session_id=${encodeURIComponent(sessionId)}&page=${page}`);
+  return res.json();
+}
+
 export async function loadPdfPage(sessionId, page) {
   const res = await request(`/api/pdf/page?session_id=${encodeURIComponent(sessionId)}&page=${page}`);
   return { frame: JSON.parse(res.headers.get('X-PDF-Frame')), count: Number(res.headers.get('X-PDF-Pages')), blob: await res.blob() };
