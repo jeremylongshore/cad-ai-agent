@@ -464,6 +464,8 @@ cad-analyze inspect-import "issued plan.dwg" --json
 
 `backend_available` reports converter discovery. `success` reports whether the drawing converted. The DWG report leaves fidelity unverified. Compare known dimensions and entities against the original before relying on the conversion. On the current workstation, apply an edit and choose **Download Edited DWG** to export the current drawing. **Download Edited DXF** works with the default installation.
 
+Each API worker runs one DWG conversion at a time. Additional DWG uploads, revision comparisons and exports wait for that worker’s converter. Other drawings can still be opened or downloaded as DXF. A queued DWG download keeps the approved drawing from the time of the request, even if you apply another edit before it finishes.
+
 ### Run Tests (Mock Mode — No API Key Needed)
 
 Contributors can install the development dependencies in the activated environment:

@@ -60,6 +60,7 @@ if TYPE_CHECKING:
     from cad_dxf_agent.models.objective_schema import ObjectiveClassification
     from cad_dxf_agent.models.ops_schema import ChangeSet
 
+from anyio import CapacityLimiter, to_thread
 from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
@@ -197,6 +198,8 @@ async def lifespan(app: FastAPI):
 
     logger.info("CAD DXF Web Backend starting")
 
+    # ezdxf uses one process-specific X display for ODA on Linux.
+    app.state.dwg_capacity = CapacityLimiter(1)
     cleanup_task = asyncio.create_task(_session_cleanup_loop())
     yield
     cleanup_task.cancel()
@@ -1437,6 +1440,11 @@ async def upload(
     content = await file.read(MAX_UPLOAD_SIZE + 1)
     if len(content) > MAX_UPLOAD_SIZE:
         raise HTTPException(status_code=413, detail="File too large. Maximum is 25 MB.")
+    if ext == ".dwg":
+        return await to_thread.run_sync(
+            _open_temporary_drawing, user["uid"], file.filename, content,
+            limiter=app.state.dwg_capacity,
+        )
     return _open_temporary_drawing(user["uid"], file.filename, content)
 
 
@@ -2811,7 +2819,7 @@ async def get_history(session_id: str = Query(...), user: dict = Depends(get_use
     }
 
 
-def _replace_revision(session: Session, content: bytes, ext: str) -> Path:
+async def _replace_revision(session: Session, content: bytes, ext: str) -> Path:
     directory = session.original_path.parent
     revision = directory / "revision.dxf"
     with TemporaryDirectory(dir=directory) as tmp:
@@ -2820,7 +2828,9 @@ def _replace_revision(session: Session, content: bytes, ext: str) -> Path:
         if ext == ".dwg":
             dwg = work / "revision_upload.dwg"
             dwg.write_bytes(content)
-            _convert_dwg_to_dxf(dwg, output_dir=work, dest_path=staged)
+            await to_thread.run_sync(
+                _convert_dwg_to_dxf, dwg, work, staged, limiter=app.state.dwg_capacity
+            )
         else:
             staged.write_bytes(content)
         os.replace(staged, revision)
@@ -2866,7 +2876,8 @@ async def compare(
             )
 
         session_dir = Path("/tmp/cad-sessions") / session.session_id
-        revision_path = _replace_revision(session, content, ext)
+        async with session_mgr.session_lock(session_id):
+            revision_path = await _replace_revision(session, content, ext)
 
         try:
             from cad_dxf_agent.core.comparison.engine import ComparisonEngine
@@ -3139,37 +3150,25 @@ async def download(
     stem = Path(original_name).stem
 
     if output_format == "dwg":
-        from ezdxf.addons import odafc
         from starlette.background import BackgroundTask
 
-        directory = TemporaryDirectory(prefix="cad-dwg-download-")
-        try:
-            import ezdxf
-
-            dwg_path = Path(directory.name) / "drawing.dwg"
-            doc = ezdxf.readfile(str(session.edited_path))
-            odafc.export_dwg(doc, str(dwg_path))  # type: ignore[attr-defined]
-            if not dwg_path.is_file() or dwg_path.stat().st_size == 0:
-                raise ValueError("Converter produced no DWG drawing")
+        with ExitStack() as cleanup:
+            directory = Path(cleanup.enter_context(TemporaryDirectory(prefix="cad-dwg-download-")))
+            source = directory / "approved.dxf"
+            async with session_mgr.session_lock(session_id):
+                if session.edited_path is None or not session.edited_path.exists():
+                    raise HTTPException(404, "No edited file available. Run /api/apply first.")
+                await to_thread.run_sync(shutil.copyfile, session.edited_path, source)
+            dwg_path = directory / "drawing.dwg"
+            await to_thread.run_sync(
+                _export_edited_dwg, source, dwg_path, limiter=app.state.dwg_capacity
+            )
             return FileResponse(
                 dwg_path,
                 media_type="application/octet-stream",
                 filename=f"{stem}_edited.dwg",
-                background=BackgroundTask(directory.cleanup),
+                background=BackgroundTask(cleanup.pop_all().close),
             )
-        except odafc.ODAFCNotInstalledError:
-            directory.cleanup()
-            raise HTTPException(
-                422,
-                "DWG export requires ODA File Converter on the server. "
-                "Download the edited DXF or ask the operator to configure ODA.",
-            ) from None
-        except Exception:
-            directory.cleanup()
-            logger.exception("Could not export the edited drawing as DWG")
-            raise HTTPException(
-                422, "DWG conversion failed. The edited DXF is available to download."
-            ) from None
 
     # Default: DXF download
     download_name = f"{stem}_edited.dxf"
@@ -3232,7 +3231,8 @@ async def revision_upload(
                 detail=f"File too large ({len(content) / 1024 / 1024:.1f} MB). Maximum is 25 MB.",
             )
 
-        _replace_revision(session, content, ext)
+        async with session_mgr.session_lock(session_id):
+            await _replace_revision(session, content, ext)
 
         return {"session_id": session.session_id, "filename": file.filename}
 
@@ -3645,6 +3645,27 @@ async def revision_download(
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+
+def _export_edited_dwg(source: Path, destination: Path) -> None:
+    import ezdxf
+    from ezdxf.addons import odafc
+
+    try:
+        odafc.export_dwg(ezdxf.readfile(source), str(destination))
+        if not destination.is_file() or destination.stat().st_size == 0:
+            raise ValueError("Converter produced no DWG drawing")
+    except odafc.ODAFCNotInstalledError:
+        raise HTTPException(
+            422,
+            "DWG export requires ODA File Converter on the server. "
+            "Download the edited DXF or ask the operator to configure ODA.",
+        ) from None
+    except Exception:
+        logger.exception("Could not export the edited drawing as DWG")
+        raise HTTPException(
+            422, "DWG conversion failed. The edited DXF is available to download."
+        ) from None
 
 
 def _convert_dwg_to_dxf(dwg_path: Path, output_dir: Path, dest_path: Path) -> list[str]:
