@@ -7,7 +7,7 @@ import json
 import math
 from collections import Counter, defaultdict
 from collections.abc import Callable
-from decimal import Decimal
+from decimal import ROUND_HALF_EVEN, Decimal
 from pathlib import Path
 from typing import Literal
 
@@ -35,7 +35,7 @@ from .takeoff_engine import (
 from .units import conversion_factor
 from .zone_detector import detect_zones
 
-MeasurementVersion = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+MeasurementVersion = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
 
 # Freeze the entities measured by each published schedule format for source verification.
 _V1_PATHS = frozenset({EntityType.LINE, EntityType.LWPOLYLINE})
@@ -57,6 +57,7 @@ _VERSION_PATHS: dict[MeasurementVersion, frozenset[EntityType]] = {
     13: _V6_PATHS | {EntityType.SPLINE},
     14: _V6_PATHS | {EntityType.SPLINE},
     15: _V6_PATHS | {EntityType.SPLINE},
+    16: _V6_PATHS | {EntityType.SPLINE},
 }
 
 DeltaStatus = Literal["added", "removed", "changed", "unchanged", "review"]
@@ -244,6 +245,14 @@ def _sum(items: list[TakeoffReportItem], version: MeasurementVersion) -> Decimal
     if version >= 15 and items and items[0].category == TakeoffCategory.AREA:
         # Floor totals are the quantities issued to the reviewer. Round once on each side.
         total = math.fsum(item.quantity for item in items)
+        if version >= 16 and math.ulp(total) < 0.005:
+            # Unit conversion and polygon arithmetic may put a true midpoint one float
+            # either side of the tie. The interval here spans less than one printed cent.
+            lower = round(math.nextafter(total, -math.inf), 2)
+            upper = round(math.nextafter(total, math.inf), 2)
+            if lower != upper:
+                midpoint = (Decimal(str(lower)) + Decimal(str(upper))) / 2
+                return midpoint.quantize(Decimal("0.01"), rounding=ROUND_HALF_EVEN)
         return Decimal(str(round(total, 2)))
     return sum((Decimal(str(item.quantity)) for item in items), Decimal(0))
 
@@ -254,7 +263,7 @@ def compare_takeoff(
     *,
     unit: str,
     join_mm: float = DEFAULT_JOIN_MM,
-    version: MeasurementVersion = 15,
+    version: MeasurementVersion = 16,
 ) -> TakeoffComparison:
     first, before_items, before_missing, before_levels = _measure(before, unit, join_mm, version)
     second, after_items, after_missing, after_levels = _measure(after, unit, join_mm, version)

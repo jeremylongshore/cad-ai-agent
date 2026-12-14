@@ -71,7 +71,7 @@ def test_signed_schedule_reconciles_mixed_units_and_evidence(tmp_path, capsys):
         assert source["excluded_paper_entities"] == 1
         assert source["unmeasured_model_entities"] == {"TEXT": 1}
     rows = {r["scope"]: r for r in data["rows"]}
-    assert data["version"] == 15
+    assert data["version"] == 16
     assert rows["0"]["before"] == rows["0"]["after"] == 1.57
     assert rows["WALLS"]["delta"] == 4 and rows["WALLS"]["before"] == 70
     assert rows["Room area at elevation 0 ft"]["delta"] == pytest.approx(20, abs=0.04)
@@ -398,7 +398,7 @@ def test_mixed_wall_revision_recovers_area_and_replays_original_schedule(tmp_pat
     assert main(["compare-takeoff", before, after, "--unit", "ft", "--output", str(out)]) == 0
     result = json.loads(out.read_bytes())
     row = next(row for row in result["rows"] if row["category"] == "area")
-    assert (result["version"], row["before"], row["after"], row["delta"]) == (15, 100, 120, 20)
+    assert (result["version"], row["before"], row["after"], row["delta"]) == (16, 100, 120, 20)
     assert row["after_items"][0]["entity_handles"] == ["2F", "30", "34"]
     for schedule, delta in ((out, "+20.00"), (seeds / "v11.json", "-100.00")):
         capsys.readouterr()
@@ -542,3 +542,50 @@ def test_partitioned_floor_area_is_rounded_after_summing_rooms(capsys):
     assert sorted(
         item["quantity"] for item in standalone["items"] if item["category"] == "area"
     ) == [*([100.0] * 39), 110.0]
+
+
+def test_rounding_midpoint_survives_subdivision_and_native_units(tmp_path):
+    from cad_dxf_agent.core.takeoff_comparison import TakeoffComparison, compare_takeoff
+
+    seeds = Path(__file__).parents[1] / "fixtures/revision/floor_rounding_tie"
+    issued, revised = (seeds / name for name in ("issued.dxf", "revised.dxf"))
+
+    def area(left, right):
+        return next(
+            row for row in compare_takeoff(left, right, unit="ft").rows if row.category == "area"
+        )
+
+    recorded = TakeoffComparison.model_validate_json((seeds / "v15.json").read_bytes())
+    assert compare_takeoff(issued, revised, unit="ft", version=15) == recorded
+    assert next(r for r in recorded.rows if r.category == "area").delta == 0.01
+    for left, right in ((issued, revised), (revised, issued)):
+        row = area(left, right)
+        assert (row.before, row.after, row.delta, row.status) == (1100.28, 1100.28, 0, "unchanged")
+    # Move the outside edge of the last bay. True changes near the midpoint survive.
+    for exact, published in [(1100.2851, 1100.29), (1100.2849, 1100.28), (1100.295, 1100.30)]:
+        dxf = ezdxf.readfile(revised)
+        last = list(dxf.modelspace())[-1]
+        vertices = list(last.get_points("xy"))
+        edge = max(x for x, y in vertices)
+        last.set_points(
+            [(exact * 12 / 10 if x == edge else x, y) for x, y in vertices], format="xy"
+        )
+        path = tmp_path / f"{exact}.dxf"
+        dxf.saveas(path)
+        row = area(issued, path)
+        assert (row.before, row.after, row.delta) == (
+            1100.28,
+            published,
+            round(published - 1100.28, 2),
+        )
+
+
+def test_large_floor_with_unresolvable_hundredths_keeps_native_precision():
+    from cad_dxf_agent.core.takeoff_comparison import _sum
+    from cad_dxf_agent.models.takeoff_schema import TakeoffCategory, TakeoffReportItem
+
+    quantity = float(2**46) + 0.015625
+    item = TakeoffReportItem(
+        name="Floor", category=TakeoffCategory.AREA, quantity=quantity, unit="sq_ft"
+    )
+    assert float(_sum([item], 16)) == quantity
