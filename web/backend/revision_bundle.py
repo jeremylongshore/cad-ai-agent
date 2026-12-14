@@ -30,6 +30,8 @@ def discard_bundle(session: Session) -> None:
 
 def reset_review(session: Session) -> None:
     discard_bundle(session)
+    session.revision_comparison_token = None
+    session.last_revision_decision = None
     session.revision_review_token = None
     session.revision_ops = None
     session.approval_set = None

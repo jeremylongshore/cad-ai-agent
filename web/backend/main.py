@@ -308,6 +308,7 @@ class RevisionApproveItem(BaseModel):
 class RevisionApproveRequest(BaseModel):
     session_id: str
     approvals: list[RevisionApproveItem]
+    review_token: str | None = None
 
 
 class RevisionApplyRequest(BaseModel):
@@ -3386,6 +3387,7 @@ async def revision_diff(body: RevisionDiffRequest, user: dict = Depends(get_user
             session.diff_overlay_path = outputs.diff_overlay_path
 
             session.revision_review_token = uuid4().hex
+            session.revision_comparison_token = session.revision_review_token
             diff_response: dict = {
                 "review_token": session.revision_review_token,
                 "summary": result.summary,
@@ -3427,6 +3429,64 @@ async def revision_diff(body: RevisionDiffRequest, user: dict = Depends(get_user
             raise HTTPException(status_code=500, detail="Diff failed") from None
 
 
+def _decision_snapshot(session: Session) -> dict:
+    approval_set = session.approval_set
+    return {
+        "comparison_token": session.revision_comparison_token,
+        "review_token": session.revision_review_token,
+        "ops": [{"op_id": d.op_id, "status": d.status.value} for d in approval_set.decisions],
+        "pending_count": len(approval_set.pending_op_ids),
+        "approved_count": len(approval_set.approved_op_ids),
+        "rejected_count": len(approval_set.rejected_op_ids),
+    }
+
+
+def _record_revision_decisions(session: Session, body: RevisionApproveRequest, uid: str) -> dict:
+    intent = (
+        (body.review_token, tuple((item.op_id, item.action) for item in body.approvals))
+        if body.review_token is not None
+        else None
+    )
+    if intent is not None and body.review_token != session.revision_review_token:
+        if intent == session.last_revision_decision:
+            return _decision_snapshot(session)
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "message": "The revision review changed. Check the current decisions.",
+                "current_review": _decision_snapshot(session) if session.approval_set else None,
+            },
+        )
+    if session.approval_set is None:
+        raise HTTPException(
+            status_code=400, detail="No ops to approve. Run /api/revision/diff first."
+        )
+    if not body.approvals:
+        return _decision_snapshot(session)
+
+    from cad_dxf_agent.core.comparison.approval import approval_error, approve_op, reject_op
+    from cad_dxf_agent.models.comparison_schema import ApprovalStatus, RevisionReviewer
+
+    reviewer = RevisionReviewer(source="browser_session", identifier=uid)
+    approval_set = session.approval_set.model_copy(deep=True)
+    ops = {op.op_id: op for op in session.revision_ops or []}
+    for item in body.approvals:
+        if item.action == "approve":
+            op = ops.get(item.op_id)
+            if op is None:
+                raise ValueError(f"No revision operation found for op_id={item.op_id!r}")
+            if error := approval_error(op, ApprovalStatus.APPROVED, approval_set.config):
+                raise ValueError(error)
+            approve_op(approval_set, item.op_id, reviewer=reviewer)
+        else:
+            reject_op(approval_set, item.op_id, reviewer=reviewer)
+    discard_bundle(session)
+    session.approval_set = approval_set
+    session.revision_review_token = uuid4().hex
+    session.last_revision_decision = intent
+    return _decision_snapshot(session)
+
+
 @app.post("/api/revision/approve")
 async def revision_approve(body: RevisionApproveRequest, user: dict = Depends(get_user)):
     """Approve or reject individual revision ops."""
@@ -3436,48 +3496,16 @@ async def revision_approve(body: RevisionApproveRequest, user: dict = Depends(ge
         except (KeyError, PermissionError) as e:
             raise HTTPException(status_code=404, detail=str(e)) from None
 
-        if session.approval_set is None:
-            raise HTTPException(
-                status_code=400,
-                detail="No ops to approve. Run /api/revision/diff first.",
-            )
-
-        try:
-            from cad_dxf_agent.core.comparison.approval import approval_error, approve_op, reject_op
-            from cad_dxf_agent.models.comparison_schema import ApprovalStatus, RevisionReviewer
-
-            reviewer = RevisionReviewer(source="browser_session", identifier=user["uid"])
-            approval_set = session.approval_set.model_copy(deep=True)
-            ops = {op.op_id: op for op in session.revision_ops or []}
-            for item in body.approvals:
-                if item.action == "approve":
-                    op = ops.get(item.op_id)
-                    if op is None:
-                        raise ValueError(f"No revision operation found for op_id={item.op_id!r}")
-                    if error := approval_error(op, ApprovalStatus.APPROVED, approval_set.config):
-                        raise ValueError(error)
-                    approve_op(approval_set, item.op_id, reviewer=reviewer)
-                else:
-                    reject_op(approval_set, item.op_id, reviewer=reviewer)
-            if body.approvals:
-                discard_bundle(session)
-                session.approval_set = approval_set
-                session.revision_review_token = uuid4().hex
-            return {
-                "review_token": session.revision_review_token,
-                "ops": [
-                    {"op_id": d.op_id, "status": d.status.value} for d in approval_set.decisions
-                ],
-                "pending_count": len(approval_set.pending_op_ids),
-                "approved_count": len(approval_set.approved_op_ids),
-                "rejected_count": len(approval_set.rejected_op_ids),
-            }
-
-        except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e)) from None
-        except Exception as e:
-            logger.error("Approve failed: %s", e, exc_info=True)
-            raise HTTPException(status_code=500, detail="Approve failed") from None
+        async with session_mgr.session_lock(body.session_id):
+            try:
+                return _record_revision_decisions(session, body, user["uid"])
+            except HTTPException:
+                raise
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from None
+            except Exception:
+                logger.exception("Revision approval failed")
+                raise HTTPException(status_code=500, detail="Approve failed") from None
 
 
 def _apply_revision(session: Session, idempotency_key: str | None) -> dict:
