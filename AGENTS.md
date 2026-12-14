@@ -50,7 +50,7 @@ For browser PDF areas, trace the issued slab and both openings, repair a boundar
 
 For browser quantity changes, exercise the library dialog with the active office example. Verify the +60.00 ft² change, both original page links, the rejected altered report, and byte-for-byte reproduction of the downloaded CSV with the installed CLI.
 
-For PDF quantity changes, compare the issued slab on page 1 with the addendum on page 2. Use separate calibrations and measurement units. Reopen the JSON using both original PDFs and check the +60 ft² delta, openings, source filenames, page numbers and hashes in the handoff. Extract the browser review ZIP into an empty directory, replay using only its inputs and compare the CSV byte for byte. Inspect the sheet and trace detail for each revision.
+For PDF quantity changes, compare the issued slab on page 1 with the addendum on page 2. Use separate calibrations and measurement units. Reopen the JSON using both original PDFs and check the +60 ft² delta, openings, source filenames, page numbers and hashes in the handoff. Give the unopened browser ZIP to the installed `review-pdf-change` CLI from a fresh directory. Compare the output with the delivered CSV byte for byte and verify a modified spreadsheet stops publication. Inspect the sheet and trace detail for each revision.
 
 For the installed PDF example, export the slab outside the checkout and reconcile the two printed opening dimensions to 1,120 ft² net. [Worked example](README.md#try-the-included-slab-plan)
 

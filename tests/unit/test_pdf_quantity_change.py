@@ -303,6 +303,14 @@ def test_packet_with_same_named_originals_replays_in_empty_folder(traces, tmp_pa
     output = handoff / "replay.csv"
     assert main([*replay, "--output", str(output)]) == 0
     assert output.read_bytes() == (handoff / "change.csv").read_bytes()
+    direct = tmp_path / "direct.csv"
+    assert main(["review-pdf-change", str(packet), "--output", str(direct)]) == 0
+    assert direct.read_bytes() == output.read_bytes()
+    reissued = tmp_path / "verified handoff.zip"
+    assert main(["review-pdf-change", str(packet), "--output", str(reissued)]) == 0
+    assert reissued.read_bytes() == original == packet.read_bytes()
+    assert main(["review-pdf-change", str(packet), "--output", str(direct)]) == 2
+    assert direct.read_bytes() == output.read_bytes()
 
 
 def test_packet_render_failure_never_publishes(traces, tmp_path, monkeypatch):
@@ -331,3 +339,69 @@ def test_packet_render_failure_never_publishes(traces, tmp_path, monkeypatch):
         == 2
     )
     assert not packet.exists()
+
+
+def test_pdf_change_packet_rejects_inconsistent_evidence_before_output(traces, tmp_path, capsys):
+    from zipfile import ZipFile
+
+    reports, sources = traces
+    packet = tmp_path / "issued.zip"
+    assert (
+        main(
+            [
+                "compare-pdf-measurements",
+                *reports,
+                *sources,
+                "--scope",
+                "Duct",
+                "--unit",
+                "ft",
+                "--output",
+                str(packet),
+            ]
+        )
+        == 0
+    )
+    with ZipFile(packet) as archive:
+        members = {name: archive.read(name) for name in archive.namelist()}
+    changed = json.loads(members["change.json"])
+    changed["delta"] = "50.00"
+    cases = [
+        ({"change.csv": members["change.csv"].replace(b"5.00,", b"50.00,")}, "change.csv differs"),
+        ({"change.json": json.dumps(changed).encode()}, "change differs"),
+        (
+            {"after/source/addendum.pdf": members["after/source/addendum.pdf"] + b"\n"},
+            "source revision",
+        ),
+        ({"after/calibration.json": members["before/calibration.json"]}, "after:"),
+        ({"before/calibration.json": None}, "exactly one before/calibration.json"),
+        ({"before/source/slab.pdf": None}, "one PDF filename"),
+        ({"before/source/second.pdf": members["before/source/slab.pdf"]}, "one PDF filename"),
+        (
+            {"before/source/slab.pdf": None, "before/source/folder/plan.pdf": b""},
+            "one PDF filename",
+        ),
+    ]
+    delivered = tmp_path / "received.zip"
+    output = tmp_path / "unverified.csv"
+    for edits, reason in cases:
+        with ZipFile(delivered, "w") as archive:
+            for name, data in (members | edits).items():
+                if data is not None:
+                    archive.writestr(name, data)
+        capsys.readouterr()
+        assert main(["review-pdf-change", str(delivered), "--output", str(output)]) == 2
+        result = capsys.readouterr()
+        assert reason in result.err and not result.out and not output.exists()
+
+    with ZipFile(packet, "a") as archive, pytest.warns(UserWarning, match="Duplicate"):
+        archive.writestr("change.json", members["change.json"])
+    assert main(["review-pdf-change", str(packet), "--json"]) == 2
+    assert "exactly one change.json" in capsys.readouterr().err
+    assert main(["review-pdf-change", str(packet), "--after-calibration", sources[7]]) == 2
+    assert "omit external" in capsys.readouterr().err
+    assert main(["review-pdf-change", str(tmp_path / "loose.json")]) == 2
+    assert "--before-source" in capsys.readouterr().err
+    delivered.write_bytes(b"not a ZIP")
+    assert main(["review-pdf-change", str(delivered)]) == 2
+    assert "Cannot read quantity packet" in capsys.readouterr().err
