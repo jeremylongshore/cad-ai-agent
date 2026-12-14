@@ -378,16 +378,9 @@ def test_duplicate_label_needs_selection_even_when_one_is_in_another_layout(post
     assert not result.operations and "Select" in result.message
     post.assert_not_called()
     drawing["selected_handles"] = ["30"]
-    post.return_value = _completion(
-        [
-            {
-                "op_type": "edit_text",
-                "target_handle": "30",
-                "params": {"current_text": "Store 1", "new_text": "Archive 1"},
-            }
-        ]
-    )
     result = run_planner(prompt, drawing)
+    post.assert_not_called()
+    assert result.planner_trace.deterministic
     (op,) = result.operations
     assert (op.target_handle, op.target_space, op.params) == (
         "30",

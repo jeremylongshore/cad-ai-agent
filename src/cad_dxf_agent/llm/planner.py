@@ -254,10 +254,11 @@ def run_planner(
         from .deterministic_planner import deterministic_plan, named_label_request
 
         rename = named_label_request(prompt, drawing_context)
+        det_result = None
         if rename is None:
             det_result = deterministic_plan(prompt, drawing_context)
-        else:
-            det_result = rename if not rename.operations else None
+        elif rename.clarification_required or drawing_context.get("selected_handles"):
+            det_result = rename
         if det_result is not None:
             span.set_attribute("cad.mode", "deterministic")
             span.set_attribute("cad.ops.count", det_result.op_count)
