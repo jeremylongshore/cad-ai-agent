@@ -677,3 +677,37 @@ test('register a scanned piping sheet with reviewer points and replay a native m
   await expect(picks.getByRole('listitem')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('reopen archived manual landmarks on a different piping comment', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const seed = path.join(FIXTURES, 'revision', 'footprint');
+  const archived = path.join(seed, 'manual-location-v2.json');
+  const saved = JSON.parse(await readFile(archived, 'utf8'));
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  const panel = page.getByLabel('PDF source', { exact: true });
+  const { click, download } = pdfActions(panel, page, info);
+  const picks = panel.getByRole('region', { name: 'Manual registration' });
+  await page.goto('/');
+  await page.getByTestId('file-upload-input').setInputFiles(path.join(seed, 'piping-scan.pdf'));
+  await click('Review markups');
+  await panel.getByRole('listitem').filter({ hasText: 'Move selected by (2, 0)' }).getByRole('button', { name: 'Show on sheet' }).click();
+  await panel.getByLabel('Original DXF').setInputFiles(path.join(seed, 'piping.dxf'));
+  const restore = panel.getByLabel('Reopen saved manual location');
+  await restore.setInputFiles(archived);
+  await expect(picks.getByRole('listitem')).toHaveCount(4);
+  await download('Save comment location', 'reopened-location.json');
+  await click('Select 3E from comment');
+  await click('Preview edit');
+  await expect(panel.getByText('Move by X 2, Y 0 (millimeters).')).toBeVisible();
+  await download('Save edit preview', 'reopened-preview.json');
+  await download('Approve and download DXF', 'reopened-edited.dxf', 'application/dxf');
+  const mismatch = { ...saved, drawing_sha256: '0'.repeat(64) };
+  await restore.setInputFiles({ name: 'wrong-source.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(mismatch)) });
+  await expect(panel.getByRole('alert')).toContainText('this PDF, page and native DXF');
+  await expect(picks.getByRole('listitem')).toHaveCount(4);
+  await expect(panel.getByRole('button', { name: 'Approve and download DXF' })).toHaveCount(0);
+  await restore.setInputFiles(archived);
+  await expect(panel.getByRole('button', { name: 'Select 3E from comment' })).toBeVisible();
+  expect(errors).toEqual([]);
+});

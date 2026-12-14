@@ -16,7 +16,12 @@ from ..core.dxf_reader import load_dxf
 from ..core.edit_engine import EditEngine
 from ..core.pdf_markups import PageMarkups, read_page_markups
 from ..core.plan_converter import drawing_digest
-from ..core.redline_location import ManualLocation, locate_redline, locate_redline_snapshot
+from ..core.redline_location import (
+    ControlPairs,
+    ManualLocation,
+    locate_redline,
+    locate_redline_snapshot,
+)
 from ..core.sheet_manifest import drawing_snapshot, save_sidecar
 from ..llm.redline import (
     ManualRedlinePreview,
@@ -58,6 +63,18 @@ def _apply(preview: Preview, drawing: Path, output: Path) -> AppliedRedline:
     return receipt
 
 
+def _selected_controls(args: Namespace) -> ControlPairs | ManualLocation | None:
+    if args.registration is None:
+        return parse_control_points(args.control)
+    saved = json.loads(args.registration.read_bytes())
+    if not isinstance(saved, dict) or (
+        saved.get("schema_version"),
+        saved.get("registration_method"),
+    ) != (2, "reviewer_points"):
+        raise ValueError("Choose a saved manual comment location JSON.")
+    return ManualLocation.model_validate(saved)
+
+
 def run_review_redline(args: Namespace) -> int:
     try:
         if args.drawing.suffix.lower() != ".dxf":
@@ -72,6 +89,7 @@ def run_review_redline(args: Namespace) -> int:
                     args.registered_handle,
                     args.save_preview,
                     args.control,
+                    args.registration,
                 )
             ):
                 raise ValueError(
@@ -80,7 +98,7 @@ def run_review_redline(args: Namespace) -> int:
             saved = json.loads(args.approve.read_bytes())
             previous: Preview = TypeAdapter(Preview).validate_python(saved)
             registered = isinstance(previous, (ManualRedlinePreview, RegisteredRedlinePreview))
-            controls = (
+            controls: ControlPairs | ManualLocation | None = (
                 [(c.page_xy, c.model_xy) for c in previous.registration.controls]
                 if isinstance(previous, ManualRedlinePreview)
                 else None
@@ -92,9 +110,11 @@ def run_review_redline(args: Namespace) -> int:
                     "Preview requires --page and --slot. Use --approve to write a new DXF."
                 )
             registered = args.registered_handle is not None
-            controls = parse_control_points(args.control)
+            controls = _selected_controls(args)
             if controls is not None and not registered:
-                raise ValueError("Use --control with --registered-handle for a manual preview.")
+                raise ValueError(
+                    "Use reviewer controls with --registered-handle for a manual preview."
+                )
             page, slot, handle = (
                 args.page,
                 args.slot,
@@ -145,7 +165,7 @@ def run_review_redline(args: Namespace) -> int:
 def run_locate_redline(args: Namespace) -> int:
     try:
         report = locate_redline(
-            args.pdf, args.drawing, args.page, args.slot, parse_control_points(args.control)
+            args.pdf, args.drawing, args.page, args.slot, _selected_controls(args)
         )
         if args.save_report:
             save_sidecar(report, args.save_report)
@@ -191,7 +211,11 @@ def add_redline_command(sub) -> None:
     locate.set_defaults(handler=run_locate_redline)
 
     for parser in (command, locate):
-        parser.add_argument(
+        source = parser.add_mutually_exclusive_group()
+        source.add_argument(
+            "--registration", type=Path, help="Reuse points from a saved manual comment location"
+        )
+        source.add_argument(
             "--control",
             action="append",
             metavar="PX,PY:MX,MY",

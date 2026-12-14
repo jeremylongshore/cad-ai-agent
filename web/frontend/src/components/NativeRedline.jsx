@@ -5,6 +5,7 @@ import RegistrationPoints from './RegistrationPoints';
 
 export default function NativeRedline({ sessionId, frame, markup, pageUrl, setup, setSetup }) {
   const { drawing, manual, controls } = setup;
+  const [restores, setRestores] = useState(0);
   const [handle, setHandle] = useState('');
   const [registered, setRegistered] = useState(false);
   const [preview, setPreview] = useState(null);
@@ -15,13 +16,14 @@ export default function NativeRedline({ sessionId, frame, markup, pageUrl, setup
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const report = preview?.report;
   const stem = drawing?.name.replace(/\.dxf$/i, '') + '-page-' + frame.page + '-mark-' + markup.slot;
-  async function review(action) {
+  async function review(action, registration = null) {
     const apply = action === 'apply';
     const locate = action === 'locate';
+    if (registration) { selectHandle(''); setLocation(null); }
     setBusy(true);
     setError('');
     try {
-      const blob = await reviewNativeRedline(sessionId, drawing, frame.page, markup.slot, locate ? '' : handle.trim(), apply && preview.blob, locate, registered, manual && (locate || registered) ? controls : []);
+      const blob = await reviewNativeRedline(sessionId, drawing, frame.page, markup.slot, locate ? '' : handle.trim(), apply && preview.blob, locate, registered, manual && !registration && (locate || registered) ? controls : [], registration);
       if (!live.current) return;
       if (apply) {
         saveBlob(blob, stem + '-edited.dxf');
@@ -30,6 +32,11 @@ export default function NativeRedline({ sessionId, frame, markup, pageUrl, setup
         if (!live.current) return;
         if (data.frame.source_sha256 !== frame.source_sha256 || data.frame.page !== frame.page || data.markup.slot !== markup.slot) {
           throw new Error('The source markup changed. Reopen the PDF.');
+        }
+        if (registration) {
+          if (data.controls.length > 256) throw new Error('The workstation supports up to 256 point pairs. Use the CLI to reopen this registration.');
+          setRestores(n => n + 1);
+          setSetup({ drawing, manual: true, controls: data.controls.map(c => ({ page: c.page_xy, model: c.model_xy })) });
         }
         if (locate) setLocation({ blob, report: data });
         else setPreview({ blob, report: data });
@@ -53,7 +60,13 @@ export default function NativeRedline({ sessionId, frame, markup, pageUrl, setup
       <p>Native source: {drawing.name}</p>
       <label><input type="checkbox" disabled={busy} checked={manual}
         onChange={e => changeSetup({ ...setup, manual: e.target.checked })} /> Pair sheet and model points manually</label>
-      {manual && <RegistrationPoints drawing={drawing} frame={frame} pageUrl={pageUrl} controls={controls} busy={busy}
+      <label>Reopen saved manual location <input type="file" accept=".json,application/json" disabled={busy}
+        onChange={e => {
+          const file = e.target.files[0];
+          e.target.value = '';
+          if (file) review('locate', file);
+        }} /></label>
+      {manual && <RegistrationPoints key={restores} drawing={drawing} frame={frame} pageUrl={pageUrl} controls={controls} busy={busy}
         onChange={next => changeSetup({ ...setup, controls: next })} />}
       <label>Target handle (optional) <input value={handle} disabled={busy} onChange={e => selectHandle(e.target.value)} /></label>
       {registered && <p>Handle {handle} selected from the registered comment.</p>}

@@ -92,6 +92,13 @@ def test_manual_points_are_bound_to_registration_and_owner(client, auth_user):
     assert located.status_code == 200 and located.json()["registration_method"] == "reviewer_points"
     preview = client.post(url, data={**data, "registered_handle": "3E"}, files=files)
     assert preview.status_code == 200 and preview.json()["schema_version"] == 3
+    saved = {**files, "registration": ("location.json", located.content)}
+    current = {"session_id": session, "page": "1", "slot": "2"}
+    reopened = client.post(url, data={**current, "locate": "true"}, files=saved)
+    assert reopened.status_code == 200
+    assert reopened.json()["markup"]["slot"] == 2
+    assert reopened.json()["controls"] == located.json()["controls"]
+    assert client.post(url, data={**data, "locate": "true"}, files=saved).status_code == 422
     accepted = {**files, "approved": ("approved.json", preview.content)}
     assert (
         client.post(

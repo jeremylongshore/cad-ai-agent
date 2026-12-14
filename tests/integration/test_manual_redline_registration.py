@@ -147,3 +147,69 @@ def test_manual_approval_rechecks_sources_and_controls(tmp_path, change):
     extra = FLAGS if change == "override" else []
     assert review("--approve", saved, "--output", out, *extra, pdf=pdf, drawing=native) == 2
     assert not out.exists()
+
+
+def test_reopen_registration_uses_only_source_bound_pairs(tmp_path, capsys):
+    location = locate_redline(PDF, DXF, 1, 1, PAIRS).model_dump(mode="json")
+    saved = tmp_path / "manual.json"
+    # Derived data belongs to the previous comment and must never supply targets.
+    location.update(targets=[], model_corners=None, status="needs_review")
+    saved.write_text(json.dumps(location))
+    pdf, drawing = tmp_path / "renamed.pdf", tmp_path / "renamed.dxf"
+    pdf.write_bytes(PDF.read_bytes())
+    drawing.write_bytes(DXF.read_bytes())
+    path = tmp_path / "review.json"
+    flags = ("--page", 1, "--slot", 2, "--registered-handle", "3E", "--registration", saved)
+    assert review(*flags, "--save-preview", path, pdf=pdf, drawing=drawing) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert preview["registration"] == locate_redline(PDF, DXF, 1, 2, PAIRS).model_dump(mode="json")
+    result = tmp_path / "reviewed.dxf"
+    assert review("--approve", path, "--output", result) == 0
+    doc = ezdxf.readfile(result)
+    assert doc.entitydb["3E"].dxf.start == (413, 1484, 0)
+    assert doc.entitydb["3F"].dxf.start == (454, 1490, 0)
+    assert doc.layers.get("Survey").is_locked()
+    assert (
+        review("--approve", path, "--output", tmp_path / "unused.dxf", "--registration", saved) == 2
+    )
+    with pytest.raises(SystemExit) as conflict:
+        review(*flags, *FLAGS)
+    assert conflict.value.code == 2
+    assert review("--page", 1, "--slot", 2, "--handle", "3E", "--registration", saved) == 2
+
+    for patch in (
+        {"frame": {**location["frame"], "source_sha256": "0" * 64}},
+        {"frame": {**location["frame"], "page": 2}},
+        {"frame": {**location["frame"], "width": 999}},
+        {"drawing_sha256": "0" * 64},
+        {"registration_method": "other"},
+        {"schema_version": 1},
+    ):
+        saved.write_text(json.dumps({**location, **patch}))
+        assert review(*flags) == 2
+    saved.write_text("{")
+    assert review(*flags) == 2
+
+
+def test_reopen_partial_registration_preserves_review_status(tmp_path, capsys):
+    saved = tmp_path / "partial.json"
+    saved.write_text(locate_redline(PDF, DXF, 1, 1, PAIRS[:3]).model_dump_json())
+    assert (
+        main(
+            [
+                "locate-redline",
+                str(PDF),
+                str(DXF),
+                "--page",
+                "1",
+                "--slot",
+                "2",
+                "--registration",
+                str(saved),
+            ]
+        )
+        == 1
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert len(report["controls"]) == 3
+    assert report["markup"]["slot"] == 2 and report["model_corners"] is None

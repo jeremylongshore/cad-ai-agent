@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Reopen a saved manual registration in the workstation or CLI to locate another comment on the same PDF page and native DXF.
+
 - Register a scanned or unlabeled PDF comment by pairing displayed sheet points with native DXF coordinates. The workstation and CLI show the manual fit, reuse the points for target selection, and replay them when approving an edited copy.
 
 - Select native DXF geometry under a registered PDF comment and replay the selected edit against both original files. The workstation and CLI distinguish intersecting strokes from text and block insertion points and show native layer locks.

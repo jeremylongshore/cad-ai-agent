@@ -255,7 +255,11 @@ def _fit(report: RedlineLocation | ManualLocation) -> None:
 
 
 def locate_redline(
-    pdf: Path, drawing: Path, page_number: int, slot: int, controls: ControlPairs | None = None
+    pdf: Path,
+    drawing: Path,
+    page_number: int,
+    slot: int,
+    controls: ControlPairs | ManualLocation | None = None,
 ) -> RedlineLocation | ManualLocation:
     if drawing.suffix.lower() != ".dxf":
         raise ValueError("Choose the original native DXF.")
@@ -269,10 +273,16 @@ def locate_redline_snapshot(
     digest: str,
     page_number: int,
     slot: int,
-    controls: ControlPairs | None = None,
+    controls: ControlPairs | ManualLocation | None = None,
 ) -> RedlineLocation | ManualLocation:
     """Use the same immutable DXF bytes for registration, target membership and preview."""
     with open_pdf_page(pdf, page_number) as (frame, page):
+        if isinstance(controls, ManualLocation):
+            if controls.frame != frame or controls.drawing_sha256 != digest:
+                raise ValueError(
+                    "Reopen the manual location with the same PDF, page and native DXF."
+                )
+            controls = [(point.page_xy, point.model_xy) for point in controls.controls]
         markup = next((m for m in page_markups(frame, page).markups if m.slot == slot), None)
         if markup is None:
             raise ValueError(f"Page {page_number} has no review markup at slot {slot}.")
