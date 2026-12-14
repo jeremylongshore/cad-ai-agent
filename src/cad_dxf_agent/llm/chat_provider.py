@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import json
+import logging
 import time
 from contextvars import ContextVar
 
 import httpx
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel
 
 from ..models.ops_schema import ChangeSet, OpType
-from ..models.trace_schema import PlannerTrace
+from ..models.trace_schema import PlannerTokenUsage, PlannerTrace
 from ..settings import settings
 from .errors import PlannerOutputBudgetError, PlannerTimeoutError
 from .prompt_templates import SYSTEM_PROMPT, format_planner_prompt
@@ -20,6 +21,8 @@ from .tool_definitions import ADD_LINE, EDIT_TOOLS
 
 # The planner worker owns a separate context for each edit, even with a shared provider.
 remaining_job_tokens: ContextVar[int | None] = ContextVar("remaining_job_tokens", default=None)
+job_token_usage: ContextVar[PlannerTokenUsage | None] = ContextVar("job_token_usage", default=None)
+logger = logging.getLogger(__name__)
 
 
 class _Message(BaseModel):
@@ -172,6 +175,8 @@ class ChatCompletionsProvider(PlannerProvider):
         if remaining is not None:
             # A failed transport or unreadable reply may already have consumed the reservation.
             remaining_job_tokens.set(remaining - max_tokens)
+        usage = job_token_usage.get() or PlannerTokenUsage()
+        usage.requests += 1
         try:
             response = httpx.post(
                 endpoint,
@@ -180,22 +185,27 @@ class ChatCompletionsProvider(PlannerProvider):
                 timeout=settings.planner_timeout,
                 trust_env=False,
             )
+            if response.status_code != 200:
+                raise ValueError(
+                    f"Chat endpoint returned HTTP {response.status_code}. "
+                    "Check the server, model and credentials."
+                )
+            try:
+                body = response.json()
+                if isinstance(body, dict):
+                    usage.record(body.get("usage"))
+                reply = _Reply.model_validate(body)
+                choice = reply.choices[0]
+            except (ValueError, IndexError):
+                raise ValueError("Chat endpoint returned a malformed completion.") from None
         except httpx.TimeoutException:
             raise PlannerTimeoutError(settings.planner_timeout) from None
         except httpx.RequestError:
             raise ValueError(
                 "Chat endpoint unreachable. Check CAD_LLM_BASE_URL and the model server."
             ) from None
-        if response.status_code != 200:
-            raise ValueError(
-                f"Chat endpoint returned HTTP {response.status_code}. "
-                "Check the server, model and credentials."
-            )
-        try:
-            reply = _Reply.model_validate_json(response.content)
-            choice = reply.choices[0]
-        except (ValidationError, IndexError):
-            raise ValueError("Chat endpoint returned a malformed completion.") from None
+        finally:
+            logger.info("Chat planner token usage %s", usage.model_dump_json())
         if remaining is not None and isinstance(reply.usage, dict):
             spent = reply.usage.get("completion_tokens")
             if type(spent) is int and spent >= 0:
@@ -230,6 +240,7 @@ class ChatCompletionsProvider(PlannerProvider):
         changeset.planner_trace = PlannerTrace(
             provider_name=self.name,
             total_turns=1,
+            token_usage=usage.model_copy(),
             total_duration_ms=(time.monotonic() - start) * 1000,
         )
         return changeset

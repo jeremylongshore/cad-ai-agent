@@ -78,3 +78,30 @@ test('open and use the workstation at phone and tablet sizes', { tag: '@seeded-w
   await info.attach('phone-office-summary', { body: await page.screenshot(), contentType: 'image/png' });
   expect(errors).toEqual([]);
 });
+
+test('an edit receipt keeps partial and missing token counts on its own chat message', { tag: '@seeded-workstation' }, async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Open example office plan' }).click();
+  await expect(page.locator('.upload-bar-compact')).toContainText('office-issued.dxf');
+  const input = page.getByTestId('chat-textarea');
+  const prompt = 'Move the first line east';
+  await page.route('**/api/v2/prompt', async route => {
+    const response = await route.fetch();
+    expect(response.ok()).toBeTruthy();
+    const proposal = await response.json();
+    expect(proposal.response_type).toBe('plan_only');
+    proposal.audit.token_usage = {
+      requests: 2, input_tokens: 0, input_reports: 1, output_tokens: null, output_reports: 0,
+    };
+    await route.fulfill({response, json: proposal});
+  }, { times: 1 });
+  await input.fill(prompt);
+  await input.press('Enter');
+  const receipt = '2 model requests · 0 input tokens (1 of 2 requests reported) · output tokens unreported';
+  await expect(page.getByText(receipt)).toBeVisible();
+  const next = page.waitForResponse(r => r.url().endsWith('/api/v2/prompt'));
+  await input.fill(prompt);
+  await input.press('Enter');
+  expect((await (await next).json()).audit.token_usage).toBeNull();
+  await expect(page.getByText(receipt)).toHaveCount(1);
+});

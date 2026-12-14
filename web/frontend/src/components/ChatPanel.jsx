@@ -19,6 +19,12 @@ const LOADING_PHASES = [
   { after: 60, text: 'Almost there...' },
 ];
 
+function formatTokenCount(count, reports, requests, label) {
+  if (count == null) return `${label} tokens unreported`;
+  const coverage = reports < requests ? ` (${reports} of ${requests} requests reported)` : '';
+  return `${count.toLocaleString()} ${label} ${count === 1 ? 'token' : 'tokens'}${coverage}`;
+}
+
 function getLoadingPhase(elapsedSec) {
   let phase = LOADING_PHASES[0].text;
   for (const p of LOADING_PHASES) {
@@ -285,6 +291,13 @@ export default function ChatPanel({
                 ) : (
                   <div className={`message message--${roleClass}`}>
                     {msg.text}
+                  </div>
+                )}
+                {msg.tokenUsage && (
+                  <div className="message-meta">
+                    {msg.tokenUsage.requests} model {msg.tokenUsage.requests === 1 ? 'request' : 'requests'}
+                    {' · '}{formatTokenCount(msg.tokenUsage.input_tokens, msg.tokenUsage.input_reports, msg.tokenUsage.requests, 'input')}
+                    {' · '}{formatTokenCount(msg.tokenUsage.output_tokens, msg.tokenUsage.output_reports, msg.tokenUsage.requests, 'output')}
                   </div>
                 )}
                 {/* Actions row for AI/error messages */}

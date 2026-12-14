@@ -209,7 +209,7 @@ export function useSession() {
           aiText += `\n\nSummary: ${data.summary}`;
         }
       }
-      setMessages((prev) => [...prev, msg('ai', aiText, { elapsed })]);
+      setMessages((prev) => [...prev, msg('ai', aiText, { elapsed, tokenUsage: data.audit?.token_usage })]);
 
       // Surface validation blockers as error messages (C2)
       if (val && val.blockers && val.blockers.length > 0) {
