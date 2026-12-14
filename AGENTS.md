@@ -68,6 +68,8 @@ For sheet-review changes, verify an exported report against both originals with 
 
 For invalid room boundaries, test zero and nonzero signed-area crossings, confirm the source handle in the exported review, and replay a version 10 schedule.
 
+For floor-area rounding, compare a single 2,000.08 ft² footprint with twenty adjacent rooms on each of two levels. Check both unchanged totals, add a 10 ft² extension upstairs, and replay the version 14 schedule against its original DXFs.
+
 For floor-area changes, verify offsetting gains and losses on separate elevations in feet and millimeters. Check the row handles, the sum across floors, and a saved version 9 schedule against both originals.
 
 For quantity source views, check a real highlighted handle on each original and an added symbol with no before-side evidence. Exercise zoom and a render retry while a draft correction is open.

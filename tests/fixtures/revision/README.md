@@ -22,6 +22,10 @@ revision/
     real_columns/         Real column layout with MTEXT + polylines
 ```
 
+## Partitioned floor takeoff
+
+The synthetic `partitioned_floors` pair has two levels at 0 ft and 12 ft. The issued plan uses feet and has one 200.008 × 10 ft floor outline at each level. The revised plan uses inches and divides each floor into 20 adjacent rooms. The last room upstairs extends by 1 ft along its 10 ft edge. The signed changes are 0 ft² downstairs and +10 ft² upstairs. The saved `v14.json` from the previous scorer records the historical −0.08 and +9.92 ft² results for replay testing.
+
 ## Taxonomy
 
 ### clean/
