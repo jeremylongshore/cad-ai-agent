@@ -446,7 +446,10 @@ class MainWindow(QMainWindow):
         self.cmb_layout.setEnabled(len(self._context.layouts) > 1)
 
         # Update status bar with editable/total counts
-        protected_upper = {p.upper() for p in settings.protected_layers}
+        protected_upper = {
+            p.upper()
+            for p in self._context.get_protected_layers(self._rule_config.protected_layers)
+        }
         editable_count = sum(
             1 for e in self._context.entities if e.layer.upper() not in protected_upper
         )
@@ -475,6 +478,9 @@ class MainWindow(QMainWindow):
         if prompt not in self._prompt_history:
             self._prompt_history.append(prompt)
 
+        self._clear_ops()
+        self._changeset = None
+        self._preview = None
         self._log_status(f"Planning: {prompt[:60]}...")
         self.btn_plan.setEnabled(False)
         self.btn_apply.setEnabled(False)
@@ -574,6 +580,7 @@ class MainWindow(QMainWindow):
         for item in self._preview.items:
             cb = QCheckBox(str(item))
             cb.setChecked(True)
+            cb.toggled.connect(self._on_operation_toggled)
             self._op_checkboxes.append(cb)
             self.ops_layout.addWidget(cb)
 
@@ -586,10 +593,20 @@ class MainWindow(QMainWindow):
             self.btn_apply.setEnabled(False)
         else:
             self._log_status(f"Plan valid: {self._changeset.op_count} operation(s)")
-            self.btn_apply.setEnabled(True)
+            self.btn_apply.setEnabled(bool(self._op_checkboxes))
 
         for w in result.validation.warnings:
             self._log_status(f"Warning: {w.message}")
+
+    def _on_operation_toggled(self):
+        if self._worker is not None or self._preview is None:
+            return
+        selected = {i for i, cb in enumerate(self._op_checkboxes) if cb.isChecked()}
+        blocked = any(
+            issue.operation_index is None or issue.operation_index in selected
+            for issue in self._preview.validation.blockers
+        )
+        self.btn_apply.setEnabled(bool(selected) and not blocked)
 
     def _on_plan_failed(self, error: str):
         QMessageBox.critical(self, "Planner Error", f"Planning failed:\n{error}")

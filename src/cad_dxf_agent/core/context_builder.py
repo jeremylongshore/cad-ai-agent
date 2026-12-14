@@ -143,8 +143,7 @@ def drawing_stats(
     summary = token_economy_summary(context)
 
     # Protected layers from context
-    if protected_layers is None:
-        protected_layers = context.get_protected_layers()
+    protected_layers = context.get_protected_layers(protected_layers)
     protected_upper = {p.upper() for p in protected_layers}
 
     editable_count = sum(1 for e in context.entities if e.layer.upper() not in protected_upper)

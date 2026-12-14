@@ -150,9 +150,7 @@ def load_dxf(file_path: str | Path, *, crs: Any | None = None) -> DrawingContext
             )
 
         # Generate load-time warnings
-        warnings = _generate_load_warnings(
-            entities, layers, sorted(unsupported), settings.protected_layers
-        )
+        warnings = _generate_load_warnings(entities, layers, sorted(unsupported))
 
         ctx = DrawingContext(
             file_path=str(file_path),
@@ -607,7 +605,6 @@ def _generate_load_warnings(
     entities: list[EntityRef],
     layers: list[LayerRule],
     unsupported_types: list[str],
-    protected_layer_names: list[str],
 ) -> list[LoadWarning]:
     """Generate actionable warnings based on loading results."""
     warnings: list[LoadWarning] = []
@@ -638,7 +635,8 @@ def _generate_load_warnings(
         )
 
     # ALL_PROTECTED: every entity is on a protected layer
-    protected_upper = {p.upper() for p in protected_layer_names}
+    protected_upper = {p.upper() for p in settings.protected_layers}
+    protected_upper.update(layer.name.upper() for layer in layers if layer.locked)
     editable = [e for e in entities if e.layer.upper() not in protected_upper]
     if not editable:
         warnings.append(
@@ -673,7 +671,9 @@ def _build_layer_rules(doc: ezdxf.document.Drawing) -> list[LayerRule]:
         rules.append(
             LayerRule(
                 name=name,
-                protected=name.upper() in [pl.upper() for pl in settings.protected_layers],
+                protected=layer.is_locked()
+                or name.upper() in [pl.upper() for pl in settings.protected_layers],
+                locked=layer.is_locked(),
                 visible=not is_off,
                 frozen=bool(is_frozen),
                 color=layer.color,

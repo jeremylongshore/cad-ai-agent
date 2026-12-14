@@ -69,6 +69,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Native DXF layer locks now protect geometry during edit review and apply. Reviewers can approve the unlocked portion of a mixed proposal.
+
 - Quantity schedules now report the same pipe length when a revision splits the run into segments or changes drawing units at a rounding midpoint. Saved schedules replay with their recorded measurements.
 
 - Picking a mirrored or inclined curve now follows its visible stroke and returns its world anchor and highlight bounds. The workstation displays projected top-level curves while preserving the native DXF download.

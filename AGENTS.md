@@ -8,6 +8,8 @@ For drawing picks, upload an approved mirrored DXF, click the visible endpoint a
 
 When changing native edit review, compare a mirrored arc with the downloaded DXF. Verify world center, start, end and elevation on a tilted sheet, and click the review row to check the viewer focus.
 
+For layer protection changes, load the locked survey fixture and approve the adjacent coordination edit. Reopen the downloaded DXF and check both handles and the original layer lock.
+
 ## Working on a module
 
 Record the design, dependencies and acceptance checks in Beads before changing a module.
