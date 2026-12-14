@@ -4,7 +4,7 @@ import path from 'node:path';
 import { test, expect } from '@playwright/test';
 
 // Symmetric extents keep the first LINE's native anchor at the fitted canvas center.
-function drawing(name, x, y, label) {
+function drawing(name, x, y, label, extraGroups = []) {
   const strokes = [[0, 0, 1, 1], [-100, 0, 100, 0], [0, -100, 0, 100], [-85, -20, -70, -60],
     [80, -40, 65, -45], [60, 35, 82, 60], [-15, 40, -20, 75]];
   const groups = [0, 'SECTION', 2, 'ENTITIES'];
@@ -13,7 +13,7 @@ function drawing(name, x, y, label) {
       10, x + ax, 20, y + ay, 11, x + bx, 21, y + by);
   });
   if (label) groups.push(0, 'TEXT', 5, '200', 8, '0', 10, x, 20, y, 40, 2.5, 1, label);
-  groups.push(0, 'ENDSEC', 0, 'EOF', '');
+  groups.push(...extraGroups, 0, 'ENDSEC', 0, 'EOF', '');
   return { name, mimeType: 'application/dxf', buffer: Buffer.from(groups.join('\n')) };
 }
 
@@ -506,5 +506,83 @@ test(
     const issued = await page.request.get('/api/dxf', { headers, params: { session_id, type: 'original' } });
     expect(await issued.body()).toEqual(source.buffer);
     await info.attach('transformed.dxf', { path: dest, contentType: 'application/dxf' });
+  },
+);
+
+test(
+  'review a mirrored raised arc at its world position',
+  { tag: '@seeded-workstation' },
+  async ({ page }, info) => {
+    const source = drawing('raised-arc.dxf', 0, 0, undefined, [
+      0,
+      'ARC',
+      5,
+      '200',
+      8,
+      '0',
+      10,
+      3,
+      20,
+      4,
+      30,
+      7,
+      40,
+      2,
+      50,
+      0,
+      51,
+      90,
+    ]);
+    await page.goto('/');
+    const loading = page.waitForResponse((r) => r.url().endsWith('/api/upload'));
+    await page.getByTestId('file-upload-input').setInputFiles(source);
+    const upload = await loading;
+    const { session_id } = await upload.json();
+    const headers = { Authorization: await upload.request().headerValue('authorization') };
+    const viewer = page.getByTestId('dxf-viewer');
+    const canvas = viewer.locator('canvas');
+    await expect(canvas).toBeVisible();
+    await expect(viewer.locator('.dxf-viewer__overlay')).toHaveCount(0);
+    await page.getByTestId('chat-textarea').fill('mirror 200 across x=10 then move 200 by (2,-1)');
+    await page.getByTestId('chat-send').click();
+    const reviewed = page.waitForResponse((r) => r.url().endsWith('/api/v2/preview'));
+    await page.getByRole('button', { name: 'Review Selected' }).click();
+    const operations = (await (await reviewed).json()).operations;
+    const [mirror, move] = operations;
+    expect(mirror.before_state.position).toEqual({ x: 3, y: 4, z: 7 });
+    expect(mirror.after_state).toMatchObject({
+      position: { x: 17, y: 4, z: 7 },
+      start: { x: 15, y: 4, z: 7 },
+      end: { x: 17, y: 6, z: 7 },
+      angle_space: 'OCS',
+      normal: { x: 0, y: 0, z: -1 },
+    });
+    expect(move.before_state.position).toEqual(mirror.after_state.position);
+    expect(move.after_state.position).toEqual({ x: 19, y: 3, z: 7 });
+    const row = page.getByTestId('edit-op-item').nth(1);
+    await expect(row).toContainText('"x":19,"y":3,"z":7');
+    await row.click();
+    const click = page.waitForRequest((r) => r.url().endsWith('/api/entities/near'));
+    await canvas.click();
+    const query = (await click).postDataJSON();
+    expect(Math.abs(query.x - 19)).toBeLessThan(query.radius / 4);
+    expect(Math.abs(query.y - 3)).toBeLessThan(query.radius / 4);
+    const applied = page.waitForResponse((r) => r.url().endsWith('/api/v2/apply'));
+    await page.getByRole('button', { name: 'Approve & Apply' }).click();
+    const receipt = (await (await applied).json()).data;
+    expect(receipt.success_count).toBe(2);
+    const pending = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download Edited DXF' }).click();
+    const dest = info.outputPath('review-world.dxf');
+    await (await pending).saveAs(dest);
+    const output = await readFile(dest);
+    expect(createHash('sha256').update(output).digest('hex')).toBe(receipt.output_sha256);
+    expect(lineGeometry(output.toString())).toEqual(lineGeometry(source.buffer.toString()));
+    const original = await page.request.get('/api/dxf', {
+      headers,
+      params: { session_id, type: 'original' },
+    });
+    expect(await original.body()).toEqual(source.buffer);
+    await info.attach('review-world.dxf', { path: dest, contentType: 'application/dxf' });
   },
 );

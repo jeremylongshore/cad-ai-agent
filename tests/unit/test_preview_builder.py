@@ -575,3 +575,91 @@ def test_native_preview_rejects_a_changed_or_unreadable_drawing(tmp_path):
     assert "source drawing has changed" in preview.summary
     path.unlink()
     assert builder.build(plan, source_path=path).status == PreviewStatus.BLOCKED
+
+
+def test_native_review_positions_on_a_tilted_sheet(tmp_path):
+    import ezdxf
+
+    from cad_dxf_agent.core.dxf_reader import load_dxf
+
+    doc = ezdxf.new()
+    sheet = doc.layouts.new("Detail")
+    doc.blocks.new("Mark").add_circle((0, 0), 1)
+    local = (3, 4, 7)
+    normal = {"extrusion": (0, 1, 0)}
+    elevated = {**normal, "elevation": (0, 0, 7)}
+    hatch = sheet.add_hatch(dxfattribs=elevated)
+    hatch.paths.add_polyline_path([(2, 3), (4, 3), (4, 5), (2, 5)], is_closed=True)
+    local_entities = [
+        hatch,
+        sheet.add_circle(local, 2, dxfattribs=normal),
+        sheet.add_text("ROOM", dxfattribs={**normal, "insert": local}),
+        sheet.add_blockref("Mark", local, dxfattribs=normal),
+        sheet.add_solid([local, (4, 4, 7), (3, 5, 7)], dxfattribs=normal),
+        sheet.add_lwpolyline([(3, 4), (5, 6)], dxfattribs={**normal, "elevation": 7}),
+        sheet.add_polyline2d([(3, 4), (5, 6)], dxfattribs=elevated),
+    ]
+    world_entities = [
+        sheet.add_line(local, (1, 2, 3), dxfattribs=normal),
+        sheet.add_mtext("CONTROL", dxfattribs={**normal, "insert": local}),
+        sheet.add_ellipse(local, (4, 0, 0), ratio=0.5, dxfattribs=normal),
+        sheet.add_polyline3d([local, (1, 2, 3)], dxfattribs=normal),
+    ]
+    # A dimension uses its WCS definition point unless it carries an OCS insert.
+    dimension = sheet.add_linear_dim(base=local, p1=(0, 0), p2=(3, 0)).dimension
+    dimension.dxf.extrusion = (0, 1, 0)
+    dimension.dxf.defpoint = local
+    world_entities.append(dimension)
+    clone = sheet.add_linear_dim(base=local, p1=(0, 0), p2=(3, 0)).dimension
+    clone.dxf.extrusion = (0, 1, 0)
+    clone.dxf.insert = local
+    local_entities.append(clone)
+    path = tmp_path / "sheet.dxf"
+    doc.saveas(path)
+    handles = [e.dxf.handle for e in local_entities + world_entities]
+    plan = make_plan(
+        actions=[delete_action(h).model_copy(update={"target_space": "Detail"}) for h in handles]
+    )
+    preview = EditPreviewBuilder(load_dxf(path)).build(plan, source_path=path)
+    assert preview.status == PreviewStatus.READY
+    expected = [{"x": -3, "y": 7, "z": 4}] * len(local_entities) + [{"x": 3, "y": 4, "z": 7}] * len(
+        world_entities
+    )
+    assert [a.before_state["position"] for a in preview.actions] == expected
+    assert all(a.target_space == "Detail" and a.after_state == {} for a in preview.actions)
+
+
+def test_mirrored_arc_review_keeps_native_world_endpoints_across_operations(tmp_path):
+    import ezdxf
+
+    from cad_dxf_agent.core.dxf_reader import load_dxf
+
+    doc = ezdxf.new()
+    arc = doc.modelspace().add_arc((3, 4, 7), 2, 0, 90)
+    path = tmp_path / "arc.dxf"
+    doc.saveas(path)
+    plan = make_plan(
+        actions=[
+            EditAction(action_type=kind, target_handle=arc.dxf.handle, params=params)
+            for kind, params in [
+                (EditActionType.MIRROR_ENTITY, {"axis": "y", "value": 10}),
+                (EditActionType.MOVE_ENTITY, {"dx": 2, "dy": -1}),
+                (EditActionType.COPY_ENTITY, {"dx": 5, "dy": 1}),
+                (EditActionType.DELETE_ENTITY, {}),
+            ]
+        ]
+    )
+    preview = EditPreviewBuilder(load_dxf(path)).build(plan, source_path=path)
+    assert preview.status == PreviewStatus.READY
+    mirror, move, copy, delete = preview.actions
+    assert (
+        mirror.after_state["position"] == move.before_state["position"] == {"x": 17, "y": 4, "z": 7}
+    )
+    assert (
+        move.after_state["position"] == delete.before_state["position"] == {"x": 19, "y": 3, "z": 7}
+    )
+    assert copy.after_state["position"] == {"x": 24, "y": 4, "z": 7}
+    assert copy.after_state["start"] == {"x": 22, "y": 4, "z": 7}
+    assert copy.after_state["end"] == {"x": 24, "y": 6, "z": 7}
+    assert copy.after_state["angle_space"] == "OCS"
+    assert copy.after_state["normal"] == {"x": 0, "y": 0, "z": -1}

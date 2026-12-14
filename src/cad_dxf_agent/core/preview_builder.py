@@ -9,7 +9,10 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+from ezdxf.document import Drawing
+from ezdxf.entities import Arc, Dimension, DXFGraphic, Polyline
 from ezdxf.lldxf.const import DXFError
+from ezdxf.math import Vec3
 
 from ..models.cad_schema import DrawingContext, EntityRef
 from ..models.plan_schema import EditAction, EditActionType, EditPlan
@@ -132,6 +135,10 @@ class EditPreviewBuilder:
         for index, action in enumerate(plan.actions):
             entity = read_entity_ref(engine.doc, action.target_handle)
             preview = self._build_action_preview(action, entity)
+            # Capture native coordinates before apply_operation mutates the entity in place.
+            before = self._entity_state(entity, engine.doc)
+            if "position" in preview.before_state and "position" in before:
+                preview.before_state["position"] = before["position"]
             previews.append(preview)
             if index not in by_action:
                 break
@@ -142,33 +149,62 @@ class EditPreviewBuilder:
                 preview.blockers.append(result.description)
                 break
             target = read_entity_ref(engine.doc, result.entity_handle)
+            after = self._entity_state(target, engine.doc)
             if action.action_type == EditActionType.MOVE_ENTITY:
                 preview.after_state.pop("position", None)
-                if target and target.insert_point:
-                    preview.after_state["position"] = self._position(target)
+                if "position" in after:
+                    preview.after_state["position"] = after["position"]
             elif action.action_type == EditActionType.EDIT_TEXT and target:
                 preview.after_state["text"] = target.text_content
             elif action.action_type != EditActionType.DELETE_ENTITY:
-                preview.before_state.update(self._entity_state(entity))
-                preview.after_state.update(self._entity_state(target))
+                preview.before_state.update(before)
+                preview.after_state.update(after)
         return previews
 
     @staticmethod
-    def _position(entity: EntityRef) -> dict:
+    def _coordinates(point: Vec3) -> dict[str, float]:
+        coordinates = {"x": point.x, "y": point.y}
+        if point.z:
+            coordinates["z"] = point.z
+        return coordinates
+
+    @staticmethod
+    def _world_position(entity: EntityRef, native: DXFGraphic) -> Vec3 | None:
         point = entity.insert_point
-        return {"x": point.x, "y": point.y} if point else {}
+        if point is None:
+            return None
+        position = Vec3(point.x, point.y, point.z or 0)
+        if isinstance(native, Dimension):
+            if native.dxf.hasattr("insert"):
+                return native.ocs().to_wcs(native.dxf.insert)
+            return Vec3(native.dxf.defpoint)
+        if isinstance(native, Polyline) and native.is_2d_polyline:
+            # The classic polyline header holds elevation; its vertices supply local XY.
+            vertex = native.vertices[0].dxf.location
+            return native.ocs().to_wcs(Vec3(vertex.x, vertex.y, native.dxf.elevation.z))
+        if native.dxftype() in {"ARC", "CIRCLE", "TEXT", "INSERT", "LWPOLYLINE", "SOLID", "HATCH"}:
+            return native.ocs().to_wcs(position)
+        return position
 
     @classmethod
-    def _entity_state(cls, entity: EntityRef | None) -> dict:
+    def _entity_state(cls, entity: EntityRef | None, doc: Drawing) -> dict:
         if not entity:
             return {}
+        native = doc.entitydb[entity.handle]
+        assert isinstance(native, DXFGraphic)
         state: dict = {
             "entity_type": entity.entity_type.value,
             "layer": entity.layer,
             "space": entity.space,
         }
-        if entity.insert_point:
-            state["position"] = cls._position(entity)
+        position = cls._world_position(entity, native)
+        if position is not None:
+            state["position"] = cls._coordinates(position)
+        if isinstance(native, Arc):
+            state["start"] = cls._coordinates(native.start_point)
+            state["end"] = cls._coordinates(native.end_point)
+            state["angle_space"] = "OCS"
+            state["normal"] = dict(zip(("x", "y", "z"), native.ocs().uz, strict=True))
         if entity.text_content is not None:
             state["text"] = entity.text_content
         if entity.geometry:

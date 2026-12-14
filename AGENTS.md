@@ -4,6 +4,8 @@ Run `make lint format-check` from the repository root to check first-party Pytho
 
 This project uses **bd** (beads) for issue tracking. Run `bd prime` to load the current workflow and `bd ready` to see available work.
 
+When changing native edit review, compare a mirrored arc with the downloaded DXF. Verify world center, start, end and elevation on a tilted sheet, and click the review row to check the viewer focus.
+
 ## Working on a module
 
 Record the design, dependencies and acceptance checks in Beads before changing a module.
