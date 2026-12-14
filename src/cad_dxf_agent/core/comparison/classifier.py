@@ -16,6 +16,7 @@ from ...models.comparison_schema import (
     MatchResult,
 )
 from ...otel import get_tracer
+from .annotation_width import annotation_width, widths_match
 from .annotations import describe_mtext_format, mtext_format_key
 from .block_references import array_change
 from .polyline import active_segments
@@ -281,6 +282,17 @@ def _geometry_changes(a: GeometrySnapshot, b: GeometrySnapshot) -> dict[str, obj
             changes["vertex_shape"] = {"from": old_shape, "to": new_shape}
     if a.entity_type == EntityType.ELLIPSE and b.entity_type == EntityType.ELLIPSE:
         changes.update(_ellipse_changes(a, b))
+    if a.entity_type == b.entity_type and a.entity_type in (EntityType.TEXT, EntityType.MTEXT):
+        old_record, new_record = a.attributes.get("annotation"), b.attributes.get("annotation")
+        if old_record and new_record:
+            old_width = annotation_width(a.entity_type.value, old_record)
+            new_width = annotation_width(b.entity_type.value, new_record)
+            if not widths_match(old_width, new_width):
+                links = len(old_record.get("columns", {}).get("linked", []))
+                changes["annotation_width"] = {
+                    "from": annotation_width(a.entity_type.value, old_record, links),
+                    "to": annotation_width(b.entity_type.value, new_record, links),
+                }
     if a.entity_type == b.entity_type == EntityType.MTEXT and a.text_content == b.text_content:
         old_note, new_note = a.attributes.get("annotation"), b.attributes.get("annotation")
         if old_note and new_note:

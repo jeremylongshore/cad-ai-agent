@@ -17,7 +17,7 @@ from ezdxf.document import Drawing
 from ezdxf.entities import DXFGraphic, Insert, Layer, Line, LWPolyline, MText, Polyline, Text
 from ezdxf.entities.mtext import ColumnType, MTextColumns
 from ezdxf.lldxf.const import DXF2000, DXF2004, DXF2018
-from ezdxf.math import OCS, Matrix44
+from ezdxf.math import OCS, Matrix44, Vec3
 
 from ...models.comparison_schema import (
     AppliedRevisionOp,
@@ -440,6 +440,22 @@ class RevisionApplier:
                 error=f"Entity {op.target_handle} not found",
             )
 
+        if "annotation_width" in op.forward:
+            if (
+                op.forward.keys() != {"annotation_width"}
+                or entity.dxftype() not in ("TEXT", "MTEXT")
+                or not isinstance(entity, (Text, MText))
+            ):
+                raise ValueError("Width approval requires a separate TEXT or MTEXT edit.")
+            _apply_annotation_width(entity, op.forward["annotation_width"])
+            return AppliedRevisionOp(
+                op_id=op.op_id,
+                op_type=op.op_type,
+                entity_handle=op.target_handle,
+                description=op.description,
+                success=True,
+            )
+
         if "appearance" in op.forward:
             if op.forward.keys() != {"appearance"}:
                 raise ValueError("Appearance requires a separate review operation.")
@@ -479,7 +495,15 @@ class RevisionApplier:
                 continue
             try:
                 if key == "rotation" and isinstance(entity, MText):
+                    links = entity.columns.linked_columns if entity.columns else []
+                    if links:
+                        old_frame = entity.ucs()
+                        offsets = [old_frame.from_wcs(link.dxf.insert) for link in links]
                     entity.set_rotation(value)
+                    if links:
+                        new_frame = entity.ucs()
+                        for link, offset in zip(links, offsets, strict=True):
+                            link.dxf.insert = new_frame.to_wcs(offset)
                 else:
                     setattr(entity.dxf, key, value)
             except Exception as exc:
@@ -502,6 +526,62 @@ class RevisionApplier:
             entity_handle=op.target_handle,
             description=f"Attributes modified: {list(op.forward.keys())}",
         )
+
+
+def _apply_annotation_width(entity: Text | MText, width: dict) -> None:
+    """Validate the entire edit before updating any native field."""
+    if isinstance(entity, MText):
+        columns = entity.columns
+        layout = (
+            [
+                int(columns.column_type),
+                columns.count,
+                columns.auto_height,
+                columns.reversed_column_flow,
+            ]
+            if columns
+            else None
+        )
+        if width.get("layout") != layout:
+            raise ValueError("Cannot apply MTEXT widths across incompatible column layouts.")
+        fields = {"wrap_width"}
+        if columns:
+            fields.update(("column_width", "total_width", "gutter_width"))
+    else:
+        columns = None
+        fields = {"width_factor"}
+    if width.keys() - {"layout", "offsets"} != fields:
+        raise ValueError("Width approval does not match the native annotation fields.")
+    for key in fields:
+        number = width[key]
+        if (
+            isinstance(number, bool)
+            or not isinstance(number, (int, float))
+            or not math.isfinite(number)
+            or number < 0
+            or (key in ("width_factor", "column_width") and number == 0)
+        ):
+            raise ValueError(f"Invalid native annotation width for {key}: {number!r}.")
+    if isinstance(entity, MText) and columns:
+        links = columns.linked_columns
+        offsets = width.get("offsets", [])
+        if len(links) != len(offsets) or not all(
+            len(v) == 3 and all(math.isfinite(n) for n in v) for v in offsets
+        ):
+            raise ValueError("Cannot apply MTEXT widths to inconsistent linked column positions.")
+        ucs = entity.ucs()
+        placements = [ucs.to_wcs(Vec3(v)) for v in offsets]
+        columns.width, columns.gutter_width, columns.total_width = (
+            width["column_width"],
+            width["gutter_width"],
+            width["total_width"],
+        )
+        # ezdxf exposes a shallow copy and setup_columns() only accepts new notes.
+        # Install the validated configuration with the original linked entity identities.
+        entity._columns = columns
+        for link, insert in zip(links, placements, strict=True):
+            link.dxf.insert = insert
+    entity.dxf.width = width["wrap_width"] if isinstance(entity, MText) else width["width_factor"]
 
 
 def _check_fields(kind, props: dict, version: str) -> None:

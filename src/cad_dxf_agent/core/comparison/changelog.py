@@ -14,6 +14,7 @@ from ...models.comparison_schema import (
     EntityChange,
 )
 from ...otel import get_tracer
+from .annotation_width import describe_width
 from .appearance import describe_appearance
 from .block_references import array_description
 
@@ -227,6 +228,8 @@ def _describe_modified(change: EntityChange) -> str:
             )
         if "block_definition" in change.modifications:
             parts.append(f"revised block definition {change.modifications['block_definition']}")
+        if width := change.modifications.get("annotation_width"):
+            parts.append(describe_width(width["from"], width["to"]))
         if "mtext_formatting" in change.modifications:
             parts.append(change.modifications["mtext_formatting"])
         if "text_content" in change.modifications:

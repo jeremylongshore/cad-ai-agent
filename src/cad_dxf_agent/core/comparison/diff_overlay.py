@@ -24,6 +24,7 @@ from ...otel import get_tracer
 from ..comparison_sources import source_hash, source_hashes
 from ..save_as import staged_save
 from ..units import conversion_factor, drawing_unit_from_document
+from .annotation_width import annotation_width
 from .annotations import mtext_columns
 from .circular import circular_properties
 from .polyline import native_polyline
@@ -158,23 +159,26 @@ def _draw_snapshot(
     elif etype in ("TEXT", "MTEXT") and snap.points:
         text = snap.text_content or ""
         height = snap.text_geometry.height if snap.text_geometry else None
+        record = snap.attributes.get("annotation")
+        width = annotation_width(etype, record) if record else {}
         if etype == "TEXT":
             msp.add_text(
                 text,
                 dxfattribs={
                     "layer": layer,
                     "height": height if height is not None else 1.0,
+                    "width": width.get("width_factor", 1.0),
                     "insert": _xyz(snap.points[0]),
                 },
             )
         else:
-            record = snap.attributes.get("annotation")
             msp.add_mtext(
                 "".join(mtext_columns(record)) if record else text,
                 dxfattribs={
                     "layer": layer,
                     "insert": _xyz(snap.points[0]),
                     "char_height": height if height is not None else 1.0,
+                    "width": width.get("wrap_width", 0.0),
                 },
             )
 

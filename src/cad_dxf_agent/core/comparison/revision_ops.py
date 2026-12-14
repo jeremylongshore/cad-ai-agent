@@ -13,6 +13,7 @@ from ...models.comparison_schema import (
     RevisionOp,
     RevisionOpType,
 )
+from .annotation_width import describe_width
 from .annotations import mtext_edit_payload
 from .appearance import describe_appearance
 from .block_definitions import block_review_note
@@ -243,6 +244,24 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
                     f"Change {snap.block_name} array {snap.handle} from "
                     f"{array_description(grid['from'])} to {array_description(grid['to'])}"
                 ),
+            )
+        )
+
+    if "annotation_width" in mods:
+        width = mods["annotation_width"]
+        snap = change.master_snapshot
+        ops.append(
+            RevisionOp(
+                op_id=_make_id(),
+                op_type=RevisionOpType.MODIFY_ATTRIBUTES,
+                change_index=change_index,
+                target_handle=snap.handle,
+                target_layer=snap.layer,
+                forward={"annotation_width": width["to"]},
+                reverse={"annotation_width": width["from"]},
+                confidence=change.confidence,
+                match_method=change.match_method,
+                description=describe_width(width["from"], width["to"]),
             )
         )
 
