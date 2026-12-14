@@ -54,11 +54,12 @@ async function request(path, options = {}) {
     const libraryRequest = path === '/api/pdf/changes' || path === '/api/sheet-matches' || path.startsWith('/api/documents/quantities') || path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
     const bundleUnavailable = path.startsWith('/api/revision/download?') && typeof body.detail === 'string' && body.detail.startsWith('No bundle available');
     const missingSession = !bundleUnavailable && !libraryRequest && (res.status === 404 || /not found/i.test(body.detail || ''));
-    const detail = Array.isArray(body.detail) ? body.detail.map(item => item.msg).join(' · ') : body.detail;
+    const detail = Array.isArray(body.detail) ? body.detail.map(item => item.msg).join(' · ') : body.detail?.message || body.detail;
     const error = new Error(missingSession
       ? "Your session has expired. Please click 'New File' and re-upload your drawing."
       : (detail || `API error: ${res.status}`));
     error.status = res.status;
+    if (body.detail && Object.hasOwn(body.detail, 'current_review')) error.currentReview = body.detail.current_review;
     throw error;
   }
 
@@ -247,11 +248,11 @@ export async function revisionDiff(sessionId, profile = null) {
   return res.json();
 }
 
-export async function revisionApprove(sessionId, approvals) {
+export async function revisionApprove(sessionId, approvals, reviewToken) {
   const res = await request('/api/revision/approve', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: sessionId, approvals }),
+    body: JSON.stringify({ session_id: sessionId, approvals, review_token: reviewToken }),
   });
   return res.json();
 }

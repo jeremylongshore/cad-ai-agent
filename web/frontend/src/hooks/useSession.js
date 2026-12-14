@@ -437,7 +437,7 @@ export function useSession() {
       // Auto-run diff with profile
       const diffData = await revisionDiff(sessionId, profile);
       setComparisonResult(diffData);
-      applyReview.current = { sessionId, token: diffData.review_token, key: null };
+      applyReview.current = { sessionId, token: diffData.review_token, comparison: diffData.review_token, key: null };
       setRevisionOps(diffData.ops || []);
       setDiffSummary(diffData.diff_summary || null);
       setWizardStep(3);
@@ -476,50 +476,57 @@ export function useSession() {
     }
   }, [sessionId]);
 
-  const handleRevisionApproveOp = useCallback(async (opId, action) => {
-    if (!sessionId) return;
+  const submitRevisionDecisions = useCallback(async (approvals) => {
+    const review = applyReview.current;
+    if (!approvals.length || !review || review.sessionId !== sessionId) return;
     setError(null);
+    let data;
     try {
-      const data = await revisionApprove(sessionId, [{ op_id: opId, action }]);
-      applyReview.current = { sessionId, token: data.review_token, key: null };
-      setRevisionApplyResult(null);
-      // Update local ops state
-      setRevisionOps((prev) =>
-        prev.map((op) => {
-          const updated = data.ops.find((d) => d.op_id === op.op_id);
-          return updated ? { ...op, status: updated.status } : op;
-        })
-      );
+      data = await revisionApprove(sessionId, approvals, review.token);
     } catch (err) {
-      setError(err.message);
+      if (applyReview.current !== review) return;
+      if (!Object.hasOwn(err, 'currentReview')) {
+        setError(err.status ? err.message : `Decision response unavailable. Repeat the same decision to recover it. ${err.message}`);
+        return;
+      }
+      data = err.currentReview;
+      if (!data || data.comparison_token !== review.comparison) {
+        applyReview.current = null;
+        setRevisionOps(null);
+        setRevisionApplyResult(null);
+        setComparisonResult(null);
+        setAlignmentResult(null);
+        setRevisionFile(null);
+        setDiffSummary(null);
+        setWizardStep(1);
+        setDxfUrls(prev => {
+          revokeIfBlob(prev.revision);
+          revokeIfBlob(prev.comparison);
+          return { ...prev, revision: null, comparison: null };
+        });
+        setError('The comparison was replaced. Upload the intended revision to start a new review.');
+        return;
+      }
+      setError('The review changed. Current decisions are shown. Check them before continuing.');
     }
+    if (applyReview.current !== review) return;
+    applyReview.current = { ...review, token: data.review_token, key: null };
+    setRevisionApplyResult(null);
+    const statuses = new Map(data.ops.map(op => [op.op_id, op.status]));
+    setRevisionOps(prev => prev.map(op => ({ ...op, status: statuses.get(op.op_id) })));
   }, [sessionId]);
 
-  const handleRevisionBulkApprove = useCallback(async (action) => {
-    if (!sessionId || !revisionOps) return;
-    setError(null);
-    try {
-      const approvals = revisionOps
-        .filter((op) => {
-          if (action === 'approve') return !op.requires_force && op.status !== 'approved' && op.status !== 'force_approved';
-          if (action === 'reject') return op.status !== 'rejected';
-          return false;
-        })
-        .map((op) => ({ op_id: op.op_id, action }));
-      if (approvals.length === 0) return;
-      const data = await revisionApprove(sessionId, approvals);
-      applyReview.current = { sessionId, token: data.review_token, key: null };
-      setRevisionApplyResult(null);
-      setRevisionOps((prev) =>
-        prev.map((op) => {
-          const updated = data.ops.find((d) => d.op_id === op.op_id);
-          return updated ? { ...op, status: updated.status } : op;
-        })
-      );
-    } catch (err) {
-      setError(err.message);
-    }
-  }, [sessionId, revisionOps]);
+  const handleRevisionApproveOp = useCallback((opId, action) =>
+    submitRevisionDecisions([{ op_id: opId, action }]), [submitRevisionDecisions]);
+
+  const handleRevisionBulkApprove = useCallback((action) => {
+    if (!revisionOps) return;
+    const approvals = revisionOps.filter(op => action === 'approve'
+      ? !op.requires_force && op.status !== 'approved' && op.status !== 'force_approved'
+      : op.status !== 'rejected'
+    ).map(op => ({ op_id: op.op_id, action }));
+    return submitRevisionDecisions(approvals);
+  }, [revisionOps, submitRevisionDecisions]);
 
   const handleRevisionApply = useCallback(async () => {
     const review = applyReview.current;
@@ -568,7 +575,7 @@ export function useSession() {
       // Re-run diff with new alignment
       const diffData = await revisionDiff(sessionId);
       setComparisonResult(diffData);
-      applyReview.current = { sessionId, token: diffData.review_token, key: null };
+      applyReview.current = { sessionId, token: diffData.review_token, comparison: diffData.review_token, key: null };
       setRevisionOps(diffData.ops || []);
       setDiffSummary(diffData.diff_summary || null);
       setWizardStep(3);

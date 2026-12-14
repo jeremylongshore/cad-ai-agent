@@ -379,6 +379,123 @@ class TestRevisionApprove:
         assert "approved_count" in data
         assert "rejected_count" in data
 
+    def test_retry_preserves_decision_audit_and_already_published_bundle(
+        self, client, session_with_ops, auth_user
+    ):
+        from web.backend.main import session_mgr
+
+        sid, ops = session_with_ops
+        session = session_mgr._sessions[sid]
+        endpoint = "/api/revision/approve"
+        body = {
+            "session_id": sid,
+            "review_token": session.revision_review_token,
+            "approvals": [{"op_id": op["op_id"], "action": "approve"} for op in ops],
+        }
+        receipt = client.post(endpoint, json=body).json()
+        original = session.approval_set.model_dump()
+        assert original["decisions"]
+        assert all(
+            d["decided_at"] and d["reviewer"]["identifier"] == auth_user["uid"]
+            for d in original["decisions"]
+        )
+        run = client.post("/api/revision/apply", json={"session_id": sid}).json()
+        query = {"session_id": sid, "run_id": run["run_id"]}
+        bundle = client.get("/api/revision/download", params=query)
+        bundle.raise_for_status()
+        assert client.post(endpoint, json=body).json() == receipt
+        assert session.approval_set.model_dump() == original
+        assert client.get("/api/revision/download", params=query).content == bundle.content
+
+        changed = [{**body["approvals"][0], "action": "reject"}]
+        conflict = client.post(endpoint, json={**body, "approvals": changed})
+        assert conflict.status_code == 409
+        assert conflict.json()["detail"]["current_review"] == receipt
+        assert client.get("/api/revision/download", params=query).content == bundle.content
+        newest = client.post(
+            endpoint, json={**body, "review_token": receipt["review_token"], "approvals": changed}
+        ).json()
+        delayed = client.post(endpoint, json=body)
+        assert delayed.status_code == 409
+        assert delayed.json()["detail"]["current_review"] == newest
+        assert newest["rejected_count"] == 1
+
+    def test_fresh_diff_invalidates_decision_retry_even_for_its_original_owner(
+        self, client, session_with_ops, monkeypatch
+    ):
+        from web.backend import main as backend
+
+        sid, ops = session_with_ops
+        session = backend.session_mgr._sessions[sid]
+        body = {
+            "session_id": sid,
+            "review_token": session.revision_review_token,
+            "approvals": [{"op_id": ops[0]["op_id"], "action": "reject"}],
+        }
+        endpoint = "/api/revision/approve"
+        assert client.post(endpoint, json=body).status_code == 200
+        with monkeypatch.context() as patch:
+            patch.setitem(
+                backend.app.dependency_overrides, backend.get_user, lambda: {"uid": "other"}
+            )
+            assert client.post(endpoint, json=body).status_code == 404
+        fresh = client.post("/api/revision/diff", json={"session_id": sid}).json()
+        conflict = client.post(endpoint, json=body)
+        assert conflict.status_code == 409
+        current = conflict.json()["detail"]["current_review"]
+        assert current["review_token"] == current["comparison_token"] == fresh["review_token"]
+        assert current["rejected_count"] == 0
+        with session.revision_path.open("rb") as source:
+            upload = client.post(
+                "/api/revision/upload",
+                params={"session_id": sid},
+                files={"file": ("replacement.dxf", source.read())},
+            )
+        upload.raise_for_status()
+        cleared = client.post(endpoint, json=body)
+        assert cleared.status_code == 409
+        assert cleared.json()["detail"]["current_review"] is None
+
+    def test_unversioned_decision_supersedes_prior_retry(self, client, session_with_ops):
+        sid, ops = session_with_ops
+        endpoint = "/api/revision/approve"
+        base = {"session_id": sid, "approvals": []}
+        initial = client.post(endpoint, json=base).json()
+        item = {"op_id": ops[0]["op_id"], "action": "approve"}
+        body = {**base, "approvals": [item], "review_token": initial["review_token"]}
+        confirmed = client.post(endpoint, json=body)
+        confirmed.raise_for_status()
+        legacy = client.post(endpoint, json={**base, "approvals": [{**item, "action": "reject"}]})
+        legacy.raise_for_status()
+        assert legacy.json()["review_token"] != confirmed.json()["review_token"]
+        conflict = client.post(endpoint, json=body)
+        assert conflict.status_code == 409
+        assert conflict.json()["detail"]["current_review"] == legacy.json()
+
+    def test_competing_versioned_decisions_publish_one_winner(self, client, session_with_ops):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from web.backend.main import session_mgr
+
+        sid, ops = session_with_ops
+        token = session_mgr._sessions[sid].revision_review_token
+
+        def decide(action):
+            return client.post(
+                "/api/revision/approve",
+                json={
+                    "session_id": sid,
+                    "review_token": token,
+                    "approvals": [{"op_id": ops[0]["op_id"], "action": action}],
+                },
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(decide, ("approve", "reject")))
+        winner, stale = sorted(responses, key=lambda r: r.status_code)
+        assert (winner.status_code, stale.status_code) == (200, 409)
+        assert stale.json()["detail"]["current_review"] == winner.json()
+
     def test_revision_approve_no_diff(self, client, upload_dxf):
         """Approve without running diff first should return 400."""
         session_id, _ = upload_dxf
