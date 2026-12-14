@@ -270,6 +270,16 @@ def test_packet_indexes_changed_and_reviewed_rows_across_pages(tmp_path, capsys,
     # Two reads to remeasure, then two to render all 36 source views.
     from unittest.mock import Mock
 
+    from ezdxf.addons.drawing import Frontend
+
+    layouts = []
+    draw_layout = Frontend.draw_layout
+
+    def record_layout(frontend, layout, *args, **kwargs):
+        layouts.append(layout.doc)
+        return draw_layout(frontend, layout, *args, **kwargs)
+
+    monkeypatch.setattr(Frontend, "draw_layout", record_layout)
     reads = Mock(wraps=ezdxf.readfile)
     monkeypatch.setattr(ezdxf, "readfile", reads)
     out = tmp_path / "changes.pdf"
@@ -289,6 +299,7 @@ def test_packet_indexes_changed_and_reviewed_rows_across_pages(tmp_path, capsys,
         == 0
     )
     assert reads.call_count == 4
+    assert len(layouts) == 2 and layouts[0] is not layouts[1]
     with pdfium.PdfDocument(out) as doc:
         assert len(doc) == 38
         texts = [p.get_textpage().get_text_bounded() for p in doc]
@@ -312,6 +323,35 @@ def test_packet_indexes_changed_and_reviewed_rows_across_pages(tmp_path, capsys,
         assert "No contributing geometry" in texts[4] and "No contributing geometry" in texts[7]
         assert "Site measurement" in texts[-4] and "Check the layout" in texts[-1]
     assert originals == [p.read_bytes() for p in (before, after, saved)]
+
+
+def test_hidden_only_model_restores_empty_view_after_highlight(tmp_path, capsys):
+    from cad_dxf_agent.core.takeoff_highlights import export_highlight_pdf
+    from cad_dxf_agent.core.takeoff_review import load_review
+
+    before, after = tmp_path / "old.dxf", tmp_path / "new.dxf"
+    for path, length in ((before, 1500), (after, 3000)):
+        doc = ezdxf.new(units=ezdxf.units.MM)
+        doc.layers.new("A").off()
+        doc.modelspace().add_line((1000, 1000), (length, 2000), dxfattribs={"layer": "A"})
+        if path == before:
+            doc.layers.new("B").off()
+            doc.modelspace().add_line((-300, -100), (-5, -200), dxfattribs={"layer": "B"})
+        doc.saveas(path)
+    review = load_review(schedule_for(before, after, tmp_path, capsys))
+    selected = next(row for row in review.schedule.rows if row.scope == "B")
+    all_rows, single = tmp_path / "changes.pdf", tmp_path / "selected.pdf"
+    export_highlight_pdf(review, before, after, all_rows)
+    export_highlight_pdf(review, before, after, single, row_id=selected.row_id)
+
+    def plot(page):
+        image = page.render(scale=1).to_pil()
+        return image.crop((0, image.height // 5, image.width, image.height * 4 // 5)).tobytes()
+
+    with pdfium.PdfDocument(all_rows) as packet, pdfium.PdfDocument(single) as reference:
+        assert len(packet) == 5
+        for index in (0, 1):
+            assert plot(packet[3 + index]) == plot(reference[index])
 
 
 def test_empty_packet_checks_sources_and_keeps_existing_files(tmp_path, capsys):
