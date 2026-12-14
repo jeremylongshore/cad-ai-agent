@@ -30,3 +30,9 @@
 .pdf-ruler__markups li { margin-block:.5rem; overflow-wrap:anywhere; }
 .pdf-ruler__markups li p { white-space:pre-wrap; margin-block:.25rem; }
 .pdf-ruler__markup-region { fill:rgba(255,185,30,.24); stroke:#a44700; stroke-width:3; vector-effect:non-scaling-stroke; pointer-events:none; }
+
+.registration-picks { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap:var(--space-2); }
+.registration-picks > div { min-width:0; }
+.registration-sheet, .registration-picks .dxf-viewer { display:block; position:relative; width:100%; height:clamp(18rem, 45vh, 32rem); border:1px solid var(--border-default); }
+.registration-sheet { overflow:auto; background:white; }
+.registration-picks svg { display:block; cursor:crosshair; }

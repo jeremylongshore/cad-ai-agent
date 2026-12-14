@@ -3134,6 +3134,7 @@ def pdf_redline(
     approved: UploadFile | None = File(None),
     locate: bool = Form(False),
     registered_handle: str | None = Form(None, max_length=64),
+    control: list[str] | None = Form(None),
     user: dict = Depends(get_user),
 ):
     from .redline import review_native_edit
@@ -3148,6 +3149,7 @@ def pdf_redline(
         approved,
         locate=locate,
         registered_handle=registered_handle,
+        controls=control,
     )
 
 

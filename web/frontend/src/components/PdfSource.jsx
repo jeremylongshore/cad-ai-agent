@@ -55,6 +55,7 @@ function AreaResult({ result }) {
 function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration, initialReview, onReviewed }) {
   const [mode, setMode] = useState(null);
   const [showMarkups, setShowMarkups] = useState(false);
+  const [redlineSetup, setRedlineSetup] = useState({ drawing: null, manual: false, controls: [] });
   const [highlight, setHighlight] = useState(null);
   const [actualSize, setActualSize] = useState(false);
   const [fixedPoints, setFixedPoints] = useState([]);
@@ -291,7 +292,7 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration, i
       <button className="btn btn--ghost btn--sm" onClick={() => saveEvidence(result, basename + '-page-' + page + '-' + resultType + '.json')}>Save measurement</button>
       <button className="btn btn--ghost btn--sm" disabled={busy} onClick={saveMarkedPdf}>Save marked PDF</button>
     </div>}
-    {showMarkups && <PdfMarkups sessionId={sessionId} frame={frame} selected={highlight} onSelect={setHighlight}
+    {showMarkups && <PdfMarkups sessionId={sessionId} frame={frame} pageUrl={url} setup={redlineSetup} setSetup={setRedlineSetup} selected={highlight} onSelect={setHighlight}
       onSave={list => saveEvidence(list, basename + '-page-' + page + '-markups.json')} />}
     <div className="pdf-ruler__canvas" role="region" aria-label="PDF drawing view" tabIndex={actualSize ? 0 : undefined}>
     <svg style={actualSize ? { width: Math.ceil(viewWidth * renderScale), height: Math.ceil(viewHeight * renderScale) } : undefined} className={'pdf-ruler__sheet' + (picking ? ' is-picking' : '')} viewBox={`0 0 ${viewWidth} ${viewHeight}`}
@@ -351,7 +352,7 @@ export default function PdfSource({ sessionId, fileInfo, firstUrl, rotation, hid
       <button className="btn btn--ghost btn--sm" disabled={page>=count} onClick={() => go(page+1)}>Next page</button>
     </nav>
     {frameChanged ? <p role="alert">The displayed PDF changed after verification. Reopen the source to review this measurement.</p>
-      : current ? <Sheet key={page + '/' + (review?.number || 0)} initialReview={review?.value || null} onReviewed={showReview} sessionId={sessionId} frame={current.frame} url={current.url} rotation={rotation} calibration={calibration} setCalibration={setCalibration} />
+      : current ? <Sheet key={[sessionId, current.frame.source_sha256, page, review?.number || 0].join('/')} initialReview={review?.value || null} onReviewed={showReview} sessionId={sessionId} frame={current.frame} url={current.url} rotation={rotation} calibration={calibration} setCalibration={setCalibration} />
       : failed?.page === page ? <div><p role="alert">{failed.message}</p><button className="btn btn--ghost" onClick={() => {setFailed(null); setAttempt(attempt+1);}}>Retry page</button></div>
       : <p role="status">Loading PDF page {page}…</p>}
   </section>;

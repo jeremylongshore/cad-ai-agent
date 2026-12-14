@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import math
 import re
-from typing import Literal
+from typing import Generic, Literal, Self, TypeVar
 
 from pydantic import BaseModel, Field
 
 from ..core.pdf_markups import PageMarkups, PdfMarkup
-from ..core.redline_location import RedlineLocation
+from ..core.redline_location import ManualLocation, RedlineLocation
 from ..core.validators import validate_changeset
 from ..models.cad_schema import DrawingContext, EntityRef, EntityType, Point2D
 from ..models.config_schema import RuleConfig
@@ -62,14 +62,14 @@ class RedlinePreview(_PreviewFields):
     schema_version: Literal[1] = 1
 
 
-class RegisteredRedlinePreview(_PreviewFields):
-    schema_version: Literal[2] = 2
-    registration: RedlineLocation
+_Registration = TypeVar("_Registration", RedlineLocation, ManualLocation)
+
+
+class _RegisteredPreview(_PreviewFields, Generic[_Registration]):
+    registration: _Registration
 
     @classmethod
-    def from_location(
-        cls, preview: RedlinePreview, location: RedlineLocation
-    ) -> RegisteredRedlinePreview:
+    def from_location(cls, preview: RedlinePreview, location: _Registration) -> Self:
         registered = cls(**preview.model_dump(exclude={"schema_version"}), registration=location)
         if not any(t.handle == preview.selected_handle for t in location.targets):
             registered.messages = ["The selected handle does not intersect the registered comment."]
@@ -82,6 +82,14 @@ class RegisteredRedlinePreview(_PreviewFields):
         registered.status = "needs_review"
         registered.operation = None
         return registered
+
+
+class RegisteredRedlinePreview(_RegisteredPreview[RedlineLocation]):
+    schema_version: Literal[2] = 2
+
+
+class ManualRedlinePreview(_RegisteredPreview[ManualLocation]):
+    schema_version: Literal[3] = 3
 
 
 def _line_proposal(match: re.Match[str], drawing: DrawingContext) -> ChangeSet:
