@@ -41,6 +41,7 @@ Documentation = "https://github.com/jeremylongshore/cad-ai-agent/tree/main/000-d
 
 [project.optional-dependencies]
 web = [
+    "anyio>=3.6.2",
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.32.0",
     "python-multipart>=0.0.12",

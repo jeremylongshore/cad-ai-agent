@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 
 import pytest
 
@@ -65,6 +68,50 @@ class TestDownload:
         resp = client.get(f"/api/download?session_id={session_id}")
         assert resp.status_code == 404
         assert "No edited file" in resp.json()["detail"]
+
+    def test_queued_dwg_keeps_its_revision_while_work_continues(
+        self, client, applied_session, monkeypatch
+    ):
+        from ezdxf.addons import odafc
+        from web.backend.main import app
+
+        started, release = Event(), Event()
+        params = {"session_id": applied_session}
+        dwg_params = {**params, "format": "dwg"}
+        expected = client.get("/api/download", params=params).content
+
+        def held_export(doc, filename):
+            if not started.is_set():
+                started.set()
+                assert release.wait(20)
+            lines = [(e.dxf.handle, e.dxf.start, e.dxf.end) for e in doc.modelspace().query("LINE")]
+            Path(filename).write_text(repr(lines))
+
+        async def wait_for_queue():
+            async with asyncio.timeout(5):
+                while not app.state.dwg_capacity.statistics().tasks_waiting:
+                    await asyncio.sleep(0.01)
+
+        monkeypatch.setattr(odafc, "export_dwg", held_export)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(client.get, "/api/download", params=dwg_params)
+            try:
+                assert started.wait(5)
+                dxf = pool.submit(client.get, "/api/download", params=params).result(timeout=5)
+                assert dxf.status_code == 200 and dxf.content == expected
+                queued = pool.submit(client.get, "/api/download", params=dwg_params)
+                client.portal.call(wait_for_queue)
+                for prompt in ("delete the first line", "move the first line east"):
+                    client.post("/api/plan", json={**params, "prompt": prompt}).raise_for_status()
+                    client.post("/api/apply", json=params).raise_for_status()
+                assert not first.done() and not queued.done()
+            finally:
+                release.set()
+            original = first.result(timeout=5)
+            delivered = queued.result(timeout=5)
+            latest = client.get("/api/download", params=dwg_params)
+            assert original.status_code == delivered.status_code == latest.status_code == 200
+            assert original.content == delivered.content != latest.content
 
     def test_download_wrong_session(self, client):
         resp = client.get("/api/download?session_id=nonexistent000000")

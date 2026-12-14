@@ -124,6 +124,8 @@ Auth, Firestore and a Google Cloud Storage bucket. A provider-issued HTTPS hostn
 
 For DWG changes, exercise the configured converter using an absolute path with spaces and a fresh process. From one applied browser edit, request two DWG downloads, check the source geometry and test recovery to DXF when ODA is unavailable. Identify any adapter stand-in in the evidence. [DWG setup](README.md#optional-dwg-support)
 
+For conversion scheduling, hold one DWG export open. Verify that another session can download its approved DXF before releasing the converter. Queue a second export, apply newer edits, then check that the queued DWG contains the revision requested.
+
 For desktop startup changes, test the frozen executable from outside the checkout with a drawing path containing spaces. Verify the editor title after opening and the original DXF hash. On Windows, verify the DXF and DWG Open with registrations, open the sample DXF in the installed editor, then uninstall and check that both registrations are removed and the source DXF is intact.
 
 ## Quick Reference
