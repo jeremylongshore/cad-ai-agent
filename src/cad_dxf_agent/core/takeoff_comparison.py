@@ -6,10 +6,12 @@ import hashlib
 import json
 import math
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
+from ezdxf.lldxf.validator import make_table_key
 from pydantic import BaseModel
 
 from ..models.cad_schema import DrawingUnit, EntityType
@@ -33,7 +35,7 @@ from .takeoff_engine import (
 from .units import conversion_factor
 from .zone_detector import detect_zones
 
-MeasurementVersion = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
+MeasurementVersion = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]
 
 # Freeze the entities measured by each published schedule format for source verification.
 _V1_PATHS = frozenset({EntityType.LINE, EntityType.LWPOLYLINE})
@@ -53,6 +55,7 @@ _VERSION_PATHS: dict[MeasurementVersion, frozenset[EntityType]] = {
     11: _V6_PATHS | {EntityType.SPLINE},
     12: _V6_PATHS | {EntityType.SPLINE},
     13: _V6_PATHS | {EntityType.SPLINE},
+    14: _V6_PATHS | {EntityType.SPLINE},
 }
 
 DeltaStatus = Literal["added", "removed", "changed", "unchanged", "review"]
@@ -160,6 +163,7 @@ def _measure(
             full_evidence=True,
             linear_types=linear_types,
             spatial_lengths=spatial_lengths,
+            native_table_names=version >= 14,
         )
     except ValueError as exc:
         raise ValueError(f"{path.name}: {exc}") from exc
@@ -200,11 +204,12 @@ def _measure(
         )
     measured = []
     missing = {}
+    name_key = make_table_key if version >= 14 else str.casefold
     for item in report.items:
         if isinstance(item, IncompleteLinearTakeoff):
             measured.extend(item.measured_items)
             if version >= 7:
-                missing[item.source_layer.casefold()] = item.unmeasured_paths
+                missing[name_key(item.source_layer)] = item.unmeasured_paths
         else:
             measured.append(item)
     return source, measured, missing, levels
@@ -219,12 +224,12 @@ def _scope(item: TakeoffReportItem) -> str:
 
 
 def _group(
-    items: list[TakeoffReportItem], levels: dict[str, float] | None
+    items: list[TakeoffReportItem], levels: dict[str, float] | None, name_key: Callable[[str], str]
 ) -> dict[tuple[TakeoffCategory, str | float], list[TakeoffReportItem]]:
     groups: dict[tuple[TakeoffCategory, str | float], list[TakeoffReportItem]] = defaultdict(list)
     for item in items:
         if item.category in (TakeoffCategory.LINEAR, TakeoffCategory.SYMBOL, TakeoffCategory.AREA):
-            key: str | float = _scope(item).casefold()
+            key: str | float = name_key(_scope(item))
             if levels is not None and item.category == TakeoffCategory.AREA:
                 if item.zone_id is None:
                     raise ValueError("Detected room has no zone ID")
@@ -243,13 +248,14 @@ def compare_takeoff(
     *,
     unit: str,
     join_mm: float = DEFAULT_JOIN_MM,
-    version: MeasurementVersion = 13,
+    version: MeasurementVersion = 14,
 ) -> TakeoffComparison:
     first, before_items, before_missing, before_levels = _measure(before, unit, join_mm, version)
     second, after_items, after_missing, after_levels = _measure(after, unit, join_mm, version)
     split_floors = version >= 10 and not (first.room_warnings or second.room_warnings)
-    old = _group(before_items, before_levels if split_floors else None)
-    new = _group(after_items, after_levels if split_floors else None)
+    name_key = make_table_key if version >= 14 else str.casefold
+    old = _group(before_items, before_levels if split_floors else None, name_key)
+    new = _group(after_items, after_levels if split_floors else None, name_key)
     keys = old.keys() | new.keys()
     keys.update(
         (TakeoffCategory.LINEAR, layer) for layer in before_missing.keys() | after_missing.keys()

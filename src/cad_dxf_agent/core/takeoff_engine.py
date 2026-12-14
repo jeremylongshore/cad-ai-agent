@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import math
 from collections import Counter
+from collections.abc import Callable
 from itertools import pairwise
 
+from ezdxf.lldxf.validator import make_table_key
 from ezdxf.math import arc_angle_span_deg
 
 from cad_dxf_agent.core.units import DrawingUnitMismatchError, conversion_factor
@@ -78,6 +80,7 @@ def generate_takeoff(
     full_evidence: bool = False,
     linear_types: frozenset[EntityType] = PATH_TYPES,
     spatial_lengths: bool = True,
+    native_table_names: bool = True,
 ) -> TakeoffReport:
     """Generate a comprehensive takeoff report from a drawing.
 
@@ -87,6 +90,7 @@ def generate_takeoff(
         unit: Physical output unit for model space. Omit for the native all-layout report.
         join_mm: Room boundary tolerance in millimeters. Defaults to 0.5 mm for physical
             reports or 0.5 drawing units for native reports.
+        native_table_names: Use DXF table identity before rounding layer quantities.
         full_evidence: Include every contributing linear handle in the report.
         spatial_lengths: Include elevation and ordinary 3D polylines (schedule version 4).
         linear_types: Path types to measure when reproducing an earlier schedule.
@@ -115,6 +119,7 @@ def generate_takeoff(
                 file_path=context.file_path,
                 drawing_unit=context.drawing_unit,
                 layers=context.layers,
+                blocks=context.blocks,
                 entities=[entity for entity in context.entities if entity.space == "Model"],
             )
             zones = None
@@ -128,6 +133,9 @@ def generate_takeoff(
 
     items: list[TakeoffItem] = []
 
+    if native_table_names:
+        context = _table_named_context(context)
+
     # 1. Block/symbol counts
     items.extend(_count_symbols(context))
 
@@ -140,6 +148,7 @@ def generate_takeoff(
             full_evidence=full_evidence,
             linear_types=linear_types,
             spatial_lengths=spatial_lengths,
+            name_key=make_table_key if native_table_names else str.casefold,
         )
     )
 
@@ -174,6 +183,23 @@ def takeoff_zone_tolerance(context: DrawingContext, join_mm: float | None) -> fl
     if not math.isfinite(tolerance) or tolerance <= 0 or not math.isfinite(1.0 / tolerance):
         raise ValueError("Room join tolerance exceeds the numeric range of the drawing units")
     return tolerance
+
+
+def _table_named_context(context: DrawingContext) -> DrawingContext:
+    """Resolve entity references to the declared layer and block spellings for aggregation."""
+    layers = {make_table_key(layer.name): layer.name for layer in context.layers}
+    blocks = {make_table_key(name): name for name in context.blocks}
+    entities = []
+    for entity in context.entities:
+        # Undeclared names still use DXF identity; show their first observed spelling.
+        layer = layers.setdefault(make_table_key(entity.layer), entity.layer)
+        block = entity.block_name
+        if block:
+            block = blocks.setdefault(make_table_key(block), block)
+        if layer != entity.layer or block != entity.block_name:
+            entity = entity.model_copy(update={"layer": layer, "block_name": block})
+        entities.append(entity)
+    return context.model_copy(update={"entities": entities})
 
 
 def _count_symbols(context: DrawingContext) -> list[TakeoffReportItem]:
@@ -232,6 +258,7 @@ def _measure_linear(
     full_evidence: bool = False,
     linear_types: frozenset[EntityType] = PATH_TYPES,
     spatial_lengths: bool = True,
+    name_key: Callable[[str], str] = make_table_key,
 ) -> list[TakeoffItem]:
     """Measure each layer, retaining incomplete scopes and their source geometry."""
     items: list[TakeoffItem] = []
@@ -243,7 +270,7 @@ def _measure_linear(
     # Allocate 0.0005 output units per layer before rounding its total to two
     # decimal places. Unrelated layers do not consume its precision allowance.
     spline_counts = Counter(
-        e.layer.casefold()
+        name_key(e.layer)
         for e in context.entities
         if e.entity_type == EntityType.SPLINE and e.attributes.get("spline_knots")
     )
@@ -251,7 +278,7 @@ def _measure_linear(
         length = None
         if is_measured_path(entity, linear_types, spatial_lengths=spatial_lengths):
             if entity.entity_type == EntityType.SPLINE:
-                tolerance = 0.0005 / (factor * spline_counts[entity.layer.casefold()])
+                tolerance = 0.0005 / (factor * spline_counts[name_key(entity.layer)])
                 length = spline_length(entity, tolerance)
             else:
                 length = _entity_length(entity, spatial_lengths=spatial_lengths)
@@ -264,7 +291,7 @@ def _measure_linear(
                 )
                 or (entity.entity_type == EntityType.ELLIPSE and entity.entity_type in linear_types)
             ):
-                missing.setdefault(entity.layer.casefold(), []).append(
+                missing.setdefault(name_key(entity.layer), []).append(
                     UnmeasuredPath(
                         handle=entity.handle, entity_type=entity.entity_type, layer=entity.layer
                     )
@@ -280,7 +307,7 @@ def _measure_linear(
 
     for layer, total_length in sorted(layer_lengths.items()):
         handles = layer_handles.get(layer, [])
-        key = layer.casefold()
+        key = name_key(layer)
         item = TakeoffReportItem(
             name=f"Linear on '{layer}'",
             category=TakeoffCategory.LINEAR,

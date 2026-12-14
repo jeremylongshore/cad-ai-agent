@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Fix false DXF quantity changes caused by rounding differently capitalized references to the same layer separately. Version 14 keeps distinct DXF layer and block names separate through measurement, review and export. Existing schedules replay using their recorded version.
 - Fit the workstation upload, example drawing, saved library, viewer and chat to phone screens. Open a PDF handoff from Documents on the opening screen and return to its launch button after review.
 - Open a received PDF change ZIP in the self-hosted browser with one file selection. Verify both original sheets, inspect their recorded pages and export the reconciled spreadsheet.
 - Reopen a PDF quantity change ZIP directly with `cad-analyze review-pdf-change`. The CLI replays both original sheets at their recorded scales and reconciles the delivered spreadsheet before exporting the change.
