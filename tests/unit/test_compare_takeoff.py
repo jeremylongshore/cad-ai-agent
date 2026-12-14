@@ -71,7 +71,7 @@ def test_signed_schedule_reconciles_mixed_units_and_evidence(tmp_path, capsys):
         assert source["excluded_paper_entities"] == 1
         assert source["unmeasured_model_entities"] == {"TEXT": 1}
     rows = {r["scope"]: r for r in data["rows"]}
-    assert data["version"] == 16
+    assert data["version"] == 17
     assert rows["0"]["before"] == rows["0"]["after"] == 1.57
     assert rows["WALLS"]["delta"] == 4 and rows["WALLS"]["before"] == 70
     assert rows["Room area at elevation 0 ft"]["delta"] == pytest.approx(20, abs=0.04)
@@ -398,7 +398,7 @@ def test_mixed_wall_revision_recovers_area_and_replays_original_schedule(tmp_pat
     assert main(["compare-takeoff", before, after, "--unit", "ft", "--output", str(out)]) == 0
     result = json.loads(out.read_bytes())
     row = next(row for row in result["rows"] if row["category"] == "area")
-    assert (result["version"], row["before"], row["after"], row["delta"]) == (16, 100, 120, 20)
+    assert (result["version"], row["before"], row["after"], row["delta"]) == (17, 100, 120, 20)
     assert row["after_items"][0]["entity_handles"] == ["2F", "30", "34"]
     for schedule, delta in ((out, "+20.00"), (seeds / "v11.json", "-100.00")):
         capsys.readouterr()
@@ -589,3 +589,68 @@ def test_large_floor_with_unresolvable_hundredths_keeps_native_precision():
         name="Floor", category=TakeoffCategory.AREA, quantity=quantity, unit="sq_ft"
     )
     assert float(_sum([item], 16)) == quantity
+
+
+def test_linear_rounding_replays_prior_schedule_and_measures_both_directions(capsys):
+    from cad_dxf_agent.core.takeoff_comparison import TakeoffComparison, compare_takeoff
+
+    seed = Path(__file__).parents[1] / "fixtures/revision/linear_rounding_tie"
+    issued, revised = seed / "issued.dxf", seed / "revised.dxf"
+    saved = TakeoffComparison.model_validate_json((seed / "v16.json").read_bytes())
+    assert saved == compare_takeoff(issued, revised, unit="ft", version=16)
+    assert saved.rows[0].delta == -0.01
+    for left, right in ((issued, revised), (revised, issued)):
+        result = json.loads(_call(capsys, left, right, "--unit", "ft", "--json").out)
+        (row,) = result["rows"]
+        assert (row["before"], row["after"], row["delta"], row["status"]) == (
+            10,
+            10,
+            0,
+            "unchanged",
+        )
+        for path, items in ((left, row["before_items"]), (right, row["after_items"])):
+            assert items[0]["entity_handles"] == [
+                e.dxf.handle for e in ezdxf.readfile(path).modelspace()
+            ]
+        assert main(["takeoff", str(left), "--unit", "ft", "--json"]) == 0
+        report = json.loads(capsys.readouterr().out)
+        assert [item["quantity"] for item in report["items"] if item["category"] == "linear"] == [
+            10
+        ]
+
+
+@pytest.mark.parametrize(
+    ("feet", "expected"),
+    [("10.0049", 10), ("10.0051", 10.01), ("10.015", 10.02), ("3.645", 3.64)],
+)
+def test_metric_pipe_rounds_only_at_the_output_boundary(tmp_path, feet, expected):
+    from decimal import Decimal
+
+    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+
+    issued = Path(__file__).parents[1] / "fixtures/revision/linear_rounding_tie/issued.dxf"
+    revised = tmp_path / "revised.dxf"
+    doc = ezdxf.new(units=ezdxf.units.MM)
+    doc.modelspace().add_line(
+        (0, 0), (float(Decimal(feet) * Decimal("304.8")), 0), dxfattribs={"layer": "PIPE"}
+    )
+    doc.saveas(revised)
+    (row,) = compare_takeoff(issued, revised, unit="ft").rows
+    assert (row.before, row.after, row.delta) == (10, expected, round(expected - 10, 2))
+
+
+def test_small_contributions_survive_large_first_segment(tmp_path):
+    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+
+    paths = []
+    # Individually these paths fall below half an ULP of the long segment.
+    lengths = [100000.004999999, *([0.000000000005] * 400)]
+    for name, order in (("long-first", lengths), ("long-last", reversed(lengths))):
+        doc = ezdxf.new(units=ezdxf.units.FT)
+        for i, length in enumerate(order):
+            doc.modelspace().add_line((0, i), (length, i), dxfattribs={"layer": "PIPE"})
+        path = tmp_path / f"{name}.dxf"
+        doc.saveas(path)
+        paths.append(path)
+    (row,) = compare_takeoff(*paths, unit="ft").rows
+    assert (row.before, row.after, row.delta) == (100000.01, 100000.01, 0)

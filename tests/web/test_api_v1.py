@@ -621,3 +621,13 @@ def test_measured_takeoff_uses_model_units_and_exposes_fit_only_evidence(client,
         and linear["RAIL"]["unmeasured_paths"][0]["handle"] == fit.dxf.handle
     )
     assert _upload(client, "/api/v1/takeoff/measure?unit=unknown", path).status_code == 422
+
+
+@pytest.mark.parametrize("drawing", ["issued.dxf", "revised.dxf"])
+def test_measured_linear_takeoff_agrees_across_native_units(client, drawing):
+    path = Path(__file__).parents[1] / "fixtures/revision/linear_rounding_tie" / drawing
+    response = _upload(client, "/api/v1/takeoff/measure?unit=ft", path)
+    assert response.status_code == 200
+    (pipe,) = [item for item in response.json()["items"] if item["category"] == "linear"]
+    assert (pipe["source_layer"], pipe["quantity"], pipe["unit"]) == ("PIPE", 10, "ft")
+    assert pipe["entity_handles"] == [e.dxf.handle for e in ezdxf.readfile(path).modelspace()]

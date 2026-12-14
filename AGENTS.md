@@ -74,6 +74,8 @@ For sheet-review changes, verify an exported report against both originals with 
 
 For invalid room boundaries, test zero and nonzero signed-area crossings, confirm the source handle in the exported review, and replay a version 10 schedule.
 
+For linear quantities, compare a single pipe in feet with the same run subdivided in millimeters. Verify the source handles, both directions of change, standalone measurements, and replay of the archived version 16 schedule.
+
 For mixed-unit floor rounding at half a hundredth, compare the same floor as one outline and three bays, check both even-cent tie directions, and verify a change across the rounding boundary. Replay the original version 15 schedule.
 
 For floor-area rounding, compare a single 2,000.08 ft² footprint with twenty adjacent rooms on each of two levels. Check both unchanged totals, add a 10 ft² extension upstairs, and replay the version 14 schedule against its original DXFs.
