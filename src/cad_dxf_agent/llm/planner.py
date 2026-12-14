@@ -14,10 +14,10 @@ from ..core.validators import validate_changeset
 from ..models.cad_schema import DrawingContext
 from ..models.config_schema import RuleConfig
 from ..models.ops_schema import ChangeSet
-from ..models.trace_schema import PlannerTrace
+from ..models.trace_schema import PlannerTokenUsage, PlannerTrace
 from ..otel import get_tracer
 from ..settings import settings
-from .chat_provider import ChatCompletionsProvider, remaining_job_tokens
+from .chat_provider import ChatCompletionsProvider, job_token_usage, remaining_job_tokens
 from .errors import (
     PlannerOutputBudgetError,
     PlannerRetryExhaustedError,
@@ -275,6 +275,11 @@ def run_planner(
             active_provider = provider
             if active_provider is None:
                 active_provider = get_provider(image_path=image_path, request_class=request_class)
+            job_token_usage.set(
+                PlannerTokenUsage()
+                if isinstance(active_provider, ChatCompletionsProvider)
+                else None
+            )
             remaining_job_tokens.set(
                 settings.llm_job_output_tokens
                 if isinstance(active_provider, ChatCompletionsProvider)
@@ -325,6 +330,10 @@ def run_planner(
                             )
                             _remaining_seconds(deadline, timeout)
 
+                    usage = job_token_usage.get()
+                    if usage is not None:
+                        for key, count in usage.model_dump(exclude_none=True).items():
+                            span.set_attribute(f"cad.planner.token_usage.{key}", count)
                     span.set_attribute("cad.ops.count", changeset.op_count)
                     return changeset
                 except (PlannerTimeoutError, PlannerOutputBudgetError):

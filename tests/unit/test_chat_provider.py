@@ -226,7 +226,7 @@ def test_correction_uses_remaining_completion_tokens(
     post.side_effect = [
         _completion(
             [{"op_type": "delete_entity", "target_handle": "NOT_IN_DRAWING"}],
-            {"completion_tokens": 37},
+            {"prompt_tokens": 81, "completion_tokens": 37},
         ),
         _completion([]),
     ]
@@ -234,6 +234,13 @@ def test_correction_uses_remaining_completion_tokens(
         "Redesign the office entrance", {}, context=sample_context, rule_config=rule_config
     )
     assert result.operations == []
+    assert result.planner_trace.token_usage.model_dump() == {
+        "requests": 2,
+        "input_tokens": 81,
+        "input_reports": 1,
+        "output_tokens": 37,
+        "output_reports": 1,
+    }
     assert [call.kwargs["json"]["max_tokens"] for call in post.call_args_list] == [50, 33]
     assert (
         "previous changeset was rejected"
@@ -280,7 +287,9 @@ def test_concurrent_jobs_on_same_provider_have_separate_budgets(post, monkeypatc
             for room in ("lobby", "storeroom")
         ]
         for job in jobs:
-            assert job.result(timeout=10).operations == []
+            result = job.result(timeout=10)
+            assert result.operations == []
+            assert result.planner_trace.token_usage.requests == 2
     assert limits == {"lobby": [45, 15], "storeroom": [45, 15]}
 
 
@@ -299,3 +308,30 @@ def test_truncated_last_completion_reports_budget_and_full_valid_reply_can_succe
         run_planner("Redesign the office entrance", {})
     assert run_planner("Review the office again", {}).operations == []
     assert [call.kwargs["json"]["max_tokens"] for call in post.call_args_list] == [25, 25]
+
+
+def test_usage_recovers_after_unusable_reply_and_resets_between_edits(post, monkeypatch):
+    monkeypatch.setattr(settings, "planner_retry_delay", 0)
+    post.side_effect = [
+        httpx.Response(
+            200, json={"choices": [], "usage": {"prompt_tokens": 39, "completion_tokens": True}}
+        ),
+        _completion([], {"prompt_tokens": 7, "completion_tokens": 0}),
+        _completion([], {"prompt_tokens": -2, "completion_tokens": "8"}),
+    ]
+    first = run_planner("Review this office", {}, get_provider())
+    second = run_planner("Review this office", {}, get_provider())
+    assert first.planner_trace.token_usage.model_dump() == {
+        "requests": 2,
+        "input_tokens": 46,
+        "input_reports": 2,
+        "output_tokens": 0,
+        "output_reports": 1,
+    }
+    assert second.planner_trace.token_usage.model_dump() == {
+        "requests": 1,
+        "input_tokens": None,
+        "input_reports": 0,
+        "output_tokens": None,
+        "output_reports": 0,
+    }

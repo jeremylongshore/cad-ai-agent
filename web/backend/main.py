@@ -1671,7 +1671,9 @@ async def _plan_legacy_edit(session: Session, prompt: str):
             session.conversation_history = session.conversation_history[-MAX_CONVERSATION_HISTORY:]
 
         session.changeset = changeset
+        usage = changeset.planner_trace.token_usage if changeset.planner_trace else None
         return {
+            **({"token_usage": usage.model_dump()} if usage else {}),
             "operations": operations,
             "summary": summary,
             "message": llm_message,
@@ -2125,6 +2127,8 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                         rule_config=rule_config,
                         conversation_history=session.conversation_history or None,
                     )
+                    if changeset.planner_trace:
+                        audit.token_usage = changeset.planner_trace.token_usage
                     audit.llm_time_ms = (_time.monotonic() - llm_start) * 1000
                     if targets:
                         by_handle = {entity.handle: entity for entity in targets}
