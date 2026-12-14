@@ -330,10 +330,6 @@ def run_planner(
                             )
                             _remaining_seconds(deadline, timeout)
 
-                    usage = job_token_usage.get()
-                    if usage is not None:
-                        for key, count in usage.model_dump(exclude_none=True).items():
-                            span.set_attribute(f"cad.planner.token_usage.{key}", count)
                     span.set_attribute("cad.ops.count", changeset.op_count)
                     return changeset
                 except (PlannerTimeoutError, PlannerOutputBudgetError):
@@ -348,6 +344,11 @@ def run_planner(
                         delay = retry_delay * (2 ** (attempt - 1))
                         logger.info("Retrying in %.1fs...", delay)
                         time.sleep(min(delay, _remaining_seconds(deadline, timeout)))
+                finally:
+                    usage = job_token_usage.get()
+                    if usage is not None:
+                        for key, count in usage.model_dump(exclude_none=True).items():
+                            span.set_attribute(f"cad.planner.token_usage.{key}", count)
 
             raise PlannerRetryExhaustedError(max_retries, last_error)
 

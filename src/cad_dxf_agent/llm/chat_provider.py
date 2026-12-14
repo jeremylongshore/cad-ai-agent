@@ -21,7 +21,6 @@ from .tool_definitions import ADD_LINE, EDIT_TOOLS
 
 # The planner worker owns a separate context for each edit, even with a shared provider.
 remaining_job_tokens: ContextVar[int | None] = ContextVar("remaining_job_tokens", default=None)
-
 job_token_usage: ContextVar[PlannerTokenUsage | None] = ContextVar("job_token_usage", default=None)
 logger = logging.getLogger(__name__)
 

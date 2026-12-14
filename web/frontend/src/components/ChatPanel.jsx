@@ -22,7 +22,7 @@ const LOADING_PHASES = [
 function formatTokenCount(count, reports, requests, label) {
   if (count == null) return `${label} tokens unreported`;
   const coverage = reports < requests ? ` (${reports} of ${requests} requests reported)` : '';
-  return `${count.toLocaleString()} ${label} tokens${coverage}`;
+  return `${count.toLocaleString()} ${label} ${count === 1 ? 'token' : 'tokens'}${coverage}`;
 }
 
 function getLoadingPhase(elapsedSec) {
