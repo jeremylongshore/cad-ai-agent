@@ -4,6 +4,7 @@ import { reviewNativeRedline, saveBlob } from '../lib/api';
 export default function NativeRedline({ sessionId, frame, markup }) {
   const [drawing, setDrawing] = useState(null);
   const [handle, setHandle] = useState('');
+  const [registered, setRegistered] = useState(false);
   const [preview, setPreview] = useState(null);
   const [location, setLocation] = useState(null);
   const [error, setError] = useState('');
@@ -18,7 +19,7 @@ export default function NativeRedline({ sessionId, frame, markup }) {
     setBusy(true);
     setError('');
     try {
-      const blob = await reviewNativeRedline(sessionId, drawing, frame.page, markup.slot, locate ? '' : handle.trim(), apply && preview.blob, locate);
+      const blob = await reviewNativeRedline(sessionId, drawing, frame.page, markup.slot, locate ? '' : handle.trim(), apply && preview.blob, locate, registered);
       if (!live.current) return;
       if (apply) {
         saveBlob(blob, stem + '-edited.dxf');
@@ -37,7 +38,7 @@ export default function NativeRedline({ sessionId, frame, markup }) {
       if (live.current) setBusy(false);
     }
   }
-  function selectHandle(value) { setHandle(value); setPreview(null); setError(''); }
+  function selectHandle(value, fromLocation = false) { setHandle(value); setRegistered(fromLocation); setPreview(null); setError(''); }
   return <fieldset>
     <legend>Native DXF edit</legend>
     <label>Original DXF <input type="file" accept=".dxf" disabled={busy} onChange={e => {
@@ -45,6 +46,7 @@ export default function NativeRedline({ sessionId, frame, markup }) {
     }} /></label>
     {drawing && <div>
       <label>Target handle (optional) <input value={handle} disabled={busy} onChange={e => selectHandle(e.target.value)} /></label>
+      {registered && <p>Handle {handle} selected from the registered comment.</p>}
       <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => review('preview')}>Preview edit</button>
       <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => review('locate')}>Locate comment in model</button>
     </div>}
@@ -58,6 +60,14 @@ export default function NativeRedline({ sessionId, frame, markup }) {
       {location.report.duplicate_labels.length > 0 && <p>Duplicate labels excluded: {location.report.duplicate_labels.join(', ')}</p>}
       {location.report.model_corners && <p>Model corners ({location.report.model_unit}): {location.report.model_corners.map(
         ([x, y]) => `(${x.toFixed(2)}, ${y.toFixed(2)})`).join(' · ')}</p>}
+      {location.report.model_corners && location.report.targets && <div>
+        <p>{location.report.targets.length ? 'Geometry under this comment' : 'No supported geometry intersects this comment.'}</p>
+        {location.report.unreadable_target_handles?.length > 0 && <p>Geometry could not be checked for handles {location.report.unreadable_target_handles.join(', ')}.</p>}
+        {location.report.targets.map(target => <p key={target.handle}>
+          {target.entity_type} {target.handle} · {target.layer} · {target.matched_by === 'stroke' ? 'stroke' : 'insertion point'}{target.label && ' · ' + target.label}{target.locked_layer && ' · locked layer'}
+          <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => selectHandle(target.handle, true)}>Select {target.handle} from comment</button>
+        </p>)}
+      </div>}
       <button className="btn btn--ghost btn--sm" onClick={() => saveBlob(location.blob, stem + '-location.json')}>Save comment location</button>
     </section>}
     {report && <>

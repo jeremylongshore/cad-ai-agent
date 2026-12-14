@@ -551,3 +551,48 @@ test('locate a cropped PDF comment in the native model and abstain outside the g
   await expect(panel.getByRole('button', { name: 'Approve and download DXF' })).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test('choose intersecting native geometry for a registered redline and approve its move', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const seed = path.join(FIXTURES, 'revision', 'footprint');
+  const errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  await page.goto('/');
+  await page.getByTestId('file-upload-input').setInputFiles(path.join(seed, 'piping.pdf'));
+  const panel = page.getByLabel('PDF source', { exact: true });
+  const { click, download } = pdfActions(panel, page, info);
+  await click('Review markups');
+  await panel.getByRole('listitem').filter({ hasText: 'Move selected by' }).getByRole('button', { name: 'Show on sheet' }).click();
+  await panel.getByLabel('Original DXF').setInputFiles(path.join(seed, 'piping.dxf'));
+  await click('Locate comment in model');
+  const location = panel.getByRole('region', { name: 'Native comment location' });
+  await expect(location.getByRole('button', { name: /from comment/ })).toHaveCount(4);
+  await expect(location).toContainText('LINE 3F · Survey · stroke · locked layer');
+  await click('Select 3F from comment');
+  await click('Preview edit');
+  await expect(panel.getByText('Cannot edit entity on protected layer: Survey')).toBeVisible();
+  await expect(panel.getByRole('button', { name: 'Approve and download DXF' })).toHaveCount(0);
+  await click('Select 3E from comment');
+  await click('Preview edit');
+  await expect(panel.getByText('Move by X 8, Y -3 (millimeters).')).toBeVisible();
+  await download('Save edit preview', 'footprint-preview.json');
+  const preview = JSON.parse(await readFile(info.outputPath('footprint-preview.json'), 'utf8'));
+  expect(preview.schema_version).toBe(2);
+  expect(preview.registration.targets.map(t => t.handle)).toEqual(['3E', '3F', '40', '41']);
+  expect(preview.operation.target_handle).toBe('3E');
+  await info.attach('footprint targets', { body: await page.screenshot(), contentType: 'image/png' });
+  await download('Approve and download DXF', 'footprint-edited.dxf', 'application/dxf');
+  const rows = (await readFile(info.outputPath('footprint-edited.dxf'), 'utf8')).trimEnd().split(/\r?\n/);
+  const lines = new Map();
+  let fields = new Map();
+  for (let i = 0; i < rows.length; i += 2) {
+    const group = Number(rows[i]);
+    if (group === 0) {
+      if (fields.get(0) === 'LINE') lines.set(fields.get(5), [10, 20, 11, 21].map(code => Number(fields.get(code))));
+      fields = new Map();
+    }
+    fields.set(group, rows[i + 1]);
+  }
+  expect(lines.get('3E')).toEqual([419, 1481, 447, 1523]);
+  expect(lines.get('3F')).toEqual([454, 1490, 400, 1526]);
+  expect(errors).toEqual([]);
+});

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Select native DXF geometry under a registered PDF comment and replay the selected edit against both original files. The workstation and CLI distinguish intersecting strokes from text and block insertion points and show native layer locks.
+
 - Locate a PDF comment in native DXF model coordinates using shared plotted labels. The workstation and CLI report the control handles, held-out error and mapped corners, and flag comments outside the supported area.
 
 - Preview native DXF edits from PDF comments in the workstation or with `cad-analyze review-redline`. Review duplicate handles, verify the marked sheet and drawing, then approve a separate edited copy.

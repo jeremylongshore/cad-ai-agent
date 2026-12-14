@@ -23,9 +23,12 @@ def review_native_edit(
     approved: UploadFile | None,
     *,
     locate: bool = False,
+    registered_handle: str | None = None,
 ) -> Response:
     if Path(drawing.filename or "").suffix.lower() != ".dxf":
         raise HTTPException(422, "Choose the original native DXF.")
+    if registered_handle is not None and (handle is not None or locate or approved is not None):
+        raise HTTPException(422, "Choose one handle for a registered preview.")
     if locate and (approved is not None or handle is not None):
         raise HTTPException(422, "Location requires only the drawing, page and markup.")
     if approved is None and (page is None or slot is None):
@@ -57,6 +60,8 @@ def review_native_edit(
                     "--save-report" if locate else "--save-preview",
                     str(preview),
                 ]
+                if registered_handle is not None:
+                    args.append("--registered-handle=" + registered_handle)
                 if handle:
                     args.append("--handle=" + handle)
             else:

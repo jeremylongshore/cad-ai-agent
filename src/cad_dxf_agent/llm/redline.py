@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from ..core.pdf_markups import PageMarkups, PdfMarkup
+from ..core.redline_location import RedlineLocation
 from ..core.validators import validate_changeset
 from ..models.cad_schema import DrawingContext, EntityRef, EntityType, Point2D
 from ..models.config_schema import RuleConfig
@@ -44,8 +45,8 @@ class NativeTarget(BaseModel):
         )
 
 
-class RedlinePreview(BaseModel):
-    schema_version: Literal[1] = 1
+class _PreviewFields(BaseModel):
+    schema_version: int
     frame: PageFrame
     markup: PdfMarkup
     drawing_sha256: str
@@ -55,6 +56,32 @@ class RedlinePreview(BaseModel):
     candidates: list[NativeTarget] = Field(default_factory=list)
     operation: EditOperation | None = None
     messages: list[str] = Field(default_factory=list)
+
+
+class RedlinePreview(_PreviewFields):
+    schema_version: Literal[1] = 1
+
+
+class RegisteredRedlinePreview(_PreviewFields):
+    schema_version: Literal[2] = 2
+    registration: RedlineLocation
+
+    @classmethod
+    def from_location(
+        cls, preview: RedlinePreview, location: RedlineLocation
+    ) -> RegisteredRedlinePreview:
+        registered = cls(**preview.model_dump(exclude={"schema_version"}), registration=location)
+        if not any(t.handle == preview.selected_handle for t in location.targets):
+            registered.messages = ["The selected handle does not intersect the registered comment."]
+        elif preview.operation and preview.operation.target_handle != preview.selected_handle:
+            registered.messages = [
+                "This comment does not request an edit to the selected native target."
+            ]
+        else:
+            return registered
+        registered.status = "needs_review"
+        registered.operation = None
+        return registered
 
 
 def _line_proposal(match: re.Match[str], drawing: DrawingContext) -> ChangeSet:

@@ -216,6 +216,19 @@ cad-analyze locate-redline "$seed/grid.pdf" "$seed/grid.dxf" --page 1 --slot 1 -
 
 The first corner is X 430, Y 1480 millimetres. Slot 2 straddles the grid boundary and returns review status (exit 1).
 
+**Select geometry under the comment.** After locating a comment, inspect its native targets. The workstation lists visible model-space lines, circles, arcs, ellipses and ordinary polyline strokes that intersect the mapped rectangle in XY. Text and block references are listed by their insertion point. An enclosing circle or closed outline appears only if its stroke reaches the rectangle. Check the layer and handle when projections overlap.
+
+Choose **Select … from comment**, then **Preview edit**. The saved preview includes the registration and selected handle. **Approve and download DXF** rechecks both source files, the selection and the layer rules, then writes the edited copy. To try the same move in the CLI:
+
+```bash
+seed=tests/fixtures/revision/footprint
+cad-analyze locate-redline "$seed/piping.pdf" "$seed/piping.dxf" --page 1 --slot 1
+cad-analyze review-redline "$seed/piping.pdf" "$seed/piping.dxf" --page 1 --slot 1 --registered-handle 3E --save-preview pipe-move.json
+cad-analyze review-redline "$seed/piping.pdf" "$seed/piping.dxf" --approve pipe-move.json --output piping-reviewed.dxf
+```
+
+Handle `3E` moves by X 8 and Y −3 mm. The crossing survey line on locked handle `3F` stays at its issued coordinates.
+
 A new working DXF carries its PDF import status when geometry is missing or coverage
 could not be assessed. Automatic whole-drawing takeoff then asks for source review.
 An estimator can still measure a known detail using a confirmed viewport on the
