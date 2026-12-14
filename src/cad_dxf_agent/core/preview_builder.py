@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 
 from ezdxf.document import Drawing
-from ezdxf.entities import Arc, Dimension, DXFGraphic, Polyline
+from ezdxf.entities import Arc, DXFGraphic
 from ezdxf.lldxf.const import DXFError
 from ezdxf.math import Vec3
 
@@ -168,24 +168,6 @@ class EditPreviewBuilder:
             coordinates["z"] = point.z
         return coordinates
 
-    @staticmethod
-    def _world_position(entity: EntityRef, native: DXFGraphic) -> Vec3 | None:
-        point = entity.insert_point
-        if point is None:
-            return None
-        position = Vec3(point.x, point.y, point.z or 0)
-        if isinstance(native, Dimension):
-            if native.dxf.hasattr("insert"):
-                return native.ocs().to_wcs(native.dxf.insert)
-            return Vec3(native.dxf.defpoint)
-        if isinstance(native, Polyline) and native.is_2d_polyline:
-            # The classic polyline header holds elevation; its vertices supply local XY.
-            vertex = native.vertices[0].dxf.location
-            return native.ocs().to_wcs(Vec3(vertex.x, vertex.y, native.dxf.elevation.z))
-        if native.dxftype() in {"ARC", "CIRCLE", "TEXT", "INSERT", "LWPOLYLINE", "SOLID", "HATCH"}:
-            return native.ocs().to_wcs(position)
-        return position
-
     @classmethod
     def _entity_state(cls, entity: EntityRef | None, doc: Drawing) -> dict:
         if not entity:
@@ -197,9 +179,9 @@ class EditPreviewBuilder:
             "layer": entity.layer,
             "space": entity.space,
         }
-        position = cls._world_position(entity, native)
+        position = entity.world_insert_point
         if position is not None:
-            state["position"] = cls._coordinates(position)
+            state["position"] = cls._coordinates(Vec3(position.x, position.y, position.z or 0))
         if isinstance(native, Arc):
             state["start"] = cls._coordinates(native.start_point)
             state["end"] = cls._coordinates(native.end_point)

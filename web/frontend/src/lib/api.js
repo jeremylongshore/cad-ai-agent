@@ -160,7 +160,7 @@ export async function getRenderBlob(sessionId, type = 'original') {
 }
 
 export async function getDxfBlob(sessionId, type = 'original') {
-  const res = await request(`/api/dxf?session_id=${sessionId}&type=${type}`);
+  const res = await request(`/api/dxf?plan_view=true&session_id=${sessionId}&type=${type}`);
   return res.blob();
 }
 

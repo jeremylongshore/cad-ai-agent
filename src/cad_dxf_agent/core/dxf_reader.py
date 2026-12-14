@@ -16,6 +16,7 @@ from ezdxf.lldxf.const import (
     VTX_3D_POLYLINE_VERTEX,
     DXFStructureError,
 )
+from ezdxf.math import Vec3
 
 from ..models.cad_schema import (
     DrawingContext,
@@ -424,6 +425,24 @@ def _parse_entity(
         except Exception:
             logger.debug("SOLID %s: vtx0 read failed", handle)
 
+    # Retain the original measurement geometry; selection uses the native plane and world anchor.
+    if dxf_type in {"ARC", "CIRCLE", "ELLIPSE"} and entity.dxf.extrusion != (0, 0, 1):
+        attributes["curve_normal"] = tuple(entity.dxf.extrusion)
+    if insert_point is not None:
+        if dxf_type == "DIMENSION":
+            anchor = (
+                entity.ocs().to_wcs(entity.dxf.insert)
+                if entity.dxf.hasattr("insert")
+                else entity.dxf.defpoint
+            )
+            attributes["world_insert"] = tuple(anchor)
+        elif dxf_type in {"ARC", "CIRCLE", "LWPOLYLINE", "SOLID", "HATCH"} and (
+            entity.dxf.extrusion != (0, 0, 1)
+        ):
+            attributes["world_insert"] = tuple(
+                entity.ocs().to_wcs(Vec3(insert_point.x, insert_point.y, insert_point.z or 0))
+            )
+
     return EntityRef(
         handle=handle,
         entity_type=EntityType(dxf_type),
@@ -464,6 +483,16 @@ def _read_classic_polyline(entity: Polyline, attributes: dict[str, Any]) -> Poin
             elevation = sign * entity.dxf.elevation.z
             points = [Point2D(x=sign * p.x, y=p.y, z=elevation) for p in points]
             bulges = [sign * b for b in bulges]
+        if attributes.get("polyline_plane") != "horizontal":
+            # Ordinary -Z paths above already have world XY and corrected bulge signs.
+            if normal != (0, 0, 1) and normal.magnitude > 0:
+                attributes["polyline_normal"] = tuple(normal)
+            elevation = entity.dxf.elevation.z
+            attributes["polyline_elevation"] = elevation
+            vertex = vertices[0].dxf.location
+            attributes["world_insert"] = tuple(
+                entity.ocs().to_wcs(Vec3(vertex.x, vertex.y, elevation))
+            )
         if any(bulges):
             attributes["bulges"] = bulges
     elif (

@@ -17,6 +17,25 @@ function drawing(name, x, y, label, extraGroups = []) {
   return { name, mimeType: 'application/dxf', buffer: Buffer.from(groups.join('\n')) };
 }
 
+// Calibrate against two observed canvas clicks so this works at any viewport or device scale.
+async function pickWorldPoint(page, canvas, x, y) {
+  const click = async (position) => {
+    const pending = page.waitForResponse((r) => r.url().endsWith('/api/entities/near'));
+    await canvas.click({ position });
+    const response = await pending;
+    return { query: response.request().postDataJSON(), hits: (await response.json()).entities };
+  };
+  const box = await canvas.boundingBox();
+  const first = { x: Math.floor(box.width / 3), y: Math.floor(box.height / 3) };
+  const step = 40;
+  const a = (await click(first)).query;
+  const b = (await click({ x: first.x + step, y: first.y + step })).query;
+  return click({
+    x: first.x + (step * (x - a.x)) / (b.x - a.x),
+    y: first.y + (step * (y - a.y)) / (b.y - a.y),
+  });
+}
+
 test('viewer clicks preserve survey coordinates and zoom scales the pick radius', async ({ page }) => {
   const x = 701234.5678, y = 4498765.4321;
   await page.goto('/');
@@ -584,5 +603,147 @@ test(
     });
     expect(await original.body()).toEqual(source.buffer);
     await info.attach('review-world.dxf', { path: dest, contentType: 'application/dxf' });
+
+    await page.goto('/');
+    const reopening = page.waitForResponse((r) => r.url().endsWith('/api/upload'));
+    const ready = page.waitForResponse(
+      (r) => r.url().includes('/api/dxf?') && r.url().includes('type=original'),
+    );
+    await page.getByTestId('file-upload-input').setInputFiles(dest);
+    const reopened = await (await reopening).json();
+    expect(reopened.session_id).not.toBe(session_id);
+    await ready;
+    await expect(canvas).toBeVisible();
+    await expect(viewer.locator('.dxf-viewer__overlay')).toHaveCount(0);
+    const correct = await pickWorldPoint(page, canvas, 17, 3);
+    expect(correct.query.session_id).toBe(reopened.session_id);
+    const arc = correct.hits.find(e => e.handle === '200');
+    expect(arc.insert_point).toEqual({ x: 19, y: 3 });
+    for (const [key, value] of Object.entries({ minX: 17, minY: 3, maxX: 19, maxY: 5 })) {
+      expect(arc.bounds[key]).toBeCloseTo(value, 10);
+    }
+    const stale = await pickWorldPoint(page, canvas, -17, 3);
+    expect(stale.hits.map((e) => e.handle)).not.toContain('200');
+  },
+);
+
+test(
+  'inclined arc renders a selectable stroke in plan view',
+  { tag: '@seeded-workstation' },
+  async ({ page }, info) => {
+    // Fixed opposite corners center the canvas at the WCS midpoint of the red arc.
+    const groups = [
+      0,
+      'SECTION',
+      2,
+      'ENTITIES',
+      0,
+      'LINE',
+      5,
+      '100',
+      8,
+      '0',
+      10,
+      -20,
+      20,
+      -28,
+      11,
+      -19,
+      21,
+      -27,
+      0,
+      'LINE',
+      5,
+      '101',
+      8,
+      '0',
+      10,
+      20,
+      20,
+      12,
+      11,
+      19,
+      21,
+      11,
+      0,
+      'ARC',
+      5,
+      '200',
+      8,
+      '0',
+      62,
+      1,
+      10,
+      0,
+      20,
+      0,
+      30,
+      0,
+      40,
+      10,
+      50,
+      45,
+      51,
+      135,
+      210,
+      0,
+      220,
+      0.6,
+      230,
+      0.8,
+      0,
+      'ENDSEC',
+      0,
+      'EOF',
+      '',
+    ];
+    const source = Buffer.from(groups.join('\n'));
+    await page.goto('/');
+    const pending = page.waitForResponse(
+      (r) => r.url().includes('/api/dxf?') && r.url().includes('plan_view=true'),
+    );
+    await page
+      .getByTestId('file-upload-input')
+      .setInputFiles({ name: 'tilted.dxf', mimeType: 'application/dxf', buffer: source });
+    const plan = await pending;
+    expect(plan.ok()).toBeTruthy();
+    expect(await plan.body()).not.toEqual(source);
+    const viewer = page.getByTestId('dxf-viewer');
+    const canvas = viewer.locator('canvas');
+    await expect(canvas).toBeVisible();
+    await expect(viewer.locator('.dxf-viewer__overlay')).toHaveCount(0);
+    const raster = await canvas.screenshot({ path: info.outputPath('tilted-plan.png') });
+    // Read pixels from the actual WebGL screenshot before selection overlays are shown.
+    const centerHasRed = await page.evaluate(async (encoded) => {
+      const image = new Image();
+      image.src = 'data:image/png;base64,' + encoded;
+      await image.decode();
+      const bitmap = document.createElement('canvas');
+      bitmap.width = image.width;
+      bitmap.height = image.height;
+      const ctx = bitmap.getContext('2d');
+      ctx.drawImage(image, 0, 0);
+      const pixels = ctx.getImageData(
+        Math.floor(image.width / 2) - 4,
+        Math.floor(image.height / 2) - 4,
+        9,
+        9,
+      ).data;
+      return pixels.some(
+        (value, i) => i % 4 === 0 && value > 80 && value > pixels[i + 1] + 45 && value > pixels[i + 2] + 45,
+      );
+    }, raster.toString('base64'));
+    expect(centerHasRed).toBe(true);
+    const pick = await pickWorldPoint(page, canvas, 0, -8);
+    expect(pick.hits[0].handle).toBe('200');
+    expect(pick.hits[0].bounds.minY).toBeCloseTo(-8, 8);
+    expect((await pickWorldPoint(page, canvas, 0, 10)).hits).toEqual([]);
+    const auth = await plan.request().headerValue('authorization');
+    const raw = await page.request.get('/api/dxf', {
+      headers: { Authorization: auth },
+      params: { session_id: pick.query.session_id, type: 'original' },
+    });
+    expect(await raw.body()).toEqual(source);
+    await info.attach('tilted-plan.dxf', { body: await plan.body(), contentType: 'application/dxf' });
   },
 );
