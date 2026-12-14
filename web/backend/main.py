@@ -79,6 +79,7 @@ from cad_dxf_agent.core.comparison_sources import (  # noqa: E402
 from cad_dxf_agent.core.document_store import DocumentListUnavailableError  # noqa: E402
 from cad_dxf_agent.core.edit_history import EditHistory  # noqa: E402
 from cad_dxf_agent.core.pdf_markups import PageMarkups, read_page_markups  # noqa: E402
+from cad_dxf_agent.core.takeoff_comparison import SourceUnitConfirmation  # noqa: E402
 from cad_dxf_agent.core.takeoff_review import QuantityReview, ReviewAction  # noqa: E402
 from cad_dxf_agent.models.pdf_page import ReviewedLabel, SuggestedLabel  # noqa: E402
 from cad_dxf_agent.otel import span as otel_span  # noqa: E402
@@ -360,6 +361,8 @@ class CompareLibraryRequest(LibraryPair):
 
 
 class LibraryQuantitiesRequest(LibraryPair):
+    before_confirmation: SourceUnitConfirmation | None = None
+    after_confirmation: SourceUnitConfirmation | None = None
     unit: Literal["mm", "cm", "m", "in", "ft", "yd"]
 
 
@@ -1321,7 +1324,13 @@ def _library_quantity_review(
 
     names = _stage_quantity_originals(body, uid, work)
     try:
-        schedule = compare_takeoff(work / "before.dxf", work / "after.dxf", unit=body.unit)
+        schedule = compare_takeoff(
+            work / "before.dxf",
+            work / "after.dxf",
+            unit=body.unit,
+            before_confirmation=body.before_confirmation,
+            after_confirmation=body.after_confirmation,
+        )
     except (ValueError, DXFError) as exc:
         raise HTTPException(422, str(exc)) from exc
     schedule.before.filename, schedule.after.filename = names

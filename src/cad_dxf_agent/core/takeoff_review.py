@@ -15,7 +15,12 @@ from typing import Annotated, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
 from .sheet_manifest import drawing_snapshot
-from .takeoff_comparison import QuantityDelta, TakeoffComparison, compare_takeoff
+from .takeoff_comparison import (
+    ConfirmedUnitSource,
+    QuantityDelta,
+    TakeoffComparison,
+    compare_takeoff,
+)
 
 Decision = Literal["accepted", "corrected", "rfi", "reopened"]
 Quantity = Annotated[FiniteFloat, Field(ge=0)]
@@ -145,7 +150,17 @@ def verified_source_drawings(
             if digest != expected:
                 raise ValueError(f"{path.name}: source hash differs from the quantity schedule")
         fresh = compare_takeoff(
-            first, second, unit=schedule.unit, join_mm=schedule.join_mm, version=schedule.version
+            first,
+            second,
+            unit=schedule.unit,
+            join_mm=schedule.join_mm,
+            version=schedule.version,
+            before_confirmation=schedule.before.unit_confirmation
+            if isinstance(schedule.before, ConfirmedUnitSource)
+            else None,
+            after_confirmation=schedule.after.unit_confirmation
+            if isinstance(schedule.after, ConfirmedUnitSource)
+            else None,
         )
         # The recipient may rename either file. Its bytes identify the source.
         fresh.before.filename = schedule.before.filename

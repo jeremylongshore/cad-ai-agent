@@ -11,9 +11,16 @@ from typing import TextIO
 from ezdxf.lldxf.const import DXFError
 
 from ..core.sheet_manifest import new_text_output, save_sidecar
-from ..core.takeoff_comparison import QuantitySource, TakeoffComparison, compare_takeoff
+from ..core.takeoff_comparison import (
+    ConfirmedUnitSource,
+    QuantitySource,
+    SourceUnitConfirmation,
+    TakeoffComparison,
+    compare_takeoff,
+)
 from ..core.takeoff_engine import DEFAULT_JOIN_MM, TAKEOFF_UNITS
 from .formatters import model_json, spreadsheet_text
+from .takeoff_exports import source_unit_columns
 
 
 def _coverage(source: QuantitySource) -> str:
@@ -36,6 +43,7 @@ def _text(message: str, *, stream: TextIO | None = None) -> None:
 
 def _write_csv(report: TakeoffComparison, stream: TextIO) -> None:
     writer = csv.writer(stream, lineterminator="\n", quoting=csv.QUOTE_NONNUMERIC)
+    unit_headers, unit_values = source_unit_columns(report)
     writer.writerow(
         [
             "Row ID",
@@ -48,6 +56,7 @@ def _write_csv(report: TakeoffComparison, stream: TextIO) -> None:
             "Status",
             "Before SHA-256",
             "After SHA-256",
+            *unit_headers,
         ]
     )
     for row in report.rows:
@@ -63,6 +72,7 @@ def _write_csv(report: TakeoffComparison, stream: TextIO) -> None:
                 row.status,
                 report.before.sha256,
                 report.after.sha256,
+                *unit_values,
             ]
         )
 
@@ -81,6 +91,14 @@ def _summary(report: TakeoffComparison) -> None:
     _text(f"{len(report.rows)} scopes, {unchanged} unchanged")
 
 
+def _confirmation(unit: str | None, basis: str | None, side: str) -> SourceUnitConfirmation | None:
+    if unit is None and basis is None:
+        return None
+    if unit is None or not basis or not basis.strip():
+        raise ValueError(f"Supply both --{side}-unit and --{side}-unit-basis")
+    return SourceUnitConfirmation.model_validate({"unit": unit, "basis": basis})
+
+
 def _compare(args: argparse.Namespace) -> int:
     mode = args.format
     try:
@@ -89,7 +107,14 @@ def _compare(args: argparse.Namespace) -> int:
             if extension not in {"csv", "json"} or mode not in {"text", extension}:
                 raise ValueError("Use a .json or .csv output path matching the requested format")
             mode = extension
-        report = compare_takeoff(args.before, args.after, unit=args.unit, join_mm=args.join_mm)
+        report = compare_takeoff(
+            args.before,
+            args.after,
+            unit=args.unit,
+            join_mm=args.join_mm,
+            before_confirmation=_confirmation(args.before_unit, args.before_unit_basis, "before"),
+            after_confirmation=_confirmation(args.after_unit, args.after_unit_basis, "after"),
+        )
         if args.output:
             if mode == "json":
                 save_sidecar(report, args.output)
@@ -114,6 +139,12 @@ def _compare(args: argparse.Namespace) -> int:
         return 2
     if mode != "json":
         for label, source in (("Before", report.before), ("After", report.after)):
+            if isinstance(source, ConfirmedUnitSource):
+                _text(
+                    f"{label} source unit confirmed as {source.drawing_unit}: "
+                    f"{source.unit_confirmation.basis}",
+                    stream=sys.stderr,
+                )
             if info := _coverage(source):
                 _text(
                     f"{label} — outside measured scope or requiring review: {info}",
@@ -135,6 +166,16 @@ def add_compare_takeoff_command(sub) -> None:
         default=DEFAULT_JOIN_MM,
         help="Room boundary tolerance in mm (default: %(default)s)",
     )
+    for side in ("before", "after"):
+        parser.add_argument(
+            f"--{side}-unit",
+            choices=TAKEOFF_UNITS,
+            help=f"Physical source unit for a unitless {side} drawing",
+        )
+        parser.add_argument(
+            f"--{side}-unit-basis",
+            help="Evidence for the source unit, such as a dimensioned reference",
+        )
     parser.add_argument("--output", type=Path, help="Save a new UTF-8 .json or .csv schedule")
     formats = parser.add_mutually_exclusive_group()
     formats.add_argument(

@@ -14,6 +14,24 @@ import QuantitySchedule from './QuantitySchedule';
  *   />
  */
 
+const physicalUnits = ['mm', 'cm', 'm', 'in', 'ft', 'yd'];
+
+function SourceUnitInput({ label, value, onChange }) {
+  return <div className="input-group">
+    <label>{label} source unit
+      <select className="input-group__field" value={value?.unit || ''}
+        onChange={e => onChange(e.target.value ? { unit: e.target.value, basis: '' } : null)}>
+        <option value="">Use DXF header</option>
+        {physicalUnits.map(unit => <option key={unit}>{unit}</option>)}
+      </select>
+    </label>
+    {value && <label>{label} unit evidence
+      <input className="input-group__field" maxLength={500} value={value.basis}
+        onChange={e => onChange({ ...value, basis: e.target.value })} />
+    </label>}
+  </div>;
+}
+
 export default function CompareFromLibrary({ documents, onCompare, onClose }) {
   const [masterDocId, setMasterDocId] = useState(null);
   const [revisionDocId, setRevisionDocId] = useState(null);
@@ -24,6 +42,8 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
 
   const [mode, setMode] = useState('geometry');
   const [unit, setUnit] = useState('ft');
+  const [beforeConfirmation, setBeforeConfirmation] = useState(null);
+  const [afterConfirmation, setAfterConfirmation] = useState(null);
   const [review, setReview] = useState(null);
   const [dirty, setDirty] = useState(false);
   const canLeave = useCallback(() => !dirty || window.confirm('Discard recorded decisions that have not been downloaded?'), [dirty]);
@@ -63,7 +83,9 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
     setComparing(true);
     try {
       if (mode === 'quantities') {
-        setReview(await measureLibraryPair(masterDocId, revisionDocId, unit));
+        setReview(await measureLibraryPair(masterDocId, revisionDocId, unit, '', {
+          before_confirmation: beforeConfirmation, after_confirmation: afterConfirmation,
+        }));
         return;
       }
       const { data } = await onCompare(masterDocId, revisionDocId, selectedProfile || null);
@@ -73,9 +95,10 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
     } finally {
       setComparing(false);
     }
-  }, [masterDocId, revisionDocId, selectedProfile, mode, unit, onCompare]);
+  }, [masterDocId, revisionDocId, selectedProfile, mode, unit, beforeConfirmation, afterConfirmation, onCompare]);
 
-  const canCompare = masterDocId && revisionDocId && masterDocId !== revisionDocId;
+  const canCompare = masterDocId && revisionDocId && masterDocId !== revisionDocId &&
+    (mode !== 'quantities' || [beforeConfirmation, afterConfirmation].every(value => !value || value.basis.trim()));
 
   return (
     /* Backdrop */
@@ -157,7 +180,7 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
               documents={documents}
               selectedId={masterDocId}
               disabledId={revisionDocId}
-              onSelect={setMasterDocId}
+              onSelect={id => { setMasterDocId(id); setBeforeConfirmation(null); }}
             />
 
             {/* Document selector: Revision */}
@@ -167,7 +190,7 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
               documents={documents}
               selectedId={revisionDocId}
               disabledId={masterDocId}
-              onSelect={setRevisionDocId}
+              onSelect={id => { setRevisionDocId(id); setAfterConfirmation(null); }}
             />
 
             <label className="input-group">Comparison type
@@ -180,10 +203,16 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
             {mode === 'quantities' && (
               <label className="input-group">Measurement unit
                 <select className="input-group__field" value={unit} onChange={e => setUnit(e.target.value)}>
-                  {['mm', 'cm', 'm', 'in', 'ft', 'yd'].map(value => <option key={value}>{value}</option>)}
+                  {physicalUnits.map(value => <option key={value}>{value}</option>)}
                 </select>
               </label>
             )}
+            {mode === 'quantities' && <details>
+              <summary>Confirm source units</summary>
+              <p>For a DXF with missing or zero drawing units, record the physical dimension or drawing note that establishes its unit.</p>
+              <SourceUnitInput label="Baseline" value={beforeConfirmation} onChange={setBeforeConfirmation} />
+              <SourceUnitInput label="Revision" value={afterConfirmation} onChange={setAfterConfirmation} />
+            </details>}
             {mode === 'geometry' && profiles.length > 0 && (
               <div className="input-group">
                 <label className="input-group__label" htmlFor="compare-profile">

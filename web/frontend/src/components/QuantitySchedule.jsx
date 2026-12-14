@@ -18,6 +18,7 @@ function SourceDetails({ source }) {
     <details>
       <summary>{source.filename} · source coverage</summary>
       <p>Model space · Drawing unit {source.drawing_unit} · Paper-space entities excluded {source.excluded_paper_entities}</p>
+      {source.unit_confirmation && <p>Confirmed source unit · {source.unit_confirmation.unit} · {source.unit_confirmation.basis}</p>}
       <p>SHA-256 <code>{source.sha256}</code></p>
       {Object.entries(source.unmeasured_model_entities).map(([type, count]) => (
         <p key={type}>Unmeasured {type} entities · {count}</p>

@@ -10,13 +10,30 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import TextIO
 
+from ..core.takeoff_comparison import ConfirmedUnitSource, TakeoffComparison
 from ..core.takeoff_review import QuantityReview, reviewed_amounts, verified_source_drawings
 from .formatters import spreadsheet_text
 from .packet import copy_packet_member, publish_packet, read_packet
 
 
+def source_unit_columns(schedule: TakeoffComparison) -> tuple[list[str], list[str]]:
+    headers: list[str] = []
+    values: list[str] = []
+    if schedule.version == 18:
+        for label, source in (("Before", schedule.before), ("After", schedule.after)):
+            headers.extend([f"{label} source unit", f"{label} unit basis"])
+            basis = (
+                source.unit_confirmation.basis
+                if isinstance(source, ConfirmedUnitSource)
+                else "DXF $INSUNITS"
+            )
+            values.extend([source.drawing_unit, spreadsheet_text(basis)])
+    return headers, values
+
+
 def write_review_csv(review: QuantityReview, stream: TextIO) -> None:
     writer = csv.writer(stream, lineterminator="\n", quoting=csv.QUOTE_NONNUMERIC)
+    unit_headers, unit_values = source_unit_columns(review.schedule)
     writer.writerow(
         [
             "Row ID",
@@ -36,6 +53,7 @@ def write_review_csv(review: QuantityReview, stream: TextIO) -> None:
             "Recorded minutes",
             "Before SHA-256",
             "After SHA-256",
+            *unit_headers,
         ]
     )
     latest = review.latest()
@@ -63,6 +81,7 @@ def write_review_csv(review: QuantityReview, stream: TextIO) -> None:
                 minutes.get(row.row_id),
                 review.schedule.before.sha256,
                 review.schedule.after.sha256,
+                *unit_values,
             ]
         )
 

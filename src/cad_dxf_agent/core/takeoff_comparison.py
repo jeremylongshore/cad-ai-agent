@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Literal
 
 from ezdxf.lldxf.validator import make_table_key
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
 from ..models.cad_schema import DrawingUnit, EntityType
 from ..models.takeoff_schema import (
@@ -22,6 +22,7 @@ from ..models.takeoff_schema import (
     UnmeasuredPath,
 )
 from ..models.zone_schema import DetectedZone, UnresolvedRoomBoundary
+from .crs import validate_crs_units
 from .dxf_reader import load_dxf
 from .pdf_classifier import pdf_takeoff_review
 from .sheet_manifest import drawing_snapshot
@@ -36,7 +37,7 @@ from .takeoff_engine import (
 from .units import conversion_factor
 from .zone_detector import detect_zones
 
-MeasurementVersion = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]
+MeasurementVersion = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18]
 
 # Freeze the entities measured by each published schedule format for source verification.
 _V1_PATHS = frozenset({EntityType.LINE, EntityType.LWPOLYLINE})
@@ -60,12 +61,20 @@ _VERSION_PATHS: dict[MeasurementVersion, frozenset[EntityType]] = {
     15: _V6_PATHS | {EntityType.SPLINE},
     16: _V6_PATHS | {EntityType.SPLINE},
     17: _V6_PATHS | {EntityType.SPLINE},
+    18: _V6_PATHS | {EntityType.SPLINE},
 }
 
 DeltaStatus = Literal["added", "removed", "changed", "unchanged", "review"]
 
 
+class SourceUnitConfirmation(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    unit: Literal["mm", "cm", "m", "in", "ft", "yd"]
+    basis: str = Field(min_length=1, max_length=500)
+
+
 class QuantitySource(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     filename: str
     sha256: str
     layout: str = "Model"
@@ -78,6 +87,10 @@ class QuantitySource(BaseModel):
 
 class RoomReviewSource(QuantitySource):
     unresolved_boundaries: list[UnresolvedRoomBoundary]
+
+
+class ConfirmedUnitSource(RoomReviewSource):
+    unit_confirmation: SourceUnitConfirmation
 
 
 class QuantityDelta(BaseModel):
@@ -111,8 +124,8 @@ class TakeoffComparison(BaseModel):
     version: MeasurementVersion = 1
     unit: str
     join_mm: float
-    before: RoomReviewSource | QuantitySource
-    after: RoomReviewSource | QuantitySource
+    before: ConfirmedUnitSource | RoomReviewSource | QuantitySource
+    after: ConfirmedUnitSource | RoomReviewSource | QuantitySource
     rows: list[ScheduleRow]
 
 
@@ -134,7 +147,11 @@ def _floor_levels(zones: list[DetectedZone], unit: DrawingUnit) -> dict[str, flo
 
 
 def _measure(
-    path: Path, unit: str, join_mm: float, version: MeasurementVersion
+    path: Path,
+    unit: str,
+    join_mm: float,
+    version: MeasurementVersion,
+    confirmation: SourceUnitConfirmation | None,
 ) -> tuple[
     QuantitySource, list[TakeoffReportItem], dict[str, list[UnmeasuredPath]], dict[str, float]
 ]:
@@ -148,6 +165,16 @@ def _measure(
         raise ValueError(f"{path.name}: {review}")
     model_entities = [e for e in ctx.entities if e.space == "Model"]
     model = ctx.model_copy(update={"entities": model_entities})
+    if confirmation is not None:
+        if ctx.metadata["insunits"] != 0:
+            raise ValueError(f"{path.name}: confirm units only when $INSUNITS is missing or zero")
+        model.drawing_unit = TAKEOFF_UNITS[confirmation.unit]
+        validate_crs_units(model.crs, model.drawing_unit)
+    elif model.drawing_unit == DrawingUnit.UNITLESS and ctx.metadata["insunits"] == 0:
+        raise ValueError(
+            f"{path.name}: $INSUNITS is missing or zero. Confirm the source unit "
+            "using a known physical dimension before measuring."
+        )
     try:
         tolerance = takeoff_zone_tolerance(model, join_mm)
         zones = detect_zones(
@@ -192,19 +219,25 @@ def _measure(
     warnings = list(zones.warnings)
     if version >= 10 and not warnings:
         try:
-            levels = _floor_levels(zones.zones, ctx.drawing_unit)
+            levels = _floor_levels(zones.zones, model.drawing_unit)
         except ValueError as exc:
             warnings.append(str(exc))
     source = QuantitySource(
         filename=path.name,
         sha256=digest,
-        drawing_unit=ctx.drawing_unit.name.lower(),
+        drawing_unit=model.drawing_unit.name.lower(),
         excluded_paper_entities=len(ctx.entities) - len(model_entities),
         unmeasured_model_entities=dict(sorted(unmeasured.items())),
         unsupported_types_in_file=ctx.unsupported_entity_types,
         room_warnings=warnings,
     )
-    if zones.unresolved_boundaries:
+    if confirmation is not None:
+        source = ConfirmedUnitSource(
+            **source.model_dump(),
+            unresolved_boundaries=zones.unresolved_boundaries,
+            unit_confirmation=confirmation,
+        )
+    elif zones.unresolved_boundaries:
         source = RoomReviewSource(
             **source.model_dump(), unresolved_boundaries=zones.unresolved_boundaries
         )
@@ -260,10 +293,21 @@ def compare_takeoff(
     *,
     unit: str,
     join_mm: float = DEFAULT_JOIN_MM,
-    version: MeasurementVersion = 17,
+    version: MeasurementVersion | None = None,
+    before_confirmation: SourceUnitConfirmation | None = None,
+    after_confirmation: SourceUnitConfirmation | None = None,
 ) -> TakeoffComparison:
-    first, before_items, before_missing, before_levels = _measure(before, unit, join_mm, version)
-    second, after_items, after_missing, after_levels = _measure(after, unit, join_mm, version)
+    confirmed = before_confirmation is not None or after_confirmation is not None
+    if version is None:
+        version = 18 if confirmed else 17
+    if (version == 18) != confirmed:
+        raise ValueError("Source unit confirmations require measurement version 18")
+    first, before_items, before_missing, before_levels = _measure(
+        before, unit, join_mm, version, before_confirmation
+    )
+    second, after_items, after_missing, after_levels = _measure(
+        after, unit, join_mm, version, after_confirmation
+    )
     split_floors = version >= 10 and not (first.room_warnings or second.room_warnings)
     name_key = make_table_key if version >= 14 else str.casefold
     old = _group(before_items, before_levels if split_floors else None, name_key)

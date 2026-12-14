@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Compare an original unitless DXF using a documented physical reference in the CLI or workstation. Saved reviews and CSVs retain the unit evidence for each drawing.
+
 - Reopen a saved manual registration in the workstation or CLI to locate another comment on the same PDF page and native DXF.
 
 - Register a scanned or unlabeled PDF comment by pairing displayed sheet points with native DXF coordinates. The workstation and CLI show the manual fit, reuse the points for target selection, and replay them when approving an edited copy.
