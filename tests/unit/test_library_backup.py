@@ -4,7 +4,9 @@ import io
 import os
 import sqlite3
 import tarfile
+import time
 from contextlib import closing
+from zipfile import ZipFile
 
 import pytest
 
@@ -123,3 +125,35 @@ def test_two_publishers_cannot_replace_each_others_backup(tmp_path):
     with closing(sqlite3.connect(restored)) as db:
         assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
         assert db.execute("SELECT COUNT(*) FROM documents").fetchone() == (0,)
+
+
+def test_restored_snapshot_keeps_backup_time_and_can_be_zipped(tmp_path):
+    live = LocalDocumentStore(tmp_path / "source")
+    # A quiet library may have been last edited long before this backup.
+    os.utime(live.path, (1_000_000_000, 1_000_000_000))
+    archive_path = tmp_path / "library.tgz"
+    started = int(time.time())
+    assert (
+        main(
+            [
+                "backup-library",
+                "--library-dir",
+                str(live.path.parent),
+                "--output",
+                str(archive_path),
+            ]
+        )
+        == 0
+    )
+    with tarfile.open(archive_path) as archive:
+        folder, database = archive.getmembers()
+        assert started <= database.mtime <= int(time.time())
+        assert folder.mtime == database.mtime
+        archive.extractall(tmp_path / "recovery", filter="data")
+    restored = tmp_path / "recovery/library" / LIBRARY_DATABASE
+    assert int(restored.stat().st_mtime) == database.mtime
+    zipped = tmp_path / "recovery.zip"
+    with ZipFile(zipped, "w") as output:
+        output.write(restored, LIBRARY_DATABASE)
+    with ZipFile(zipped) as output:
+        assert output.read(LIBRARY_DATABASE) == restored.read_bytes()

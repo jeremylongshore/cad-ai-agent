@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Back up the running local drawing library with `cad-analyze backup-library`. The archive restores original drawings, saved edits and their history in a separate workstation.
+- Back up the running local drawing library with `cad-analyze backup-library`. The archive restores original drawings, saved edits and their history in a separate workstation. Recovered files carry the snapshot time.
 
 - Rotate, copy, scale and mirror selected entities or native handles with exact dimensions without a model. Rotations and scales accept explicit pivots, and reflections accept a horizontal or vertical coordinate equation.
 
