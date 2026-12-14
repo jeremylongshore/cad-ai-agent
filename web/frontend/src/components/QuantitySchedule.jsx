@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { measureLibraryPair, saveBlob } from '../lib/api';
+import { saveBlob } from '../lib/api';
 import QuantityDecision from './QuantityDecision';
 import QuantitySourceViews from './QuantitySourceViews';
 import './QuantitySchedule.css';
@@ -37,7 +37,7 @@ function Handles({ label, items, missing = [], boundaries = [] }) {
   );
 }
 
-export default function QuantitySchedule({ serialized, onReview, masterId, revisionId, dirty, setDirty, busy, setBusy, canLeave, onBack }) {
+export default function QuantitySchedule({ serialized, onReview, requestReview, packetMode = false, dirty, setDirty, busy, setBusy, canLeave, onBack }) {
   const review = useMemo(() => JSON.parse(serialized), [serialized]);
   const latest = useMemo(() => new Map(review.actions.map(action => [action.row_id, action])), [review]);
   const [rowId, setRowId] = useState(null);
@@ -54,13 +54,16 @@ export default function QuantitySchedule({ serialized, onReview, masterId, revis
     setError('');
     try {
       const evidence = file ? await file.text() : serialized;
-      const result = await measureLibraryPair(masterId, revisionId, schedule.unit, operation, {
+      const result = await requestReview(operation, {
         schedule_sha256: file ? JSON.parse(evidence).schedule_sha256 : review.schedule_sha256,
         review_json: evidence,
         ...(action && { action }),
       });
       if (operation === '/packet') {
         saveBlob(result, 'quantity-review.zip');
+      } else if (operation === '/csv') {
+        saveBlob(result, 'quantities.csv');
+        return;
       } else {
         onReview(result);
         setRowId(null);
@@ -122,7 +125,7 @@ export default function QuantitySchedule({ serialized, onReview, masterId, revis
         reviewer={reviewer} setReviewer={setReviewer} busy={busy} onRecord={action => apply('/review', { action })}
         onClose={() => setRowId(null)}>
         <QuantitySourceViews row={row} schedule={schedule} load={async () => {
-          const result = await measureLibraryPair(masterId, revisionId, schedule.unit, '/source-views', {
+          const result = await requestReview('/source-views', {
             schedule_sha256: review.schedule_sha256, row_id: row.row_id,
             review_json: serialized,
           });
@@ -134,6 +137,7 @@ export default function QuantitySchedule({ serialized, onReview, masterId, revis
       {error && <p role="alert">{error}</p>}
       <footer>
         <button className="btn btn--primary btn--sm" disabled={busy} onClick={() => apply('/packet')}>Download review packet</button>
+        {packetMode && <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => apply('/csv')}>Download verified CSV</button>}
         <button className="btn btn--ghost btn--sm" disabled={busy} onClick={saveReview}>Download review JSON</button>
         <label className="quantity-schedule__file">Open review JSON
           <input type="file" accept=".json,application/json" disabled={busy} onChange={e => {
@@ -142,7 +146,7 @@ export default function QuantitySchedule({ serialized, onReview, masterId, revis
             if (file) apply('/review', { file });
           }} />
         </label>
-        <button className="btn btn--ghost btn--sm" disabled={busy} onClick={onBack}>Compare another pair</button>
+        <button className="btn btn--ghost btn--sm" disabled={busy} onClick={onBack}>{packetMode ? 'Open another packet' : 'Compare another pair'}</button>
       </footer>
     </section>
   );

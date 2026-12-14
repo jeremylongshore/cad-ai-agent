@@ -4,6 +4,8 @@ from pathlib import Path
 
 from fastapi import HTTPException, UploadFile
 
+MAX_UPLOAD_SIZE = 25 * 1024 * 1024
+
 
 def save_source(
     source: UploadFile, directory: Path, max_size: int, *, pdf_only: bool = False

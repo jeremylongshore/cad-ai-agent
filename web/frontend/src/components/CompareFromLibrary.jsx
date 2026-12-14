@@ -137,7 +137,8 @@ export default function CompareFromLibrary({ documents, onCompare, onClose }) {
         </div>
 
         {review ? (
-          <QuantitySchedule serialized={review} onReview={setReview} masterId={masterDocId} revisionId={revisionDocId}
+          <QuantitySchedule serialized={review} onReview={setReview}
+            requestReview={(operation, evidence) => measureLibraryPair(masterDocId, revisionDocId, unit, operation, evidence)}
             dirty={dirty} setDirty={setDirty} busy={comparing} setBusy={setComparing} canLeave={canLeave}
             onBack={() => { if (canLeave()) { setReview(null); setDirty(false); } }} />
         ) : report ? (

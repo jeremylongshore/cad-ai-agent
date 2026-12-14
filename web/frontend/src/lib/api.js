@@ -51,7 +51,7 @@ async function request(path, options = {}) {
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    const libraryRequest = path === '/api/pdf/changes' || path === '/api/sheet-matches' || path.startsWith('/api/documents/quantities') || path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
+    const libraryRequest = path.startsWith('/api/quantity-packets/') || path === '/api/pdf/changes' || path === '/api/sheet-matches' || path.startsWith('/api/documents/quantities') || path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
     const bundleUnavailable = path.startsWith('/api/revision/download?') && typeof body.detail === 'string' && body.detail.startsWith('No bundle available');
     const missingSession = !bundleUnavailable && !libraryRequest && (res.status === 404 || /not found/i.test(body.detail || ''));
     const detail = Array.isArray(body.detail) ? body.detail.map(item => item.msg).join(' · ') : body.detail?.message || body.detail;
@@ -343,6 +343,18 @@ export async function measureLibraryPair(masterDocId, revisionDocId, unit, opera
   });
   // Preserve the canonical numeric representation when saving and reopening review JSON.
   return operation === '/packet' ? res.blob() : res.text();
+}
+
+export async function reviewQuantityPacket(packet, operation, evidence = {}) {
+  const data = new FormData();
+  data.append('packet', packet);
+  if (evidence.review_json) data.append('review_json', new Blob([evidence.review_json], { type: 'application/json' }), 'review.json');
+  if (evidence.action) data.append('action', JSON.stringify(evidence.action));
+  if (evidence.row_id) data.append('row_id', evidence.row_id);
+  const res = await request('/api/quantity-packets' + operation, {
+    method: 'POST', body: data, _timeout: UPLOAD_TIMEOUT_MS,
+  });
+  return operation === '/packet' || operation === '/csv' ? res.blob() : res.text();
 }
 
 // --- Profile + Workspace (EPIC-CAD-30) ---

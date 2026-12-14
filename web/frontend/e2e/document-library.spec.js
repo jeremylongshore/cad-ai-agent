@@ -766,3 +766,83 @@ test('resume a historical quantity review after a measurement upgrade', { tag: '
     await info.attach('continued-v13.zip', { path: packet, contentType: 'application/zip' });
   });
 });
+
+test('receive a DXF review ZIP, inspect its sources and return an RFI', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const sender = path.join(PROJECT_ROOT, 'tests/fixtures/revision/table_names/sender-v13.zip');
+  const issued = JSON.parse(execFileSync('unzip', ['-p', sender, 'review.json'], { encoding: 'utf8' }));
+  const changed = info.outputPath('changed-spreadsheet.zip');
+  execFileSync('python3', ['-c', [
+    'import sys, zipfile',
+    'with zipfile.ZipFile(sys.argv[1]) as src, zipfile.ZipFile(sys.argv[2], "w") as dest:',
+    '    for name in src.namelist():',
+    '        data = src.read(name)',
+    '        dest.writestr(name, data + b"changed" if name == "quantities.csv" else data)',
+  ].join('\n'), sender, changed]);
+  await page.goto('/');
+  const library = await (await page.request.get('/api/documents')).json();
+  const launch = page.getByRole('button', { name: 'Open DXF review packet' });
+  await launch.click();
+  const dialog = page.getByRole('dialog', { name: 'DXF review packet' });
+  const input = dialog.getByLabel('Quantity review ZIP');
+  await input.setInputFiles(changed);
+  await expect(dialog.getByRole('alert')).toContainText('quantities.csv differs');
+  await expect(dialog.getByRole('heading', { name: 'Quantity schedule' })).toHaveCount(0);
+  await input.setInputFiles(sender);
+  await expect(dialog.getByText('Measurement version 13', { exact: true })).toBeVisible();
+  const row = dialog.getByRole('row').filter({ hasText: 'Conduit · linear' });
+  const review = row.getByRole('button', { name: 'Review Conduit · linear' });
+  await expect(review).toHaveText('corrected');
+  await expect(row.getByRole('cell').nth(3)).toHaveText('+0.51');
+  await review.click();
+  const editor = dialog.getByRole('form', { name: 'Row decision' });
+  await editor.getByText('Decision history (1)').click();
+  await expect(editor).toContainText('Both originals contain the same conduit.');
+  await editor.getByRole('button', { name: 'Inspect source drawings' }).click();
+  for (const side of ['Before', 'After']) {
+    await editor.getByRole('button', { name: side, exact: true }).click();
+    await expect(editor.getByRole('img', { name: new RegExp(side + ' model-space view of Conduit') })).toBeVisible();
+    await expect(editor.getByText('Contributing and unmeasured source handles (128)')).toBeVisible();
+  }
+  await info.attach('recipient-dxf-source', { body: await page.screenshot(), contentType: 'image/png' });
+  await editor.getByLabel('Decision', { exact: true }).selectOption('rfi');
+  await editor.getByLabel('Reviewer', { exact: true }).fill('Receiving estimator');
+  await editor.getByLabel('Question', { exact: true }).fill('Confirm the conduit total before tender.');
+  await editor.getByLabel('Minutes spent (optional)').fill('4');
+  await editor.getByRole('button', { name: 'Record decision' }).click();
+  await expect(review).toHaveText('rfi');
+  for (const [button, name] of [['Download verified CSV', 'recipient-dxf.csv'], ['Download review packet', 'recipient-dxf.zip']]) {
+    const downloading = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: button }).click();
+    const target = info.outputPath(name);
+    await (await downloading).saveAs(target);
+    await info.attach(name, { path: target, contentType: name.endsWith('.csv') ? 'text/csv' : 'application/zip' });
+  }
+  const packet = info.outputPath('recipient-dxf.zip');
+  const result = JSON.parse(execFileSync('unzip', ['-p', packet, 'review.json'], { encoding: 'utf8' }));
+  expect(result.schedule).toEqual(issued.schedule);
+  expect(result.actions).toHaveLength(2);
+  expect(result.actions[0]).toEqual(issued.actions[0]);
+  expect(result.actions[1]).toMatchObject({ reviewer: 'Receiving estimator', decision: 'rfi', minutes: 4 });
+  expect(execFileSync('unzip', ['-p', packet, 'quantities.csv'])).toEqual(fs.readFileSync(info.outputPath('recipient-dxf.csv')));
+  await dialog.getByRole('button', { name: 'Open another packet' }).click();
+  await input.setInputFiles(packet);
+  await expect(review).toHaveText('rfi');
+  await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+  await expect(launch).toBeFocused();
+  await expect(page.getByRole('heading', { name: 'Upload a drawing' })).toBeVisible();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Open example office plan' }).click();
+  const filename = page.locator('.upload-bar-compact__filename');
+  await expect(filename).toHaveText('office-issued.dxf');
+  await page.getByRole('button', { name: 'Info', exact: true }).click();
+  await launch.click();
+  await input.setInputFiles(packet);
+  await expect(review).toHaveText('rfi');
+  const bounds = await dialog.boundingBox();
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(391);
+  await page.keyboard.press('Escape');
+  await expect(launch).toBeFocused();
+  await expect(filename).toHaveText('office-issued.dxf');
+  expect(await (await page.request.get('/api/documents')).json()).toEqual(library);
+});

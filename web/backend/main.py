@@ -28,6 +28,7 @@ Routes:
     POST /api/documents/quantities    — Measure two original library DXFs
     POST /api/documents/quantities/source-views — Inspect both original locations for a quantity row
     POST /api/documents/quantities/packet — Download a verified quantity review
+    POST /api/quantity-packets/review — Verify or continue a received native DXF review ZIP
     POST /api/documents/compare       — Compare two library documents
     GET  /api/sessions/active         — List active sessions with document bindings
     POST /api/session/reconnect       — Reconnect to or recreate session for a document
@@ -36,7 +37,6 @@ Routes:
 from __future__ import annotations
 
 import asyncio
-import base64
 import hashlib
 import logging
 import os
@@ -98,6 +98,8 @@ from .revision_bundle import (  # noqa: E402
     seal_archive,
 )
 from .pdf_changes import PdfChangeFiles, compare_uploaded_quantities  # noqa: E402
+from .quantity_packets import QuantitySourceViews, packet_router, quantity_packet_response, quantity_source_views
+from .workstation_uploads import MAX_UPLOAD_SIZE  # noqa: E402
 from .sheet_matching import compare_sources  # noqa: E402
 from .pdf_workstation import (  # noqa: E402
     PdfAreaRequest,
@@ -122,7 +124,6 @@ logger = logging.getLogger(__name__)
 # Constants
 # ---------------------------------------------------------------------------
 MAX_CONVERSATION_HISTORY = 10  # Max user+model entries kept per session
-MAX_UPLOAD_SIZE = 25 * 1024 * 1024  # 25 MB — shared across all upload endpoints
 RENDER_ENTITY_LIMIT = 100_000  # Skip DXF preview render above this (OOM risk)
 
 # ---------------------------------------------------------------------------
@@ -360,19 +361,6 @@ class LibrarySourceViewsRequest(LibraryReviewSource):
     row_id: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
-class QuantitySourceView(BaseModel):
-    png_base64: str
-    location: str
-    handles: list[str]
-
-
-class QuantitySourceViews(BaseModel):
-    row_id: str
-    schedule_sha256: str
-    before: QuantitySourceView
-    after: QuantitySourceView
-
-
 class LibraryDecisionRequest(LibraryReviewSource):
     action: ReviewAction | None = None
 
@@ -384,6 +372,9 @@ class LibraryDecisionRequest(LibraryReviewSource):
 
 async def get_user(request: Request) -> dict:
     return await get_licensed_user(request)
+
+
+app.include_router(packet_router, dependencies=[Depends(get_user)])
 
 
 @app.post("/api/pdf/changes", response_model=PdfChangeFiles)
@@ -1329,28 +1320,10 @@ def library_quantity_source_views(
     body: LibrarySourceViewsRequest, user: dict = Depends(get_user)
 ) -> QuantitySourceViews:
     """Locate one quantity row on the verified before and after model-space drawings."""
-    from cad_dxf_agent.core.takeoff_highlights import HighlightRendererUnavailableError, SourcePreview, render_row_previews
-
-    def encode(view: SourcePreview) -> QuantitySourceView:
-        return QuantitySourceView(
-            png_base64=base64.b64encode(view.png).decode("ascii"),
-            location=view.location,
-            handles=view.handles,
-        )
-
     with TemporaryDirectory(prefix="cad-quantity-views-") as directory:
         work = Path(directory)
         review = _bound_library_review(body, user["uid"], work)
-        try:
-            row = review.find_row(body.row_id)
-            before, after = render_row_previews(review, row, work / "before.dxf", work / "after.dxf")
-        except HighlightRendererUnavailableError as exc:
-            raise HTTPException(503, str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(422, str(exc)) from exc
-        return QuantitySourceViews(
-            row_id=row.row_id, schedule_sha256=review.schedule_sha256, before=encode(before), after=encode(after)
-        )
+        return quantity_source_views(review, body.row_id, work / "before.dxf", work / "after.dxf")
 
 
 @app.post(
@@ -1360,25 +1333,10 @@ def library_quantity_source_views(
 )
 def library_quantity_packet(body: LibraryReviewSource, user: dict = Depends(get_user)):
     """Export the displayed schedule and its verified original drawings for offline review."""
-    from starlette.background import BackgroundTask
-
-    from cad_dxf_agent.cli.takeoff_exports import export_review_packet
-
-    directory = TemporaryDirectory(prefix="cad-quantity-packet-")
-    work = Path(directory.name)
-    try:
+    with TemporaryDirectory(prefix="cad-library-originals-") as directory:
+        work = Path(directory)
         review = _bound_library_review(body, user["uid"], work)
-        packet = work / "quantity-review.zip"
-        export_review_packet(review, work / "before.dxf", work / "after.dxf", packet)
-        return FileResponse(
-            packet,
-            media_type="application/zip",
-            filename=packet.name,
-            background=BackgroundTask(directory.cleanup),
-        )
-    except Exception:
-        directory.cleanup()
-        raise
+        return quantity_packet_response(review, work / "before.dxf", work / "after.dxf")
 
 
 @app.post(
