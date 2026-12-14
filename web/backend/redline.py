@@ -25,10 +25,15 @@ def review_native_edit(
     locate: bool = False,
     registered_handle: str | None = None,
     controls: list[str] | None = None,
+    registration: UploadFile | None = None,
 ) -> Response:
     if Path(drawing.filename or "").suffix.lower() != ".dxf":
         raise HTTPException(422, "Choose the original native DXF.")
-    if controls and (approved is not None or not (locate or registered_handle is not None)):
+    if registration is not None and controls:
+        raise HTTPException(422, "Choose saved registration or individual point pairs.")
+    if (controls or registration is not None) and (
+        approved is not None or not (locate or registered_handle is not None)
+    ):
         raise HTTPException(422, "Reviewer points require a location or a registered selection.")
     if controls and (len(controls) > 256 or any(len(c) > 256 for c in controls)):
         raise HTTPException(
@@ -67,6 +72,10 @@ def review_native_edit(
                     "--save-report" if locate else "--save-preview",
                     str(preview),
                 ]
+                if registration is not None:
+                    saved = work / "registration.json"
+                    copy_upload(registration, saved, MAX_UPLOAD_SIZE)
+                    args.extend(["--registration", str(saved)])
                 args.extend("--control=" + c for c in controls or [])
                 if registered_handle is not None:
                     args.append("--registered-handle=" + registered_handle)
@@ -83,6 +92,11 @@ def review_native_edit(
             if approved is not None and run.returncode == 0:
                 return Response(output.read_bytes(), media_type="application/dxf")
             if run.returncode == 2:
+                if registration is not None:
+                    raise HTTPException(
+                        422,
+                        "Choose a manual location JSON saved for this PDF, page and native DXF.",
+                    )
                 detail = (
                     "Reopen the preview using the same original PDF and DXF."
                     if approved is not None

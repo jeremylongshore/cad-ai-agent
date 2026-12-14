@@ -220,13 +220,16 @@ The first corner is X 430, Y 1480 millimetres. Slot 2 straddles the grid boundar
 
 The workstation reuses the paired points for other comments on that source page and DXF. Changing the native source clears them. Saved manual previews record the reviewer coordinates and both source hashes. The CLI rechecks the same fit, target membership and layer rules on approval. A consistent set of picks can still identify the wrong viewport, so inspect the matched geometry.
 
+To continue on another day or workstation, choose **Save comment location**. Open the original PDF, select any comment on the same page, supply the original DXF, then choose the JSON under **Reopen saved manual location**. Renamed copies work if the file contents match. Reopening restores the point pairs and recalculates the fit and targets for the current comment. Select the intended handle before previewing an edit.
+
 To reproduce the scanned piping example from the command line:
 
 ```bash
 seed=tests/fixtures/revision/footprint
 points=(--control 30,40:440,1300 --control 30,200:760,1780 --control 130,200:460,1980 --control 130,40:140,1500)
-cad-analyze locate-redline "$seed/piping-scan.pdf" "$seed/piping.dxf" --page 1 --slot 1 "${points[@]}"
-cad-analyze review-redline "$seed/piping-scan.pdf" "$seed/piping.dxf" --page 1 --slot 1 --registered-handle 3E "${points[@]}" --save-preview scan-move.json
+cad-analyze locate-redline "$seed/piping-scan.pdf" "$seed/piping.dxf" --page 1 --slot 1 "${points[@]}" --save-report registration.json
+cad-analyze locate-redline "$seed/piping-scan.pdf" "$seed/piping.dxf" --page 1 --slot 2 --registration registration.json
+cad-analyze review-redline "$seed/piping-scan.pdf" "$seed/piping.dxf" --page 1 --slot 1 --registered-handle 3E --registration registration.json --save-preview scan-move.json
 cad-analyze review-redline "$seed/piping-scan.pdf" "$seed/piping.dxf" --approve scan-move.json --output piping-from-scan.dxf
 ```
 
