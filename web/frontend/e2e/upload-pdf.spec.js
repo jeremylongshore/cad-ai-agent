@@ -628,7 +628,7 @@ test('register a scanned piping sheet with reviewer points and replay a native m
     const rect = el.getBoundingClientRect();
     return { x: p.x - rect.left - el.clientLeft, y: p.y - rect.top - el.clientTop };
   }) });
-  expect(Math.abs(Number(await picks.getByLabel('Sheet X', { exact: true }).inputValue()) - 130)).toBeLessThan(1.5);
+  await expect.poll(async () => Math.abs(parseFloat(await picks.getByLabel('Sheet X', { exact: true }).inputValue()) - 130)).toBeLessThan(1.5);
   const canvas = picks.locator('canvas');
   await expect(picks.locator('[title="Point 3"]')).toBeVisible();
   const fourth = await canvas.evaluate(el => {
@@ -640,7 +640,7 @@ test('register a scanned piping sheet with reviewer points and replay a native m
     return { x: pts[0][0] + pts[2][0] - pts[1][0], y: pts[0][1] + pts[2][1] - pts[1][1] };
   });
   await canvas.click({ position: fourth });
-  expect(Math.abs(Number(await picks.getByLabel('Model X', { exact: true }).inputValue()) - 140)).toBeLessThan(6);
+  await expect.poll(async () => Math.abs(parseFloat(await picks.getByLabel('Model X', { exact: true }).inputValue()) - 140)).toBeLessThan(6);
   await click('Add point pair');
   await click('Locate comment in model');
   await expect(panel.getByText('Comment corners mapped to model XY, clockwise from the displayed top left.')).toBeVisible({ timeout: 30000 });
