@@ -14,6 +14,8 @@ For PDF redline edits, replay the marked sheet and issued DXF in `tests/fixtures
 
 For PDF-to-model registration, use both comments in `tests/fixtures/revision/registration`. Compare the installed CLI and browser reports, check the four model corners against the grid, and verify that the partly outside comment has no mapped corners.
 
+For selection under a registered PDF comment, use `tests/fixtures/revision/footprint`. Verify the four candidate handles, the protected survey response, and the approved pipe endpoints. Replay the browser preview with the installed CLI and reopen both DXF copies.
+
 ## Working on a module
 
 Record the design, dependencies and acceptance checks in Beads before changing a module.

@@ -10,27 +10,29 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ezdxf.lldxf.const import DXFError
-from pydantic import BaseModel
+from pydantic import BaseModel, TypeAdapter
 
 from ..core.dxf_reader import load_dxf
 from ..core.edit_engine import EditEngine
-from ..core.pdf_markups import read_page_markups
+from ..core.pdf_markups import PageMarkups, read_page_markups
 from ..core.plan_converter import drawing_digest
-from ..core.redline_location import locate_redline
+from ..core.redline_location import locate_redline, locate_redline_snapshot
 from ..core.sheet_manifest import drawing_snapshot, save_sidecar
-from ..llm.redline import RedlinePreview, preview_redline
+from ..llm.redline import RedlinePreview, RegisteredRedlinePreview, preview_redline
 from ..models.config_schema import RuleConfig
 from ..settings import settings
 from .formatters import model_json
 
 
 class AppliedRedline(BaseModel):
-    preview: RedlinePreview
+    preview: RegisteredRedlinePreview | RedlinePreview
     output_sha256: str
     affected_handle: str
 
 
-def _apply(preview: RedlinePreview, drawing: Path, output: Path) -> AppliedRedline:
+def _apply(
+    preview: RedlinePreview | RegisteredRedlinePreview, drawing: Path, output: Path
+) -> AppliedRedline:
     if preview.status != "ready" or preview.operation is None:
         raise ValueError("The markup needs review and has no approved operation to apply.")
     if output.suffix.lower() != ".dxf":
@@ -56,29 +58,56 @@ def run_review_redline(args: Namespace) -> int:
             raise ValueError("Supply the original native DXF for edit review.")
         if args.approve:
             if not args.output or any(
-                x is not None for x in (args.page, args.slot, args.handle, args.save_preview)
+                x is not None
+                for x in (
+                    args.page,
+                    args.slot,
+                    args.handle,
+                    args.registered_handle,
+                    args.save_preview,
+                )
             ):
                 raise ValueError(
                     "Use --approve PREVIEW with --output NEW.dxf and no other selection."
                 )
             saved = json.loads(args.approve.read_bytes())
-            previous = RedlinePreview.model_validate(saved)
+            previous: RegisteredRedlinePreview | RedlinePreview = TypeAdapter(
+                RegisteredRedlinePreview | RedlinePreview
+            ).validate_python(saved)
+            registered = isinstance(previous, RegisteredRedlinePreview)
             page, slot, handle = previous.frame.page, previous.markup.slot, previous.selected_handle
         else:
             if args.page is None or args.slot is None or args.output:
                 raise ValueError(
                     "Preview requires --page and --slot. Use --approve to write a new DXF."
                 )
-            page, slot, handle = args.page, args.slot, args.handle
-        sheet = read_page_markups(args.pdf, page)
+            registered = args.registered_handle is not None
+            page, slot, handle = (
+                args.page,
+                args.slot,
+                args.registered_handle if registered else args.handle,
+            )
         with drawing_snapshot(args.drawing) as (snapshot, digest):
-            preview = preview_redline(
+            location = (
+                locate_redline_snapshot(args.pdf, snapshot, digest, page, slot)
+                if registered
+                else None
+            )
+            sheet = (
+                PageMarkups(frame=location.frame, markups=[location.markup])
+                if location
+                else read_page_markups(args.pdf, page)
+            )
+            direct = preview_redline(
                 sheet,
                 slot,
                 load_dxf(snapshot),
                 digest,
                 RuleConfig(protected_layers=settings.protected_layers),
                 handle,
+            )
+            preview = (
+                RegisteredRedlinePreview.from_location(direct, location) if location else direct
             )
             result: BaseModel = preview
             if args.approve:
@@ -118,7 +147,11 @@ def add_redline_command(sub) -> None:
     command.add_argument("drawing", type=Path, help="Native DXF to review")
     command.add_argument("--page", type=int, help="One-based PDF page number")
     command.add_argument("--slot", type=int, help="Annotation slot from pdf-markups")
-    command.add_argument("--handle", help="Select the intended native DXF handle")
+    selection = command.add_mutually_exclusive_group()
+    selection.add_argument(
+        "--registered-handle", help="Select a handle intersecting the registered comment"
+    )
+    selection.add_argument("--handle", help="Select the intended native DXF handle")
     command.add_argument(
         "--save-preview", type=Path, help="Save the source-bound proposal to new JSON"
     )

@@ -17,6 +17,7 @@ from shapely.geometry import Point as ShapePoint
 from ..models.pdf_page import PageFrame, Point
 from .pdf_markups import PdfMarkup, page_markups
 from .pdf_measure import open_pdf_page
+from .redline_targets import FootprintTarget, footprint_targets
 from .sheet_manifest import drawing_snapshot, pdf_display_transform
 from .units import drawing_unit_from_document
 
@@ -40,6 +41,8 @@ class RedlineLocation(BaseModel):
     duplicate_labels: list[str] = Field(default_factory=list)
     max_held_out_error_page_units: float | None = None
     model_corners: tuple[Point, Point, Point, Point] | None = None
+    targets: list[FootprintTarget] = Field(default_factory=list)
+    unreadable_target_handles: list[str] = Field(default_factory=list)
     message: str = ""
 
 
@@ -195,6 +198,10 @@ def _fit(report: RedlineLocation) -> None:
         native(right, bottom),
         native(left, bottom),
     )
+    if len(set(report.model_corners)) != 4 or not Polygon(report.model_corners).is_valid:
+        report.model_corners = None
+        report.message = "The mapped corners collapse at the precision of the native coordinates."
+        return
     report.status = "located"
     report.message = "Comment corners mapped to model XY, clockwise from the displayed top left."
 
@@ -202,13 +209,20 @@ def _fit(report: RedlineLocation) -> None:
 def locate_redline(pdf: Path, drawing: Path, page_number: int, slot: int) -> RedlineLocation:
     if drawing.suffix.lower() != ".dxf":
         raise ValueError("Choose the original native DXF.")
+    with drawing_snapshot(drawing) as (snapshot, digest):
+        return locate_redline_snapshot(pdf, snapshot, digest, page_number, slot)
+
+
+def locate_redline_snapshot(
+    pdf: Path, snapshot: Path, digest: str, page_number: int, slot: int
+) -> RedlineLocation:
+    """Use the same immutable DXF bytes for registration, target membership and preview."""
     with open_pdf_page(pdf, page_number) as (frame, page):
         markup = next((m for m in page_markups(frame, page).markups if m.slot == slot), None)
         if markup is None:
             raise ValueError(f"Page {page_number} has no review markup at slot {slot}.")
         plotted = _page_labels(page, frame)
-    with drawing_snapshot(drawing) as (snapshot, digest):
-        doc = ezdxf.readfile(snapshot)
+    doc = ezdxf.readfile(snapshot)
     report = RedlineLocation(
         frame=frame,
         markup=markup,
@@ -241,4 +255,8 @@ def locate_redline(pdf: Path, drawing: Path, page_number: int, slot: int) -> Red
                 ControlLabel(label=label, handle=handle, page_xy=plotted[label][0], model_xy=point)
             )
     _fit(report)
+    if report.model_corners:
+        report.targets, report.unreadable_target_handles = footprint_targets(
+            doc, report.model_corners
+        )
     return report
