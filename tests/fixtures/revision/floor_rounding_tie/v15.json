@@ -1,0 +1,130 @@
+{
+  "version": 15,
+  "unit": "ft",
+  "join_mm": 0.5,
+  "before": {
+    "filename": "issued.dxf",
+    "sha256": "0f2562ff61547a83267a85b0e62fe531692c4a325af0babe40814fabdc91bd20",
+    "layout": "Model",
+    "drawing_unit": "feet",
+    "excluded_paper_entities": 0,
+    "unmeasured_model_entities": {},
+    "unsupported_types_in_file": [],
+    "room_warnings": []
+  },
+  "after": {
+    "filename": "revised.dxf",
+    "sha256": "837947808c6afef6b4732a179c9b3667d706be47adcdb7393f402b832aec4252",
+    "layout": "Model",
+    "drawing_unit": "inches",
+    "excluded_paper_entities": 0,
+    "unmeasured_model_entities": {},
+    "unsupported_types_in_file": [],
+    "room_warnings": []
+  },
+  "rows": [
+    {
+      "row_id": "9c3d1279d665a52b1f4425b785d50277e9791e60e7eb775b0a5431ba5ef74215",
+      "category": "area",
+      "scope": "Room area at elevation 0 ft",
+      "unit": "sq_ft",
+      "before": 1100.28,
+      "after": 1100.29,
+      "delta": 0.01,
+      "status": "changed",
+      "before_items": [
+        {
+          "name": "Hallway (3ef2cbad)",
+          "category": "area",
+          "quantity": 1100.2849999999999,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "3ef2cbadfae6",
+          "entity_handles": [
+            "30"
+          ],
+          "notes": "Perimeter: 240.1 ft, floor elevation 0 ft, type basis: aspect_ratio"
+        }
+      ],
+      "after_items": [
+        {
+          "name": "Large Room (74f1c8e2)",
+          "category": "area",
+          "quantity": 366.76166666666666,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "74f1c8e20452",
+          "entity_handles": [
+            "30"
+          ],
+          "notes": "Perimeter: 93.4 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Large Room (0fc0441e)",
+          "category": "area",
+          "quantity": 366.76166666666666,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "0fc0441ee50e",
+          "entity_handles": [
+            "31"
+          ],
+          "notes": "Perimeter: 93.4 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        },
+        {
+          "name": "Large Room (ac4e9f82)",
+          "category": "area",
+          "quantity": 366.76166666666677,
+          "unit": "sq_ft",
+          "source_layer": null,
+          "zone_id": "ac4e9f8287e7",
+          "entity_handles": [
+            "32"
+          ],
+          "notes": "Perimeter: 93.4 ft, floor elevation 0 ft, type basis: area_sq_ft"
+        }
+      ],
+      "floor_elevation_mm": 0.0
+    },
+    {
+      "row_id": "504c307a5a3b86bfbc3ffe1d974af030ec2fbe26e52f2fa21e39a61e46c2ef58",
+      "category": "linear",
+      "scope": "WALLS",
+      "unit": "ft",
+      "before": 240.06,
+      "after": 280.06,
+      "delta": 40.0,
+      "status": "changed",
+      "before_items": [
+        {
+          "name": "Linear on 'WALLS'",
+          "category": "linear",
+          "quantity": 240.06,
+          "unit": "ft",
+          "source_layer": "WALLS",
+          "zone_id": null,
+          "entity_handles": [
+            "30"
+          ],
+          "notes": "1 segment(s)"
+        }
+      ],
+      "after_items": [
+        {
+          "name": "Linear on 'WALLS'",
+          "category": "linear",
+          "quantity": 280.06,
+          "unit": "ft",
+          "source_layer": "WALLS",
+          "zone_id": null,
+          "entity_handles": [
+            "30",
+            "31",
+            "32"
+          ],
+          "notes": "3 segment(s)"
+        }
+      ]
+    }
+  ]
+}

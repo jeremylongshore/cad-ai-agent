@@ -624,6 +624,19 @@ test('issue the measured floor total after a drawing is subdivided', { tag: '@se
   });
 });
 
+test('compare the same half-hundredth floor in feet and inches', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  await withQuantityPair(page, 'floor_rounding_tie', async dialog => {
+    const row = dialog.getByRole('row').filter({ hasText: 'Room area at elevation 0 ft' });
+    await expect(row.getByRole('cell', { name: '1100.28', exact: true })).toHaveCount(2);
+    await expect(row.getByRole('cell', { name: 'unchanged', exact: true })).toBeVisible();
+    const download = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download review packet' }).click();
+    const packet = info.outputPath('half-hundredth-floor.zip');
+    await (await download).saveAs(packet);
+    await info.attach('half-hundredth-floor.zip', { path: packet, contentType: 'application/zip' });
+  });
+});
+
 test('review an invalid room outline at its source', { tag: '@seeded-workstation' }, async ({ page }, info) => {
   await withQuantityPair(page, 'invalid_room', async (dialog, seeds) => {
     const area = dialog.getByRole('row').filter({ hasText: 'Detected room area' });
@@ -692,7 +705,7 @@ for (const trial of [
       await (await download).saveAs(target);
       await info.attach(trial.name + '-review.zip', { path: target, contentType: 'application/zip' });
       const review = JSON.parse(execFileSync('unzip', ['-p', target, 'review.json'], { encoding: 'utf8' }));
-      expect(review.schedule.version).toBe(15);
+      expect(review.schedule.version).toBe(16);
       const row = review.schedule.rows.find(r => r.category === 'area');
       expect([row.before, row.after, row.delta]).toEqual(trial.quantities);
       expect(row.after_items[0].entity_handles).toEqual(trial.handles);
@@ -737,7 +750,7 @@ test('review material changes by their native DXF layer and symbol names', { tag
 test('resume a historical quantity review after a measurement upgrade', { tag: '@seeded-workstation' }, async ({ page }, info) => {
   await withQuantityPair(page, 'table_names', async (dialog, seeds) => {
     const conduit = dialog.getByRole('row').filter({ hasText: 'Conduit · linear' });
-    await expect(dialog.getByText('Measurement version 15', { exact: true })).toBeVisible();
+    await expect(dialog.getByText('Measurement version 16', { exact: true })).toBeVisible();
     await expect(conduit.getByRole('cell').nth(3)).toHaveText('0');
 
     const original = path.join(seeds, 'review-v13.json');

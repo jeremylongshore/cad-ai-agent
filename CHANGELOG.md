@@ -59,6 +59,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Equivalent DXF floor areas in different drawing units now agree at a two-decimal rounding midpoint when neighboring floating-point values straddle it. Saved version 15 schedules retain their issued results.
+
 - DXF revision schedules now total room areas on each floor before rounding. Subdividing a floor can change its wall length while its floor area stays unchanged. Previously issued schedules replay with their recorded totals.
 
 - Reopen an older DXF quantity review in the workstation using the original drawing pair, including renamed copies. Source highlights, decisions and downloaded packets retain the measurement version on which the estimator signed off.

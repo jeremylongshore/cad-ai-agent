@@ -555,6 +555,8 @@ cad-analyze compare-takeoff before.dxf after.dxf --unit ft --output evidence.jso
 Both drawings need known DXF units. They may use different units. The report compares
 model-space drawn lengths by layer, direct block placements by block name,
 and detected room area by floor elevation. A positive delta means the revision gained quantity.
+Version 16 resolves half-hundredth floor areas consistently across drawing units. For example, 1,100.285 ft² rounds to 1,100.28 ft² and 1,100.295 ft² rounds to 1,100.30 ft². When the two neighboring representable area values straddle a rounding boundary, the schedule chooses the even hundredth. This rule applies only while that interval is narrower than 0.01 in the chosen area unit. Saved version 15 totals replay with their original rounding.
+
 Version 15 keeps each measured room’s area at full measurement precision in the schedule evidence. It sums those areas by floor, rounds each floor total to two decimal places in the requested unit, then subtracts the issued total from the revised total. For example, twenty rooms of 100.004 ft² each occupy 2,000.08 ft². Dividing a floor into those rooms leaves its area unchanged. Saved reviews made with version 14 or earlier still verify using their original rounding.
 
 Version 14 groups DXF layer and block references by their native table names. For example, lengths on `Conduit` and `CONDUIT` are added before rounding. Separately defined layers such as `Straße` and `STRASSE` keep their own quantities, source handles and review decisions. Reopening a saved schedule or packet from version 13 or earlier reproduces the original measurement rules. Create a fresh comparison from the drawings to use the updated grouping.
