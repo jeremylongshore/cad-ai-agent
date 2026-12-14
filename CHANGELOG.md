@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Preview native DXF edits from PDF comments in the workstation or with `cad-analyze review-redline`. Review duplicate handles, verify the marked sheet and drawing, then approve a separate edited copy.
+
 - Read and locate native review comments on the original PDF sheet. Export the page’s comments and highlighted bounds from the workstation or with `cad-analyze pdf-markups`.
 
 - Enter a printed dimension such as `2 400 mm` when calibrating a PDF. The browser and CLI convert it to the selected reference unit and save the normalized scale.

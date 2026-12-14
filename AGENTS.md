@@ -10,6 +10,8 @@ When changing native edit review, compare a mirrored arc with the downloaded DXF
 
 For layer protection changes, load the locked survey fixture and approve the adjacent coordination edit. Reopen the downloaded DXF and check both handles and the original layer lock.
 
+For PDF redline edits, replay the marked sheet and issued DXF in `tests/fixtures/revision/redline`. Verify a duplicate-label selection in the browser and installed CLI. Reopen the edited DXF and check the selected layout and both native handles.
+
 ## Working on a module
 
 Record the design, dependencies and acceptance checks in Beads before changing a module.

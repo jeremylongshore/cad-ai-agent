@@ -3124,6 +3124,22 @@ async def pdf_source_markups(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.post("/api/pdf/redline")
+def pdf_redline(
+    session_id: str = Form(...),
+    drawing: UploadFile = File(...),
+    page: int | None = Form(None, ge=1),
+    slot: int | None = Form(None, ge=1),
+    handle: str | None = Form(None, max_length=64),
+    approved: UploadFile | None = File(None),
+    user: dict = Depends(get_user),
+):
+    from .redline import review_native_edit
+
+    source, _ = _session_pdf(session_id, user["uid"])
+    return review_native_edit(source, drawing, page, slot, handle, approved)
+
+
 @app.post("/api/pdf/label")
 async def pdf_label(
     body: PdfLabelRequest, user: dict = Depends(get_user)

@@ -185,6 +185,23 @@ The **Source PDF** tab opens the first page, including scanned content. Use the 
 
 Choose **Review markups** to read native PDF comments on the selected page. **Show on sheet** highlights the comment’s rectangle, including on cropped or rotated sheets. Comments outside the visible crop remain in the list. **Save markup list** downloads the comments, page coordinates and original file’s SHA-256. To reproduce that JSON locally, run `cad-analyze pdf-markups drawing.pdf --page 2` with the `convert` extra installed. Flattened redlines are part of the sheet image and have no native comment to list.
 
+#### Apply a PDF comment to a native DXF
+
+On **Source PDF**, choose **Review markups**, then **Show on sheet** beside the comment. Under **Native DXF edit**, choose the original DXF and select **Preview edit**. For duplicate labels, compare their handles, layouts and coordinates, choose the intended one, and preview again. **Save edit preview** downloads the evidence. **Approve and download DXF** rechecks both original files and downloads a new drawing.
+
+The offline reviewer accepts a complete comment such as `rename STORE to ARCHIVE`, `move 31 by (8, -3)`, or `add line from (5, 5) to (25, 15) on layer "Plan"`. Moves use native XY offsets in the target layout. Line placement uses model-space coordinates on an existing layer. The PDF rectangle identifies the source comment. Coordinates for the new geometry come from the comment itself. Protected targets, ambiguous labels and instructions without sufficient placement information stay in review.
+
+To try the included [marked sheet](tests/fixtures/revision/redline/comments.pdf) and [native drawing](tests/fixtures/revision/redline/issued.dxf) from the repository root, run:
+
+```bash
+seed=tests/fixtures/revision/redline
+cad-analyze review-redline "$seed/comments.pdf" "$seed/issued.dxf" --page 2 --slot 1 --save-preview store-preview.json
+cad-analyze review-redline "$seed/comments.pdf" "$seed/issued.dxf" --approve store-preview.json --output reviewed.dxf
+```
+
+The first command proposes renaming handle `32` from STORE to ARCHIVE. The second writes the new DXF and prints a receipt with its SHA-256 and affected handle. To resolve the duplicate TAG on the Detail layout, use `--page 2 --slot 2 --handle 39` when previewing. Exit status 0 means ready or applied, 1 means the markup needs review, and 2 indicates an input or replay error. Existing output files are preserved.
+
+
 
 A new working DXF carries its PDF import status when geometry is missing or coverage
 could not be assessed. Automatic whole-drawing takeoff then asks for source review.

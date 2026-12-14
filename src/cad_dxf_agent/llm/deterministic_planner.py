@@ -90,8 +90,8 @@ _NAMED_RENAME = re.compile(
 )
 
 
-def named_label_request(prompt: str, drawing: dict) -> ChangeSet | None:
-    """Resolve the one native label that a single explicit rename can affect."""
+def parse_label_rename(prompt: str) -> tuple[str, str, str | None] | None:
+    """Read the original, replacement and optionally preserved label from a complete rename."""
     match = _NAMED_RENAME.fullmatch(prompt.strip())
     # A bare pronoun or noun can refer to a selection or an earlier chat turn.
     if not match or match["source"].casefold() in {
@@ -108,8 +108,16 @@ def named_label_request(prompt: str, drawing: dict) -> ChangeSet | None:
         value = match[group]
         return value[1:-1] if value.startswith(('"', "'")) else value
 
-    source = literal("source")
-    if match["keep"] and literal("keep") == source:
+    return literal("source"), literal("new"), literal("keep") if match["keep"] else None
+
+
+def named_label_request(prompt: str, drawing: dict) -> ChangeSet | None:
+    """Resolve the one native label that a single explicit rename can affect."""
+    rename = parse_label_rename(prompt)
+    if rename is None:
+        return None
+    source, replacement, preserved = rename
+    if preserved == source:
         return ChangeSet(
             clarification_required=True,
             prompt=prompt,
@@ -137,7 +145,7 @@ def named_label_request(prompt: str, drawing: dict) -> ChangeSet | None:
                 op_type=OpType.EDIT_TEXT,
                 target_handle=matches[0]["handle"],
                 target_space=matches[0].get("space", "Model"),
-                params={"new_text": literal("new")},
+                params={"new_text": replacement},
             )
         ],
     )
