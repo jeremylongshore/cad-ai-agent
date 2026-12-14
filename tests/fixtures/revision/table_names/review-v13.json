@@ -1,0 +1,1896 @@
+{
+  "review_version": 1,
+  "schedule": {
+    "version": 13,
+    "unit": "ft",
+    "join_mm": 0.5,
+    "before": {
+      "filename": "issued.dxf",
+      "sha256": "58e0faeae4ef2e92f640e81c582ce9a43f3a3e8c9019a7e346a851f277c0b6d6",
+      "layout": "Model",
+      "drawing_unit": "feet",
+      "excluded_paper_entities": 0,
+      "unmeasured_model_entities": {},
+      "unsupported_types_in_file": [],
+      "room_warnings": []
+    },
+    "after": {
+      "filename": "revised.dxf",
+      "sha256": "7724e30b8c5c41c507f53203df50ce2abaa2c1bdab35dfec134eec060fc567f5",
+      "layout": "Model",
+      "drawing_unit": "feet",
+      "excluded_paper_entities": 0,
+      "unmeasured_model_entities": {},
+      "unsupported_types_in_file": [],
+      "room_warnings": []
+    },
+    "rows": [
+      {
+        "row_id": "35552b5ff5dff820ecb3a3e25fca2655a93b0aa236a02a30f4b448ad9c17e72e",
+        "category": "linear",
+        "scope": "Conduit",
+        "unit": "ft",
+        "before": 128.0,
+        "after": 128.51,
+        "delta": 0.51,
+        "status": "changed",
+        "before_items": [
+          {
+            "name": "Linear on 'CONDUIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CONDUIT",
+            "zone_id": null,
+            "entity_handles": [
+              "BD"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CONDUIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CONDUIt",
+            "zone_id": null,
+            "entity_handles": [
+              "BC"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CONDUiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CONDUiT",
+            "zone_id": null,
+            "entity_handles": [
+              "BB"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CONDUit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CONDUit",
+            "zone_id": null,
+            "entity_handles": [
+              "BA"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CONDuIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CONDuIT",
+            "zone_id": null,
+            "entity_handles": [
+              "B9"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CONDuIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CONDuIt",
+            "zone_id": null,
+            "entity_handles": [
+              "B8"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CONDuiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CONDuiT",
+            "zone_id": null,
+            "entity_handles": [
+              "B7"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CONDuit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CONDuit",
+            "zone_id": null,
+            "entity_handles": [
+              "B6"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CONdUIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CONdUIT",
+            "zone_id": null,
+            "entity_handles": [
+              "B5"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CONdUIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CONdUIt",
+            "zone_id": null,
+            "entity_handles": [
+              "B4"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CONdUiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CONdUiT",
+            "zone_id": null,
+            "entity_handles": [
+              "B3"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CONdUit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CONdUit",
+            "zone_id": null,
+            "entity_handles": [
+              "B2"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CONduIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CONduIT",
+            "zone_id": null,
+            "entity_handles": [
+              "B1"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CONduIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CONduIt",
+            "zone_id": null,
+            "entity_handles": [
+              "B0"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CONduiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CONduiT",
+            "zone_id": null,
+            "entity_handles": [
+              "AF"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CONduit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CONduit",
+            "zone_id": null,
+            "entity_handles": [
+              "AE"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'COnDUIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "COnDUIT",
+            "zone_id": null,
+            "entity_handles": [
+              "AD"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'COnDUIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "COnDUIt",
+            "zone_id": null,
+            "entity_handles": [
+              "AC"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'COnDUiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "COnDUiT",
+            "zone_id": null,
+            "entity_handles": [
+              "AB"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'COnDUit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "COnDUit",
+            "zone_id": null,
+            "entity_handles": [
+              "AA"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'COnDuIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "COnDuIT",
+            "zone_id": null,
+            "entity_handles": [
+              "A9"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'COnDuIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "COnDuIt",
+            "zone_id": null,
+            "entity_handles": [
+              "A8"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'COnDuiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "COnDuiT",
+            "zone_id": null,
+            "entity_handles": [
+              "A7"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'COnDuit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "COnDuit",
+            "zone_id": null,
+            "entity_handles": [
+              "A6"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'COndUIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "COndUIT",
+            "zone_id": null,
+            "entity_handles": [
+              "A5"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'COndUIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "COndUIt",
+            "zone_id": null,
+            "entity_handles": [
+              "A4"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'COndUiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "COndUiT",
+            "zone_id": null,
+            "entity_handles": [
+              "A3"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'COndUit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "COndUit",
+            "zone_id": null,
+            "entity_handles": [
+              "A2"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'COnduIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "COnduIT",
+            "zone_id": null,
+            "entity_handles": [
+              "A1"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'COnduIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "COnduIt",
+            "zone_id": null,
+            "entity_handles": [
+              "A0"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'COnduiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "COnduiT",
+            "zone_id": null,
+            "entity_handles": [
+              "9F"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'COnduit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "COnduit",
+            "zone_id": null,
+            "entity_handles": [
+              "9E"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CoNDUIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CoNDUIT",
+            "zone_id": null,
+            "entity_handles": [
+              "9D"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CoNDUIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CoNDUIt",
+            "zone_id": null,
+            "entity_handles": [
+              "9C"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CoNDUiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CoNDUiT",
+            "zone_id": null,
+            "entity_handles": [
+              "9B"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CoNDUit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CoNDUit",
+            "zone_id": null,
+            "entity_handles": [
+              "9A"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CoNDuIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CoNDuIT",
+            "zone_id": null,
+            "entity_handles": [
+              "99"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CoNDuIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CoNDuIt",
+            "zone_id": null,
+            "entity_handles": [
+              "98"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CoNDuiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CoNDuiT",
+            "zone_id": null,
+            "entity_handles": [
+              "97"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CoNDuit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CoNDuit",
+            "zone_id": null,
+            "entity_handles": [
+              "96"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CoNdUIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CoNdUIT",
+            "zone_id": null,
+            "entity_handles": [
+              "95"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CoNdUIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CoNdUIt",
+            "zone_id": null,
+            "entity_handles": [
+              "94"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CoNdUiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CoNdUiT",
+            "zone_id": null,
+            "entity_handles": [
+              "93"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CoNdUit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CoNdUit",
+            "zone_id": null,
+            "entity_handles": [
+              "92"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CoNduIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CoNduIT",
+            "zone_id": null,
+            "entity_handles": [
+              "91"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CoNduIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CoNduIt",
+            "zone_id": null,
+            "entity_handles": [
+              "90"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CoNduiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CoNduiT",
+            "zone_id": null,
+            "entity_handles": [
+              "8F"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CoNduit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CoNduit",
+            "zone_id": null,
+            "entity_handles": [
+              "8E"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'ConDUIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "ConDUIT",
+            "zone_id": null,
+            "entity_handles": [
+              "8D"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'ConDUIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "ConDUIt",
+            "zone_id": null,
+            "entity_handles": [
+              "8C"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'ConDUiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "ConDUiT",
+            "zone_id": null,
+            "entity_handles": [
+              "8B"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'ConDUit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "ConDUit",
+            "zone_id": null,
+            "entity_handles": [
+              "8A"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'ConDuIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "ConDuIT",
+            "zone_id": null,
+            "entity_handles": [
+              "89"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'ConDuIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "ConDuIt",
+            "zone_id": null,
+            "entity_handles": [
+              "88"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'ConDuiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "ConDuiT",
+            "zone_id": null,
+            "entity_handles": [
+              "87"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'ConDuit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "ConDuit",
+            "zone_id": null,
+            "entity_handles": [
+              "86"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CondUIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CondUIT",
+            "zone_id": null,
+            "entity_handles": [
+              "85"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CondUIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CondUIt",
+            "zone_id": null,
+            "entity_handles": [
+              "84"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CondUiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CondUiT",
+            "zone_id": null,
+            "entity_handles": [
+              "83"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'CondUit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "CondUit",
+            "zone_id": null,
+            "entity_handles": [
+              "82"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'ConduIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "ConduIT",
+            "zone_id": null,
+            "entity_handles": [
+              "81"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'ConduIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "ConduIt",
+            "zone_id": null,
+            "entity_handles": [
+              "80"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'ConduiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "ConduiT",
+            "zone_id": null,
+            "entity_handles": [
+              "7F"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'Conduit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "Conduit",
+            "zone_id": null,
+            "entity_handles": [
+              "7E"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cONDUIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cONDUIT",
+            "zone_id": null,
+            "entity_handles": [
+              "7D"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cONDUIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cONDUIt",
+            "zone_id": null,
+            "entity_handles": [
+              "7C"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cONDUiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cONDUiT",
+            "zone_id": null,
+            "entity_handles": [
+              "7B"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cONDUit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cONDUit",
+            "zone_id": null,
+            "entity_handles": [
+              "7A"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cONDuIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cONDuIT",
+            "zone_id": null,
+            "entity_handles": [
+              "79"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cONDuIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cONDuIt",
+            "zone_id": null,
+            "entity_handles": [
+              "78"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cONDuiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cONDuiT",
+            "zone_id": null,
+            "entity_handles": [
+              "77"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cONDuit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cONDuit",
+            "zone_id": null,
+            "entity_handles": [
+              "76"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cONdUIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cONdUIT",
+            "zone_id": null,
+            "entity_handles": [
+              "75"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cONdUIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cONdUIt",
+            "zone_id": null,
+            "entity_handles": [
+              "74"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cONdUiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cONdUiT",
+            "zone_id": null,
+            "entity_handles": [
+              "73"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cONdUit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cONdUit",
+            "zone_id": null,
+            "entity_handles": [
+              "72"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cONduIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cONduIT",
+            "zone_id": null,
+            "entity_handles": [
+              "71"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cONduIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cONduIt",
+            "zone_id": null,
+            "entity_handles": [
+              "70"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cONduiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cONduiT",
+            "zone_id": null,
+            "entity_handles": [
+              "6F"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cONduit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cONduit",
+            "zone_id": null,
+            "entity_handles": [
+              "6E"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cOnDUIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cOnDUIT",
+            "zone_id": null,
+            "entity_handles": [
+              "6D"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cOnDUIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cOnDUIt",
+            "zone_id": null,
+            "entity_handles": [
+              "6C"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cOnDUiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cOnDUiT",
+            "zone_id": null,
+            "entity_handles": [
+              "6B"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cOnDUit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cOnDUit",
+            "zone_id": null,
+            "entity_handles": [
+              "6A"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cOnDuIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cOnDuIT",
+            "zone_id": null,
+            "entity_handles": [
+              "69"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cOnDuIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cOnDuIt",
+            "zone_id": null,
+            "entity_handles": [
+              "68"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cOnDuiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cOnDuiT",
+            "zone_id": null,
+            "entity_handles": [
+              "67"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cOnDuit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cOnDuit",
+            "zone_id": null,
+            "entity_handles": [
+              "66"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cOndUIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cOndUIT",
+            "zone_id": null,
+            "entity_handles": [
+              "65"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cOndUIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cOndUIt",
+            "zone_id": null,
+            "entity_handles": [
+              "64"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cOndUiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cOndUiT",
+            "zone_id": null,
+            "entity_handles": [
+              "63"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cOndUit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cOndUit",
+            "zone_id": null,
+            "entity_handles": [
+              "62"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cOnduIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cOnduIT",
+            "zone_id": null,
+            "entity_handles": [
+              "61"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cOnduIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cOnduIt",
+            "zone_id": null,
+            "entity_handles": [
+              "60"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cOnduiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cOnduiT",
+            "zone_id": null,
+            "entity_handles": [
+              "5F"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'cOnduit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "cOnduit",
+            "zone_id": null,
+            "entity_handles": [
+              "5E"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'coNDUIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "coNDUIT",
+            "zone_id": null,
+            "entity_handles": [
+              "5D"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'coNDUIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "coNDUIt",
+            "zone_id": null,
+            "entity_handles": [
+              "5C"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'coNDUiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "coNDUiT",
+            "zone_id": null,
+            "entity_handles": [
+              "5B"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'coNDUit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "coNDUit",
+            "zone_id": null,
+            "entity_handles": [
+              "5A"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'coNDuIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "coNDuIT",
+            "zone_id": null,
+            "entity_handles": [
+              "59"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'coNDuIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "coNDuIt",
+            "zone_id": null,
+            "entity_handles": [
+              "58"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'coNDuiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "coNDuiT",
+            "zone_id": null,
+            "entity_handles": [
+              "57"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'coNDuit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "coNDuit",
+            "zone_id": null,
+            "entity_handles": [
+              "56"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'coNdUIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "coNdUIT",
+            "zone_id": null,
+            "entity_handles": [
+              "55"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'coNdUIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "coNdUIt",
+            "zone_id": null,
+            "entity_handles": [
+              "54"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'coNdUiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "coNdUiT",
+            "zone_id": null,
+            "entity_handles": [
+              "53"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'coNdUit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "coNdUit",
+            "zone_id": null,
+            "entity_handles": [
+              "52"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'coNduIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "coNduIT",
+            "zone_id": null,
+            "entity_handles": [
+              "51"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'coNduIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "coNduIt",
+            "zone_id": null,
+            "entity_handles": [
+              "50"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'coNduiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "coNduiT",
+            "zone_id": null,
+            "entity_handles": [
+              "4F"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'coNduit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "coNduit",
+            "zone_id": null,
+            "entity_handles": [
+              "4E"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'conDUIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "conDUIT",
+            "zone_id": null,
+            "entity_handles": [
+              "4D"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'conDUIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "conDUIt",
+            "zone_id": null,
+            "entity_handles": [
+              "4C"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'conDUiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "conDUiT",
+            "zone_id": null,
+            "entity_handles": [
+              "4B"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'conDUit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "conDUit",
+            "zone_id": null,
+            "entity_handles": [
+              "4A"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'conDuIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "conDuIT",
+            "zone_id": null,
+            "entity_handles": [
+              "49"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'conDuIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "conDuIt",
+            "zone_id": null,
+            "entity_handles": [
+              "48"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'conDuiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "conDuiT",
+            "zone_id": null,
+            "entity_handles": [
+              "47"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'conDuit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "conDuit",
+            "zone_id": null,
+            "entity_handles": [
+              "46"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'condUIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "condUIT",
+            "zone_id": null,
+            "entity_handles": [
+              "45"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'condUIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "condUIt",
+            "zone_id": null,
+            "entity_handles": [
+              "44"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'condUiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "condUiT",
+            "zone_id": null,
+            "entity_handles": [
+              "43"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'condUit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "condUit",
+            "zone_id": null,
+            "entity_handles": [
+              "42"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'conduIT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "conduIT",
+            "zone_id": null,
+            "entity_handles": [
+              "41"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'conduIt'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "conduIt",
+            "zone_id": null,
+            "entity_handles": [
+              "40"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'conduiT'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "conduiT",
+            "zone_id": null,
+            "entity_handles": [
+              "3F"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'conduit'",
+            "category": "linear",
+            "quantity": 1.0,
+            "unit": "ft",
+            "source_layer": "conduit",
+            "zone_id": null,
+            "entity_handles": [
+              "3E"
+            ],
+            "notes": "1 segment(s)"
+          }
+        ],
+        "after_items": [
+          {
+            "name": "Linear on 'Conduit'",
+            "category": "linear",
+            "quantity": 128.51,
+            "unit": "ft",
+            "source_layer": "Conduit",
+            "zone_id": null,
+            "entity_handles": [
+              "3E",
+              "3F",
+              "40",
+              "41",
+              "42",
+              "43",
+              "44",
+              "45",
+              "46",
+              "47",
+              "48",
+              "49",
+              "4A",
+              "4B",
+              "4C",
+              "4D",
+              "4E",
+              "4F",
+              "50",
+              "51",
+              "52",
+              "53",
+              "54",
+              "55",
+              "56",
+              "57",
+              "58",
+              "59",
+              "5A",
+              "5B",
+              "5C",
+              "5D",
+              "5E",
+              "5F",
+              "60",
+              "61",
+              "62",
+              "63",
+              "64",
+              "65",
+              "66",
+              "67",
+              "68",
+              "69",
+              "6A",
+              "6B",
+              "6C",
+              "6D",
+              "6E",
+              "6F",
+              "70",
+              "71",
+              "72",
+              "73",
+              "74",
+              "75",
+              "76",
+              "77",
+              "78",
+              "79",
+              "7A",
+              "7B",
+              "7C",
+              "7D",
+              "7E",
+              "7F",
+              "80",
+              "81",
+              "82",
+              "83",
+              "84",
+              "85",
+              "86",
+              "87",
+              "88",
+              "89",
+              "8A",
+              "8B",
+              "8C",
+              "8D",
+              "8E",
+              "8F",
+              "90",
+              "91",
+              "92",
+              "93",
+              "94",
+              "95",
+              "96",
+              "97",
+              "98",
+              "99",
+              "9A",
+              "9B",
+              "9C",
+              "9D",
+              "9E",
+              "9F",
+              "A0",
+              "A1",
+              "A2",
+              "A3",
+              "A4",
+              "A5",
+              "A6",
+              "A7",
+              "A8",
+              "A9",
+              "AA",
+              "AB",
+              "AC",
+              "AD",
+              "AE",
+              "AF",
+              "B0",
+              "B1",
+              "B2",
+              "B3",
+              "B4",
+              "B5",
+              "B6",
+              "B7",
+              "B8",
+              "B9",
+              "BA",
+              "BB",
+              "BC",
+              "BD"
+            ],
+            "notes": "128 segment(s)"
+          }
+        ]
+      },
+      {
+        "row_id": "4919acd073cb63a9af964fd49c62a786c2b1a268e5de30c064c59c76ce6cc16a",
+        "category": "linear",
+        "scope": "STRASSE",
+        "unit": "ft",
+        "before": 30.0,
+        "after": 30.0,
+        "delta": 0.0,
+        "status": "unchanged",
+        "before_items": [
+          {
+            "name": "Linear on 'STRASSE'",
+            "category": "linear",
+            "quantity": 20.0,
+            "unit": "ft",
+            "source_layer": "STRASSE",
+            "zone_id": null,
+            "entity_handles": [
+              "BF"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'Straße'",
+            "category": "linear",
+            "quantity": 10.0,
+            "unit": "ft",
+            "source_layer": "Straße",
+            "zone_id": null,
+            "entity_handles": [
+              "BE"
+            ],
+            "notes": "1 segment(s)"
+          }
+        ],
+        "after_items": [
+          {
+            "name": "Linear on 'STRASSE'",
+            "category": "linear",
+            "quantity": 15.0,
+            "unit": "ft",
+            "source_layer": "STRASSE",
+            "zone_id": null,
+            "entity_handles": [
+              "BF"
+            ],
+            "notes": "1 segment(s)"
+          },
+          {
+            "name": "Linear on 'Straße'",
+            "category": "linear",
+            "quantity": 15.0,
+            "unit": "ft",
+            "source_layer": "Straße",
+            "zone_id": null,
+            "entity_handles": [
+              "BE"
+            ],
+            "notes": "1 segment(s)"
+          }
+        ]
+      },
+      {
+        "row_id": "c3494b48e5f59bcaa849cecf30d81fc107259d45a15668444818a67ed8139fd7",
+        "category": "symbol",
+        "scope": "Maße",
+        "unit": "ea",
+        "before": 2.0,
+        "after": 2.0,
+        "delta": 0.0,
+        "status": "unchanged",
+        "before_items": [
+          {
+            "name": "MASSE",
+            "category": "symbol",
+            "quantity": 1.0,
+            "unit": "ea",
+            "source_layer": "0",
+            "zone_id": null,
+            "entity_handles": [
+              "C6"
+            ],
+            "notes": "Block inserts across 1 layer(s)"
+          },
+          {
+            "name": "Maße",
+            "category": "symbol",
+            "quantity": 1.0,
+            "unit": "ea",
+            "source_layer": "0",
+            "zone_id": null,
+            "entity_handles": [
+              "C4"
+            ],
+            "notes": "Block inserts across 1 layer(s)"
+          }
+        ],
+        "after_items": [
+          {
+            "name": "Maße",
+            "category": "symbol",
+            "quantity": 2.0,
+            "unit": "ea",
+            "source_layer": "0",
+            "zone_id": null,
+            "entity_handles": [
+              "C4",
+              "C6"
+            ],
+            "notes": "Block inserts across 1 layer(s)"
+          }
+        ]
+      },
+      {
+        "row_id": "0a3cba9f679713bdc846a864d07d60ad98c9c1078979a1669f4e9d04be6366c0",
+        "category": "symbol",
+        "scope": "Valve",
+        "unit": "ea",
+        "before": 2.0,
+        "after": 2.0,
+        "delta": 0.0,
+        "status": "unchanged",
+        "before_items": [
+          {
+            "name": "Valve",
+            "category": "symbol",
+            "quantity": 1.0,
+            "unit": "ea",
+            "source_layer": "0",
+            "zone_id": null,
+            "entity_handles": [
+              "C0"
+            ],
+            "notes": "Block inserts across 1 layer(s)"
+          },
+          {
+            "name": "vALvE",
+            "category": "symbol",
+            "quantity": 1.0,
+            "unit": "ea",
+            "source_layer": "0",
+            "zone_id": null,
+            "entity_handles": [
+              "C2"
+            ],
+            "notes": "Block inserts across 1 layer(s)"
+          }
+        ],
+        "after_items": [
+          {
+            "name": "Valve",
+            "category": "symbol",
+            "quantity": 1.0,
+            "unit": "ea",
+            "source_layer": "0",
+            "zone_id": null,
+            "entity_handles": [
+              "C0"
+            ],
+            "notes": "Block inserts across 1 layer(s)"
+          },
+          {
+            "name": "vALvE",
+            "category": "symbol",
+            "quantity": 1.0,
+            "unit": "ea",
+            "source_layer": "0",
+            "zone_id": null,
+            "entity_handles": [
+              "C2"
+            ],
+            "notes": "Block inserts across 1 layer(s)"
+          }
+        ]
+      }
+    ]
+  },
+  "schedule_sha256": "d07a4dd53601a8261bf5442e53b2a609d5afcc7d2385047ac821e9ccec7188ea",
+  "actions": []
+}

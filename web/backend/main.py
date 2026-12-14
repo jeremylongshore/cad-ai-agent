@@ -1250,12 +1250,7 @@ def _library_original(store: DocumentStore, uid: str, doc_id: str, role: str) ->
     return document, data
 
 
-def _library_quantity_review(body: LibraryQuantitiesRequest, uid: str, work: Path) -> QuantityReview:
-    from ezdxf.lldxf.const import DXFError
-
-    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
-    from cad_dxf_agent.core.takeoff_review import schedule_digest
-
+def _stage_quantity_originals(body: LibraryQuantitiesRequest, uid: str, work: Path) -> list[str]:
     store = _get_document_store()
     names = []
     for role, doc_id, local in (
@@ -1267,7 +1262,16 @@ def _library_quantity_review(body: LibraryQuantitiesRequest, uid: str, work: Pat
             raise HTTPException(422, f"{role} must be an original DXF for quantity measurement")
         (work / local).write_bytes(data)
         names.append(doc.filename)
+    return names
 
+
+def _library_quantity_review(body: LibraryQuantitiesRequest, uid: str, work: Path) -> QuantityReview:
+    from ezdxf.lldxf.const import DXFError
+
+    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+    from cad_dxf_agent.core.takeoff_review import schedule_digest
+
+    names = _stage_quantity_originals(body, uid, work)
     try:
         schedule = compare_takeoff(work / "before.dxf", work / "after.dxf", unit=body.unit)
     except (ValueError, DXFError) as exc:
@@ -1284,18 +1288,27 @@ def library_quantities(body: LibraryQuantitiesRequest, user: dict = Depends(get_
 
 
 def _bound_library_review(body: LibraryReviewSource, uid: str, work: Path) -> QuantityReview:
-    fresh = _library_quantity_review(body, uid, work)
-    if fresh.schedule_sha256 != body.schedule_sha256:
-        raise HTTPException(409, "The quantity schedule changed. Measure the pair again.")
+    from cad_dxf_agent.core.takeoff_review import verified_source_drawings
+
     if body.review_json is None:
+        fresh = _library_quantity_review(body, uid, work)
+        if fresh.schedule_sha256 != body.schedule_sha256:
+            raise HTTPException(409, "The quantity schedule changed. Measure the pair again.")
         return fresh
     try:
         saved = QuantityReview.model_validate_json(body.review_json)
     except ValidationError as exc:
         raise HTTPException(422, exc.errors(include_input=False)[0]["msg"]) from exc
-    if saved.schedule_sha256 != fresh.schedule_sha256:
+    if saved.schedule_sha256 != body.schedule_sha256:
         raise HTTPException(409, "This review belongs to a different quantity schedule.")
-    return saved
+    if saved.schedule.unit != body.unit:
+        raise HTTPException(409, f"Measure the pair in {saved.schedule.unit} to open this review.")
+    _stage_quantity_originals(body, uid, work)
+    try:
+        with verified_source_drawings(saved, work / "before.dxf", work / "after.dxf"):
+            return saved
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 @app.post("/api/documents/quantities/review")

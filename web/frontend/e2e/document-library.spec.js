@@ -713,3 +713,56 @@ test('review material changes by their native DXF layer and symbol names', { tag
     await info.attach('table-names-review.zip', { path: target, contentType: 'application/zip' });
   });
 });
+
+test('resume a historical quantity review after a measurement upgrade', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  await withQuantityPair(page, 'table_names', async (dialog, seeds) => {
+    const conduit = dialog.getByRole('row').filter({ hasText: 'Conduit · linear' });
+    await expect(dialog.getByText('Measurement version 14', { exact: true })).toBeVisible();
+    await expect(conduit.getByRole('cell').nth(3)).toHaveText('0');
+
+    const original = path.join(seeds, 'review-v13.json');
+    const openReview = dialog.getByLabel('Open review JSON');
+    await openReview.setInputFiles(original);
+    await expect(dialog.getByText('Measurement version 13', { exact: true })).toBeVisible();
+    await expect(conduit.getByRole('cell').nth(3)).toHaveText('+0.51');
+    await expect(dialog.getByText('issued.dxf → revised.dxf', { exact: true })).toBeVisible();
+
+    const reviewRow = conduit.getByRole('button', { name: 'Review Conduit · linear' });
+    await reviewRow.click();
+    const editor = dialog.getByRole('form', { name: 'Row decision' });
+    await editor.getByRole('button', { name: 'Inspect source drawings' }).click();
+    await expect(editor.getByRole('img', { name: /Before model-space view of Conduit/ })).toBeVisible();
+    await expect(editor.getByText('Contributing and unmeasured source handles (128)')).toBeVisible();
+    await editor.getByRole('button', { name: 'After', exact: true }).click();
+    await expect(editor.getByRole('img', { name: /After model-space view of Conduit/ })).toBeVisible();
+    await expect(editor.getByText('Contributing and unmeasured source handles (128)')).toBeVisible();
+    await info.attach('historical-source', { body: await page.screenshot(), contentType: 'image/png' });
+    await editor.getByLabel('Decision', { exact: true }).selectOption('corrected');
+    await editor.getByLabel('Reviewer', { exact: true }).fill('Seeded estimator');
+    await editor.getByLabel('Corrected before (ft)').fill('128.51');
+    await editor.getByLabel('Corrected after (ft)').fill('128.51');
+    await editor.getByLabel('Reason for correction').fill('Both originals contain the same conduit.');
+    await editor.getByLabel('Minutes spent (optional)').fill('2');
+    await editor.getByRole('button', { name: 'Record decision' }).click();
+    await expect(reviewRow).toHaveText('corrected');
+
+    const saving = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download review JSON' }).click();
+    const saved = info.outputPath('continued-review.json');
+    await (await saving).saveAs(saved);
+    await openReview.setInputFiles(original);
+    await expect(reviewRow).toHaveText('Pending');
+    await openReview.setInputFiles(saved);
+    await expect(reviewRow).toHaveText('corrected');
+    const altered = JSON.parse(fs.readFileSync(saved, 'utf8'));
+    altered.schedule.rows[0].delta = 27;
+    await openReview.setInputFiles({ name: 'incorrect.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(altered)) });
+    await expect(dialog.getByRole('alert')).toContainText('quantity schedule has changed');
+    await expect(reviewRow).toHaveText('corrected');
+    const downloading = page.waitForEvent('download');
+    await dialog.getByRole('button', { name: 'Download review packet' }).click();
+    const packet = info.outputPath('continued-v13.zip');
+    await (await downloading).saveAs(packet);
+    await info.attach('continued-v13.zip', { path: packet, contentType: 'application/zip' });
+  });
+});

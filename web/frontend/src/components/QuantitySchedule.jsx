@@ -53,9 +53,10 @@ export default function QuantitySchedule({ serialized, onReview, masterId, revis
     setBusy(true);
     setError('');
     try {
+      const evidence = file ? await file.text() : serialized;
       const result = await measureLibraryPair(masterId, revisionId, schedule.unit, operation, {
-        schedule_sha256: review.schedule_sha256,
-        review_json: file ? await file.text() : serialized,
+        schedule_sha256: file ? JSON.parse(evidence).schedule_sha256 : review.schedule_sha256,
+        review_json: evidence,
         ...(action && { action }),
       });
       if (operation === '/packet') {
@@ -63,6 +64,7 @@ export default function QuantitySchedule({ serialized, onReview, masterId, revis
       } else {
         onReview(result);
         setRowId(null);
+        if (file) setPage(0);
       }
       setDirty(Boolean(action));
     } catch (err) {
@@ -81,6 +83,7 @@ export default function QuantitySchedule({ serialized, onReview, masterId, revis
     <section className="quantity-schedule" aria-label="Measured quantities">
       <h3>Quantity schedule</h3>
       <p>{schedule.before.filename} → {schedule.after.filename}</p>
+      <p>Measurement version {schedule.version}</p>
       <SourceDetails source={schedule.before} />
       <SourceDetails source={schedule.after} />
       {schedule.rows.length ? (
@@ -121,7 +124,7 @@ export default function QuantitySchedule({ serialized, onReview, masterId, revis
         <QuantitySourceViews row={row} schedule={schedule} load={async () => {
           const result = await measureLibraryPair(masterId, revisionId, schedule.unit, '/source-views', {
             schedule_sha256: review.schedule_sha256, row_id: row.row_id,
-            ...(review.actions.length > 0 && { review_json: serialized }),
+            review_json: serialized,
           });
           return JSON.parse(result);
         }} />

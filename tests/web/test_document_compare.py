@@ -395,3 +395,48 @@ def test_library_source_views_locate_added_symbol_and_check_evidence(
     unavailable = client.post(route, json=evidence)
     assert unavailable.status_code == 503
     assert "cad-dxf-agent[draw]" in unavailable.json()["detail"]
+
+
+@pytest.mark.web
+def test_saved_review_replays_original_rules_and_binds_both_owned_sources(
+    client, _use_inmemory_doc_store
+):
+    from cad_dxf_agent.core.takeoff_review import load_review, schedule_digest
+
+    root = Path(__file__).parents[1] / "fixtures/revision/table_names"
+    store = _use_inmemory_doc_store
+    master = store.save_document(
+        "test-user-123", "renamed A.dxf", (root / "issued.dxf").read_bytes()
+    )
+    revision = store.save_document(
+        "test-user-123", "renamed B.dxf", (root / "revised.dxf").read_bytes()
+    )
+    body = {"master_doc_id": master.doc_id, "revision_doc_id": revision.doc_id, "unit": "ft"}
+    route = "/api/documents/quantities/review"
+    saved = load_review(root / "review-v13.json")
+    evidence = {
+        **body,
+        "review_json": saved.model_dump_json(),
+        "schedule_sha256": saved.schedule_sha256,
+    }
+    reopened = client.post(route, json=evidence)
+    assert reopened.status_code == 200 and reopened.json() == saved.model_dump(mode="json")
+    assert client.post(route, json={**evidence, "unit": "m"}).status_code == 409
+    assert client.post(route, json={**evidence, "schedule_sha256": "0" * 64}).status_code == 409
+    swapped = {**evidence, "master_doc_id": revision.doc_id, "revision_doc_id": master.doc_id}
+    assert "source hash differs" in client.post(route, json=swapped).json()["detail"]
+
+    # A consistent review digest alone cannot establish that the measurements are genuine.
+    row = next(row for row in saved.schedule.rows if row.scope == "Conduit")
+    row.before = 127.51
+    row.delta = 1
+    saved.schedule_sha256 = schedule_digest(saved.schedule)
+    mismatch = client.post(
+        route,
+        json={
+            **body,
+            "review_json": saved.model_dump_json(),
+            "schedule_sha256": saved.schedule_sha256,
+        },
+    )
+    assert mismatch.status_code == 409 and "do not reproduce" in mismatch.json()["detail"]

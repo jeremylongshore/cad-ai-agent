@@ -53,6 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reopen an older DXF quantity review in the workstation using the original drawing pair, including renamed copies. Source highlights, decisions and downloaded packets retain the measurement version on which the estimator signed off.
+
 - The self-hosted Compose API now honors the configured chat model, endpoint, credentials and planner limits. The browser can review and apply edits from a model on its private Docker network.
 
 - Activate revision decision buttons by keyboard. Enter and Space on a focused Approve or Reject button now submit the action shown on that button.
