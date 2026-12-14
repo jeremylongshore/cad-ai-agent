@@ -321,12 +321,12 @@ export function useSession() {
     }
   }, [sessionId, refreshEdited]);
 
-  const download = useCallback(async () => {
+  const download = useCallback(async (format = 'dxf') => {
     if (!sessionId) return;
     setLoading(true);
     setError(null);
     try {
-      await downloadFile(sessionId);
+      await downloadFile(sessionId, format);
     } catch (err) {
       setError(err.message);
     } finally {

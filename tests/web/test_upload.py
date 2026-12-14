@@ -31,7 +31,7 @@ class TestUserFriendlyConversionError:
 
     def test_oda_converter_message(self):
         msg = _user_friendly_conversion_error("ODA File Converter not found", ".dwg")
-        assert "not available on the web" in msg
+        assert "ODA File Converter on the server" in msg
 
     def test_none_error_gives_generic(self):
         msg = _user_friendly_conversion_error(None, ".pdf")

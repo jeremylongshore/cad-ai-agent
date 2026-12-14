@@ -3117,7 +3117,7 @@ async def render(
 @app.get("/api/download")
 async def download(
     session_id: str = Query(...),
-    output_format: str = Query("dxf", alias="format"),
+    output_format: Literal["dxf", "dwg"] = Query("dxf", alias="format"),
     user: dict = Depends(get_user),
 ):
     """Download the edited file as DXF or DWG.
@@ -3139,27 +3139,36 @@ async def download(
     stem = Path(original_name).stem
 
     if output_format == "dwg":
-        # ODA converts both ways — ezdxf odafc.export_dwg writes DWG from DXF
+        from ezdxf.addons import odafc
+        from starlette.background import BackgroundTask
+
+        directory = TemporaryDirectory(prefix="cad-dwg-download-")
         try:
             import ezdxf
-            from ezdxf.addons import odafc
 
-            session_dir = Path("/tmp/cad-sessions") / session.session_id
-            dwg_path = session_dir / f"{stem}_edited.dwg"
+            dwg_path = Path(directory.name) / "drawing.dwg"
             doc = ezdxf.readfile(str(session.edited_path))
             odafc.export_dwg(doc, str(dwg_path))  # type: ignore[attr-defined]
-
-            download_name = f"{stem}_edited.dwg"
+            if not dwg_path.is_file() or dwg_path.stat().st_size == 0:
+                raise ValueError("Converter produced no DWG drawing")
             return FileResponse(
-                path=str(dwg_path),
+                dwg_path,
                 media_type="application/octet-stream",
-                filename=download_name,
-                headers={"Content-Disposition": f'attachment; filename="{download_name}"'},
+                filename=f"{stem}_edited.dwg",
+                background=BackgroundTask(directory.cleanup),
             )
-        except Exception as e:
+        except odafc.ODAFCNotInstalledError:
+            directory.cleanup()
             raise HTTPException(
-                status_code=422,
-                detail=f"DWG export failed: {e}. Try downloading as DXF instead.",
+                422,
+                "DWG export requires ODA File Converter on the server. "
+                "Download the edited DXF or ask the operator to configure ODA.",
+            ) from None
+        except Exception:
+            directory.cleanup()
+            logger.exception("Could not export the edited drawing as DWG")
+            raise HTTPException(
+                422, "DWG conversion failed. The edited DXF is available to download."
             ) from None
 
     # Default: DXF download
@@ -3168,7 +3177,6 @@ async def download(
         path=str(session.edited_path),
         media_type="application/dxf",
         filename=download_name,
-        headers={"Content-Disposition": f'attachment; filename="{download_name}"'},
     )
 
 
@@ -3674,8 +3682,8 @@ def _user_friendly_conversion_error(raw_error: str | None, ext: str) -> str:
         return "This PDF has no pages. Please check the file and try again."
     if "oda file converter" in lower:
         return (
-            "DWG conversion is not available on the web. "
-            "Please export as DXF from your CAD software."
+            "DWG import requires ODA File Converter on the server. "
+            "Upload a DXF or ask the operator to configure ODA."
         )
     return f"Could not convert your {ext} file. Please try exporting as DXF from your CAD software."
 

@@ -443,15 +443,26 @@ To ask Claude Code about a drawing, keep the virtual environment active and run 
 
 ### Optional DWG support
 
-DWG is not decoded natively by this package. Import and export require the separately installed [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter), which `ezdxf` detects at runtime. DXF and vector-PDF workflows do not require ODA.
+DWG import and export use the separately installed [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter). Install it on the computer that runs the CLI or desktop app. For browser users, the converter belongs on the API server. The [server image instructions](#host-the-browser-app-for-a-team) cover the optional ODA package.
 
-Run this preflight before accepting DWG files:
+For a custom installation, create an `ezdxf.ini` file with the converter executable’s absolute path. Use the entry for your operating system. Spaces in the path are supported.
 
-```bash
-python -c "from ezdxf.addons import odafc; print('DWG ready' if odafc.is_installed() else 'DWG unavailable: install ODA File Converter or export the drawing as DXF')"
+```ini
+[odafc-addon]
+unix_exec_path = /opt/ODA File Converter/ODAFileConverter
+win_exec_path = C:\Program Files\ODA\ODAFileConverter\ODAFileConverter.exe
 ```
 
-If the result is `DWG unavailable`, install ODA File Converter and make its executable discoverable to `ezdxf`, or set `CAD_ODA_PATH`. The planned cloud-conversion fallback is not implemented; the application will fail clearly instead of uploading the drawing elsewhere.
+Point `EZDXF_CONFIG_FILE` at that file **before starting the application**. In a POSIX shell, run `export EZDXF_CONFIG_FILE="/absolute/path/to/ezdxf.ini"`. In PowerShell, run `$env:EZDXF_CONFIG_FILE = "C:\CAD Tools\ezdxf.ini"`. Launch the desktop app or CLI from that shell. For a service, configure the variable in the service environment and restart it. Inside a container, both paths must be accessible to the API process.
+
+Check discovery from the CLI’s Python environment, then try a drawing you can compare against its original:
+
+```bash
+python -c "from ezdxf.addons import odafc; print('Converter detected' if odafc.is_installed() else 'Converter unavailable')"
+cad-analyze inspect-import "issued plan.dwg" --json
+```
+
+`backend_available` reports converter discovery. `success` reports whether the drawing converted. The DWG report leaves fidelity unverified. Compare known dimensions and entities against the original before relying on the conversion. On the current workstation, apply an edit and choose **Download Edited DWG** to export the current drawing. **Download Edited DXF** works with the default installation.
 
 ### Run Tests (Mock Mode — No API Key Needed)
 

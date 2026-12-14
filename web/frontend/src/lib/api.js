@@ -196,14 +196,15 @@ export async function compareFiles(sessionId, revisionFile, profile = null) {
   return res.json();
 }
 
-export async function downloadFile(sessionId) {
-  const res = await request(`/api/download?session_id=${sessionId}`);
+export async function downloadFile(sessionId, format = 'dxf') {
+  const params = new URLSearchParams({ session_id: sessionId, format });
+  const res = await request(`/api/download?${params}`);
   const blob = await res.blob();
 
   const disposition = res.headers.get('Content-Disposition') || '';
-  const match = disposition.match(/filename="?(.+?)"?$/);
-  const filename = match ? match[1] : 'edited.dxf';
-
+  const encoded = disposition.match(/filename\*=UTF-8''([^;]+)/i);
+  const quoted = disposition.match(/filename="([^"]+)"/i);
+  const filename = encoded ? decodeURIComponent(encoded[1]) : quoted?.[1] || `edited.${format}`;
   saveBlob(blob, filename);
 }
 
