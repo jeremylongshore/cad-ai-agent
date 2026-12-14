@@ -174,6 +174,18 @@ def _content_hash(image) -> str | None:
     return _image_hash(image.crop(bounds)) if bounds else None
 
 
+def pdf_display_transform(bounds: Bounds, rotation: int) -> tuple[int, int, int, int, float, float]:
+    """Map PDF default user space into the displayed crop with a top-left origin."""
+    x0, y0, x1, y1 = bounds
+    transforms = {
+        0: (1, 0, 0, -1, -x0, y1),
+        90: (0, 1, 1, 0, -y0, -x0),
+        180: (-1, 0, 0, 1, x1, -y0),
+        270: (0, -1, -1, 0, y1, x1),
+    }
+    return transforms[rotation]
+
+
 def _pdf_sheets(path: Path, revision: str | None, labels: list[ReviewedLabel]) -> list[PageSheet]:
     try:
         import pdfplumber
@@ -232,13 +244,6 @@ def _pdf_sheets(path: Path, revision: str | None, labels: list[ReviewedLabel]) -
             x1, y1 = min(mx1, cx1), min(my1, cy1)
             if x1 <= x0 or y1 <= y0 or raw.rotate not in (0, 90, 180, 270):
                 raise ManifestError(f"invalid visible box or rotation on page {index}")
-            # PDF default user space to displayed crop coordinates, origin at top left.
-            transforms = {
-                0: (1, 0, 0, -1, -x0, y1),
-                90: (0, 1, 1, 0, -y0, -x0),
-                180: (-1, 0, 0, 1, x1, -y0),
-                270: (0, -1, -1, 0, y1, x1),
-            }
             pages.append(
                 PageSheet(
                     page_number=index,
@@ -251,7 +256,7 @@ def _pdf_sheets(path: Path, revision: str | None, labels: list[ReviewedLabel]) -
                     media_box=(mx0, my0, mx1, my1),
                     crop_box=(cx0, cy0, cx1, cy1),
                     bounds=(x0, y0, x1, y1),
-                    to_display=transforms[raw.rotate],
+                    to_display=pdf_display_transform((x0, y0, x1, y1), raw.rotate),
                     rotation_clockwise=raw.rotate,
                     user_unit=float(resolve1(raw.attrs.get("UserUnit", 1))),
                     revision=revision,

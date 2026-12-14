@@ -183,6 +183,9 @@ The page classification and its confidence are heuristic. The default PDF backen
 also reports omitted curve paths and lines or rectangles excluded by its size filter.
 The **Source PDF** tab opens the first page, including scanned content. Use the page selector to inspect another sheet. Switch to **Imported geometry** to inspect the editable DXF or **Info** to review import coverage.
 
+Choose **Review markups** to read native PDF comments on the selected page. **Show on sheet** highlights the comment’s rectangle, including on cropped or rotated sheets. Comments outside the visible crop remain in the list. **Save markup list** downloads the comments, page coordinates and original file’s SHA-256. To reproduce that JSON locally, run `cad-analyze pdf-markups drawing.pdf --page 2` with the `convert` extra installed. Flattened redlines are part of the sheet image and have no native comment to list.
+
+
 A new working DXF carries its PDF import status when geometry is missing or coverage
 could not be assessed. Automatic whole-drawing takeoff then asks for source review.
 An estimator can still measure a known detail using a confirmed viewport on the

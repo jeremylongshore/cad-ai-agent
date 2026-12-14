@@ -150,6 +150,10 @@ For conversion scheduling, hold one DWG export open. Verify that another session
 
 For desktop startup changes, test the frozen executable from outside the checkout with a drawing path containing spaces. Verify the editor title after opening and the original DXF hash. On Windows, verify the DXF and DWG Open with registrations, open the sample DXF in the installed editor, then uninstall and check that both registrations are removed and the source DXF is intact.
 
+For native PDF comment changes, exercise the cropped and rotated pump-room fixture through
+`cad-analyze pdf-markups` and the seeded workstation test in `web/frontend/e2e/upload-pdf.spec.js`.
+The browser export and CLI must agree on the source hash, page and displayed comment rectangles.
+
 ## Quick Reference
 
 ```bash

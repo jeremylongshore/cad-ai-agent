@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { loadPdfPage, reviewPdfMeasurement, saveBlob, submitPdfEvidence } from '../lib/api';
 import { RouteControls, RouteResult, useRouteTrace } from './PdfRoute';
+import PdfMarkups from './PdfMarkups';
 import PdfLabelReview from './PdfLabelReview';
 import './PdfSource.css';
 
@@ -53,6 +54,8 @@ function AreaResult({ result }) {
 
 function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration, initialReview, onReviewed }) {
   const [mode, setMode] = useState(null);
+  const [showMarkups, setShowMarkups] = useState(false);
+  const [highlight, setHighlight] = useState(null);
   const [actualSize, setActualSize] = useState(false);
   const [fixedPoints, setFixedPoints] = useState([]);
   const [rings, setRings] = useState(() => initialReview?.openings
@@ -215,6 +218,9 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration, i
       <button className="btn btn--ghost btn--sm" disabled={busy || !!mode || !scales.length} onClick={() => start('path')}>Measure route</button>
       <button className="btn btn--ghost btn--sm" disabled={busy || !!mode || !scales.length} onClick={() => start('area')}>Measure area</button>
       <button className="btn btn--ghost btn--sm" disabled={busy || !!mode} onClick={() => start('label')}>Review sheet label</button>
+      <button className="btn btn--ghost btn--sm" aria-expanded={showMarkups} onClick={() => {
+        setShowMarkups(!showMarkups); setHighlight(null);
+      }}>Review markups</button>
       <label className="pdf-ruler__file">Open calibration
         <input type="file" accept=".json,application/json" disabled={busy || !!mode} onChange={event => {
           const file = event.target.files[0]; event.target.value = '';
@@ -285,6 +291,8 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration, i
       <button className="btn btn--ghost btn--sm" onClick={() => saveEvidence(result, basename + '-page-' + page + '-' + resultType + '.json')}>Save measurement</button>
       <button className="btn btn--ghost btn--sm" disabled={busy} onClick={saveMarkedPdf}>Save marked PDF</button>
     </div>}
+    {showMarkups && <PdfMarkups sessionId={sessionId} frame={frame} selected={highlight} onSelect={setHighlight}
+      onSave={list => saveEvidence(list, basename + '-page-' + page + '-markups.json')} />}
     <div className="pdf-ruler__canvas" role="region" aria-label="PDF drawing view" tabIndex={actualSize ? 0 : undefined}>
     <svg style={actualSize ? { width: Math.ceil(viewWidth * renderScale), height: Math.ceil(viewHeight * renderScale) } : undefined} className={'pdf-ruler__sheet' + (picking ? ' is-picking' : '')} viewBox={`0 0 ${viewWidth} ${viewHeight}`}
       role="img" aria-label={`Original PDF page ${page} drawing preview`} onClick={pick}>
@@ -297,6 +305,8 @@ function Sheet({ sessionId, frame, url, rotation, calibration, setCalibration, i
         {routeVertices && <polyline className="pdf-ruler__line" fill="none" points={routeVertices.map(point => point.join(',')).join(' ')} />}
         {!labelMode && !routeVertices && !areaRings && line.length === 2 && <line className="pdf-ruler__line" x1={line[0][0]} y1={line[0][1]} x2={line[1][0]} y2={line[1][1]} />}
         {(routeVertices || result?.line || points).map(([x,y],i) => <circle key={i} cx={x} cy={y} r={Math.max(width,height)/170} className={pathMode && route.action !== 'append' && i === route.index ? 'pdf-ruler__point is-selected' : 'pdf-ruler__point'} />)}
+        {highlight && <rect className="pdf-ruler__markup-region" aria-label="Selected markup" x={highlight.region[0]} y={highlight.region[1]}
+          width={highlight.region[2]-highlight.region[0]} height={highlight.region[3]-highlight.region[1]} />}
       </g>
     </svg>
     </div>
