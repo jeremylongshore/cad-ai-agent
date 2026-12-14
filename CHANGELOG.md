@@ -63,6 +63,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- CI and local checks now lint and format first-party Python across the repository, including workstation API, proxy and utility scripts.
+
 - Mirror proposals, apply receipts and DXF revision notes now identify the coordinate line used for the reflection.
 
 - The workstation rehearses a selection on the current DXF before approval. Repeated moves and label edits now show the result of the preceding step. A native edit failure identifies the blocked action.

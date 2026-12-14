@@ -18,8 +18,8 @@ pip install -e ".[dev]" && pre-commit install
 make check
 
 # Individual checks
-make lint          # ruff check src/ tests/
-make format        # ruff format src/ tests/
+make lint          # check first-party Python across the repository
+make format        # format first-party code and documentation examples
 make typecheck     # mypy src/
 make test          # pytest -v
 make test-cov      # pytest --cov=cad_dxf_agent --cov-report=term-missing -v

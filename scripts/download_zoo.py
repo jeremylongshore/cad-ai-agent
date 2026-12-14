@@ -64,13 +64,18 @@ def _generate_r2018_polylines(dest: Path) -> None:
     import math
 
     for j in range(4):
-        pts = [(math.cos(i * 0.5) * (10 + j * 5) + j * 30, math.sin(i * 0.5) * (10 + j * 5))
-               for i in range(20)]
+        pts = [
+            (math.cos(i * 0.5) * (10 + j * 5) + j * 30, math.sin(i * 0.5) * (10 + j * 5))
+            for i in range(20)
+        ]
         msp.add_lwpolyline(pts, dxfattribs={"layer": "GEOMETRY"})
 
     for i in range(8):
         msp.add_arc(
-            (i * 15, -20), radius=5 + i, start_angle=0, end_angle=90 + i * 30,
+            (i * 15, -20),
+            radius=5 + i,
+            start_angle=0,
+            end_angle=90 + i * 30,
             dxfattribs={"layer": "GEOMETRY"},
         )
 
