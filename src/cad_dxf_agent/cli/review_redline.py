@@ -16,6 +16,7 @@ from ..core.dxf_reader import load_dxf
 from ..core.edit_engine import EditEngine
 from ..core.pdf_markups import read_page_markups
 from ..core.plan_converter import drawing_digest
+from ..core.redline_location import locate_redline
 from ..core.sheet_manifest import drawing_snapshot, save_sidecar
 from ..llm.redline import RedlinePreview, preview_redline
 from ..models.config_schema import RuleConfig
@@ -97,6 +98,18 @@ def run_review_redline(args: Namespace) -> int:
         return 2
 
 
+def run_locate_redline(args: Namespace) -> int:
+    try:
+        report = locate_redline(args.pdf, args.drawing, args.page, args.slot)
+        if args.save_report:
+            save_sidecar(report, args.save_report)
+        print(model_json(report))
+        return 0 if report.status == "located" else 1
+    except (ValueError, OSError, DXFError) as exc:
+        print(f"cad-analyze: {exc}", file=sys.stderr)
+        return 2
+
+
 def add_redline_command(sub) -> None:
     command = sub.add_parser(
         "review-redline", help="Review a native DXF edit sourced from a PDF comment"
@@ -114,3 +127,15 @@ def add_redline_command(sub) -> None:
     )
     command.add_argument("--output", type=Path, help="Save the approved edited copy to a new DXF")
     command.set_defaults(handler=run_review_redline)
+
+    locate = sub.add_parser(
+        "locate-redline", help="Locate a PDF comment in native model coordinates"
+    )
+    locate.add_argument("pdf", type=Path)
+    locate.add_argument("drawing", type=Path)
+    locate.add_argument("--page", type=int, required=True)
+    locate.add_argument("--slot", type=int, required=True)
+    locate.add_argument(
+        "--save-report", type=Path, help="Save the source-bound location to new JSON"
+    )
+    locate.set_defaults(handler=run_locate_redline)

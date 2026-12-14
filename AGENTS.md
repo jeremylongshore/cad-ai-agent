@@ -12,6 +12,8 @@ For layer protection changes, load the locked survey fixture and approve the adj
 
 For PDF redline edits, replay the marked sheet and issued DXF in `tests/fixtures/revision/redline`. Verify a duplicate-label selection in the browser and installed CLI. Reopen the edited DXF and check the selected layout and both native handles.
 
+For PDF-to-model registration, use both comments in `tests/fixtures/revision/registration`. Compare the installed CLI and browser reports, check the four model corners against the grid, and verify that the partly outside comment has no mapped corners.
+
 ## Working on a module
 
 Record the design, dependencies and acceptance checks in Beads before changing a module.

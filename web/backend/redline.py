@@ -21,9 +21,13 @@ def review_native_edit(
     slot: int | None,
     handle: str | None,
     approved: UploadFile | None,
+    *,
+    locate: bool = False,
 ) -> Response:
     if Path(drawing.filename or "").suffix.lower() != ".dxf":
         raise HTTPException(422, "Choose the original native DXF.")
+    if locate and (approved is not None or handle is not None):
+        raise HTTPException(422, "Location requires only the drawing, page and markup.")
     if approved is None and (page is None or slot is None):
         raise HTTPException(422, "Select a PDF page and markup.")
     if approved is not None and any(value is not None for value in (page, slot, handle)):
@@ -39,13 +43,20 @@ def review_native_edit(
                 sys.executable,
                 "-m",
                 "cad_dxf_agent.cli.analyze",
-                "review-redline",
+                "locate-redline" if locate else "review-redline",
                 str(pdf),
                 str(source),
             ]
             preview, output = work / "preview.json", work / "edited.dxf"
             if approved is None:
-                args += ["--page", str(page), "--slot", str(slot), "--save-preview", str(preview)]
+                args += [
+                    "--page",
+                    str(page),
+                    "--slot",
+                    str(slot),
+                    "--save-report" if locate else "--save-preview",
+                    str(preview),
+                ]
                 if handle:
                     args.append("--handle=" + handle)
             else:
