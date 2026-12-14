@@ -346,3 +346,60 @@ test('quoted label commands and ordered handle edits survive review and DXF down
   await info.attach('edited.dxf', {path: editedPath, contentType: 'application/dxf'});
   await info.attach('apply.json', {body: JSON.stringify(receipt), contentType: 'application/json'});
 });
+
+
+test('review shows cumulative native text and positions for the selected edits', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const source = drawing('sequence.dxf', 10, 20, 'STORE');
+  await page.goto('/');
+  const upload = page.waitForResponse(res => res.url().endsWith('/api/upload'));
+  await page.getByTestId('file-upload-input').setInputFiles(source);
+  const uploaded = await upload;
+  const { session_id } = await uploaded.json();
+  const headers = { Authorization: await uploaded.request().headerValue('authorization') };
+  const prompt = 'move 200 by (3,2) then change text of 200 to "ARCHIVE" then move 200 by (5,-4) then change text of 200 to "RECORDS"';
+  await page.getByTestId('chat-textarea').fill(prompt);
+  await page.getByTestId('chat-send').click();
+  const review = page.getByRole('button', { name: 'Review Selected' });
+  await expect(review).toBeVisible();
+  const previewSubset = () => page.request.post('/api/v2/preview', {
+    headers, data: { session_id, selected_ops: [2,3] },
+  });
+  const subset = await (await previewSubset()).json();
+  expect(subset.operations.map(op => op.before_state)).toEqual([{position:{x:10,y:20}}, {text:'STORE'}]);
+  expect((await (await previewSubset()).json()).operations).toEqual(subset.operations);
+  const pending = page.waitForResponse(res => res.url().endsWith('/api/v2/preview'));
+  await review.click();
+  const full = await (await pending).json();
+  expect(full.data.plan_id).not.toBe(subset.data.plan_id);
+  expect(full.operations[2].before_state.position).toEqual({x:13,y:22});
+  expect(full.operations[2].after_state.position).toEqual({x:18,y:18});
+  expect(full.operations[3].before_state.text).toBe('ARCHIVE');
+  await expect(page.getByTestId('edit-op-item').nth(2)).toContainText('"x":18,"y":18');
+  await expect(page.getByTestId('edit-op-item').nth(3)).toContainText('Before: {"text":"ARCHIVE"}');
+  expect((await page.request.get('/api/download', {headers, params:{session_id}})).status()).toBe(404);
+  const original = await page.request.get('/api/dxf', {headers, params:{session_id,type:'original'}});
+  expect(await original.body()).toEqual(source.buffer);
+  const applied = page.waitForResponse(res => res.url().endsWith('/api/v2/apply'));
+  await page.getByRole('button', { name: 'Approve & Apply' }).click();
+  const receipt = (await (await applied).json()).data;
+  expect(receipt.preview_id).toBe(full.data.preview_id);
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download Edited DXF' }).click();
+  const dest = info.outputPath('ordered.dxf');
+  await (await download).saveAs(dest);
+  const output = await readFile(dest);
+  expect(createHash('sha256').update(output).digest('hex')).toBe(receipt.output_sha256);
+  const groups = output.toString().trimEnd().split(/\r?\n/);
+  let label;
+  for (let i=0; i<groups.length; i+=2) {
+    const code = Number(groups[i]), value = groups[i+1].trim();
+    if (code === 0) {
+      if (label?.[5] === '200') break;
+      label = value === 'TEXT' ? {} : null;
+    }
+    if (label) label[code] = value;
+  }
+  expect(label[1]).toBe(full.operations[3].after_state.text);
+  expect({x:Number(label[10]), y:Number(label[20])}).toEqual(full.operations[2].after_state.position);
+  await info.attach('ordered.dxf', {path:dest, contentType:'application/dxf'});
+});

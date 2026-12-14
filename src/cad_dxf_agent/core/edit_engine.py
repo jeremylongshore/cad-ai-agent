@@ -47,11 +47,7 @@ class EditEngine:
         """
         with tracer.start_as_current_span("cad.apply_changeset") as span:
             span.set_attribute("cad.ops.count", changeset.op_count)
-            results = []
-            for op in changeset.operations:
-                result = self._apply_operation(op)
-                results.append(result)
-                self._applied.append(result)
+            results = [self.apply_operation(op) for op in changeset.operations]
             span.set_attribute("cad.ops.success_count", sum(1 for r in results if r.success))
             return results
 
@@ -68,8 +64,8 @@ class EditEngine:
     def applied_changes(self) -> list[AppliedChange]:
         return list(self._applied)
 
-    def _apply_operation(self, op: EditOperation) -> AppliedChange:
-        """Apply a single operation. Assumes validation has already passed."""
+    def apply_operation(self, op: EditOperation) -> AppliedChange:
+        """Apply and record one validated operation on this in-memory document."""
         handlers = {
             OpType.MOVE_ENTITY: self._apply_move,
             OpType.EDIT_TEXT: self._apply_edit_text,
@@ -87,12 +83,13 @@ class EditEngine:
         }
         handler = handlers.get(op.op_type)
         if handler is None:
-            return AppliedChange(
-                operation=op,
-                success=False,
-                description=f"Unknown op type: {op.op_type}",
+            result = AppliedChange(
+                operation=op, success=False, description=f"Unknown op type: {op.op_type}"
             )
-        return handler(op)
+        else:
+            result = handler(op)
+        self._applied.append(result)
+        return result
 
     def _find_entity(self, handle: str):
         """Find entity by handle in model space."""

@@ -748,6 +748,9 @@ export default function PreviewPanel({
                 <span className="comparison-badge comparison-badge--removed" style={{ marginLeft: 'var(--space-2)' }}>Blocked</span>
               )}
             </h4>
+            {editPreview.data?.status === 'blocked' && (
+              <p role="alert" className="text-sm">{editPreview.message}</p>
+            )}
             {editPreview.data?.selected_entity_handles?.length > 0 && (
               <p className="text-xs text-secondary">Source selection {editPreview.data.selected_entity_handles.join(', ')}</p>
             )}
