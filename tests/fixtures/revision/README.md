@@ -152,3 +152,18 @@ Use `quantity_error_by_unit` to see the size of the errors. For each requested u
 Elapsed and overhead summaries show the number of timed pairs, median and nearest-rank p90. Missing pairs have no time observation. Rates with an empty denominator are JSON `null`. Compare timing together with coverage, missing pairs and accuracy.
 
 Exit **0** means all selected tasks passed and there were no extra findings. Exit **1** means the run was scored with errors. Exit **2** means the inputs could not be scored, including a changed pin or a submission containing a pair from another split. The report also carries the independent intake result in `corpus_status` and its outstanding targets in `corpus_remaining`. A partial corpus can exercise the scorer while field validation is in progress.
+
+### Compare two workflows on the same drawing pairs
+
+Add a baseline observation file to the scoring command. Each file records the wall-clock time through review and sign-off, with overhead included. Use the same timing convention for both.
+
+```sh
+python -m scripts.score_revision_run --manifest /private/corpus/frozen.json \
+  --expect-manifest-sha256 "$FROZEN_SHA256" --split blind \
+  --run /private/observations/candidate.json --baseline-run /private/observations/baseline.json \
+  > /private/results/paired.json
+```
+
+The report contains the complete `candidate` and `baseline` scores. Under `paired_timing`, each project and pair has a status for each workflow. Positive seconds saved mean the candidate was faster. Negative values mean it took longer. For example, a baseline review of 50 seconds and a candidate review of 30 seconds gives 20 seconds saved. Overhead savings are reported separately and are already part of elapsed savings.
+
+Read `both_correct` for the median and nearest-rank p90 of individual time differences on pairs where both reviews passed every task with no extra findings. Compare its count with `expected_pairs`. The `both_attempted` summary also includes incorrect or abandoned reviews with recorded times. A missing observation leaves that pair's savings empty. Exit 1 means at least one workflow had a scoring error. Exit 2 means the comparison inputs were invalid.

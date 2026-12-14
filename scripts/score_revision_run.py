@@ -258,7 +258,7 @@ def timing(values):
     hi = ordered[len(ordered) // 2]
     return {
         "n": len(values),
-        "median": lo + (hi - lo) / 2,
+        "median": (lo + hi) / 2 if lo < 0 < hi else lo + (hi - lo) / 2,
         "p90": ordered[math.ceil(0.9 * len(ordered)) - 1],
     }
 
@@ -306,14 +306,14 @@ def parse(raw, schema):
     )
 
 
-def score(manifest_path: Path, expected_pin: str, split: Split, run_path: Path) -> dict:
-    raw = manifest_path.read_bytes()
-    if hashlib.sha256(raw).hexdigest() != expected_pin:
-        raise ValueError("manifest differs from the frozen SHA-256")
-    manifest = parse(raw, Manifest)
-    intake = audit(manifest, manifest_path.parent, smoke_inventory())
-    if intake["findings"]:
-        raise ValueError("corpus audit found invalid evidence; inspect the private intake report")
+def score_run(
+    manifest: Manifest,
+    directory: Path,
+    expected_pin: str,
+    split: Split,
+    run_path: Path,
+    intake: dict,
+) -> dict:
     run_bytes = run_path.read_bytes()
     run = parse(run_bytes, Run)
     if (run.manifest_sha256, run.split) != (expected_pin, split):
@@ -331,7 +331,7 @@ def score(manifest_path: Path, expected_pin: str, split: Split, run_path: Path) 
             labels = pair.reconciled
             if labels is None:
                 raise ValueError("missing reconciled labels")
-            raw_labels = (manifest_path.parent / labels.path).read_bytes()
+            raw_labels = (directory / labels.path).read_bytes()
             if hashlib.sha256(raw_labels).hexdigest() != labels.sha256:
                 raise ValueError("reconciled labels differ from the frozen SHA-256")
             observation = observations.pop((project.id, pair.id), None)
@@ -373,15 +373,91 @@ def score(manifest_path: Path, expected_pin: str, split: Split, run_path: Path) 
     return report
 
 
+def pair_status(row: dict) -> str:
+    if row["elapsed_seconds"] is None:
+        return "missing"
+    return "failed" if row["errors"] else "passed"
+
+
+def paired_timing(candidate: dict, baseline: dict) -> dict:
+    pairs = []
+    attempted, correct = [], []
+    baseline_rows = {(r["project"], r["pair"]): r for r in baseline["pairs"]}
+    for row in candidate["pairs"]:
+        other = baseline_rows[row["project"], row["pair"]]
+        candidate_status, baseline_status = pair_status(row), pair_status(other)
+        result = {
+            "project": row["project"],
+            "pair": row["pair"],
+            "candidate_status": candidate_status,
+            "baseline_status": baseline_status,
+            "elapsed_seconds_saved": None,
+            "overhead_seconds_saved": None,
+        }
+        if "missing" not in (candidate_status, baseline_status):
+            for field in ("elapsed_seconds", "overhead_seconds"):
+                result[f"{field}_saved"] = other[field] - row[field]
+            attempted.append(result)
+            if candidate_status == baseline_status == "passed":
+                correct.append(result)
+        pairs.append(result)
+
+    def summary(subset):
+        return {
+            field: timing([pair[field] for pair in subset])
+            for field in ("elapsed_seconds_saved", "overhead_seconds_saved")
+        }
+
+    return {
+        "expected_pairs": len(pairs),
+        "both_attempted": summary(attempted),
+        "both_correct": summary(correct),
+        "pairs": pairs,
+    }
+
+
+def score(
+    manifest_path: Path,
+    expected_pin: str,
+    split: Split,
+    run_path: Path,
+    baseline_path: Path | None = None,
+) -> dict:
+    raw = manifest_path.read_bytes()
+    if hashlib.sha256(raw).hexdigest() != expected_pin:
+        raise ValueError("manifest differs from the frozen SHA-256")
+    manifest = parse(raw, Manifest)
+    directory = manifest_path.parent
+    intake = audit(manifest, directory, smoke_inventory())
+    if intake["findings"]:
+        raise ValueError("corpus audit found invalid evidence; inspect the private intake report")
+    candidate = score_run(manifest, directory, expected_pin, split, run_path, intake)
+    if baseline_path is None:
+        return candidate
+    baseline = score_run(manifest, directory, expected_pin, split, baseline_path, intake)
+    return {
+        "version": 1,
+        "status": "passed" if candidate["status"] == baseline["status"] == "passed" else "failed",
+        "candidate": candidate,
+        "baseline": baseline,
+        "paired_timing": paired_timing(candidate, baseline),
+    }
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--expect-manifest-sha256", required=True)
     parser.add_argument("--split", choices=("tuning", "blind"), required=True)
     parser.add_argument("--run", type=Path, required=True)
+    parser.add_argument(
+        "--baseline-run", type=Path, help="Compare reviewed times on matching drawing pairs"
+    )
     args = parser.parse_args(argv)
     try:
-        report = score(args.manifest, args.expect_manifest_sha256, args.split, args.run)
+        report = score(
+            args.manifest, args.expect_manifest_sha256, args.split, args.run, args.baseline_run
+        )
     except ValidationError as exc:
         report = {
             "status": "invalid",
