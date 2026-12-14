@@ -521,7 +521,7 @@ Transfer `cad-cli-offline.zip` to an empty directory on the workstation. Run `py
 ```shell
 python -m zipfile -e cad-cli-offline.zip .
 python -m venv .venv
-source .venv/bin/activate
+. .venv/bin/activate
 python -m pip install --no-index --no-cache-dir --find-links=wheelhouse ./wheelhouse/cad_dxf_agent-1.0.0-py3-none-any.whl
 python -m pip check
 cad-analyze example --output office.zip
