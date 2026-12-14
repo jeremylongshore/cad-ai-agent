@@ -70,6 +70,8 @@ For floor-area changes, verify offsetting gains and losses on separate elevation
 
 For quantity source views, check a real highlighted handle on each original and an added symbol with no before-side evidence. Exercise zoom and a render retry while a draft correction is open.
 
+For historical DXF reviews, load the table_names issued and revised fixtures into the library under new filenames. Measure in feet, reopen the archived review-v13.json, inspect the 128 conduit handles on each original, and verify that the downloaded ZIP retains the recorded +0.51 ft and a separate estimator correction. A fresh comparison should still measure zero change.
+
 For browser review changes, record a correction, download the review JSON, open it on a freshly measured pair and reconcile the corrected CSV against the original measured delta.
 
 For a quantity handoff, run the installed CLI on the unopened ZIP from a fresh directory. Compare its exported CSV with the delivery, check that modifying the spreadsheet prevents output, and reconcile reviewed rows with the indexed PDF.
