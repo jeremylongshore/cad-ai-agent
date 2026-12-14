@@ -8,7 +8,12 @@ from fpdf import FPDF
 from pydantic import ValidationError
 
 from cad_dxf_agent.cli.analyze import main
-from cad_dxf_agent.core.pdf_measure import AreaMeasurement, CalibrationSet, open_pdf_page
+from cad_dxf_agent.core.pdf_measure import (
+    AreaMeasurement,
+    CalibrationSet,
+    open_pdf_page,
+    parse_reference_distance,
+)
 
 
 @pytest.fixture
@@ -135,6 +140,59 @@ def test_abstain(plans, tmp_path, capsys, line, page, message):
     captured = capsys.readouterr()
     assert message in captured.err
     assert not captured.out
+
+
+@pytest.mark.parametrize(
+    ("text", "unit", "expected"),
+    [
+        ("12'-6 1/2\"", "in", 150.5),
+        ("12′-6½″", "ft", 150.5 / 12),
+        ("12’ 6-1/2”", "mm", 3822.7),
+        ("½″", "cm", 1.27),
+        ("6 1/2", "ft", 6.5),
+        ("¾", "m", 0.75),
+        ("1-1/8", "in", 1.125),
+        ("12 3/8″", "in", 12.375),
+        ("1⁄8″", "in", 0.125),
+        ("2.5′", "yd", 2.5 / 3),
+        ("1′-0″", "m", 0.3048),
+        (".75″", "in", 0.75),
+        ("1.4e2", "mm", 140),
+    ],
+)
+def test_reference_dimension_in_selected_unit(text, unit, expected):
+    assert parse_reference_distance(text, unit) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "12′-6 1/0″",
+        "12-6",
+        "1/4″ = 1′-0″",
+        "12′-6",
+        "12′-",
+        "12′--6″",
+        "2′-4′",
+        "6½1″",
+        "4 2″",
+        "-1″",
+        "0′-0″",
+        "NaN",
+        "1e500",
+    ],
+)
+def test_invalid_reference_dimension_requires_correction(text):
+    with pytest.raises(ValueError):
+        parse_reference_distance(text, "ft")
+
+
+def test_printed_reference_exports_the_same_calibration_as_decimal(plans, tmp_path):
+    printed, decimal = tmp_path / "printed.json", tmp_path / "decimal.json"
+    assert calibrate(plans, printed, distance="12′-6 ½″", unit="in") == 0
+    assert calibrate(plans, decimal, distance=150.5, unit="in") == 0
+    assert printed.read_bytes() == decimal.read_bytes()
+    assert json.loads(printed.read_bytes())["viewports"][0]["distance"] == 150.5
 
 
 def test_changed_source_stale_or_invalid_record_and_collision(plans, tmp_path, capsys):

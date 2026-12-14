@@ -206,6 +206,12 @@ cad-analyze calibrate-pdf drawing.pdf --page 1 --distance 12 --unit ft --output 
 cad-analyze measure-pdf drawing.pdf --page 1 --calibration plan.json --unit mm --json
 ```
 
+Enter a printed architectural dimension directly in **Known distance** or pass it to
+the CLI as a quoted argument, for example `--distance '12′-6 1/2″' --unit in`.
+That reference saves as **150.5 in**. Straight foot and inch marks, typographic
+primes, and fractions such as `6½″` are accepted. A bare number or fraction uses the selected
+reference unit, so `6 1/2` with **ft** selected means 6.5 ft. The measurement output unit can be chosen independently.
+
 For another detail or page, add `--extend plan.json` to the calibration command and write
 a new file with `--output`. Pass that combined file when measuring. A result includes the
 source hash, page, selected endpoints, reference dimension, and unit. Segments outside a

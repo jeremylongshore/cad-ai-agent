@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import json
 import math
+import re
+import unicodedata
 from collections.abc import Sequence
 from contextlib import closing, contextmanager
+from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 from typing import Annotated, Literal, cast
@@ -29,6 +32,53 @@ UNITS = {
 }
 
 
+# A dash in a printed dimension separates feet from inches or whole from fractional inches.
+_DECIMAL = r"(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)"
+_FEET = re.compile(rf"({_DECIMAL})\s*'")
+_DIMENSION = re.compile(
+    r"(?:(?P<feet>[0-9]+)\s*'\s*(?:-\s*)?)?"
+    rf"(?:(?P<decimal>{_DECIMAL})|"
+    r"(?:(?P<whole>[0-9]+)(?:\s*-\s*|\s+))?(?P<fraction>[0-9]+/[0-9]+))"
+    r'\s*(?P<inch_mark>")?'
+)
+_DIMENSION_MARKS = str.maketrans({"′": "'", "’": "'", "″": '"', "”": '"', "⁄": "/"})
+
+
+def parse_reference_distance(text: str, unit: Unit) -> float:
+    """Read a number or fraction in the selected unit, or convert a marked dimension."""
+    try:
+        distance = float(text)
+    except ValueError:
+        dimension = text.strip().translate(_DIMENSION_MARKS)
+        # Expand only a terminal fraction so 6½ becomes 6 1/2, never 61/2.
+        dimension = re.sub(
+            r'([¼½¾⅐-⅞])(?=\s*"?$)',
+            lambda match: " " + unicodedata.normalize("NFKC", match[1]).replace("⁄", "/"),
+            dimension,
+        ).strip()
+        feet = _FEET.fullmatch(dimension)
+        parts = _DIMENSION.fullmatch(dimension)
+        try:
+            factor = conversion_factor(DrawingUnit.INCHES, UNITS[unit])
+            if feet:
+                total = 12 * Fraction(feet[1])
+            elif parts and (parts["inch_mark"] or not parts["feet"]):
+                total = Fraction(parts["decimal"] or parts["fraction"])
+                total += 12 * int(parts["feet"] or 0) + int(parts["whole"] or 0)
+                if not parts["inch_mark"]:
+                    factor = 1.0
+            else:
+                raise ValueError
+            distance = float(total) * factor
+        except (ValueError, ZeroDivisionError, OverflowError) as exc:
+            raise ValueError(
+                "Enter a positive distance in the selected unit or a dimension such as 12′-6 1/2″."
+            ) from exc
+    if not math.isfinite(distance) or distance <= 0:
+        raise ValueError("Reference distance must be positive and finite.")
+    return distance
+
+
 class ViewportCalibration(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     frame: PageFrame
@@ -36,6 +86,18 @@ class ViewportCalibration(BaseModel):
     reference: Segment
     distance: PositiveLength
     unit: Unit
+
+    @model_validator(mode="before")
+    @classmethod
+    def read_dimension(cls, data: object) -> object:
+        if isinstance(data, dict) and isinstance(data.get("distance"), str):
+            unit = data.get("unit")
+            if isinstance(unit, str) and unit in UNITS:
+                return {
+                    **data,
+                    "distance": parse_reference_distance(data["distance"], cast(Unit, unit)),
+                }
+        return data
 
     @model_validator(mode="after")
     def validate_geometry(self):

@@ -3013,6 +3013,8 @@ async def pdf_calibration(body: PdfCalibrationRequest, user: dict = Depends(get_
     source, _ = _session_pdf(body.session_id, user["uid"])
     try:
         return review_calibration(source, body)
+    except ValidationError as exc:
+        raise HTTPException(422, exc.errors(include_input=False)[0]["msg"]) from exc
     except (ValueError, OSError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
