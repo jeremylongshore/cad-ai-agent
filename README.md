@@ -759,10 +759,7 @@ and run this command with a new ZIP filename.
 cad-analyze review-takeoff review-2.json --before issued.dxf --after addendum.dxf --packet bid-review.zip
 ```
 
-The ZIP includes complete copies of both DXFs. The recipient can open
-`quantities.csv` for all rows, use the row IDs in `changes.pdf` to locate
-highlighted changes, and read `review.json` for the recorded decisions, notes,
-original filenames and entity handles. Pending quantities and RFIs stay visible.
+Extract the ZIP into one folder and open `quantities.html` in a browser. Each row links to its before and after pages in `changes.pdf`. Unchanged rows without decisions link to the original DXFs and list their model-space handles. New reviews (review version 2) include the same references in the CSV’s `Before source` and `After source` columns. Reissuing a version 1 review adds the offline table and preserves the original spreadsheet format. Keep the files together when moving the review. `review.json` contains the decision history and source hashes. Pending quantities and RFIs stay visible.
 The exporter checks both drawings and reproduces the saved measurement version
 before publishing the packet. Pass the received ZIP to the CLI to reproduce the
 measurements from the enclosed DXFs and compare the enclosed spreadsheet byte
@@ -775,7 +772,7 @@ cad-analyze review-takeoff bid-review.zip
 cad-analyze review-takeoff bid-review.zip --csv-file checked-bid.csv
 ```
 
-In the self-hosted browser, choose **Documents → Open DXF review packet** and select the received ZIP. The workstation checks the delivered CSV and remeasures the enclosed DXFs using the recorded measurement version. Open a row to inspect the highlighted sources, read the sender’s decisions, and record a correction or RFI. **Download verified CSV** saves the current spreadsheet. **Download review packet** includes the original drawings and the continued history for the next recipient. The files stay out of the document library. The workstation accepts ZIPs up to 100 MiB, with a 25 MiB limit for each original DXF, review JSON and CSV.
+In the self-hosted browser, choose **Documents → Open DXF review packet** and select the received ZIP. The workstation checks the delivered CSV and remeasures the enclosed DXFs using the recorded measurement version. Open a row to inspect the highlighted sources, read the sender’s decisions, and record a correction or RFI. **Download verified CSV** saves the current spreadsheet. **Download review packet** includes the original drawings and the continued history for the next recipient. The files stay out of the document library. The workstation accepts ZIPs up to 100 MiB, with a 25 MiB limit for each original DXF, review JSON, CSV and HTML table.
 
 ### Run All Quality Checks
 

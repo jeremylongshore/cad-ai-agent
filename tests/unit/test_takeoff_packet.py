@@ -1,5 +1,6 @@
 import csv
 import io
+import json
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -83,6 +84,7 @@ def test_portable_packet_replays_historical_schedule_and_decisions(
             "before.dxf",
             "after.dxf",
             "changes.pdf",
+            "quantities.html",
             "review.json",
             "quantities.csv",
             "README.txt",
@@ -206,6 +208,8 @@ def test_render_error_keeps_partial_pdf_out_of_packet(project, tmp_path, capsys,
         ("before.dxf", "change", "source hash differs"),
         ("after.dxf", "change", "source hash differs"),
         ("quantities.csv", "change", "quantities.csv differs"),
+        ("quantities.html", "change", "quantities.html differs"),
+        ("changes.pdf", "omit", "exactly one changes.pdf"),
         ("review.json", "omit", "exactly one review.json"),
         ("quantities.csv", "omit", "exactly one quantities.csv"),
         ("before.dxf", "duplicate", "exactly one before.dxf"),
@@ -244,3 +248,39 @@ def test_quantity_packet_rejects_wrong_file_and_source_override(project, tmp_pat
     assert "Cannot read quantity packet" in capsys.readouterr().err
     assert main(["review-takeoff", str(bad), "--before", str(project[1])]) == 2
     assert "omit --before and --after" in capsys.readouterr().err
+
+
+def test_legacy_packet_reissues_original_csv_and_linked_table(tmp_path, capsys):
+    archived = Path(__file__).parents[1] / "fixtures/revision/table_names/sender-v13.zip"
+    with ZipFile(archived) as source:
+        original_csv = source.read("quantities.csv")
+        original_review = source.read("review.json")
+    assert main(["review-takeoff", str(archived), "--csv"]) == 0
+    assert capsys.readouterr().out.encode() == original_csv
+    continued = tmp_path / "continued.zip"
+    assert main(["review-takeoff", str(archived), "--packet", str(continued)]) == 0
+    with ZipFile(continued) as packet:
+        assert packet.read("quantities.csv") == original_csv
+        assert json.loads(packet.read("review.json")) == json.loads(original_review)
+        assert b'href="changes.pdf#page=2"' in packet.read("quantities.html")
+
+
+def test_html_escapes_review_text_and_relinks_unchanged_accepted_row(project):
+    from cad_dxf_agent.cli.quantity_table import write_quantity_html
+    from cad_dxf_agent.core.takeoff_review import QuantityReview, schedule_digest
+
+    _, before, _ = project
+    schedule = compare_takeoff(before, before, unit="ft")
+    review = QuantityReview(schedule=schedule, schedule_sha256=schedule_digest(schedule))
+    (row,) = schedule.rows
+    stream = io.StringIO()
+    write_quantity_html(review, stream)
+    assert "Model handles (1)" in stream.getvalue() and "#page=" not in stream.getvalue()
+    review = review.record(
+        ReviewAction(row_id=row.row_id, decision="accepted", reviewer="A & B", note="<quoted>")
+    )
+    stream = io.StringIO()
+    write_quantity_html(review, stream)
+    assert 'href="changes.pdf#page=2"' in stream.getvalue()
+    assert 'href="changes.pdf#page=3"' in stream.getvalue()
+    assert "A &amp; B" in stream.getvalue() and "&lt;quoted&gt;" in stream.getvalue()

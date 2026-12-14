@@ -173,7 +173,7 @@ export default function QuantitySchedule({ serialized, onReview, requestReview, 
         }} />
       </QuantityDecision>}
       <p role="status">{dirty ? 'Recorded decisions have unsaved changes. Download the review JSON or packet to keep them.' : `${review.actions.length} recorded ${review.actions.length === 1 ? 'decision' : 'decisions'}`}</p>
-      <p>The review packet includes the original DXFs, quantities spreadsheet, PDF highlights and review JSON.</p>
+      <p>Extract the review packet and open quantities.html to follow a row to its drawing evidence. The ZIP also includes both original DXFs, the CSV, PDF highlights and review JSON.</p>
       {error && <p role="alert">{error}</p>}
       {filtered && <p>CSV and packet downloads include all {schedule.rows.length} rows.</p>}
       <footer>

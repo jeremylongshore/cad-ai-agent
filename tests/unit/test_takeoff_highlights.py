@@ -322,6 +322,26 @@ def test_packet_indexes_changed_and_reviewed_rows_across_pages(tmp_path, capsys,
         assert "corrected" in texts[1] and "+3.00 ft" in texts[1] and "rfi" in texts[1]
         assert "No contributing geometry" in texts[4] and "No contributing geometry" in texts[7]
         assert "Site measurement" in texts[-4] and "Check the layout" in texts[-1]
+    import csv
+    import io
+
+    from cad_dxf_agent.cli.takeoff_exports import write_review_csv
+
+    spreadsheet = io.StringIO()
+    write_review_csv(review, spreadsheet)
+    records = {r["Scope"]: r for r in csv.DictReader(io.StringIO(spreadsheet.getvalue()))}
+    with pdfium.PdfDocument(out) as doc:
+        for scope, record in records.items():
+            for side in ("Before", "After"):
+                target = record[f"{side} source"]
+                if scope == "Segment 18":
+                    assert target == f"{side.lower()}.dxf"
+                else:
+                    pdf_name, number = target.split("#page=")
+                    assert pdf_name == out.name
+                    text = doc[int(number) - 1].get_textpage().get_text_bounded()
+                    assert record["Row ID"] in text
+                    assert f"{side} /" in text
     assert originals == [p.read_bytes() for p in (before, after, saved)]
 
 

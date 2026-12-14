@@ -14,6 +14,7 @@ from ..core.takeoff_comparison import ConfirmedUnitSource, TakeoffComparison
 from ..core.takeoff_review import QuantityReview, reviewed_amounts, verified_source_drawings
 from .formatters import spreadsheet_text
 from .packet import copy_packet_member, publish_packet, read_packet
+from .quantity_table import source_page_numbers, source_targets, write_quantity_html
 
 
 def source_unit_columns(schedule: TakeoffComparison) -> tuple[list[str], list[str]]:
@@ -34,6 +35,9 @@ def source_unit_columns(schedule: TakeoffComparison) -> tuple[list[str], list[st
 def write_review_csv(review: QuantityReview, stream: TextIO) -> None:
     writer = csv.writer(stream, lineterminator="\n", quoting=csv.QUOTE_NONNUMERIC)
     unit_headers, unit_values = source_unit_columns(review.schedule)
+    linked = review.review_version >= 2
+    pages = source_page_numbers(review) if linked else {}
+    source_headers = ["Before source", "After source"] if linked else []
     writer.writerow(
         [
             "Row ID",
@@ -54,6 +58,7 @@ def write_review_csv(review: QuantityReview, stream: TextIO) -> None:
             "Before SHA-256",
             "After SHA-256",
             *unit_headers,
+            *source_headers,
         ]
     )
     latest = review.latest()
@@ -82,6 +87,7 @@ def write_review_csv(review: QuantityReview, stream: TextIO) -> None:
                 review.schedule.before.sha256,
                 review.schedule.after.sha256,
                 *unit_values,
+                *(source_targets(pages.get(row.row_id)) if linked else ()),
             ]
         )
 
@@ -94,22 +100,43 @@ def open_quantity_packet(
     with TemporaryDirectory() as directory:
         root = Path(directory)
         with read_packet(path) as archive:
+            linked = "quantities.html" in archive.namelist()
+            if linked:
+                if archive.namelist().count("changes.pdf") != 1:
+                    raise ValueError("Linked quantity packet must contain exactly one changes.pdf")
+                with archive.open("changes.pdf") as pdf:
+                    if pdf.read(5) != b"%PDF-":
+                        raise ValueError("Linked changes.pdf is not a PDF")
+                copy_packet_member(
+                    archive, "quantities.html", root / "quantities.html", max_bytes=max_member_bytes
+                )
             for name in ("review.json", "before.dxf", "after.dxf", "quantities.csv"):
                 copy_packet_member(archive, name, root / name, max_bytes=max_member_bytes)
 
         review = QuantityReview.model_validate_json((root / "review.json").read_bytes())
+        if review.review_version >= 2 and not linked:
+            raise ValueError("Linked quantity packet must contain quantities.html")
         regenerated = root / "reproduced.csv"
         with regenerated.open("x", encoding="utf-8", newline="") as stream:
             write_review_csv(review, stream)
         if not filecmp.cmp(regenerated, root / "quantities.csv", shallow=False):
             raise ValueError("Delivered quantities.csv differs from the recorded quantity review")
+        if linked:
+            html = root / "reproduced.html"
+            with html.open("x", encoding="utf-8", newline="") as stream:
+                write_quantity_html(review, stream)
+            if not filecmp.cmp(html, root / "quantities.html", shallow=False):
+                raise ValueError(
+                    "Delivered quantities.html differs from the recorded quantity review"
+                )
         yield review, root / "before.dxf", root / "after.dxf"
 
 
 _PACKET_GUIDE = """Quantity review
 
-Start with quantities.csv for all measured and reviewed rows. Match a row ID
-to the index in changes.pdf to find the source views for changes and decisions.
+Extract the ZIP into one folder and open quantities.html in your browser. Each
+row links to its before and after pages in changes.pdf or its original DXFs.
+Use quantities.csv for the spreadsheet. Version 2 reviews include the same links.
 The review.json file contains the original schedule, contributing DXF handles, excluded
 geometry and the history of corrections, RFIs and sign-off.
 
@@ -149,6 +176,9 @@ def export_review_packet(review: QuantityReview, before: Path, after: Path, outp
         quantities = root / "quantities.csv"
         with quantities.open("w", encoding="utf-8", newline="") as stream:
             write_review_csv(review, stream)
+        html = root / "quantities.html"
+        with html.open("x", encoding="utf-8", newline="") as stream:
+            write_quantity_html(review, stream)
         publish_packet(
             output,
             {
@@ -156,6 +186,7 @@ def export_review_packet(review: QuantityReview, before: Path, after: Path, outp
                 "after.dxf": second,
                 quantities.name: quantities,
                 pdf.name: pdf,
+                html.name: html,
                 "review.json": (review.model_dump_json(indent=2) + "\n").encode(),
                 "README.txt": _PACKET_GUIDE.encode(),
             },

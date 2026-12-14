@@ -7,10 +7,11 @@ import json
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, ClassVar, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
@@ -58,9 +59,22 @@ def schedule_digest(schedule: TakeoffComparison) -> str:
     return hashlib.sha256(data.encode()).hexdigest()
 
 
+@dataclass(frozen=True)
+class QuantityPageIndex:
+    rows: list[QuantityDelta]
+    rows_per_page: ClassVar[int] = 16
+
+    @property
+    def index_pages(self) -> int:
+        return max(1, (len(self.rows) + self.rows_per_page - 1) // self.rows_per_page)
+
+    def before_page(self, position: int) -> int:
+        return self.index_pages + 2 * position + 1
+
+
 class QuantityReview(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    review_version: Literal[1] = 1
+    review_version: Literal[1, 2] = 1
     schedule: TakeoffComparison
     schedule_sha256: str
     actions: list[ReviewAction] = Field(default_factory=list)
@@ -109,11 +123,26 @@ class QuantityReview(BaseModel):
             raise ValueError(f"Ambiguous row ID {prefix!r}; supply more characters")
         return rows[0]
 
+    @classmethod
+    def from_schedule(cls, schedule: TakeoffComparison) -> Self:
+        return cls(review_version=2, schedule=schedule, schedule_sha256=schedule_digest(schedule))
+
     def record(self, action: ReviewAction) -> QuantityReview:
         return QuantityReview(
+            review_version=self.review_version,
             schedule=self.schedule,
             schedule_sha256=self.schedule_sha256,
             actions=[*self.actions, action],
+        )
+
+    def page_index(self) -> QuantityPageIndex:
+        reviewed = self.latest()
+        return QuantityPageIndex(
+            [
+                row
+                for row in self.schedule.rows
+                if row.status != "unchanged" or row.row_id in reviewed
+            ]
         )
 
     def latest(self) -> dict[str, ReviewAction]:
@@ -127,7 +156,7 @@ def load_review(path: Path) -> QuantityReview:
     if "review_version" in data:
         return QuantityReview.model_validate(data)
     schedule = TakeoffComparison.model_validate(data)
-    return QuantityReview(schedule=schedule, schedule_sha256=schedule_digest(schedule))
+    return QuantityReview.from_schedule(schedule)
 
 
 @contextmanager
