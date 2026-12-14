@@ -27,6 +27,40 @@ jobs:
       - name: Build and start the loopback workspace
         shell: bash
         run: docker compose up -d --build --wait 2>&1 | tee "$RUNNER_TEMP/workstation-evidence/startup.log"
+      - name: Verify offline defaults and operator-supplied model settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker compose exec -T api python -c '
+          from cad_dxf_agent.settings import settings
+          assert settings.llm_provider == "mock" and settings.llm_job_output_tokens is None'
+          config=$(mktemp)
+          trap 'rm -f "$config"' EXIT
+          cat > "$config" <<'EOF'
+          CAD_LLM_PROVIDER=chat-completions
+          CAD_LLM_BASE_URL=http://cad-model:11434/v1
+          CAD_LLM_MODEL=env-file-model
+          CAD_LLM_API_KEY=synthetic-workstation-test
+          CAD_LLM_MAX_OUTPUT_TOKENS=500
+          CAD_LLM_JOB_OUTPUT_TOKENS=0
+          CAD_LLM_TEMPERATURE=0.25
+          CAD_LLM_TOP_P=0.9
+          CAD_PLANNER_TIMEOUT=90
+          CAD_PLANNER_MAX_RETRIES=0
+          CAD_PLANNER_RETRY_DELAY=0.5
+          CAD_PLANNER_MAX_VALIDATION_RETRIES=1
+          EOF
+          export CAD_LLM_MODEL=shell-model
+          docker compose --env-file "$config" run --rm -T --no-deps api python -c '
+          from cad_dxf_agent.settings import settings as s
+          assert (s.llm_provider, s.llm_model) == ("chat-completions", "shell-model")
+          assert s.llm_base_url == "http://cad-model:11434/v1" and s.llm_api_key == "synthetic-workstation-test"
+          assert (s.llm_max_output_tokens, s.llm_job_output_tokens) == (500, 0)
+          assert (s.llm_temperature, s.llm_top_p) == (0.25, 0.9)
+          assert (s.planner_timeout, s.planner_max_retries, s.planner_retry_delay, s.planner_max_validation_retries) == (90, 0, 0.5, 1)'
+          docker compose --env-file "$config" config --format json | jq -e '
+            .services.browser | [(.environment // {}), (.build.args // {})] |
+            all(.[] | keys[]; test("^CAD_(LLM|PLANNER)_") | not)'
       - name: Open the packaged example without populating the library
         run: |
           base=http://127.0.0.1:3000

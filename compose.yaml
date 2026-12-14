@@ -10,6 +10,19 @@ services:
     environment:
       CAD_WEB_DEV_MODE: "1"
       CAD_LOCAL_LIBRARY_DIR: /home/app/library
+      # Read model settings from the operator's shell or project .env at runtime.
+      CAD_LLM_PROVIDER:
+      CAD_LLM_MODEL:
+      CAD_LLM_BASE_URL:
+      CAD_LLM_API_KEY:
+      CAD_LLM_TEMPERATURE:
+      CAD_LLM_TOP_P:
+      CAD_LLM_MAX_OUTPUT_TOKENS:
+      CAD_LLM_JOB_OUTPUT_TOKENS:
+      CAD_PLANNER_TIMEOUT:
+      CAD_PLANNER_MAX_RETRIES:
+      CAD_PLANNER_RETRY_DELAY:
+      CAD_PLANNER_MAX_VALIDATION_RETRIES:
     volumes:
       - library:/home/app
     healthcheck:

@@ -863,6 +863,19 @@ drawing units, entity handles, layers, positions and text to the configured endp
 raw file and rendered image. With the desktop app or API backend and model server on the same machine, the loopback URL keeps
 the exchange local.
 
+**Docker Compose workstation.** Put the following in `.env` beside `compose.yaml` to use an existing Ollama container with the model installed:
+
+```dotenv
+CAD_LLM_PROVIDER=chat-completions
+CAD_LLM_MODEL=qwen2.5:3b
+CAD_LLM_BASE_URL=http://cad-model:11434/v1
+CAD_PLANNER_TIMEOUT=600
+```
+
+Run `docker compose up -d --build --wait`. For a model container named `ollama`, run `docker network connect --alias cad-model cad-workstation_default ollama` once to give the API a private route to it. If you set a custom Compose project name, use its `<project>_default` network. The model must listen on its container network interface. To remove the workstation network later, first disconnect the model with `docker network disconnect cad-workstation_default ollama`. You can also supply the HTTPS URL of a reachable compatible endpoint and set `CAD_LLM_API_KEY` in the project `.env` when it requires authentication. Inside the API container, `127.0.0.1` refers to that container.
+
+Open `http://localhost:3000`, upload a labeled DXF, request a rename, review the original text and handle, then approve and download the edited drawing. Model settings go to the API service only. After changing them, run `docker compose up -d --wait` again and reopen the drawing to begin a new session. With the model settings unset, the workstation uses its built-in offline planner.
+
 For a different compatible server, set its API base including any path prefix (such as `/v1`).
 The adapter appends `/chat/completions`. Use `CAD_LLM_API_KEY` if the server requires bearer
 authentication. Use HTTPS for remote servers. `CAD_LLM_MAX_OUTPUT_TOKENS` limits each completion

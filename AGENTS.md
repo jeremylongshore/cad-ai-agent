@@ -86,6 +86,8 @@ For model-backed edit proposals, configure the desktop or API server with the [c
 
 For the optional Gemini HTTP proxy, install `proxy/requirements.txt` into a separate environment and run `python -m unittest discover -s proxy -p test_contract.py`. This exercises the running proxy and a loopback Vertex fixture, including nested CAD tool messages, authorization, rate limiting and recovery after a failed upstream call.
 
+For Compose model configuration, verify the API receives the operator’s settings, the browser receives none of them, and an approved model-backed label edit reopens in the downloaded DXF.
+
 For chat budget changes, inspect the requested output limit on a retry and validation correction. Check both browser planning routes report exhaustion, clear the pending edit, and accept another edit. [Model settings](README.md#plan-edits-with-a-local-model)
 
 For revision overlay changes, reopen the exported DXF and inspect the change layers. Verify both endpoints of a sloped line, a moved entity’s displacement in world coordinates, and block references with same-name definitions in the two drawings.
