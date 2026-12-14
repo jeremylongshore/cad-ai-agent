@@ -72,6 +72,9 @@ Each revision folder includes its original drawing in source/, full calibration
 in calibration.json, and a two-page marked.pdf with the sheet and trace detail.
 The marks preserve the units of the original measurement.
 
+In the workstation, open Compare PDF quantities, choose Open a review ZIP,
+select this archive and click Verify review ZIP to inspect both sources.
+
 To verify the received quantities and spreadsheet with a PDF-enabled CLI, pass
 the ZIP filename directly, for example:
 
