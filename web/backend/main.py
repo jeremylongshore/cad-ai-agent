@@ -4005,6 +4005,10 @@ def _parse_selected_region(selected_regions: list[dict] | None):
 
 def _describe_op(op) -> str:
     """Build a human-readable description of an operation."""
+    from cad_dxf_agent.core.transform_description import PLANAR_TRANSFORMS, describe_transform
+
+    if op.op_type in PLANAR_TRANSFORMS:
+        return describe_transform(op, f"entity {op.target_handle}")
     op_type = op.op_type.value if hasattr(op.op_type, "value") else str(op.op_type)
 
     if op_type == "move_entity":

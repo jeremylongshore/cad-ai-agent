@@ -16,6 +16,7 @@ from ..models.cad_schema import DrawingUnit
 from ..models.config_schema import RevisionNoteConfig
 from ..models.ops_schema import AppliedChange, OpType
 from ..otel import get_tracer
+from .transform_description import PLANAR_TRANSFORMS, describe_transform
 from .units import drawing_unit_from_document
 
 logger = logging.getLogger(__name__)
@@ -187,23 +188,8 @@ def _summarize_change(change: AppliedChange, drawing_unit: DrawingUnit) -> str:
         block_name = op.params.get("block_name", "unknown")
         return f"Inserted block {block_name}"
 
-    elif op.op_type == OpType.ROTATE_ENTITY:
-        angle = op.params.get("angle", 0)
-        return f"Rotated entity {angle}\u00b0"
-
-    elif op.op_type == OpType.COPY_ENTITY:
-        dx = op.params.get("dx", 0)
-        dy = op.params.get("dy", 0)
-        return f"Copied entity with offset ({dx}, {dy})"
-
-    elif op.op_type == OpType.SCALE_ENTITY:
-        factor = op.params.get("factor", 1.0)
-        return f"Scaled entity {factor}x"
-
-    elif op.op_type == OpType.MIRROR_ENTITY:
-        axis = op.params.get("axis", "x")
-        value = op.params.get("value", 0)
-        return f"Mirrored entity across {axis}={value}"
+    elif op.op_type in PLANAR_TRANSFORMS:
+        return describe_transform(op, "entity", completed=True)
 
     elif op.op_type == OpType.ADD_LINE:
         start = op.params.get("start", {})

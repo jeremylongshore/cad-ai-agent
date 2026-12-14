@@ -796,6 +796,17 @@ Click along a line, polyline, circle or arc in the DXF viewer to select its outl
 
 For precise edits, use native DXF handles from the preview. For example, `change text of 2F to "delete entity 30" then move 2F by (3, -2)` puts the quoted words on the drawing and moves that label three units right and two down. Check both operations before approving. You can join move, text and delete commands with `then`. If a command is incomplete or a handle falls outside your selection, the workstation asks for clarification before offering any edits. The **Review Selected** screen rehearses the selected operations in order on an in-memory copy of the current DXF. When two edits target the same entity, the second row starts from the first row’s result. Changing the selection starts a fresh rehearsal. A blocked preview shows the reason and leaves the current drawing available.
 
+After picking entities in the drawing, choose **Transform selection…** beside the selection tags. Edit the example values and choose **Send** to propose the transform. You can also type a native handle directly. These commands work when the model is unavailable. Offsets and pivot coordinates use the drawing units in the target layout.
+
+| Command | Effect |
+| --- | --- |
+| `copy selected by (12, -3)` | Keep each original and create a displaced copy in its layout. Later commands using the same handle still address the original. |
+| `rotate 2F by 90 degrees about (10, 20)` | Turn the entity counterclockwise about that point. Use a negative angle or a positive angle followed by `clockwise` to turn the other way. |
+| `scale selected by 1.5 about (10, 20)` | Multiply planar offsets from the pivot by 1.5. Elevation stays unchanged. |
+| `mirror 2F across x=10` | Reflect the original across the vertical line at X = 10. Use `y=10` for a horizontal line. |
+
+Join commands with `then` to review the sequence together. **Review Selected** shows the native result before approval.
+
 If a library drawing fails to open, the error identifies an unreadable DXF or unavailable saved data. You can continue in the drawing already open. Retry once the library is available. For a damaged drawing, restore a backup in a separate volume and verify the working revision there.
 
 #### Back up or restore the Docker library

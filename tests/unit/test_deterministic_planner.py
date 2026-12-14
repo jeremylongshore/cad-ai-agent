@@ -162,3 +162,72 @@ def test_selected_commands_and_literal_handle_do_not_escape_selection():
     assert deterministic_plan("move selected by (1,2)", scope).revision_label is None
     invalid = deterministic_plan("move selected by (1,2) then delete entity A1", scope)
     assert invalid.clarification_required and not invalid.operations
+
+
+@pytest.mark.parametrize(
+    ("command", "op_type", "params"),
+    [
+        ("copy A1 by (+1e1, -.5)", OpType.COPY_ENTITY, {"dx": 10, "dy": -0.5}),
+        (
+            "rotate A1 by 90 degrees about (3,-4)",
+            OpType.ROTATE_ENTITY,
+            {"angle": 90, "cx": 3, "cy": -4},
+        ),
+        (
+            "rotate A1 by 90° cw around (3,-4)",
+            OpType.ROTATE_ENTITY,
+            {"angle": -90, "cx": 3, "cy": -4},
+        ),
+        (
+            "rotate A1 by -90 deg about (3,-4)",
+            OpType.ROTATE_ENTITY,
+            {"angle": -90, "cx": 3, "cy": -4},
+        ),
+        ("scale A1 by .5x about (3, 2)", OpType.SCALE_ENTITY, {"factor": 0.5, "cx": 3, "cy": 2}),
+        ("mirror A1 across x=12", OpType.MIRROR_ENTITY, {"axis": "y", "value": 12}),
+        ("mirror A1 across Y = -2", OpType.MIRROR_ENTITY, {"axis": "x", "value": -2}),
+    ],
+)
+def test_exact_planar_transform(command, op_type, params):
+    (op,) = deterministic_plan(command, SAMPLE_CONTEXT).operations
+    assert (op.op_type, op.target_handle, op.params) == (op_type, "A1", params)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "rotate A1 by 45 degrees",
+        "scale A1 by 2 about (1, )",
+        "scale A1 by 0 about (0,0)",
+        "copy A1 by (1e999,0)",
+        "rotate A1 by -90 degrees clockwise about (0,0)",
+        "mirror A1 across Z=0",
+        "do not mirror A1 across x=0",
+        "copy A1 by (1,0) then rotate B2 by 90",
+        "mirror selected across y=1",
+        "scale FFFF by 1.2 about (1,1)",
+    ],
+)
+def test_invalid_or_incomplete_transforms_expose_no_partial_edit(command):
+    plan = deterministic_plan(command, SAMPLE_CONTEXT)
+    assert plan.clarification_required and not plan.operations
+
+
+def test_transform_all_picks_in_order_and_preserve_native_layout():
+    ctx = {
+        **SAMPLE_CONTEXT,
+        "selected_handles": ["B2", "A1"],
+        "entities": [{**e, "space": "Sheet A"} for e in SAMPLE_CONTEXT["entities"]],
+    }
+    plan = deterministic_plan(
+        "copy selected by (3,4) then mirror the selected entities across x=2", ctx
+    )
+    assert [(op.target_handle, op.op_type) for op in plan.operations] == [
+        ("B2", OpType.COPY_ENTITY),
+        ("A1", OpType.COPY_ENTITY),
+        ("B2", OpType.MIRROR_ENTITY),
+        ("A1", OpType.MIRROR_ENTITY),
+    ]
+    assert all(op.target_space == "Sheet A" for op in plan.operations)
+    bad = deterministic_plan("copy selected by (3,4) then mirror C3 across y=1", ctx)
+    assert bad.clarification_required and not bad.operations

@@ -16,15 +16,44 @@ import re
 from ..models.ops_schema import ChangeSet, EditOperation, OpType
 
 _HANDLE = r"[A-F0-9]+"
-_NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)"
+_NUMBER = r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?"
 _SELECTION = r"(?:the\s+)?selected(?:\s+(?:entity|entities|objects?|items?))?"
+_TARGET_WORDS = rf"(?:{_HANDLE}|{_SELECTION})"
+# Route precise copy and mirror requests while leaving other uses of those nouns alone.
+COPY_OR_MIRROR_COMMAND = rf"\b(?:copy\s+{_TARGET_WORDS}\s+by\b|mirror\s+{_TARGET_WORDS}\s+across\b)"
 _DELETE = re.compile(
     rf"(?:delete\s+entity\s+(?P<handle>{_HANDLE})|(?:delete|remove)\s+{_SELECTION})\b", re.I
 )
-_MOVE = re.compile(
-    rf"move\s+(?:(?P<handle>{_HANDLE})|{_SELECTION})\s+by\s*"
-    rf"\(\s*(?P<dx>{_NUMBER})\s*,\s*(?P<dy>{_NUMBER})\s*\)",
-    re.I,
+_TARGET = rf"(?:(?P<handle>{_HANDLE})|{_SELECTION})"
+_PAIR = r"\(\s*(?P<{first}>{number})\s*,\s*(?P<{second}>{number})\s*\)"
+_OFFSET = _PAIR.format(first="dx", second="dy", number=_NUMBER)
+_CENTER = _PAIR.format(first="cx", second="cy", number=_NUMBER)
+_PIVOT = rf"\s+(?:about|around)\s*{_CENTER}"
+_TRANSFORMS = (
+    (OpType.MOVE_ENTITY, re.compile(rf"move\s+{_TARGET}\s+by\s*{_OFFSET}", re.I)),
+    (OpType.COPY_ENTITY, re.compile(rf"copy\s+{_TARGET}\s+by\s*{_OFFSET}", re.I)),
+    (
+        OpType.ROTATE_ENTITY,
+        re.compile(
+            rf"rotate\s+{_TARGET}\s+by\s+(?P<angle>{_NUMBER})\s*(?:degrees?|deg|°)"
+            rf"(?:\s+(?P<direction>clockwise|counterclockwise|cw|ccw))?{_PIVOT}",
+            re.I,
+        ),
+    ),
+    (
+        OpType.SCALE_ENTITY,
+        re.compile(
+            rf"scale\s+{_TARGET}\s+by\s+(?P<factor>{_NUMBER})x?{_PIVOT}",
+            re.I,
+        ),
+    ),
+    (
+        OpType.MIRROR_ENTITY,
+        re.compile(
+            rf"mirror\s+{_TARGET}\s+across\s+(?P<coordinate>[xy])\s*=\s*(?P<value>{_NUMBER})",
+            re.I,
+        ),
+    ),
 )
 _TEXT = re.compile(
     rf"""\bchange\s+text\s+of\s+(?P<handle>{_HANDLE})\s+to\s+(?P<literal>"[^"\r\n]*"|'[^'\r\n]*')""",
@@ -33,7 +62,9 @@ _TEXT = re.compile(
 # A recognizable command embedded in other prose must not become a partial edit.
 _COMMAND_HINT = re.compile(
     rf"\b(?:delete\s+entity\s+{_HANDLE}\b|(?:delete|remove)\s+{_SELECTION}\b|"
-    rf"move\s+(?:{_HANDLE}|{_SELECTION})\s+by\s*\(|change\s+text\s+of\s+{_HANDLE}\s+to\b)",
+    rf"move\s+(?:{_HANDLE}|{_SELECTION})\s+by\s*\(|"
+    rf"(?:rotate|scale)\s+{_TARGET_WORDS}\s+by\b|{COPY_OR_MIRROR_COMMAND}|"
+    rf"change\s+text\s+of\s+{_HANDLE}\s+to\b)",
     re.I,
 )
 _PREFIX = re.compile(r"^(?:please|now)\s+", re.I)
@@ -136,15 +167,33 @@ def deterministic_plan(prompt: str, drawing_context: dict) -> ChangeSet | None:
         if match := _TEXT.match(command, position):
             op_type = OpType.EDIT_TEXT
             params = {"new_text": match["literal"][1:-1]}
-        elif match := _MOVE.match(command, position):
-            op_type = OpType.MOVE_ENTITY
-            params = {"dx": float(match["dx"]), "dy": float(match["dy"])}
-            if not all(math.isfinite(delta) for delta in params.values()):
-                return clarify("Enter finite drawing-unit offsets for the move.")
         elif match := _DELETE.match(command, position):
             op_type = OpType.DELETE_ENTITY
         else:
-            break
+            for transform, pattern in _TRANSFORMS:
+                if match := pattern.match(command, position):
+                    op_type = transform
+                    break
+            if not match:
+                break
+            values = match.groupdict()
+            for key in ("dx", "dy", "angle", "factor", "cx", "cy", "value"):
+                if key in values:
+                    params[key] = float(values[key])
+            if not all(math.isfinite(number) for number in params.values()):
+                return clarify("Enter finite drawing coordinates and transform values.")
+            if params.get("factor") == 0:
+                return clarify("Enter a nonzero scale factor and its center.")
+            if direction := values.get("direction"):
+                if params["angle"] < 0:
+                    return clarify(
+                        "Use a positive angle with a direction, or a signed angle alone."
+                    )
+                if direction.lower() in {"cw", "clockwise"}:
+                    params["angle"] = -params["angle"]
+            if coordinate := values.get("coordinate"):
+                # The DXF engine names the direction of the line, not its fixed coordinate.
+                params["axis"] = "y" if coordinate.lower() == "x" else "x"
 
         handles = [match["handle"].upper()] if match["handle"] else selected
         if not handles:

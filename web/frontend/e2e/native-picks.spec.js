@@ -403,3 +403,108 @@ test('review shows cumulative native text and positions for the selected edits',
   expect({x:Number(label[10]), y:Number(label[20])}).toEqual(full.operations[2].after_state.position);
   await info.attach('ordered.dxf', {path:dest, contentType:'application/dxf'});
 });
+
+test(
+  'exact planar transforms review and deliver the original and its displaced copy',
+  { tag: '@seeded-workstation' },
+  async ({ page }, info) => {
+    const source = drawing('transform.dxf', 10, 20);
+    await page.goto('/');
+    const loaded = page.waitForResponse((r) => r.url().endsWith('/api/upload'));
+    await page.getByTestId('file-upload-input').setInputFiles(source);
+    const uploaded = await loaded;
+    const { session_id } = await uploaded.json();
+    const headers = { Authorization: await uploaded.request().headerValue('authorization') };
+    const post = (route, body = {}) => page.request.post(route, { headers, data: { session_id, ...body } });
+    const viewer = page.getByTestId('dxf-viewer');
+    const canvas = viewer.locator('canvas');
+    await expect(canvas).toBeVisible();
+    await expect(viewer.locator('.dxf-viewer__overlay')).toHaveCount(0);
+    const rect = await canvas.boundingBox();
+    await canvas.click({ position: { x: rect.width / 2 + 80, y: rect.height / 2 } });
+    await expect(page.getByTestId('entity-tag-count')).toHaveText('1 selected');
+    const template = page.getByRole('combobox', { name: 'Use a transform template for the selection' });
+    await template.selectOption({ label: 'Rotate' });
+    await expect(page.getByTestId('chat-textarea')).toHaveValue('rotate selected by 90 degrees about (0, 0)');
+    await page.getByTestId('chat-textarea').fill('rotate selected by 45 degrees about (10,20)');
+    const picked = page.waitForResponse((r) => r.url().endsWith('/api/v2/prompt'));
+    await page.getByTestId('chat-send').click();
+    const pickResponse = await picked;
+    expect(pickResponse.request().postDataJSON().selected_regions).toEqual([{ handles: ['101'] }]);
+    expect((await pickResponse.json()).operations[0].params).toEqual({ angle: 45, cx: 10, cy: 20 });
+    for (const first of ['copy selected by (5,-3)', 'mirror selected across x=8']) {
+      const pick = await (
+        await post('/api/v2/prompt', { prompt: first, selected_regions: [{ handles: ['100', '101'] }] })
+      ).json();
+      expect(pick.task_family).toBe('edit_plan');
+      expect(pick.request_class).toBe('modify');
+      expect(pick.audit.token_usage).toBeFalsy();
+      expect(pick.operations.map((o) => o.target_handle)).toEqual(['100', '101']);
+    }
+    const prompt =
+      'rotate 100 by 90 degrees about (10,20) then scale 100 by 2 about (11,20) then copy 100 by (5,-3) then mirror 100 across x=8 then mirror 100 across y=18';
+    const legacy = await (await post('/api/plan', { prompt })).json();
+    expect(legacy.operations.map((o) => o.op_type)).toEqual([
+      'rotate_entity',
+      'scale_entity',
+      'copy_entity',
+      'mirror_entity',
+      'mirror_entity',
+    ]);
+    expect(legacy.operations[3].description).toContain('x=8');
+    const bad = await (
+      await post('/api/v2/prompt', { prompt: 'copy 100 by (5,0) then rotate 100 by 90 degrees' })
+    ).json();
+    expect(bad.response_type).toBe('needs_clarification');
+    expect(bad.operations).toEqual([]);
+    const planned = page.waitForResponse((r) => r.url().endsWith('/api/v2/prompt'));
+    await page.getByTestId('chat-textarea').fill(prompt);
+    await page.getByTestId('chat-send').click();
+    expect((await (await planned).json()).audit.token_usage).toBeFalsy();
+    const review = page.getByRole('button', { name: 'Review Selected' });
+    await expect(review).toBeVisible();
+    const subset = await (await post('/api/v2/preview', { selected_ops: [3] })).json();
+    expect(subset.operations[0].after_state.position).toEqual({ x: 6, y: 20 });
+    const ready = page.waitForResponse((r) => r.url().endsWith('/api/v2/preview'));
+    await review.click();
+    const full = await (await ready).json();
+    expect(full.operations).toHaveLength(5);
+    await expect(page.getByTestId('edit-op-item').nth(3)).toContainText('across x=8');
+    await expect(page.getByTestId('edit-op-item').nth(4)).toContainText('across y=18');
+    const applied = page.waitForResponse((r) => r.url().endsWith('/api/v2/apply'));
+    await page.getByRole('button', { name: 'Approve & Apply' }).click();
+    const receipt = await (await applied).json();
+    expect(receipt.data.success_count).toBe(5);
+    expect(receipt.operations[3].description).toContain('across x=8');
+    expect(receipt.operations[4].description).toContain('across y=18');
+    const copy = receipt.operations[2].entity_handle;
+    expect(copy).not.toBe('100');
+    const pending = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download Edited DXF' }).click();
+    const dest = info.outputPath('transformed.dxf');
+    await (await pending).saveAs(dest);
+    const bytes = await readFile(dest);
+    expect(createHash('sha256').update(bytes).digest('hex')).toBe(receipt.data.output_sha256);
+    const geometry = lineGeometry(bytes.toString());
+    function checkLine(line, coordinates) {
+      coordinates.forEach((n, i) => expect(line[[10, 20, 11, 21][i]]).toBeCloseTo(n, 8));
+    }
+    checkLine(geometry.get('100'), [7, 16, 9, 14]);
+    checkLine(geometry.get(copy), [14, 17, 12, 19]);
+    const original = lineGeometry(source.buffer.toString());
+    for (const [handle, line] of original) if (handle !== '100') expect(geometry.get(handle)).toEqual(line);
+    expect((await (await post('/api/undo')).json()).undone).toBe(true);
+    const download = async () =>
+      lineGeometry(
+        (
+          await (await page.request.get('/api/download', { headers, params: { session_id } })).body()
+        ).toString(),
+      );
+    expect(await download()).toEqual(original);
+    expect((await (await post('/api/redo')).json()).redone).toBe(true);
+    expect(await download()).toEqual(geometry);
+    const issued = await page.request.get('/api/dxf', { headers, params: { session_id, type: 'original' } });
+    expect(await issued.body()).toEqual(source.buffer);
+    await info.attach('transformed.dxf', { path: dest, contentType: 'application/dxf' });
+  },
+);
