@@ -106,3 +106,13 @@ def test_arc_only_contour_and_native_circle_cannot_issue_a_false_area_loss(tmp_p
     (area,) = [r for r in schedule.rows if r.category == "area"]
     assert area.status == "review" and area.delta is None
     assert "Arc-only contour" in schedule.before.room_warnings[0]
+
+
+def test_separate_open_arc_chain_does_not_hide_other_enclosed_areas(tmp_path):
+    doc = ezdxf.new(units=ezdxf.units.MM)
+    model = doc.modelspace()
+    model.add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True)
+    model.add_arc((30, -20), 7, 0, 150)
+    model.add_arc((45, -20), 8, 0, 180)
+    zones = detect_zones(load_dxf(_save(doc, tmp_path / "unrelated.dxf")))
+    assert not zones.warnings and zones.total_area == 100

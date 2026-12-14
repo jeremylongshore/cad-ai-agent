@@ -204,6 +204,8 @@ def curved_boundaries(
             if len(sources) == 1:
                 continue  # An isolated arc is not a mixed boundary.
             if all(source.entity_type == EntityType.ARC for source in sources.values()):
+                if any(len(incident[v]) == 1 and v not in nearby for v in vertices):
+                    continue  # An open chain of arcs is not a mixed wall outline.
                 reason = "Arc-only contour requires area review"
             elif all(len(incident[v]) == 2 for v in vertices):
                 zone = _ring(edges, ends, incident, start)
