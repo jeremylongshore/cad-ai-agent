@@ -68,13 +68,15 @@ def write_review_csv(review: QuantityReview, stream: TextIO) -> None:
 
 
 @contextmanager
-def open_quantity_packet(path: Path) -> Iterator[tuple[QuantityReview, Path, Path]]:
+def open_quantity_packet(
+    path: Path, *, max_member_bytes: int | None = None
+) -> Iterator[tuple[QuantityReview, Path, Path]]:
     """Stage only the quantity evidence and reconcile the delivered spreadsheet."""
     with TemporaryDirectory() as directory:
         root = Path(directory)
         with read_packet(path) as archive:
             for name in ("review.json", "before.dxf", "after.dxf", "quantities.csv"):
-                copy_packet_member(archive, name, root / name)
+                copy_packet_member(archive, name, root / name, max_bytes=max_member_bytes)
 
         review = QuantityReview.model_validate_json((root / "review.json").read_bytes())
         regenerated = root / "reproduced.csv"
@@ -93,7 +95,10 @@ The review.json file contains the original schedule, contributing DXF handles, e
 geometry and the history of corrections, RFIs and sign-off.
 
 The included before.dxf and after.dxf are the source drawings. Their original
-names and SHA-256 hashes are recorded in review.json. From a terminal, pass the
+names and SHA-256 hashes are recorded in review.json. In the self-hosted browser,
+choose Documents > Open DXF review packet and select this ZIP to verify the sources,
+inspect highlighted rows, record decisions and download the continued review.
+From a terminal, pass the
 received ZIP filename directly to the installed CLI, for example:
 
 cad-analyze review-takeoff quantity-review.zip

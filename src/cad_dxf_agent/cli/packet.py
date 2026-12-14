@@ -20,10 +20,14 @@ def read_packet(path: Path) -> Iterator[ZipFile]:
         raise ValueError(f"Cannot read quantity packet: {exc}") from exc
 
 
-def copy_packet_member(archive: ZipFile, name: str, destination: Path) -> None:
+def copy_packet_member(
+    archive: ZipFile, name: str, destination: Path, *, max_bytes: int | None = None
+) -> None:
     """Copy one unambiguous member to a destination chosen by the reader."""
     if archive.namelist().count(name) != 1:
         raise ValueError(f"Quantity packet must contain exactly one {name}")
+    if max_bytes is not None and archive.getinfo(name).file_size > max_bytes:
+        raise ValueError(f"Quantity packet member {name} exceeds the {max_bytes}-byte limit")
     with archive.open(name) as source, destination.open("xb") as dest:
         shutil.copyfileobj(source, dest)
 

@@ -1,3 +1,4 @@
+import DxfReviewPacket from './DxfReviewPacket';
 import PdfChanges from './PdfChanges';
 import SheetMatches from './SheetMatches';
 import DocumentCard from './DocumentCard';
@@ -168,6 +169,7 @@ export default function DocumentLibrary({
 
       <SheetMatches />
       <PdfChanges />
+      <DxfReviewPacket />
 
       {/* Compare from library button (only visible when 2+ documents exist) */}
       {documents.length >= 2 && onCompareOpen && (
