@@ -930,7 +930,7 @@ The hosted library saves edit history and the working DXF in one versioned GCS o
 
 Build the hosted API with `docker build -t cad-review-api .`. The image includes DXF and PDF support. For DWG
 conversion, place your licensed `oda.deb` in the repository root and build with
-`docker build -f web/backend/Dockerfile -t cad-review-api-oda .`.
+`docker build -f web/backend/Dockerfile -t cad-review-api-oda .`. With the converter supplied, the build runs as the API user to write an R2018 DWG and reopen it through the workstation importer. It checks drawing units, the native line handle, endpoints, and the layer lock. To repeat the check on the built image, run `docker run --rm cad-review-api-oda python scripts/verify_oda_install.py`.
 
 To run browser checks against your deployment, set `E2E_BASE_URL` to its HTTPS origin
 and supply `E2E_TEST_EMAIL` and `E2E_TEST_PASSWORD` for a dedicated test account.

@@ -156,6 +156,8 @@ For a shared workspace, the operator hosts the frontend and API and supplies Fir
 Auth, Firestore and a Google Cloud Storage bucket. A provider-issued HTTPS hostname works. When changing hosted saves, exercise both legacy two-object records and the versioned progress object. Compare the downloaded DXF before and after an interrupted write and retry. Interleave a hosted access-time update and a deletion from different API workers and verify the deleted drawing stays hidden. Interrupt a paginated listing and verify list, usage and upload return HTTP 503. Retry in the sidebar and confirm the previous cards stay visible until the list recovers.
 [Shared hosting](README.md#host-the-browser-app-for-a-team)
 
+For hosted DWG builds, verify a supplied ODA package as the API user and run the documented native round-trip check. Build without the optional package as a control. Reopen repeated desktop and browser exports with an independent DWG reader and compare source units, geometry, dimensions and layer locks.
+
 For DWG changes, exercise the configured converter using an absolute path with spaces and a fresh process. From one applied browser edit, request two DWG downloads, check the source geometry and test recovery to DXF when ODA is unavailable. Identify any adapter stand-in in the evidence. [DWG setup](README.md#optional-dwg-support)
 
 For conversion scheduling, hold one DWG export open. Verify that another session can download its approved DXF before releasing the converter. Queue a second export, apply newer edits, then check that the queued DWG contains the revision requested.

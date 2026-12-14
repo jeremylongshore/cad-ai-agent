@@ -79,6 +79,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Install the graphics libraries required by the Linux ODA converter in the hosted API image. Builds with a supplied converter now verify native DWG export and import as the API user.
+
 - Native DXF layer locks now protect geometry during edit review and apply. Reviewers can approve the unlocked portion of a mixed proposal.
 
 - Quantity schedules now report the same pipe length when a revision splits the run into segments or changes drawing units at a rounding midpoint. Saved schedules replay with their recorded measurements.
