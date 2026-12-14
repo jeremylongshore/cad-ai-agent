@@ -14,6 +14,28 @@ from ..models.document_schema import UserDocument
 from ..models.work_progress_schema import WorkProgress
 from .document_store import DocumentStore
 
+LIBRARY_DATABASE = "library.sqlite3"
+
+
+def snapshot_local_library(directory: Path, destination: Path) -> None:
+    """Copy a live library to a new standalone SQLite file inside a private staging directory."""
+    source = directory.expanduser().resolve() / LIBRARY_DATABASE
+    if not source.is_file():
+        raise ValueError(f"No local drawing library at {source}. Open Documents to initialize it.")
+    with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as live:
+        with destination.open("xb"):
+            pass
+        with closing(sqlite3.connect(destination)) as snapshot:
+            live.backup(snapshot, pages=256)
+            # Ship one self-contained file even when the live library uses a WAL.
+            snapshot.execute("PRAGMA journal_mode=DELETE")
+            if snapshot.execute("PRAGMA integrity_check").fetchone() != ("ok",):
+                raise ValueError("The library snapshot failed SQLite integrity verification")
+            snapshot.execute(
+                "SELECT user_id, doc_id, info, last_accessed, original, progress, working "
+                "FROM documents LIMIT 0"
+            )
+
 
 class LocalDocumentStore(DocumentStore):
     """Keep originals and working revisions together. A NULL original marks a deleted row."""
@@ -21,7 +43,7 @@ class LocalDocumentStore(DocumentStore):
     def __init__(self, directory: Path) -> None:
         directory = directory.expanduser().resolve()
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        self.path = directory / "library.sqlite3"
+        self.path = directory / LIBRARY_DATABASE
         os.close(os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600))
         with self._connection() as db:
             db.execute("""
