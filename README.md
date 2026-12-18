@@ -506,6 +506,29 @@ On Windows PowerShell, create the environment with `py -m venv .venv` and activa
 
 To ask Claude Code about a drawing, keep the virtual environment active and run `claude --plugin-dir ./plugin` from the repository root. For example, ask it to run a health report on the sample DXF. The plugin invokes the local analysis commands. [Plugin guide](plugin/README.md)
 
+#### Install the CLI on a disconnected workstation
+
+On a connected computer, use the same operating system, CPU architecture and Python version as the destination. On Linux, use the same distribution and release so the native wheels are compatible. Start in an empty directory with the v1.0.0 wheel from the quickstart. Run `python -m pip hash cad_dxf_agent-1.0.0-py3-none-any.whl` and compare its SHA-256 with the wheel entry in the published [release checksums](https://github.com/jeremylongshore/cad-ai-agent/releases/download/v1.0.0/SHA256SUMS).
+
+```shell
+python -m pip download --only-binary=:all: --dest wheelhouse ./cad_dxf_agent-1.0.0-py3-none-any.whl
+python -m zipfile -c cad-cli-offline.zip wheelhouse
+python -m pip hash cad-cli-offline.zip
+```
+
+Transfer `cad-cli-offline.zip` to an empty directory on the workstation. Run `python -m pip hash cad-cli-offline.zip` there and check it against the digest you recorded on the connected computer. Once they match, extract the archive and install into a fresh environment. The commands below use a POSIX shell. In PowerShell use `.\.venv\Scripts\Activate.ps1` for the activation line.
+
+```shell
+python -m zipfile -e cad-cli-offline.zip .
+python -m venv .venv
+. .venv/bin/activate
+python -m pip install --no-index --no-cache-dir --find-links=wheelhouse ./wheelhouse/cad_dxf_agent-1.0.0-py3-none-any.whl
+python -m pip check
+cad-analyze example --output office.zip
+```
+
+The example should report **PARTITIONS +20.00 ft** and **OUTLET +1.00 ea**. This archive installs the base DXF CLI. If pip reports that it cannot find a matching distribution, check the named dependency and rebuild the wheelhouse on a matching connected computer with a compatible binary wheel available.
+
 ### Optional DWG support
 
 DWG import and export use the separately installed [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter). Install it on the computer that runs the CLI or desktop app. For browser users, the converter belongs on the API server. The [server image instructions](#host-the-browser-app-for-a-team) cover the optional ODA package.
