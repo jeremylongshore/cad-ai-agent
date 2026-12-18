@@ -85,7 +85,7 @@ dev = [
     "pytest-cov>=5.0",
     "pytest-benchmark>=5.0",
     "syrupy>=4.0",
-    "ruff==0.17.6",
+    "ruff==0.17.7",
     "mypy>=1.10",
     "pre-commit>=3.7",
     "pip-audit>=2.7",
