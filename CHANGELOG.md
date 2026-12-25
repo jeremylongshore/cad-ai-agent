@@ -9,8 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Export and replay versioned evidence for PDF lengths, routes and net areas with `review-pdf-measurement`. The check recalculates the quantity and detects changes to the source sheet, calibration or saved trace.
-
 - Documented how to transfer the released DXF CLI and its Python dependencies to a disconnected workstation and verify the installation with the bundled office plans.
 
 - Open a quantity review packet’s offline table to jump from a schedule row to its before and after drawing pages. The reviewed CSV includes the same source references.
@@ -28,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Preview native DXF edits from PDF comments in the workstation or with `cad-analyze review-redline`. Review duplicate handles, verify the marked sheet and drawing, then approve a separate edited copy.
 
 - Read and locate native review comments on the original PDF sheet. Export the page’s comments and highlighted bounds from the workstation or with `cad-analyze pdf-markups`.
+
+- Export and replay versioned evidence for PDF lengths, routes and net areas with `review-pdf-measurement`. The check recalculates the quantity and detects changes to the source sheet, calibration or saved trace.
 
 - Enter a printed dimension such as `2 400 mm` when calibrating a PDF. The browser and CLI convert it to the selected reference unit and save the normalized scale.
 
