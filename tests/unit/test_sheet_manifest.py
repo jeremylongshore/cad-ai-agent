@@ -123,3 +123,17 @@ def test_cli_bad_source_leaves_no_sidecar(tmp_path, capsys, filename):
     assert main(["manifest", str(path), "--output", str(out)]) == 2
     assert capsys.readouterr().err
     assert not out.exists()
+
+
+def test_pdf_manifest_guides_missing_reader_to_verified_install(tmp_path, monkeypatch):
+    import sys
+
+    from cad_dxf_agent.core.sheet_manifest import ManifestError
+
+    path = tmp_path / "sheet.pdf"
+    write_pages(path, ["A-101"])
+    monkeypatch.setitem(sys.modules, "pdfplumber", None)
+    with pytest.raises(ManifestError) as error:
+        build_manifest(path)
+    assert 'install -r web/backend/requirements-pillow.txt ".[convert]"' in str(error.value)
+    assert "python scripts/verify_pillow.py" in str(error.value)

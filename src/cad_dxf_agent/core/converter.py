@@ -20,6 +20,7 @@ import ezdxf
 
 from ..otel import get_tracer
 from ..settings import settings
+from .image_setup import image_setup
 from .pdf_classifier import PDF_IMPORT_SCOPE_KEY, PageClassification, classify_plumber_page
 
 logger = logging.getLogger(__name__)
@@ -220,7 +221,7 @@ def _convert_pdf(source_path: Path, output_dir: str | Path | None) -> Conversion
             source_format="pdf",
             output_path=source_path,
             success=False,
-            error="No PDF library installed. Install with: pip install 'cad-dxf-agent[convert]'",
+            error="No PDF library installed. " + image_setup("convert"),
         )
 
     output_path = _get_output_path(source_path, output_dir)

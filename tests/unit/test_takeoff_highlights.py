@@ -136,7 +136,10 @@ def test_missing_drawing_extra_explains_install(inputs, tmp_path, capsys, monkey
     monkeypatch.setattr(builtins, "__import__", without_draw)
     result = tmp_path / "missing.pdf"
     assert render(schedule, "f0210548", before, after, result) == 2
-    assert "cad-dxf-agent[draw]" in capsys.readouterr().err and not result.exists()
+    message = capsys.readouterr().err
+    assert "cad-dxf-agent[draw]" in message and not result.exists()
+    assert 'install -r web/backend/requirements-pillow.txt ".[draw]"' in message
+    assert "python scripts/verify_pillow.py" in message
     assert (
         main(
             [
@@ -152,7 +155,10 @@ def test_missing_drawing_extra_explains_install(inputs, tmp_path, capsys, monkey
         )
         == 2
     )
-    assert "cad-dxf-agent[draw]" in capsys.readouterr().err and not result.exists()
+    message = capsys.readouterr().err
+    assert "cad-dxf-agent[draw]" in message and not result.exists()
+    assert 'install -r web/backend/requirements-pillow.txt ".[draw]"' in message
+    assert "python scripts/verify_pillow.py" in message
 
 
 def test_skipped_room_geometry_labeled_on_affected_page(tmp_path, capsys, monkeypatch):

@@ -27,11 +27,16 @@ def test_skill_install_is_consent_bound_and_commit_pinned() -> None:
     text = (SKILL_DIR / "SKILL.md").read_text(encoding="utf-8")
     assert "ask for approval with `AskUserQuestion`" in text
     readme = (ROOT / "plugin" / "README.md").read_text(encoding="utf-8")
-    pins = re.compile(r"cad-ai-agent\.git@([0-9a-f]{40})")
-    assert (
-        pins.findall(text) == pins.findall(readme) == ["f2b9cf3db195d68a572a86f34888f27d175513e7"]
-    )
+    revision = "f2b9cf3db195d68a572a86f34888f27d175513e7"
+    source = f"git+https://github.com/jeremylongshore/cad-ai-agent.git@{revision}"
     for guide in (text, readme):
+        commands = re.findall(r"^python -m pip install .+$", guide, re.MULTILINE)
+        assert commands == [
+            f'python -m pip install "cad-dxf-agent @ {source}"',
+            "python -m pip install -r web/backend/requirements-pillow.txt "
+            f'"cad-dxf-agent[draw] @ {source}"',
+        ]
+        assert commands[1] + "\npython scripts/verify_pillow.py" in guide
         assert "cad-analyze compare-takeoff --help" in guide
         assert "cad-analyze review-takeoff --help" in guide
     assert 'cad-ai-agent.git"' not in text
