@@ -567,6 +567,40 @@ synthetic examples and adapter only. Before redistributing a bundled backend,
 review the [license terms](https://www.gnu.org/licenses/lgpl-3.0.html),
 notices, corresponding source, library replacement and native dependency obligations.
 
+### Inspect an IFC4 project
+
+Install the BIM extra as above. To list a project's elements, give the reader
+a local IFC4 STEP file and a new JSON filename. Omit `--output` to print JSON.
+
+```bash
+cad-analyze ifc-inventory "Level 2.ifc" --output level-2.json
+cad-analyze ifc-inventory tests/fixtures/ifc/plant-mm.ifc
+```
+
+The second command uses a fixture from this checkout. Its two rows identify
+beam B1 at (9, −2, 4.5) m and supply duct D1 at (11, −3, 5) m. Try
+`plant-m.ifc` for the same locations in a different revision. Match a row to
+its original using both `source.source_sha256` and `source.global_id`.
+
+Read `element_count` as the number of IfcElement records, including openings
+and parts. Check `review_count` and each row's `review` list for missing storeys,
+placements, body representations and unsupported properties. Instance and type
+properties retain their separate values and explicit unit references.
+Only single-value properties are expanded.
+
+The placement steps run from the outermost parent to the element. Each 3 × 4
+matrix has translation in the last column in project units. The composed
+`origin_m` is a placement origin in local metres. It can differ from a solid's
+centre. Survey registration, map conversion and solid intersection checks are
+separate operations. An empty review list says nothing about clashes.
+
+The isolated reader accepts one project with SI lengths in m, cm or mm and
+3D local placements. Limits are 32 MiB of STEP input, 10,000 elements,
+64 levels per chain, 16 MiB of worker output and 60 seconds. Use STEP character
+escapes for non-ASCII text. Unsupported schemas, duplicate identities, parser
+diagnostics and invalid placements stop publication with exit code 2.
+The reader leaves existing files intact.
+
 ### Optional DWG support
 
 DWG import and export use the separately installed [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter). Install it on the computer that runs the CLI or desktop app. For browser users, the converter belongs on the API server. The [server image instructions](#host-the-browser-app-for-a-team) cover the optional ODA package.

@@ -1,10 +1,12 @@
-name: IFC4 example
+name: IFC4 example and inventory
 on:
   pull_request:
-    branches: [main]
     paths:
       - 'src/cad_dxf_agent/bim/**'
-      - 'src/cad_dxf_agent/cli/ifc_example.py'
+      - 'src/cad_dxf_agent/cli/ifc_*.py'
+      - 'src/cad_dxf_agent/cli/analyze.py'
+      - 'tests/fixtures/ifc/**'
+      - 'tests/unit/test_ifc_*.py'
       - 'scripts/verify_ifc_example.py'
       - '.github/workflows/ifc-example.yml'
       - 'pyproject.toml'
@@ -48,5 +50,9 @@ jobs:
           if cad-analyze ifc-example --output denied.zip 2>missing.log; then exit 1; else test "$?" = 2; fi
           grep -F 'cad-dxf-agent[bim]' missing.log
           test ! -e denied.zip
-          python -m pip install --only-binary=ifcopenshell "$GITHUB_WORKSPACE/${wheels[0]}[bim]" ifcclash==0.9.0
+          if cad-analyze ifc-inventory "$GITHUB_WORKSPACE/tests/fixtures/ifc/plant-m.ifc" --output denied.json 2>inventory.log; then exit 1; else test "$?" = 2; fi
+          grep -F 'cad-dxf-agent[bim]' inventory.log
+          test ! -e denied.json
+          python -m pip install --only-binary=ifcopenshell "$GITHUB_WORKSPACE/${wheels[0]}[bim]" ifcclash==0.9.0 pytest
           python -I "$GITHUB_WORKSPACE/scripts/verify_ifc_example.py"
+          python -I -m pytest "$GITHUB_WORKSPACE/tests/unit/test_ifc_inventory.py" -q

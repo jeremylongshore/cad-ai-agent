@@ -286,6 +286,7 @@ def build_parser() -> argparse.ArgumentParser:
     from .compare_takeoff import add_compare_takeoff_command
     from .example import run_example
     from .ifc_example import run_ifc_example
+    from .ifc_inventory import run_ifc_inventory
     from .match_sheets import add_match_sheets_command
     from .pdf_measure import add_pdf_measure_commands
     from .review_redline import add_redline_command
@@ -319,6 +320,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--output", type=Path, help="Save all three models and verified JSON in a new ZIP"
     )
     ifc.set_defaults(handler=run_ifc_example)
+
+    inventory = sub.add_parser(
+        "ifc-inventory", help="List IFC4 elements, properties and local placements (BIM extra)"
+    )
+    inventory.add_argument("source", type=Path, help="IFC4 STEP file up to 32 MiB")
+    inventory.add_argument("--output", type=Path, help="Write a new JSON file instead of stdout")
+    inventory.set_defaults(handler=run_ifc_inventory)
 
     markups = sub.add_parser("pdf-markups", help="Read native PDF review comments as JSON")
     markups.add_argument("source", type=Path)
