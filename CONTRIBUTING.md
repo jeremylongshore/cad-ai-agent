@@ -5,8 +5,15 @@
 1. Fork the repository
 2. Clone your fork
 3. Create a virtual environment: `python -m venv .venv && source .venv/bin/activate`
-4. Install in development mode: `pip install -e ".[dev]"`
-5. Install pre-commit hooks: `pre-commit install`
+4. [Prepare the native image build dependencies](README.md#install-the-patched-image-dependency) for your platform.
+5. In the activated environment, update pip, install the development dependencies with the pinned image build, and verify it from the repository root.
+
+   ```bash
+   python -m pip install --upgrade pip
+   python -m pip install -r web/backend/requirements-pillow.txt -e ".[dev]"
+   python scripts/verify_pillow.py
+   pre-commit install
+   ```
 
 ## Development Workflow
 

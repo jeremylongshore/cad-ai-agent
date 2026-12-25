@@ -29,7 +29,14 @@ cad-analyze compare-takeoff --help
 cad-analyze review-takeoff --help
 ```
 
-For PDF source highlights install `cad-dxf-agent[draw]` at the same revision. The skill asks before installing packages.
+For PDF source highlights, [prepare the native build dependencies](../README.md#install-the-patched-image-dependency). Run these commands from the current checkout root. The skill asks before installing packages.
+
+```bash
+python -m pip install -r web/backend/requirements-pillow.txt "cad-dxf-agent[draw] @ git+https://github.com/jeremylongshore/cad-ai-agent.git@f2b9cf3db195d68a572a86f34888f27d175513e7"
+python scripts/verify_pillow.py
+```
+
+Continue with PDF highlights only after verification passes and `cad-analyze review-takeoff --help` lists `--pdf`.
 
 ## Use from a checkout
 

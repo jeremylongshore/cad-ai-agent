@@ -283,7 +283,7 @@ source hash, page, selected endpoints, reference dimension, and unit. Segments o
 confirmed viewport or crossing a conflicting inset require review. Calibrate again for a
 revised file. A single reference assumes uniform scale within the selected rectangle.
 
-For a headless workflow, install `.[convert]` and pass `--viewport X1 Y1 X2 Y2` and
+For a headless workflow, [install PDF support](#install-the-patched-image-dependency) and pass `--viewport X1 Y1 X2 Y2` and
 `--reference X1 Y1 X2 Y2` when calibrating, then `--line X1 Y1 X2 Y2` when measuring.
 Coordinates are displayed PDF page units, measured right and down from the top left of
 the rotated, cropped page. Newly converted PDF-to-DXF files store unitless paper geometry.
@@ -533,6 +533,27 @@ before running the two Python commands above.
 ./scripts/prepare_pillow.ps1
 ```
 
+**Using uv on Linux.** After installing the native headers above, create an
+environment with pip included. Run these commands from the repository root.
+
+```bash
+uv venv --seed --python 3.12 .venv
+source .venv/bin/activate
+python -m pip install -r web/backend/requirements-pillow.txt ".[draw,convert]"
+python scripts/verify_pillow.py
+```
+
+Keep pip for the source install. In our tests, `uv pip install` checked the
+download but left the installed archive digest empty. The verifier requires
+that digest even if the version matches. If verification reports a missing
+digest, activate the affected environment. If it lacks pip, run
+`uv pip install pip` first. Then rebuild only Pillow and verify again.
+
+```bash
+python -m pip install --force-reinstall --no-deps -r web/backend/requirements-pillow.txt
+python scripts/verify_pillow.py
+```
+
 Rebuild existing workstations or reinstall the affected extras in a fresh environment.
 The verification script checks the downloaded source identity and exercises PNG,
 JPEG and ImageMath. It expects a direct source installation. Keep the requirements
@@ -588,10 +609,12 @@ Each API worker runs one DWG conversion at a time. Additional DWG uploads, revis
 
 ### Run Tests (Mock Mode — No API Key Needed)
 
-Contributors can install the development dependencies in the activated environment:
+After [preparing the image build](#install-the-patched-image-dependency), update pip in the activated virtual environment. The security check also audits the copy of pip bundled with Python.
 
 ```bash
+python -m pip install --upgrade pip
 python -m pip install -r web/backend/requirements-pillow.txt -e ".[dev]"
+python scripts/verify_pillow.py
 pre-commit install
 ```
 
@@ -864,7 +887,7 @@ To open a drawing directly, run `cad-dxf-agent "office plan.dxf"`. The editor sh
 
 On minimal Ubuntu systems, Qt needs the system graphics libraries `libegl1`, `libgl1`, `libxkbcommon0` and `libfontconfig1`. The X11 platform plugin also needs `libxcb-cursor0`.
 
-Choose **Open File…**, enter an edit request, and click **Plan & Preview**. Select the operations you want and use **Apply Selected** to save an edited copy. To export a PNG or PDF install `.[gui,draw]`. To open PDF input install `.[gui,convert]`. The desktop switches to the saved drawing after Apply. Undo and Redo switch the geometry used for statistics, subsequent plans and exports. Each published copy remains on disk. Choose a separate delivery filename. A failed save or conversion preserves the source and any previous export. The default planner uses mock responses. For model-backed editing, configure a provider as described below. [Bring your own LLM provider](#bring-your-own-llm-provider)
+Choose **Open File…**, enter an edit request, and click **Plan & Preview**. Select the operations you want and use **Apply Selected** to save an edited copy. For PNG export, PDF export or PDF input, [prepare the image build](#install-the-patched-image-dependency) and run `python -m pip install -r web/backend/requirements-pillow.txt ".[gui,draw,convert]"` followed by `python scripts/verify_pillow.py`. The desktop switches to the saved drawing after Apply. Undo and Redo switch the geometry used for statistics, subsequent plans and exports. Each published copy remains on disk. Choose a separate delivery filename. A failed save or conversion preserves the source and any previous export. The default planner uses mock responses. For model-backed editing, configure a provider as described below. [Bring your own LLM provider](#bring-your-own-llm-provider)
 
 ### Run the browser app locally
 

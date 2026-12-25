@@ -20,6 +20,7 @@ from ezdxf.document import Drawing
 from ezdxf.entities import DXFGraphic, Insert, LWPolyline, Polyline
 from ezdxf.math import BoundingBox
 
+from .image_setup import image_setup
 from .takeoff_comparison import (
     IncompleteLinearDelta,
     QuantityDelta,
@@ -54,7 +55,7 @@ def _render_context() -> Iterator[None]:
             yield
     except ImportError as exc:
         raise HighlightRendererUnavailableError(
-            "Source highlights require the draw extra. Install cad-dxf-agent[draw]."
+            "Source highlights require the draw extra. " + image_setup("draw")
         ) from exc
 
 
@@ -411,9 +412,7 @@ def render_source_highlights(
     try:
         from matplotlib.backends.backend_pdf import PdfPages
     except ImportError as exc:
-        raise ValueError(
-            "PDF highlights require the draw extra. Install cad-dxf-agent[draw]."
-        ) from exc
+        raise ValueError("PDF highlights require the draw extra. " + image_setup("draw")) from exc
     schedule = review.schedule
     latest = review.latest()
     with _render_context(), PdfPages(staging, metadata={"CreationDate": None}) as pdf:

@@ -9,7 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
-- Image-enabled builds require a Pillow version newer than 13.0.0 for CVE-2026-137940. The supplied installation commands build the upstream ImageMath fix from a hash-checked source archive. Rebuild existing installations to pick up the fix.
+- Verify the same Pillow source archive in pip and uv-created environments. If the installer omitted the source digest, the verifier now explains how to reinstall Pillow alone and check it again.
+
+- Image-enabled builds require a Pillow version newer than 13.0.0 for CVE-2026-137940. The supplied installation commands build the upstream ImageMath fix from a hash-checked source archive. Rebuild existing installations to pick up the fix. Contributor setup, plugin PDF instructions and missing dependency messages now point to the same verified build.
 
 ### Added
 
