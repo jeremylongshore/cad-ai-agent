@@ -516,6 +516,14 @@ It pins the [upstream fix](https://github.com/python-pillow/Pillow/commit/f1d7ae
 and the SHA-256 of its source archive. The resulting build is a development snapshot.
 Asking PyPI alone for these extras can fail while it has no matching release.
 
+The verifier checks the source digest, then compares the loaded Python and native
+image modules with the paths and SHA-256 hashes in Pillow’s installation record.
+Both API images run this check as the app user after removing the build tools.
+If the imported version or location differs, run
+`python -c "import PIL, sys; print(sys.executable, PIL.__version__, PIL.__file__)"`.
+Activate the intended environment and remove stale entries from `PYTHONPATH`
+before retrying. For changed or missing files, reinstall Pillow as shown below.
+
 For Ubuntu, install the compiler and headers in your development environment.
 The Docker builds handle these steps for you.
 
