@@ -1,4 +1,5 @@
 # Run pip install -r web/backend/requirements.txt from the repository root.
+-r requirements-pillow.txt
 .[convert,draw,web,otel,gcp-trace]
 firebase-admin>=6.6.0
 google-cloud-firestore>=2.16

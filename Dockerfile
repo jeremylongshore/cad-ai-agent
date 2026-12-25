@@ -15,7 +15,13 @@ COPY pyproject.toml README.md CHANGELOG.md LICENSE ./
 COPY web/backend/requirements*.txt ./
 COPY src/ ./src/
 ARG API_REQUIREMENTS=requirements.txt
-RUN pip install --no-cache-dir -r "${API_REQUIREMENTS}"
+# Build the pinned upstream Pillow fix, keeping only runtime libraries.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential libjpeg-dev zlib1g-dev libfreetype6-dev \
+        libjpeg62-turbo zlib1g libfreetype6 \
+    && pip install --no-cache-dir -r "${API_REQUIREMENTS}" \
+    && apt-get purge -y --auto-remove build-essential libjpeg-dev zlib1g-dev libfreetype6-dev \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY web/backend/ ./web/backend/
 

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Image-enabled builds require a Pillow version newer than 13.0.0 for CVE-2026-137940. The supplied installation commands build the upstream ImageMath fix from a hash-checked source archive. Rebuild existing installations to pick up the fix.
+
 ### Added
 
 - Documented how to transfer the released DXF CLI and its Python dependencies to a disconnected workstation and verify the installation with the bundled office plans.

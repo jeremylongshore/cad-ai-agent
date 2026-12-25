@@ -1,0 +1,16 @@
+name: Prepare Pillow build
+description: Install native headers for the hash-pinned Pillow source build
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libfreetype6-dev
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        & ./scripts/prepare_pillow.ps1
+        "JPEG_ROOT=$env:JPEG_ROOT" >> $env:GITHUB_ENV
+        "ZLIB_ROOT=$env:ZLIB_ROOT" >> $env:GITHUB_ENV
