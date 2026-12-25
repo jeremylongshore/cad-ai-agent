@@ -40,6 +40,7 @@ Repository = "https://github.com/jeremylongshore/cad-ai-agent"
 Documentation = "https://github.com/jeremylongshore/cad-ai-agent/tree/main/000-docs"
 
 [project.optional-dependencies]
+bim = ["ifcopenshell==0.9.0.post1"]
 web = [
     "anyio>=3.6.2",
     "fastapi>=0.115.0",

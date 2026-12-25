@@ -529,6 +529,44 @@ cad-analyze example --output office.zip
 
 The example should report **PARTITIONS +20.00 ft** and **OUTLET +1.00 ea**. This archive installs the base DXF CLI. If pip reports that it cannot find a matching distribution, check the named dependency and rebuild the wheelhouse on a matching connected computer with a compatible binary wheel available.
 
+### Check the bundled IFC4 beam and duct
+
+This development example tests a fixed pair of synthetic building models and a
+revised duct. From a checkout containing the example, use a fresh virtual
+environment on Python 3.11 or 3.12.
+
+```bash
+python -m pip install ".[bim]"
+cad-analyze ifc-example --output coordination.zip
+```
+
+The command prints JSON and creates a new ZIP without overwriting an existing
+file. Unzip it and open `beam.ifc` with `duct.ifc` in an IFC viewer. Supply duct
+D1 crosses beam B1 between the faces at Y = 0.8 m and Y = 1.2 m. The two witness
+points are 0.4 m apart. Replace the duct with `clear.ifc`. Its bottom is at
+3.2 m, leaving a 0.2 m gap above the beam. The revised duct keeps its GlobalId.
+Use the source hashes in `report.json` to distinguish the two revisions.
+
+The example checks one piercing and an empty result for the raised duct at
+1 mm tolerance. It accepts only the bundled models, which already share the same
+coordinate frame and metre units. Arbitrary project imports, clearance rules,
+issue exchange and project-wide coverage checks remain outside this example.
+Missing BIM support or failed verification returns exit code 2. A failed check
+publishes no ZIP. DXF analysis still works without the extra.
+
+The optional [IfcOpenShell](https://pypi.org/project/ifcopenshell/0.9.0.post1/)
+worker runs in a separate process with a 60-second deadline, one geometry iterator
+thread and a 2 GiB address-space ceiling on Linux. The tree gives us explicit
+control over which elements reached the geometry engine. The installation test
+uses [IfcClash](https://pypi.org/project/ifcclash/0.9.0/) for a second calculation
+using the same engine. To run that test, install `ifcclash==0.9.0` in the
+example environment and run `python -I scripts/verify_ifc_example.py`.
+
+Both upstream packages declare LGPL-3.0-or-later. This wheel contains the
+synthetic examples and adapter only. Before redistributing a bundled backend,
+review the [license terms](https://www.gnu.org/licenses/lgpl-3.0.html),
+notices, corresponding source, library replacement and native dependency obligations.
+
 ### Optional DWG support
 
 DWG import and export use the separately installed [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter). Install it on the computer that runs the CLI or desktop app. For browser users, the converter belongs on the API server. The [server image instructions](#host-the-browser-app-for-a-team) cover the optional ODA package.

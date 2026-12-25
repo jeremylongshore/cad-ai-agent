@@ -285,6 +285,7 @@ def build_parser() -> argparse.ArgumentParser:
     from .backup_library import run_backup_library
     from .compare_takeoff import add_compare_takeoff_command
     from .example import run_example
+    from .ifc_example import run_ifc_example
     from .match_sheets import add_match_sheets_command
     from .pdf_measure import add_pdf_measure_commands
     from .review_redline import add_redline_command
@@ -312,6 +313,12 @@ def build_parser() -> argparse.ArgumentParser:
     )
     exports.add_argument("--pdf-sheet", type=Path, help="Save the dimensioned slab as a new PDF")
     example.set_defaults(handler=run_example)
+
+    ifc = sub.add_parser("ifc-example", help="Verify the bundled IFC4 beam and duct (BIM extra)")
+    ifc.add_argument(
+        "--output", type=Path, help="Save all three models and verified JSON in a new ZIP"
+    )
+    ifc.set_defaults(handler=run_ifc_example)
 
     markups = sub.add_parser("pdf-markups", help="Read native PDF review comments as JSON")
     markups.add_argument("source", type=Path)

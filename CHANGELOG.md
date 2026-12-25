@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Run `cad-analyze ifc-example` with the optional BIM extra to verify a 400 mm duct penetration and its cleared revision. Export the three bundled IFC4 models and a source-linked JSON report for independent inspection.
+
 - Documented how to transfer the released DXF CLI and its Python dependencies to a disconnected workstation and verify the installation with the bundled office plans.
 
 - Open a quantity review packet’s offline table to jump from a schedule row to its before and after drawing pages. The reviewed CSV includes the same source references.
