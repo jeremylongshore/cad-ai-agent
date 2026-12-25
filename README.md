@@ -1062,6 +1062,16 @@ the function response. This preserves call IDs and opaque model signatures.
 Each proxy process allows 30 requests per minute per key by default. Set
 `CAD_RATE_LIMIT_RPM` to change that limit.
 
+To test without cloud credentials, use a fresh virtual environment and run the
+following from the repository root. The contract tests start the proxy and a
+loopback Vertex fixture. The test client is installed separately from the
+production image.
+
+```bash
+python -m pip install -r proxy/requirements-test.txt
+python -m unittest discover -v -s proxy -p test_contract.py
+```
+
 ### Write a custom provider
 
 For a different protocol, supply a Python provider that returns a structured `ChangeSet`.
