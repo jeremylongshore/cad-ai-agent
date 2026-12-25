@@ -1,5 +1,6 @@
 // @ts-check
 import { expect, test } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -31,7 +32,7 @@ async function download(page, dialog, title, filename, info) {
   await dialog.getByRole('button', { name: title }).click();
   const file = info.outputPath(filename);
   await (await event).saveAs(file);
-  await info.attach(filename, { path: file, contentType: 'application/json' });
+  await info.attach(filename, { path: file, contentType: filename.endsWith('.json') ? 'application/json' : 'application/octet-stream' });
   return file;
 }
 
@@ -75,6 +76,7 @@ test('reuse a revision template across two sheets without changing either title 
     expect(report.destination).toBe(3);
     expect(report.template).toEqual(JSON.parse(await readFile(template, 'utf8')));
     await checkSource(page, session_id, report);
+    await approve(page, dialog, report, file, info);
     await dialog.getByLabel('Revision', { exact: true }).fill('D');
     await expect(dialog.getByRole('button', { name: 'Save preview' })).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Close' }).click();
@@ -100,4 +102,92 @@ test('map sheet-local TEXT and MTEXT revision rows on a narrow workstation',
     const report = JSON.parse(await readFile(file, 'utf8'));
     expect(report.current[1].map(c => c.entity)).toEqual(['TEXT', 'TEXT', 'MTEXT', 'TEXT']);
     await checkSource(page, session_id, report);
+    await approve(page, dialog, report, file, info);
   });
+
+async function approve(page, dialog, report, file, info) {
+  const issue = dialog.getByRole('button', { name: 'Approve and issue copy' });
+  await expect(issue).toBeDisabled();
+  await dialog.getByLabel('Reviewer name').fill('Seeded operator');
+  await issue.click();
+  const delivery = dialog.getByRole('region', { name: 'Last issued copy' });
+  await expect(delivery).toContainText('Issued ' + report.selection.layout + ' · Row ' + report.destination, { timeout: 30000 });
+  await expect(delivery).toContainText('Seeded operator');
+  await expect(delivery).toContainText('Blank → Coordination update');
+  expect(await dialog.evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
+  await info.attach('Issued fields', { body: await page.screenshot(), contentType: 'image/png' });
+  const packet = await download(page, dialog, 'Download issue ZIP', 'issue.zip', info);
+  const drawing = await download(page, dialog, 'Download issued DXF', 'issued.dxf', info);
+  const member = name => execFileSync('unzip', ['-p', packet, name]);
+  expect(member('issue/preview.json').equals(await readFile(file))).toBe(true);
+  expect(member('issue/issued.dxf').equals(await readFile(drawing))).toBe(true);
+  const receipt = JSON.parse(member('issue/receipt.json').toString());
+  expect(receipt.output_sha256).toBe(createHash('sha256').update(await readFile(drawing)).digest('hex'));
+  expect(receipt.changes.map(c => c.handle)).toEqual(report.current[report.destination - 1].map(c => c.handle));
+  const doc = new DxfParser().parseSync((await readFile(drawing)).toString());
+  const entities = [...doc.entities, ...Object.values(doc.blocks).flatMap(b => b.entities || [])];
+  for (const change of receipt.changes) {
+    expect(entities.find(e => e.handle === change.handle).text).toBe(change.after);
+  }
+  return member;
+}
+
+test('a failed retry keeps the earlier approved bytes available', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const { dialog } = await openTable(page);
+  await dialog.getByLabel('Sheet and revision source').selectOption({ label: 'A-101 · ISSUE_BOX · 4D' });
+  await entry(dialog, 'C');
+  const file = await download(page, dialog, 'Save preview', 'first.json', info);
+  const member = await approve(page, dialog, JSON.parse(await readFile(file, 'utf8')), file, info);
+  await page.route('**/api/revision-table/issue', route => route.fulfill({
+    status: 409, json: { detail: 'Drawing or preview changed. Review the row again.' },
+  }));
+  await dialog.getByRole('button', { name: 'Approve and issue copy' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('Review the row again');
+  const again = await download(page, dialog, 'Download issued DXF', 'again.dxf', info);
+  expect(member('issue/issued.dxf').equals(await readFile(again))).toBe(true);
+  await dialog.getByLabel('Revision', { exact: true }).fill('D');
+  await expect(dialog.getByRole('button', { name: 'Approve and issue copy' })).toHaveCount(0);
+  await expect(dialog.getByText('Issued A-101 · Row 2')).toBeVisible();
+  // Replaying the earlier successful ZIP against a different proposal must also fail.
+  await page.unroute('**/api/revision-table/issue');
+  const old = await readFile(info.outputPath('issue.zip'));
+  await page.route('**/api/revision-table/issue', route => route.fulfill({ body: old, contentType: 'application/zip' }));
+  await dialog.getByRole('button', { name: 'Preview row' }).click();
+  await dialog.getByLabel('Reviewer name').fill('Seeded operator');
+  await dialog.getByRole('button', { name: 'Approve and issue copy' }).click();
+  await expect(dialog.getByRole('alert')).toContainText('No download was accepted');
+  await expect(dialog.getByText('Issued A-101 · Row 2')).toBeVisible();
+});
+
+test('choose the published partial output and retain its successful edit', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  test.setTimeout(120000);
+  const { dialog } = await openTable(page);
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await page.getByRole('button', { name: 'Hide Info', exact: true }).click();
+  const groups = (...args) => args.join('\n') + '\n';
+  const revision = (await readFile(sheet, 'utf8')).replace(/\r\n/g, '\n')
+    .replace('BLOCKS\n', 'BLOCKS\n' + groups(0, 'BLOCK', 8, '0', 2, 'SUPPLIER', 70, 4, 10, 0, 20, 0, 30, 0,
+      3, 'SUPPLIER', 1, 'supplier.dxf', 0, 'ENDBLK', 8, '0'))
+    .replace('ENTITIES\n', 'ENTITIES\n' + groups(0, 'INSERT', 5, '110', 8, '0', 2, 'SUPPLIER', 10, 90, 20, 80,
+      0, 'LINE', 5, '111', 8, 'FIELD-LINES', 10, 50, 20, 60, 30, -3, 11, 64, 21, 60, 31, 10));
+  await page.locator('.preview__tab').filter({ hasText: 'Compare' }).click();
+  await page.locator('input#revision-upload').setInputFiles({ name: 'revision.dxf', mimeType: 'application/dxf', buffer: Buffer.from(revision) });
+  await page.getByRole('button', { name: 'Approve All', exact: true }).click({ timeout: 30000 });
+  const applied = page.waitForResponse(r => r.url().endsWith('/api/revision/apply'));
+  await page.getByRole('button', { name: /Apply.*Approved Change/ }).click();
+  const run = await (await applied).json();
+  expect(run.apply_outcome).toBe('partial');
+  await page.getByRole('button', { name: 'Info', exact: true }).click();
+  await page.getByRole('button', { name: 'Revision table', exact: true }).click();
+  await dialog.getByLabel('Drawing to issue').selectOption('run');
+  await expect(dialog.getByText(/1 applied · 1 failed/)).toBeVisible();
+  await dialog.getByLabel('Sheet and revision source').selectOption({ label: 'A-102 · ISSUE_BOX · 5C' });
+  await entry(dialog, 'C');
+  const file = await download(page, dialog, 'Save preview', 'partial.json', info);
+  const member = await approve(page, dialog, JSON.parse(await readFile(file, 'utf8')), file, info);
+  const record = JSON.parse(member('revision-run.json').toString());
+  expect(record).toMatchObject({ run_id: run.run_id, outcome: 'partial', bundle_sha256: run.bundle_sha256 });
+  expect(record.operations.map(op => op.success).sort()).toEqual([false, true]);
+  const doc = new DxfParser().parseSync(member('issue/issued.dxf').toString());
+  expect(doc.entities.find(e => e.layer === 'FIELD-LINES').vertices[1]).toMatchObject({ x: 64, y: 60, z: 10 });
+});

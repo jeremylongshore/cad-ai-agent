@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Save a reviewed DXF drawing set in Documents. Reopen its original or approved host revision and deliver a verified ZIP with the required sidecars. The installed CLI can create a set from a directory and reopen it after relocation.
 
+- Approve a title-block row in the browser or desktop and save both DXFs, the reviewed preview and the receipt in one ZIP. The browser also supports the verified output of a comparison run and identifies partial deliveries.
+
 - Issue an approved revision on an existing two-row DXF text grid. The CLI checks headers, ruling lines and both rows before filling three TEXT cells and one MTEXT description. The original sheet and earlier entries stay intact.
 
 - Issue one approved row on the three-row ISSUE_BOX template with `cad-analyze issue-revision`. Reopen a new DXF alongside its preview and receipt. An exact retry verifies the earlier delivery without adding another revision.

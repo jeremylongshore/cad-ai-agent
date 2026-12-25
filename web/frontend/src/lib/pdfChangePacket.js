@@ -1,25 +1,10 @@
 import { BlobReader, ZipReader } from '@zip.js/zip.js';
+import { readFile } from './packetFile';
 
-// Match the workstation limit on each original drawing and evidence file.
-const maxFileSize = 25 * 1024 * 1024;
 const members = new Map([
   ['change.json', 'saved_change'], ['change.csv', 'spreadsheet'],
   ['before/calibration.json', 'before_calibration'], ['after/calibration.json', 'after_calibration'],
 ]);
-
-async function readFile(entry, name, type, limit = maxFileSize) {
-  if (entry.uncompressedSize > limit) throw new Error('Each packet evidence file must be 25 MiB or smaller.');
-  const chunks = [];
-  let size = 0;
-  await entry.getData(new WritableStream({
-    write(chunk) {
-      size += chunk.byteLength;
-      if (size > limit) throw new Error('Each packet evidence file must be 25 MiB or smaller.');
-      chunks.push(chunk);
-    },
-  }), { checkSignature: true, useWebWorkers: false });
-  return new File(chunks, name, { type });
-}
 
 // Recreate the canonical v1 inventory from the files the recipient actually opens.
 // ZIP timestamps, compression and entry order do not affect the inventory.

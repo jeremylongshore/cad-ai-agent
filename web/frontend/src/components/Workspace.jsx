@@ -302,7 +302,7 @@ export default function Workspace({ user, onSignOut }) {
                   </div>
                 )}
                 {sessionId && !fileInfo.pdf_import_scope && (
-                  <RevisionTable key={sessionId} sessionId={sessionId} />
+                  <RevisionTable key={sessionId} sessionId={sessionId} result={session.revisionApplyResult} />
                 )}
                 {fileInfo.pdf_import_scope && (
                   <p>Whole-drawing takeoff requires a review of the source PDF.</p>

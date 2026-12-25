@@ -68,7 +68,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
 | [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) · [Save and reissue a drawing set](#save-and-reissue-a-drawing-set) | Editing externally owned entities through the host |
 | Compliance screening (ADA, IBC 2021, residential) | |
-| [Preview title-block rows](#preview-a-title-block-revision) and [issue an approved ISSUE_BOX or text grid row by CLI](#issue-an-approved-title-block-row) | Native writes to other templates and ACAD_TABLE entities |
+| [Preview title-block rows](#preview-a-title-block-revision) and [issue an approved ISSUE_BOX or text grid row in the browser, desktop or CLI](#issue-an-approved-title-block-row) | Native writes to other templates and ACAD_TABLE entities |
 | Health reports + quality metrics | |
 | Automated quantity takeoff | |
 | Plain-English drawing summaries | |
@@ -1326,18 +1326,20 @@ Protected layers (TITLE, TITLEBLOCK, SEAL, REVISION) are **never** modified. AI 
 
 ## Preview a title-block revision
 
-Open a DXF and choose **Info → Revision table**. Select the exact sheet and block instance.
+In the browser, open a DXF and choose **Info → Revision table**. On the desktop, use
+**Revision table** on the toolbar. Both start with the current working drawing.
+Select the exact sheet and block instance.
 Check the suggested numbered tags against **Available cells**. For a loose text grid, select
 **Sheet text** and enter the TEXT or MTEXT handles. Include every history row and each blank
 row in issue order. Each row needs four existing cells for revision, issue date, description
 and initials. A ruled space with no text entities cannot be mapped.
 
 Enter the proposed issue details and choose **Preview row**. Check the first blank row,
-native handles and earlier entries. **Save preview** exports JSON for this drawing.
+native handles and earlier entries. In the browser, **Save preview** exports JSON for this drawing.
 **Save template** exports a field mapping that you can load on another instance.
-These steps leave the DXF unchanged. The CLI can [issue a copy](#issue-an-approved-title-block-row)
-for the ISSUE_BOX and two-row text grid templates. For other templates, keep the reviewed JSON
-and enter the approved revision in CAD.
+The preview leaves the DXF unchanged. You can [issue a copy](#issue-an-approved-title-block-row)
+for the qualified ISSUE_BOX and two-row text grid templates. For other templates, keep the
+browser preview and enter the revision in CAD. Native ACAD_TABLE entities are inventory only.
 
 Try the two sheets in this checkout with the installed CLI. Use a fresh output directory.
 
@@ -1368,6 +1370,33 @@ The CLI exits 0 for an inventory or usable preview, 1 for a blocked proposal and
 invalid input or a failed replay. Add `--json` to print the complete report.
 
 ### Issue an approved title-block row
+
+#### Browser and desktop
+
+For a browser comparison, **Drawing to issue** lets you select the current working copy or
+the output of a specific applied run. Check its run ID and expand **Revision operations**.
+A **Partial drawing** contains the successful operations only. Resolve any outstanding
+failures separately. A fully failed run has no drawing to issue. Opening a standalone DXF
+on the desktop gives you just the contents of that file. Keep its comparison bundle for
+the original decisions and failed operations.
+
+Check the preview, enter your name in **Reviewer name**, then choose **Approve and issue copy**
+in the browser or **Approve and issue ZIP…** on the desktop. Check the four reported handles
+and values. The editor stays on your working drawing. In the browser, save **Download issue ZIP**
+before leaving the session. **Download issued DXF** provides just the drawing. Open that
+copy to continue editing it or to issue a later row.
+
+The ZIP contains the exact input `source.dxf` and the `issue/` directory with the issued
+drawing, approved preview and receipt. A browser comparison output also includes
+`revision-run.json` with the run ID, bundle hash, outcome and operation results.
+Keep the ZIP private if the source drawing is sensitive. Extract it into a new directory
+and run this command from that directory to verify the row against the included input.
+
+```bash
+cad-analyze issue-revision source.dxf --verify issue
+```
+
+#### CLI approval
 
 Use the original DXF and either a workstation preview or `second.json` from the example
 above. Run the first command, check the sheet, existing entries, destination and all four

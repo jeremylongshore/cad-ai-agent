@@ -26,3 +26,24 @@
 @media (max-width: 26rem) {
   .revision-table__row, .revision-table__entry { grid-template-columns: minmax(0,1fr); }
 }
+.revision-table fieldset button[type="submit"] { margin-top: var(--space-3); }
+.revision-table__delivery {
+  padding: var(--space-3);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  margin-top: var(--space-3);
+}
+.revision-table__delivery h3 { scroll-margin-top: var(--space-4); }
+.revision-table__delivery code { overflow-wrap: anywhere; white-space: normal; }
+.revision-table__delivery ul { padding: 0; }
+.revision-table__delivery li {
+  display: grid;
+  grid-template-columns: minmax(6rem, 1fr) 3fr;
+  gap: var(--space-1);
+  border-bottom: 1px solid var(--border-default);
+  padding-block: var(--space-1);
+}
+@media (max-width: 32rem) {
+  .revision-table__delivery li { grid-template-columns: 1fr; }
+}

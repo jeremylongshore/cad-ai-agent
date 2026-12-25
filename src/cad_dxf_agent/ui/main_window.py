@@ -170,6 +170,10 @@ class MainWindow(QMainWindow):
         self.btn_stats.setEnabled(False)
         self.btn_stats.clicked.connect(self._on_show_stats)
         toolbar.addWidget(self.btn_stats)
+        self.btn_revision_table = QPushButton("Revision table")
+        self.btn_revision_table.setEnabled(False)
+        self.btn_revision_table.clicked.connect(self._on_revision_table)
+        toolbar.addWidget(self.btn_revision_table)
 
     # ── Main UI ───────────────────────────────────────────────────
 
@@ -312,6 +316,7 @@ class MainWindow(QMainWindow):
         can_redo = self._worker is None and self._history is not None and self._history.can_redo
         self._undo_action.setEnabled(can_undo)
         self._redo_action.setEnabled(can_redo)
+        self.btn_revision_table.setEnabled(self._worker is None and self._dxf_path is not None)
         self.btn_undo.setEnabled(can_undo)
         self.btn_redo.setEnabled(can_redo)
 
@@ -741,6 +746,14 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     # ── Stats dialog ─────────────────────────────────────────
+
+    def _on_revision_table(self):
+        from .revision_table import RevisionTableDialog
+
+        if self._worker is None and self._dxf_path is not None:
+            dialog = RevisionTableDialog(self._dxf_path, self._rule_config, self)
+            dialog.exec()
+            dialog.deleteLater()
 
     def _on_show_stats(self):
         if not self._context:

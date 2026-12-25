@@ -18,7 +18,9 @@ Run `python -m pytest tests/unit/test_review_operations.py tests/web/test_{revie
 
 ## Title-block revision review
 
-`core/revision_table.py` inventories top-level INSERT attributes, sheet text and unsupported tables. Keep the reusable template identity separate from the exact source hash of a preview. Both `cli/revision_table.py` and the authenticated `/api/revision-table` route use the same resolver. The workstation reads the current working DXF under the session lock. This preview has no write or approval authority. Automatic AI notes remain independent.
+`core/revision_table.py` inventories top-level INSERT attributes, sheet text and unsupported tables. Keep the reusable template identity separate from the exact source hash of a preview. Both `cli/revision_table.py` and the authenticated `/api/revision-table` route use the same resolver. The workstation reads the current working DXF under the session lock. The preview endpoint never writes. Automatic AI notes remain independent.
+
+The Qt dialog in `ui/revision_table.py` and the authenticated `POST /api/revision-table/issue` route call `core/issue_packet.py`. Require a named approval bound to the exact preview bytes. Package the active snapshot with its replayable delivery without changing session history. Resolve a browser run only from the owner’s verified archive, including partial results. Preserve the previous ZIP if another attempt fails. Exercise the desktop and browser checks in AGENTS.md and compare the extracted receipt with the installed CLI.
 
 `core/issue_revision.py` qualifies the three-row ISSUE_BOX template after replaying the approved preview. For a text grid, `core/revision_grid.py` checks the two mapped rows against the sheet headers, nine ruling lines and original native records. Check every cell and rule for protection before writing. Keep the snapshot, raw DXF value substitution and dimension readback inside the same staging operation. Only publish a complete directory. On retry or verification compare every delivered file with the reproduced result. The reviewer string records the operator's claim.
 

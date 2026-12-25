@@ -1,17 +1,37 @@
-"""Read-only review of the active native drawing in a workstation session."""
+"""Review the current DXF or a published comparison drawing and issue a separate copy."""
 
+import json
+import shutil
 from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import BadZipFile, ZipFile
 
 from fastapi import HTTPException
 from pydantic import Field, model_validator
 
-from cad_dxf_agent.core.review import ReviewError, ReviewRequest
+from cad_dxf_agent.core.issue_packet import issue_packet
+from cad_dxf_agent.core.plan_converter import drawing_digest
+from cad_dxf_agent.core.review import MAX_EVIDENCE, ReviewError, ReviewRequest
 from cad_dxf_agent.core.revision_table import review_table
-from cad_dxf_agent.models.revision_table import Digest, Inventory, Preview, Selection
+from cad_dxf_agent.models.comparison_schema import ApplyResult
+from cad_dxf_agent.models.revision_table import Digest, Inventory, Preview, RowApproval, Selection
+
+from .revision_bundle import open_archive
+from .session import Session
+from .workstation_uploads import MAX_UPLOAD_SIZE
 
 
-class TableRequest(ReviewRequest):
+class PublishedRun(ReviewRequest):
+    run_id: str = Field(pattern=r"^[0-9a-f]{8}$")
+    bundle_sha256: Digest
+
+
+class TableSource(ReviewRequest):
     session_id: str = Field(min_length=1, max_length=128)
+    run: PublishedRun | None = None
+
+
+class TableRequest(TableSource):
     source_sha256: Digest | None = None
     selection: Selection | None = None
 
@@ -22,10 +42,82 @@ class TableRequest(ReviewRequest):
         return self
 
 
-def inspect_active_table(source: Path, body: TableRequest) -> Inventory | Preview:
+class IssueRequest(TableSource):
+    preview_json: str = Field(min_length=1, max_length=MAX_EVIDENCE)
+    approval: RowApproval
+
+
+def _published(session: Session, run: PublishedRun, target: Path) -> dict:
+    """Read the delivered member of the same sealed run, never the proposed revision."""
+    if not session.bundle_dir or session.bundle_sha256 != run.bundle_sha256:
+        raise HTTPException(409, "Revision run changed. Reopen the revision table.")
     try:
-        return review_table(source, body.selection, body.source_sha256)
-    except ReviewError as exc:
-        if exc.reason in {"changed", "sheet"}:
-            raise HTTPException(409, str(exc)) from exc
-        raise HTTPException(422, "Could not inspect the active DXF revision table.") from exc
+        current, stream = open_archive(
+            session.bundle_dir, session.original_path, session.revision_path, run.bundle_sha256
+        )
+        with stream, ZipFile(stream) as archive:
+            meta = json.loads(archive.read("run_metadata.json"))
+            result = ApplyResult.model_validate_json(archive.read("apply_result.json"))
+            outcome = "partial" if result.failure_count else "applied"
+            name = f"master.{'partial' if result.failure_count else 'updated'}.{current}.dxf"
+            if (
+                current != run.run_id
+                or current != result.run_id
+                or not result.success_count
+                or meta["apply_outcome"] != outcome
+                or meta["success_count"] != result.success_count
+                or meta["failure_count"] != result.failure_count
+                or meta["output_drawing"]["filename"] != name
+                or archive.getinfo(name).file_size > MAX_UPLOAD_SIZE
+            ):
+                raise ValueError("No matching published drawing")
+            with archive.open(name) as original, target.open("xb") as copy:
+                shutil.copyfileobj(original, copy)
+            digest = drawing_digest(target)
+            if digest != meta["output_drawing"]["sha256"]:
+                raise ValueError("Published bytes changed")
+    except (BadZipFile, KeyError, TypeError, ValueError, OSError) as exc:
+        raise HTTPException(409, "Cannot verify this run's issued DXF. Check the bundle.") from exc
+    return {
+        **run.model_dump(),
+        "outcome": outcome,
+        "source_sha256": digest,
+        "operations": [
+            op.model_dump(mode="json", include={"op_id", "op_type", "success", "entity_handle"})
+            for op in result.applied
+        ],
+    }
+
+
+def process_table(
+    session: Session, body: TableRequest | IssueRequest, packet: Path | None = None
+) -> Inventory | Preview | dict | None:
+    with TemporaryDirectory() as temp:
+        source = session.working_path or session.original_path
+        record = None
+        if body.run:
+            source = Path(temp) / "published.dxf"
+            record = _published(session, body.run, source)
+        try:
+            if isinstance(body, TableRequest):
+                report = review_table(source, body.selection, body.source_sha256)
+                if isinstance(report, Inventory) and record:
+                    return {**report.model_dump(), "run": record}
+                return report
+            assert packet is not None
+            issue_packet(
+                source,
+                body.preview_json.encode(),
+                body.approval,
+                packet,
+                run_record=json.dumps(record, indent=2).encode() if record else None,
+            )
+            return None
+        except ReviewError as exc:
+            if exc.reason in {"changed", "sheet"}:
+                raise HTTPException(
+                    409, "Drawing or preview changed. Review the row again."
+                ) from exc
+            raise HTTPException(
+                422, "Check the sheet, template, protected layers and field limits. No copy issued."
+            ) from exc

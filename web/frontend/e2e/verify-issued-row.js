@@ -44,7 +44,10 @@ const expected = parse(source);
 const actual = parse(issued);
 const sheet = paper ? expected.blocks[paper].entities : expected.entities;
 const insert = sheet.find(e => e.type === 'INSERT' && e.handle === target);
-if (!grid) assert.equal(insert.name, 'ISSUE_BOX');
+if (!grid) {
+  assert.equal(insert.name, 'ISSUE_BOX');
+  assert.equal(insert.ownerHandle, paper ? '49' : '1B');
+}
 const { revision, date, description, initials } = preview.selection.entry;
 const values = [revision, date, description, initials];
 for (const [index, tag] of ['REV', 'DATE', 'DESC', 'BY'].entries()) {
@@ -55,7 +58,12 @@ for (const [index, tag] of ['REV', 'DATE', 'DESC', 'BY'].entries()) {
     assert.equal(attr.inPaperSpace, true);
   } else {
     assert.equal(attr.type, 'ATTRIB');
-    assert.equal(attr.ownerHandle, insert.ownerHandle);
+    // The seed names the layout as owner. An applied comparison can
+    // serialize the same attribute sequence with the INSERT as owner.
+    assert.ok(attr.ownerHandle === insert.handle || attr.ownerHandle === insert.ownerHandle);
+    const start = sheet.indexOf(insert) + 1;
+    const end = sheet.indexOf(attr);
+    assert.ok(end >= start && sheet.slice(start, end + 1).every(e => e.type === 'ATTRIB'));
     assert.equal(attr.tag, tag + '_' + row);
   }
   assert.equal(attr.text, '');

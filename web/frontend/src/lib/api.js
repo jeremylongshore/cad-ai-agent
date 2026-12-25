@@ -514,7 +514,7 @@ export async function submitPdfEvidence(operation, data) {
   return res.json();
 }
 
-async function reviewedDigest(file) {
+export async function reviewedDigest(file) {
   const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }
@@ -541,11 +541,24 @@ export async function reopenDrawingSet(id, original, preview) {
   return { file, report: JSON.parse(await file.text()), revision: response.headers.get('X-Drawing-Revision') };
 }
 
-export async function reviewRevisionTable(sessionId, selection, sourceSha256) {
+export async function reviewRevisionTable(sessionId, selection, sourceSha256, run) {
   const res = await request('/api/revision-table', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: sessionId, selection, source_sha256: sourceSha256 }),
+    body: JSON.stringify({ session_id: sessionId, selection, source_sha256: sourceSha256, run }),
   });
   return res.json();
+}
+
+export async function issueRevisionTable(sessionId, preview, reviewer, run) {
+  const preview_json = JSON.stringify(preview, null, 2);
+  const approval = { reviewer, preview_sha256: await reviewedDigest(new Blob([preview_json])) };
+  const response = await request('/api/revision-table/issue', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: sessionId, preview_json, approval, run }),
+    _timeout: UPLOAD_TIMEOUT_MS,
+  });
+  const { readIssue } = await import('./issuePacket');
+  return readIssue(await response.blob(), preview, approval, run);
 }

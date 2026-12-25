@@ -127,7 +127,7 @@ from .revision_bundle import (  # noqa: E402
     reset_review,
     seal_archive,
 )
-from .revision_table import TableRequest, inspect_active_table  # noqa: E402
+from .revision_table import IssueRequest, TableRequest, process_table  # noqa: E402
 from .session import Session, SessionManager  # noqa: E402
 from .sheet_matching import compare_sources  # noqa: E402
 from .workstation_uploads import MAX_UPLOAD_SIZE  # noqa: E402
@@ -472,17 +472,38 @@ def pdf_change_packet(
         raise
 
 
-@app.post("/api/revision-table")
-async def review_revision_table(body: TableRequest, user: dict = Depends(get_user)):
-    """Inventory or preview rows on the same DXF the user is editing."""
+async def _table_request(body: TableRequest | IssueRequest, uid: str, packet: Path | None = None):
     try:
-        session = session_mgr.get(body.session_id, user["uid"])
+        session = session_mgr.get(body.session_id, uid)
     except (KeyError, PermissionError) as exc:
         raise HTTPException(404, "Session unavailable") from exc
     async with session_mgr.session_lock(body.session_id):
-        return await asyncio.to_thread(
-            inspect_active_table, session.working_path or session.original_path, body
+        return await to_thread.run_sync(process_table, session, body, packet)
+
+
+@app.post("/api/revision-table")
+async def review_revision_table(body: TableRequest, user: dict = Depends(get_user)):
+    return await _table_request(body, user["uid"])
+
+
+@app.post("/api/revision-table/issue", response_class=FileResponse)
+async def issue_revision_table(body: IssueRequest, user: dict = Depends(get_user)):
+    """Issue a download without mutating working history or replacing an apply bundle."""
+    from starlette.background import BackgroundTask
+
+    directory = TemporaryDirectory(prefix="cad-sheet-issue-")
+    try:
+        packet = Path(directory.name) / "revision-issue.zip"
+        await _table_request(body, user["uid"], packet)
+        return FileResponse(
+            packet,
+            media_type="application/zip",
+            filename=packet.name,
+            background=BackgroundTask(directory.cleanup),
         )
+    except BaseException:
+        directory.cleanup()
+        raise
 
 
 @app.post("/api/xrefs", response_model=ReferenceReport | GeometryReport)
