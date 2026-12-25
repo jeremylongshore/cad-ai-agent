@@ -290,6 +290,7 @@ def build_parser() -> argparse.ArgumentParser:
     from .pdf_measure import add_pdf_measure_commands
     from .review_redline import add_redline_command
     from .review_takeoff import add_review_takeoff_command
+    from .revision_table import add_revision_table_command
     from .sheet_label import add_sheet_label_command
     from .xrefs import add_xrefs_command
 
@@ -325,6 +326,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_pdf_measure_commands(sub)
     add_redline_command(sub)
     add_review_takeoff_command(sub)
+    add_revision_table_command(sub)
     add_sheet_label_command(sub)
     add_dimensions_command(sub)
     add_xrefs_command(sub)

@@ -37,6 +37,8 @@ For [portable drawing sets](README.md#save-and-reissue-a-drawing-set), verify th
 
 For linked path measurements, compare repaired.zip with extended.zip in Documents and the installed CLI. Check the two changed paths, +6 mm total, unchanged host and survey hashes, and preserved lock. Switch to circular.zip and verify a withheld model delta and an unaffected paper layout. [Linked geometry checks](tests/fixtures/revision/README.md#compare-linked-paths)
 
+For revision tables, use [the two-sheet fixture](README.md#preview-a-title-block-revision). Save a template on A-101 and load it on A-102. Check rows 2 and 3, duplicate B, locked cells, manual Grid handles and the native table and xref refusals. Replay both workstation previews with the installed CLI. Check changed input and altered results, then compare both original and working DXF bytes.
+
 For revision benchmark changes, run the scorer on seeded DXF and PDF observations. Compare two runs in different pair orders, then introduce a wrong unit and a missing observation. Verify the correct-job timing count and both individual error reports. [Benchmark comparison](tests/fixtures/revision/README.md#compare-two-workflows-on-the-same-drawing-pairs)
 
 For compliance profile changes, run the same labeled rooms, corridor and door in feet, inches and millimeters through CLI and HTTP. Check a paper-only detail, unknown units, a PDF-derived drawing and an opening on another floor.

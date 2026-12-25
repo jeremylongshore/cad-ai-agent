@@ -16,6 +16,12 @@ The workstation stages uploads and constructs a `ReviewJob` in `core/review_jobs
 
 Run `python -m pytest tests/unit/test_review_operations.py tests/web/test_{review_worker,pdf_changes,pdf_redline,pdf_ruler,sheet_matches,document_compare}.py` in Bash. Replay the seeded workstation sheet, slab, redline and quantity cases. Compare the downloaded report or approved DXF with the installed CLI.
 
+## Title-block revision review
+
+`core/revision_table.py` inventories top-level INSERT attributes, sheet text and unsupported tables. Keep the reusable template identity separate from the exact source hash of a preview. Both `cli/revision_table.py` and the authenticated `/api/revision-table` route use the same resolver. The workstation reads the current working DXF under the session lock. This preview has no write or approval authority. Automatic AI notes remain independent.
+
+Run `python -m pytest tests/unit/test_revision_table.py tests/web/test_revision_table.py`. From `web/frontend`, run `TARGET=workstation npx playwright test revision-tables.spec.js` against the running workstation and follow the [CLI replay](README.md#preview-a-title-block-revision).
+
 ## Native dimension review
 
 `core/dimension_links.py` reads the AcDbDimAssoc subclass separately from reactor and owner tags. `core/dimensions.py` traces the pre-edit source, including model and paper layouts. The CLI and `EditPreviewBuilder` use the same read-only report. `DimensionReview.jsx` shows the result before approval. Never derive a source handle from geometry alone. `core/dimension_graphics.py` must render an unbound copy into a separate document. Use `tests/unit/test_dimension_graphics.py` for issued styles that differ from the actual arrows and text. Run `python -m pytest tests/unit/test_dimension_dependencies.py` and `TARGET=workstation npx playwright test dimensions.spec.js` from the frontend for the browser test. [Installed replay and mapping](README.md#check-dimensions-before-an-edit)

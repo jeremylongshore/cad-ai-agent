@@ -540,3 +540,12 @@ export async function reopenDrawingSet(id, original, preview) {
   if (preview) return file;
   return { file, report: JSON.parse(await file.text()), revision: response.headers.get('X-Drawing-Revision') };
 }
+
+export async function reviewRevisionTable(sessionId, selection, sourceSha256) {
+  const res = await request('/api/revision-table', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: sessionId, selection, source_sha256: sourceSha256 }),
+  });
+  return res.json();
+}

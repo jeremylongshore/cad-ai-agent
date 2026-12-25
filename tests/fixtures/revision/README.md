@@ -251,3 +251,7 @@ python -m scripts.score_revision_run --manifest /private/corpus/frozen.json \
 The report contains the complete `candidate` and `baseline` scores. Under `paired_timing`, each project and pair has a status for each workflow. Positive seconds saved mean the candidate was faster. Negative values mean it took longer. For example, a baseline review of 50 seconds and a candidate review of 30 seconds gives 20 seconds saved. Overhead savings are reported separately and are already part of elapsed savings.
 
 Read `both_correct` for the median and nearest-rank p90 of individual time differences on pairs where both reviews passed every task with no extra findings. Compare its count with `expected_pairs`. The `both_attempted` summary also includes incorrect or abandoned reviews with recorded times. A missing observation leaves that pair's savings empty. Exit 1 means at least one workflow had a scoring error. Exit 2 means the comparison inputs were invalid.
+
+## Title-block mapping
+
+[Preview a revision](../../../README.md#preview-a-title-block-revision) with `title_blocks/sheets.dxf`. The two paper layouts share ISSUE_BOX. The empty cells for A-101 row 2 have handles 50, 53, 56 and 59. On A-102 row 3 they are 60, 63, 66 and 69. The separate Grid layout has TEXT and MTEXT history in 7C–7F and empty cells in 80–83. Both seals stay locked. The synthetic `unsupported.dxf` contains an unresolved external block and a native ACAD_TABLE. Neither can supply a destination. The builder generates new DXF identities, so replay saved previews with the checked-in bytes.

@@ -37,6 +37,23 @@ def check_files(*paths: Path | None, limit: int = MAX_EVIDENCE) -> None:
             raise ReviewError("limit", f"Choose a regular file of at most {limit} bytes.")
 
 
+def same_review(saved, actual):
+    # Browsers encode whole floats as integers. Keep booleans distinct from numbers.
+    if isinstance(actual, dict):
+        return (
+            isinstance(saved, dict)
+            and saved.keys() == actual.keys()
+            and all(same_review(saved[k], v) for k, v in actual.items())
+        )
+    if isinstance(actual, list):
+        return (
+            isinstance(saved, list)
+            and len(saved) == len(actual)
+            and all(same_review(a, b) for a, b in zip(saved, actual, strict=True))
+        )
+    return isinstance(saved, bool) == isinstance(actual, bool) and saved == actual
+
+
 _P = ParamSpec("_P")
 _T = TypeVar("_T")
 

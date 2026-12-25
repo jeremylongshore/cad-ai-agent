@@ -9,27 +9,10 @@ from ezdxf.lldxf.const import DXFError
 from ..core.dimensions import inspect_dimensions
 from ..core.pdf_measure import read_evidence_json
 from ..core.plan_converter import drawing_digest
-from ..core.review import MAX_SOURCE, check_files
+from ..core.review import MAX_SOURCE, check_files, same_review
 from ..core.sheet_manifest import save_sidecar
 from ..models.dimensions import ReviewerMapping
 from .formatters import model_json
-
-
-def _same_review(saved, actual):
-    # Browsers encode whole floats as integers. Keep booleans distinct from numbers.
-    if isinstance(actual, dict):
-        return (
-            isinstance(saved, dict)
-            and saved.keys() == actual.keys()
-            and all(_same_review(saved[k], v) for k, v in actual.items())
-        )
-    if isinstance(actual, list):
-        return (
-            isinstance(saved, list)
-            and len(saved) == len(actual)
-            and all(_same_review(a, b) for a, b in zip(saved, actual, strict=True))
-        )
-    return isinstance(saved, bool) == isinstance(actual, bool) and saved == actual
 
 
 def run_dimensions(args):
@@ -51,7 +34,7 @@ def run_dimensions(args):
         report = inspect_dimensions(
             doc, digest, edited=args.edit, deleted=args.delete, mapping=mapping
         )
-        if args.verify and not _same_review(
+        if args.verify and not same_review(
             read_evidence_json(args.verify), report.model_dump(mode="json")
         ):
             raise ValueError("Saved dimension review differs from this drawing or edit.")

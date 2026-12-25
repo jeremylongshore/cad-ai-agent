@@ -67,7 +67,8 @@ This single-user setup runs on your computer with a local SQLite document librar
 | [Regenerate linked linear, aligned, angular, radius and diameter dimensions](#check-dimensions-before-an-edit) | Ordinate, nested and cross-layout dimension updates |
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
 | [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) · [Save and reissue a drawing set](#save-and-reissue-a-drawing-set) | Editing externally owned entities through the host |
-| Compliance screening (ADA, IBC 2021, residential) | Title block revision table |
+| Compliance screening (ADA, IBC 2021, residential) | |
+| [Map and preview title-block revision rows](#preview-a-title-block-revision) | Writing a revision into the drawing |
 | Health reports + quality metrics | |
 | Automated quantity takeoff | |
 | Plain-English drawing summaries | |
@@ -1321,7 +1322,48 @@ CAD_REVISION_NOTES_ENABLED=true   # true/false
 CAD_REVISION_NOTES_LAYER=AI_REV_NOTES
 ```
 
-Protected layers (TITLE, TITLEBLOCK, SEAL, REVISION) are **never** modified. The real title block revision table is out of scope for V1.
+Protected layers (TITLE, TITLEBLOCK, SEAL, REVISION) are **never** modified. AI notes and the sheet's revision history are separate.
+
+## Preview a title-block revision
+
+Open a DXF and choose **Info → Revision table**. Select the exact sheet and block instance.
+Check the suggested numbered tags against **Available cells**. For a loose text grid, select
+**Sheet text** and enter the TEXT or MTEXT handles. Include every history row and each blank
+row in issue order. Each row needs four existing cells for revision, issue date, description
+and initials. A ruled space with no text entities cannot be mapped.
+
+Enter the proposed issue details and choose **Preview row**. Check the first blank row,
+native handles and earlier entries. **Save preview** exports JSON for this drawing.
+**Save template** exports a field mapping that you can load on another instance.
+These steps leave the DXF unchanged. You still enter the approved revision in CAD.
+
+Try the two sheets in this checkout with the installed CLI. Use a fresh output directory.
+
+```bash
+sheet=tests/fixtures/revision/title_blocks/sheets.dxf
+cad-analyze revision-table "$sheet"
+cad-analyze revision-table "$sheet" --layout A-101 --target 4D \
+  --row REV_1 DATE_1 DESC_1 BY_1 --row REV_2 DATE_2 DESC_2 BY_2 \
+  --row REV_3 DATE_3 DESC_3 BY_3 --entry C 2026-12-25 "Coordination update" JD \
+  --save-template issue-box.json --output first.json
+cad-analyze revision-table "$sheet" --layout A-102 --target 5C \
+  --template issue-box.json --entry C 2026-12-25 "Coordination update" JD --output second.json
+cad-analyze revision-table "$sheet" --verify second.json
+cad-analyze revision-table "$sheet" --layout Grid --target text \
+  --row 7C 7D 7E 7F --row 80 81 82 83 --entry B 2026-12-25 "Coordination update" JD
+```
+
+A-101 proposes row 2. A-102 already contains B and proposes row 3. Grid proposes row 2.
+Block templates check the units, block name, attribute definitions and instance field schema.
+Text templates check units, layout, handles, type, style, layer and placement. Review the
+meaning and order of manually mapped cells each time. The tool cannot infer omitted loose text.
+Use `--verify` with the original bytes of the reviewed DXF, including any working edits.
+It recomputes the supplied proposal and checks the saved result. It cannot establish authorship or approval.
+
+Full tables, gaps, partial rows, duplicate revisions, ambiguous fields, locked or protected
+layers and external blocks block the proposal. Native ACAD_TABLE records are inventory only.
+The CLI exits 0 for an inventory or usable preview, 1 for a blocked proposal and 2 for
+invalid input or a failed replay. Add `--json` to print the complete report.
 
 ## Revision Workflow
 
