@@ -1,0 +1,20 @@
+name: Prepare Pillow build
+description: Install native headers for the hash-pinned Pillow source build
+runs:
+  using: composite
+  steps:
+    - if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends libjpeg-dev zlib1g-dev libfreetype6-dev
+    - if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        $triplet = 'x64-windows-static-md'
+        vcpkg install "libjpeg-turbo:$triplet" "zlib:$triplet"
+        if ($LASTEXITCODE) { exit $LASTEXITCODE }
+        $root = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed/$triplet"
+        if (!(Test-Path "$root/include/jpeglib.h")) { throw 'JPEG headers missing' }
+        "INCLUDE=$root/include;$env:INCLUDE" >> $env:GITHUB_ENV
+        "LIB=$root/lib;$env:LIB" >> $env:GITHUB_ENV

@@ -6,13 +6,15 @@ Use this guide for architecture, planner behavior, and test commands. Follow the
 
 ## What This Project Is
 
+For image-enabled installs, follow [the Pillow build instructions](README.md#install-the-patched-image-dependency). Run `python scripts/verify_pillow.py` in the installed environment and `make security` in the developer environment. OSV can audit the pinned upstream version before it appears on PyPI. When replacing the temporary source pin with a patched release, update the installer, the provenance check and the version tests together and repeat the Linux, Windows, workstation and PDF trials.
+
 Drawing Intelligence Platform built on DXF. Started as a local-first DXF layout editor with LLM-assisted planning; now a multi-capability platform that handles edits, compliance checks, quantity takeoffs, health reports, drawing summaries, RFI generation, and zone detection — all via natural-language prompts. The LLM returns structured JSON operations (never raw DXF) which are validated and applied deterministically. Original files are never modified (save-as workflow).
 
 ## Commands
 
 ```bash
 # Install (editable + dev deps + pre-commit hooks)
-pip install -e ".[dev]" && pre-commit install
+pip install -r web/backend/requirements-pillow.txt -e ".[dev]" && pre-commit install
 
 # Run all quality checks (lint → format → typecheck → tests → smoke)
 make check

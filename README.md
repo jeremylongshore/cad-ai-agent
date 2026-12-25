@@ -80,9 +80,44 @@ This single-user setup runs on your computer with a local SQLite document librar
 | Pluggable LLM provider (bring your own) | |
 | OpenTelemetry tracing (console, OTLP, GCP Trace) | |
 
+### Install the patched image dependency
+
+The base DXF CLI does not require Pillow. PDF conversion, drawing previews and the
+developer environment do. The [Pillow advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)
+affects releases through 13.0.0. Until a patched release is available, install image
+extras from this checkout or its source archive with the supplied requirements file.
+It pins the [upstream fix](https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08)
+and the SHA-256 of its source archive. The resulting build is a development snapshot.
+Asking PyPI alone for these extras can fail while it has no matching release.
+
+For Ubuntu, install the compiler and headers in your development environment.
+The Docker builds handle these steps for you.
+
+```bash
+sudo apt-get install build-essential python3-dev libjpeg-dev zlib1g-dev libfreetype6-dev
+python -m pip install -r web/backend/requirements-pillow.txt ".[draw,convert]"
+python scripts/verify_pillow.py
+```
+
+On Windows x64, use the Visual Studio C++ build tools and vcpkg. In PowerShell,
+with `VCPKG_ROOT` set to the vcpkg installation directory, prepare the libraries
+before running the two Python commands above.
+
+```powershell
+vcpkg install libjpeg-turbo:x64-windows-static-md zlib:x64-windows-static-md
+$libs = Join-Path $env:VCPKG_ROOT "installed/x64-windows-static-md"
+$env:INCLUDE = "$libs/include;$env:INCLUDE"
+$env:LIB = "$libs/lib;$env:LIB"
+```
+
+Rebuild existing workstations or reinstall the affected extras in a fresh environment.
+The verification script checks the downloaded source identity and exercises PNG,
+JPEG and ImageMath. It expects a direct source installation. Keep the requirements
+file and build record with any offline wheels you prepare.
+
 ### Identify drawing sheets and revisions
 
-From a checkout, install the CLI with `python -m pip install -e '.[convert]'` for PDF support.
+From a checkout, install the CLI with `python -m pip install -r web/backend/requirements-pillow.txt -e '.[convert]'` for PDF support.
 Run either example locally. Add `--json` to print the full manifest, or use `--output` to
 save a new JSON file for later review.
 
@@ -264,7 +299,7 @@ of the detail, then the two ends of the 12-foot dimension. The second command op
 same page with the confirmed viewport outlined. Click the endpoints of the length you need.
 
 ```bash
-python -m pip install -e '.[convert,draw,gui]'
+python -m pip install -r web/backend/requirements-pillow.txt -e '.[convert,draw,gui]'
 cad-analyze calibrate-pdf drawing.pdf --page 1 --distance 12 --unit ft --output plan.json
 cad-analyze measure-pdf drawing.pdf --page 1 --calibration plan.json --unit mm --json
 ```
@@ -559,7 +594,7 @@ Each API worker runs one DWG conversion at a time. Additional DWG uploads, revis
 Contributors can install the development dependencies in the activated environment:
 
 ```bash
-python -m pip install -e ".[dev]"
+python -m pip install -r web/backend/requirements-pillow.txt -e ".[dev]"
 pre-commit install
 ```
 
@@ -760,7 +795,7 @@ status 2 before writing any CSV rows or saving a decision. The named CSV is writ
 You can also add the verification flags when recording a decision or listing rows.
 Corrected quantities and RFI notes remain reviewer entries alongside the verified measurements.
 
-With the drawing extra installed (`pip install '.[draw]'` from the checkout), give the same row and both original DXFs to the PDF exporter.
+With the drawing extra installed (`pip install -r web/backend/requirements-pillow.txt '.[draw]'` from the checkout), give the same row and both original DXFs to the PDF exporter.
 
 ```bash
 cad-analyze review-takeoff review-2.json --row "$ROW_ID" --before before.dxf --after after.dxf --pdf quantity-detail.pdf
@@ -934,7 +969,7 @@ For development, use Python from the quickstart and Node.js 22 with npm. The fol
 In the first terminal, from the repository root with the virtual environment active:
 
 ```bash
-python -m pip install ".[draw,convert,web]"
+python -m pip install -r web/backend/requirements-pillow.txt ".[draw,convert,web]"
 CAD_LOCAL_LIBRARY_DIR="$HOME/.local/share/cad-dxf-agent" CAD_WEB_DEV_MODE=1 python -m uvicorn web.backend.main:app --host 127.0.0.1 --port 8322
 ```
 

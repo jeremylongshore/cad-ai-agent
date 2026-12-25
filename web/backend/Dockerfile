@@ -38,9 +38,15 @@ RUN groupadd --system app && useradd --system --gid app --create-home --home-dir
 # ─── Python dependencies ─────────────────────────────────────────────
 # Single pip install layer for cacheability.
 COPY pyproject.toml README.md CHANGELOG.md LICENSE ./
-COPY web/backend/requirements.txt ./
+COPY web/backend/requirements.txt web/backend/requirements-pillow.txt ./
 COPY src/ ./src/
-RUN pip install --no-cache-dir -r requirements.txt
+# Build the pinned upstream Pillow fix, keeping only runtime libraries.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential libjpeg-dev zlib1g-dev libfreetype6-dev \
+        libjpeg62-turbo zlib1g libfreetype6 \
+    && pip install --no-cache-dir -r requirements.txt \
+    && apt-get purge -y --auto-remove build-essential libjpeg-dev zlib1g-dev libfreetype6-dev \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY web/backend/ ./web/backend/
 COPY scripts/verify_oda_install.py ./scripts/verify_oda_install.py
