@@ -54,3 +54,22 @@ class TestMainWindowStartup:
 
         win = MainWindow()
         assert win._worker is None
+
+    @pytest.mark.parametrize("suffix", [".pdf", ".dwg"])
+    def test_missing_converter_guidance(self, qapp, tmp_path, monkeypatch, suffix):
+        import sys
+
+        from cad_dxf_agent.ui.main_window import MainWindow, QMessageBox
+
+        messages = []
+        monkeypatch.setattr(QMessageBox, "warning", lambda _, title, body: messages.append(body))
+        monkeypatch.setitem(sys.modules, "cad_dxf_agent.core.converter", None)
+        win = MainWindow()
+        win.open_drawing(tmp_path / f"drawing{suffix}")
+        win.close()
+        if suffix == ".pdf":
+            assert 'install -r web/backend/requirements-pillow.txt ".[convert]"' in messages[-1]
+            assert "python scripts/verify_pillow.py" in messages[-1]
+        else:
+            assert "ODA File Converter" in messages[-1]
+            assert "pillow" not in messages[-1].lower()

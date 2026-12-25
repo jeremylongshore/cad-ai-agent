@@ -42,8 +42,9 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
           python-version: "3.12"
+      - uses: ./.github/actions/pillow-build
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: pip install -r web/backend/requirements-pillow.txt -e ".[dev]"
       - name: Ruff lint
         run: make lint
       - name: Ruff format check
@@ -80,8 +81,9 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
           python-version: "3.12"
+      - uses: ./.github/actions/pillow-build
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: pip install -r web/backend/requirements-pillow.txt -e ".[dev]"
       - name: Mypy
         run: mypy src/
 
@@ -128,8 +130,9 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
           python-version: ${{ matrix.python-version }}
+      - uses: ./.github/actions/pillow-build
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: pip install -r web/backend/requirements-pillow.txt -e ".[dev]"
       - name: Run tests with coverage
         run: pytest --cov=cad_dxf_agent --cov-report=term-missing -v --ignore=tests/benchmark
       - name: Upload coverage
@@ -152,8 +155,9 @@ jobs:
           cache: pip
           cache-dependency-path: pyproject.toml
           python-version: "3.12"
+      - uses: ./.github/actions/pillow-build
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: pip install -r web/backend/requirements-pillow.txt -e ".[dev]"
       - name: Run benchmarks
         run: pytest tests/benchmark/ -v --benchmark-json=benchmark.json
       - name: Upload benchmark results

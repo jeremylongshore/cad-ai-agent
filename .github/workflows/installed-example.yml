@@ -60,11 +60,13 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1
+      - uses: ./.github/actions/pillow-build
       - name: Open, edit and export with the installed desktop app
         shell: bash
         run: |
           wheels=(dist/*.whl)
-          python -m pip install "${wheels[0]}[gui,draw,convert]"
+          python -m pip install -r web/backend/requirements-pillow.txt "${wheels[0]}[gui,draw,convert]"
+          python -I scripts/verify_pillow.py
           cd "$RUNNER_TEMP"
           python -I "$GITHUB_WORKSPACE/scripts/smoke_desktop_drawing.py"
       - name: Save and review PDF measurements from the installed wheel

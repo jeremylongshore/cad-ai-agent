@@ -1,7 +1,7 @@
 .PHONY: install lint format format-check typecheck test test-unit test-integration test-web test-e2e test-cov smoke check run clean build build-clean scorecard audit-harness
 
 install:
-	pip install -e ".[dev]"
+	pip install -r web/backend/requirements-pillow.txt -e ".[dev]"
 	pre-commit install
 
 lint:
@@ -42,7 +42,8 @@ scorecard:
 
 security:
 	bandit -r src/ -ll
-	pip-audit --local
+	python scripts/verify_pillow.py
+	pip-audit --local --strict --vulnerability-service osv
 
 # Vendored audit-harness gates. `verify` is blocking (hash-pin tamper check);
 # escape-scan/bias/arch are advisory locally (leading `-` ignores their exit).
