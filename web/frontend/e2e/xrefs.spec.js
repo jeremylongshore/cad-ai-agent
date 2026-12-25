@@ -170,3 +170,75 @@ test('inspect placed paths and compare a steel-only revision without editing the
     expect(writes).toEqual([]);
     expect(errors).toEqual([]);
   });
+
+test('save a nested drawing set, edit its host and reopen both verified deliveries',
+  { tag: '@seeded-workstation' }, async ({ page, browser }, info) => {
+    test.slow();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const open = page.getByRole('button', { name: 'Check DXF references' });
+    const check = page.getByRole('dialog', { name: 'Check DXF references' });
+    const saved = page.getByRole('dialog', { name: 'Saved drawing set' });
+    const setsButton = page.getByRole('button', { name: 'Review set for site.dxf' });
+    async function exportSet(name) {
+      const event = page.waitForEvent('download');
+      await saved.getByRole('button', { name: 'Download verified ZIP' }).click();
+      const file = info.outputPath(name);
+      await (await event).saveAs(file);
+      await info.attach(name, { path: file, contentType: 'application/zip' });
+      return file;
+    }
+    await page.goto('/');
+    await open.click();
+    await check.getByLabel(/Drawing ZIP/).setInputFiles(path.join(sets, 'project.zip'));
+    await check.getByLabel('Host path in ZIP').fill('site.dxf');
+    await check.getByRole('button', { name: 'Check references' }).click();
+    await expect(check.getByText('Files in this set (4)')).toBeVisible({ timeout: 30000 });
+    await expect(check.getByText('unused.dxf')).toHaveCount(0);
+    const saving = page.waitForResponse(r => r.url().endsWith('/api/xrefs/save') && r.request().method() === 'POST');
+    await check.getByRole('button', { name: 'Save drawing set' }).click();
+    const response = await saving;
+    expect(response.status()).toBe(200);
+    const doc = (await response.json()).document;
+    const headers = { Authorization: await response.request().headerValue('authorization') };
+    try {
+      await expect(check.getByText(/Saved site.dxf/)).toBeVisible();
+      await check.getByRole('button', { name: 'Close' }).click();
+      await page.reload();
+      await setsButton.click();
+      await expect(saved.getByText('Original host')).toBeVisible({ timeout: 30000 });
+      await exportSet('original-set.zip');
+      await saved.getByRole('button', { name: 'Close' }).click();
+      await page.getByRole('button', { name: 'site.dxf', exact: true }).click();
+      await page.getByTestId('chat-textarea').fill('move 3E by (3, -2)');
+      await page.getByTestId('chat-send').click();
+      await page.getByRole('button', { name: 'Review Selected' }).click();
+      const applied = page.waitForResponse(r => r.url().endsWith('/api/v2/apply'));
+      await page.getByRole('button', { name: 'Approve & Apply' }).click();
+      expect((await (await applied).json()).data.status).toBe('success');
+      await page.getByRole('button', { name: 'Info', exact: true }).click();
+      await setsButton.click({ timeout: 15000 });
+      await expect(saved.getByText('Saved host revision')).toBeVisible({ timeout: 30000 });
+      await info.attach('reviewed delivery', { body: await page.screenshot(), contentType: 'image/png' });
+      const revised = await exportSet('working-set.zip');
+      await saved.getByRole('button', { name: 'Original set' }).click();
+      await expect(saved.getByText('Original host')).toBeVisible({ timeout: 30000 });
+      await saved.getByRole('button', { name: 'Close' }).click();
+      const recipient = await browser.newPage({ viewport: { width: 360, height: 740 } });
+      try {
+        await recipient.goto(page.url().split('?')[0]);
+        await recipient.getByRole('button', { name: 'Check DXF references' }).click();
+        await recipient.getByLabel(/Drawing ZIP/).setInputFiles(revised);
+        await recipient.getByLabel('View and measure paths').check();
+        await recipient.getByRole('button', { name: 'Measure paths' }).click();
+        await expect(recipient.getByText('Original · 46.284271 millimeters')).toBeVisible({ timeout: 30000 });
+        await expect(recipient.getByRole('img', { name: 'Placed paths in plan view' }).locator('polyline')).toHaveCount(4);
+      } finally {
+        await recipient.close();
+      }
+      expect(errors).toEqual([]);
+    } finally {
+      const removed = await page.request.delete('/api/documents/' + doc.doc_id, { headers });
+      expect(removed.ok()).toBeTruthy();
+    }
+  });

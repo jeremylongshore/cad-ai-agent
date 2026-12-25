@@ -155,6 +155,7 @@ export function useDocumentLibrary(isAuthenticated) {
     libraryLoading,
     libraryError: libraryError || listError,
     clearLibraryError,
+    refreshLibrary,
     fetchDocuments,
     fetchUsage,
     uploadToLibrary,

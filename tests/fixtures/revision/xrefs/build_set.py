@@ -18,7 +18,7 @@ def write(bundle, path, doc):
     bundle.writestr(ZipInfo(path), stream.getvalue().encode(), compress_type=ZIP_DEFLATED)
 
 
-def build(path, *, broken, end=6):
+def build(path, *, broken, end=6, editable=False):
     with ZipFile(path, "x") as bundle:
         site = drawing()
         xref.attach(
@@ -31,6 +31,10 @@ def build(path, *, broken, end=6):
         )
         xref.attach(site, block_name="Rail", filename="steel/rail.dxf", insert=(15, 18))
         xref.attach(site, block_name="Survey", filename="survey/rail.dxf", overlay=True)
+        if editable:
+            site.modelspace().add_line((1, 4), (7, 4))
+            write(bundle, "unused.dxf", drawing())
+            bundle.writestr(ZipInfo("office.txt"), b"Do not include")
         if broken:
             xref.attach(site, block_name="Self", filename="./SITE.DXF")
             xref.attach(site, block_name="Old", filename=r"C:\Issued\survey.dxf")
@@ -62,3 +66,4 @@ if __name__ == "__main__":
     build(Path("circular.zip"), broken=True)
     build(Path("repaired.zip"), broken=False)
     build(Path("extended.zip"), broken=False, end=8)
+    build(Path("project.zip"), broken=False, editable=True)

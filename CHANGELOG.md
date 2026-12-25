@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Save a reviewed DXF drawing set in Documents. Reopen its original or approved host revision and deliver a verified ZIP with the required sidecars. The installed CLI can create a set from a directory and reopen it after relocation.
+
 - Documented how to transfer the released DXF CLI and its Python dependencies to a disconnected workstation and verify the installation with the bundled office plans.
 
 - Open a quantity review packet’s offline table to jump from a schedule row to its before and after drawing pages. The reviewed CSV includes the same source references.

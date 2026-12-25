@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import math
+import os
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ from ..models.xrefs import Drawing, Reference, ReferenceReport, Status
 from .review import MAX_EVIDENCE, ReviewError, ReviewRequest, operation
 from .units import conversion_factor, drawing_unit_from_document
 from .xref_files import FileIndex, Lookup, index_files
+from .xref_package import read_manifest, stage_set
 
 MAX_DEPTH = 32
 MAX_INSERTS = 100_000
@@ -32,7 +34,7 @@ MAX_REFERENCES = 10_000
 
 class XrefRequest(ReviewRequest):
     kind: Literal["xrefs"] = "xrefs"
-    host: str = Field(min_length=1, max_length=1024)
+    host: str = Field(max_length=1024)
     root: Path | None = None
     archive: Path | None = None
     remaps: tuple[tuple[str, str], ...] = Field(default=(), max_length=256)
@@ -135,6 +137,7 @@ class _Graph:
                 KeyError,
                 ezdxf.DXFError,
                 ArithmeticError,
+                AttributeError,
             ):
                 self.failed.add(path)
                 return None
@@ -303,7 +306,38 @@ class _Graph:
 def resolve_xrefs(request: XrefRequest, *, visitor: Visitor | None = None) -> ReferenceReport:
     """Resolve only the host's reachable placements within the supplied project."""
     with index_files(request.root, request.archive, request.remaps) as files:
-        report = _Graph(files, request, visitor).report(request.host)
+        manifest = read_manifest(files, request.root)
+        if manifest:
+            if request.remaps and request.remaps != manifest.remaps:
+                raise ValueError("Cannot override a packaged path mapping.")
+            files.set_remaps(manifest.remaps)
+        host = request.host or (manifest.links.host if manifest else "")
+        if not host:
+            raise ValueError("Supply a host DXF path for an unpackaged drawing set.")
+        report = _Graph(files, request, visitor).report(host)
+        if manifest and (
+            report != manifest.links
+            or set(manifest.sizes) != {source.path for source in report.drawings}
+        ):
+            loaded = {source.path: source.sha256 for source in report.drawings}
+            changed = [d.path for d in manifest.links.drawings if loaded.get(d.path) != d.sha256]
+            if changed:
+                raise ReviewError(
+                    "drawing_set", "Changed or unreachable drawings: " + ", ".join(changed)
+                )
+            raise ReviewError("drawing_set", "The recorded reference placements have changed.")
         if len(report.model_dump_json(indent=2).encode()) + 1 > MAX_EVIDENCE:
             raise ReviewError("limit", "Reference report exceeds the evidence limit.")
         return report
+
+
+@operation
+def package_xrefs(request: XrefRequest, report: ReferenceReport, output: Path) -> None:
+    """Check the reviewed bytes again and publish only reachable members."""
+    with (
+        index_files(request.root, request.archive, request.remaps) as files,
+        stage_set(files, report, output) as staged,
+    ):
+        # Verify the actual outgoing archive independently of the input index.
+        resolve_xrefs(XrefRequest(host=report.host, archive=staged))
+        os.link(staged, output)

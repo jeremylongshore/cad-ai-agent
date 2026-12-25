@@ -9,7 +9,7 @@ from ..core.pdf_measure import read_evidence_json
 from ..core.review import check_files
 from ..core.sheet_manifest import save_sidecar
 from ..core.xref_geometry import GeometryRequest, review_geometry
-from ..core.xref_graph import XrefRequest, resolve_xrefs
+from ..core.xref_graph import XrefRequest, package_xrefs, resolve_xrefs
 from ..models.xref_geometry import GeometryReport
 from .formatters import model_json
 
@@ -71,6 +71,11 @@ def run_xrefs(args: Namespace) -> int:
                 report.model_dump(mode="json"), sort_keys=True
             ):
                 raise ValueError("Saved reference report differs from this drawing set or review.")
+        if args.package:
+            if revision or args.output:
+                raise ValueError("Package one reviewed set at a time, separately from --output.")
+            links = report.original.links if isinstance(report, GeometryReport) else report
+            package_xrefs(original, links, args.package)
         if args.output:
             save_sidecar(report, args.output)
     except (ValueError, OSError, RecursionError) as exc:
@@ -104,7 +109,9 @@ def add_xrefs_command(sub) -> None:
     parser = sub.add_parser(
         "xrefs", help="Check nested DXF references in a project directory or ZIP"
     )
-    parser.add_argument("host", help="Host DXF path relative to the supplied root or ZIP")
+    parser.add_argument(
+        "host", nargs="?", default="", help="Host DXF path relative to the supplied root or ZIP"
+    )
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--root", type=Path, help="Only look for drawings inside this directory")
     group.add_argument("--archive", type=Path, help="Read the drawing set from this ZIP")
@@ -137,6 +144,9 @@ def add_xrefs_command(sub) -> None:
         "--compare-archive",
         type=Path,
         help="Compare geometry with a revised ZIP at the same host path",
+    )
+    parser.add_argument(
+        "--package", type=Path, help="Publish a new verified ZIP with reachable DXFs and a manifest"
     )
     parser.add_argument("--output", type=Path, help="Save a new JSON reference report")
     parser.add_argument(

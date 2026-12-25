@@ -95,6 +95,7 @@ from .auth import (  # noqa: E402
     get_licensed_user,
     is_dev_mode,
 )
+from .drawing_sets import original_host, review_saved_set, save_set  # noqa: E402
 from .pdf_changes import PdfChangeFiles, compare_uploaded_quantities  # noqa: E402
 from .pdf_workstation import (  # noqa: E402
     PdfAreaRequest,
@@ -473,7 +474,7 @@ def pdf_change_packet(
 @app.post("/api/xrefs", response_model=ReferenceReport | GeometryReport)
 def check_xrefs(
     archive: UploadFile = File(...),
-    host: str = Form(..., max_length=1024),
+    host: str = Form("", max_length=1024),
     remaps: str = Form("[]"),
     unloaded: str = Form("[]"),
     geometry: bool = Form(False),
@@ -482,6 +483,33 @@ def check_xrefs(
 ) -> Response:
     """Check nested DXF references without opening or saving a library document."""
     return inspect_set(archive, host, remaps, unloaded, geometry, revision)
+
+
+@app.post("/api/xrefs/save")
+def save_drawing_set(
+    archive: UploadFile = File(...),
+    reviewed: str = Form(..., pattern=r"^[0-9a-f]{64}$"),
+    host: str = Form("", max_length=1024),
+    remaps: str = Form("[]"),
+    user: dict = Depends(get_user),
+) -> dict:
+    """Persist exactly the reviewed host and its reachable sidecars."""
+    doc = save_set(_get_document_store(), user["uid"], archive, host, remaps, reviewed)
+    return {"document": doc.model_dump()}
+
+
+@app.post("/api/documents/{doc_id}/drawing-set")
+async def reopen_drawing_set(
+    doc_id: str,
+    reviewed: str | None = Form(None, pattern=r"^[0-9a-f]{64}$"),
+    original: bool = Form(False),
+    user: dict = Depends(get_user),
+) -> Response:
+    """Preview the stored set, or publish only the exact revision reviewed."""
+    async with session_mgr.document_lock(user["uid"], doc_id):
+        return await asyncio.to_thread(
+            review_saved_set, _get_document_store(), user["uid"], doc_id, reviewed, original
+        )
 
 
 @app.post("/api/sheet-matches", response_model=SheetComparison)
@@ -1221,7 +1249,7 @@ def _open_library_session(doc_id: str, user: dict) -> tuple[Session, bool, bool]
             rollback.callback(session_mgr.delete, session.session_id)
             session.document_id = doc_id
             session.tenant_id = user.get("tenant_id", "")
-            session.original_path.write_bytes(original)
+            session.original_path.write_bytes(original_host(doc, original))
             restored = _restore_work_progress(session, uid, store)
             if doc.has_work_progress and not restored:
                 raise HTTPException(
@@ -1315,7 +1343,7 @@ def _library_original(
     data = store.get_file_data(uid, doc_id)
     if data is None:
         raise HTTPException(status_code=404, detail=f"{role} document file not found")
-    return document, data
+    return document, original_host(document, data)
 
 
 def _stage_quantity_originals(body: LibraryQuantitiesRequest, uid: str, work: Path) -> list[str]:

@@ -5,6 +5,18 @@ Test corpus proving the deterministic revision workflow is correct and stable.
 Each fixture is a **master + revision DXF pair** that exercises the
 convert → align → diff → dry-run → apply → verify pipeline.
 
+## Reopen a portable set
+
+The synthetic `xrefs/project.zip` adds an editable host line and two files that must stay out of the delivery. Check `site.dxf`, save the set, reopen the library and use **Review set** to download the original. Open the host card and approve `move 3E by (3, -2)`. Under **Info → Review set**, verify the saved revision and download it. Reopen each ZIP in a new folder.
+
+```bash
+cad-analyze xrefs --archive original-set.zip --geometry
+cad-analyze xrefs --archive working-set.zip --geometry
+cad-analyze xrefs --archive original-set.zip --compare-archive working-set.zip
+```
+
+Expect the host line to move from (1, 4)–(7, 4) to (4, 2)–(10, 2). Its length stays 6 mm. Only the host digest changes. Both deliveries contain the host, frame, two distinct rails and one manifest. The survey stays locked. Neither `office.txt` nor `unused.dxf` belongs in the output. Keep locally assembled sets with licensed real drawings separate from these synthetic controls.
+
 ## Compare linked paths
 
 Open `repaired.zip` with host `site.dxf` and choose **View and measure paths**. Download the single set, then supply `extended.zip` as the revision. Compare the two modified rows in both views. Replace the revision with `circular.zip` and save the partial report.

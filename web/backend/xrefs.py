@@ -74,6 +74,8 @@ def inspect_set(
             )
             return Response((work / "report.json").read_bytes(), media_type="application/json")
     except ReviewError as exc:
+        if exc.reason == "drawing_set":
+            raise HTTPException(409, str(exc)) from None
         if exc.reason == "limit":
             raise HTTPException(413, "Drawing set exceeds the size or placement limits.") from None
         raise HTTPException(422, "Check the ZIP, host path and reference decisions.") from None

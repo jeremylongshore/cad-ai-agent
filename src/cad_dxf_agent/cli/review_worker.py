@@ -8,6 +8,7 @@ from ..core.review_drawings import SheetRequest, compare_sheets
 from ..core.review_jobs import MAX_JOB_BYTES, Refusal, ReviewJob
 from ..core.review_pdf_change import PdfChangeRequest, verify_change
 from ..core.sheet_manifest import save_sidecar
+from ..core.xref_delivery import DeliveryRequest, prepare_delivery
 from ..core.xref_geometry import GeometryRequest, review_geometry
 from ..core.xref_graph import XrefRequest, resolve_xrefs
 
@@ -16,6 +17,8 @@ def execute(job: ReviewJob, work: Path) -> None:
     request = job.request
     if isinstance(request, SheetRequest):
         save_sidecar(compare_sheets(request), work / "report.json")
+    elif isinstance(request, DeliveryRequest):
+        save_sidecar(prepare_delivery(request, work, job.packet), work / "report.json")
     elif isinstance(request, GeometryRequest):
         save_sidecar(review_geometry(request), work / "report.json")
     elif isinstance(request, XrefRequest):
@@ -43,9 +46,11 @@ def main(work: Path, payload: bytes) -> int:
             raise ReviewError("limit", "Request exceeds the review worker limit.")
         execute(ReviewJob.model_validate_json(payload, strict=True), work)
     except (ValueError, ImportError, ArithmeticError) as exc:
-        # Only explicitly public sheet decisions may cross the boundary as free text.
+        # Return only public sheet decisions and package member diagnostics.
         reason: Reason = exc.reason if isinstance(exc, ReviewError) else "invalid"
-        error = Refusal(reason=reason, detail=str(exc)[:512] if reason == "sheet" else "")
+        error = Refusal(
+            reason=reason, detail=str(exc)[:512] if reason in {"sheet", "drawing_set"} else ""
+        )
         (work / "error.json").write_text(error.model_dump_json(), encoding="utf-8")
         return 2
     return 0

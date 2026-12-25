@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import lzma
 import os
 import stat
 import zlib
@@ -63,9 +64,13 @@ class FileIndex:
         self.entries: dict[str, Path | ZipInfo] = {}
         self.aliases: dict[str, list[str]] = defaultdict(list)
         self.remaps: dict[str, set[str]] = defaultdict(set)
+        self.total = 0
+        self.set_remaps(remaps)
+
+    def set_remaps(self, remaps: tuple[tuple[str, str], ...]) -> None:
+        self.remaps.clear()
         for recorded, destination in remaps:
             self.remaps[_key(recorded)].add(destination)
-        self.total = 0
 
     def add(self, name: str, entry: Path | ZipInfo) -> None:
         status, path = _relative("", name)
@@ -145,7 +150,7 @@ def index_files(
                         raise ValueError("Invalid ZIP member name.")
                     index.add(member.filename, member)
                 yield index
-        except (BadZipFile, EOFError, zlib.error, NotImplementedError) as exc:
+        except (BadZipFile, EOFError, zlib.error, lzma.LZMAError, NotImplementedError) as exc:
             raise ValueError("Invalid drawing set ZIP.") from exc
         return
     if root is None or not root.is_dir():

@@ -51,7 +51,7 @@ async function request(path, options = {}) {
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    const libraryRequest = path.startsWith('/api/quantity-packets/') || path === '/api/pdf/changes' || path === '/api/xrefs' || path === '/api/sheet-matches' || path.startsWith('/api/documents/quantities') || path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
+    const libraryRequest = path.startsWith('/api/quantity-packets/') || path === '/api/pdf/changes' || path.startsWith('/api/xrefs') || path.endsWith('/drawing-set') || path === '/api/sheet-matches' || path.startsWith('/api/documents/quantities') || path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
     const bundleUnavailable = path.startsWith('/api/revision/download?') && typeof body.detail === 'string' && body.detail.startsWith('No bundle available');
     const missingSession = !bundleUnavailable && !libraryRequest && (res.status === 404 || /not found/i.test(body.detail || ''));
     const detail = Array.isArray(body.detail) ? body.detail.map(item => item.msg).join(' · ') : body.detail?.message || body.detail;
@@ -512,4 +512,31 @@ export async function submitPdfEvidence(operation, data) {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   });
   return res.json();
+}
+
+async function reviewedDigest(file) {
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export async function saveDrawingSet(archive, host, remaps, file) {
+  const body = new FormData();
+  body.append('archive', archive);
+  body.append('host', host);
+  body.append('remaps', JSON.stringify(remaps));
+  body.append('reviewed', await reviewedDigest(file));
+  const response = await request('/api/xrefs/save', { method: 'POST', body, _timeout: UPLOAD_TIMEOUT_MS });
+  return (await response.json()).document;
+}
+
+export async function reopenDrawingSet(id, original, preview) {
+  const body = new FormData();
+  body.append('original', String(original));
+  if (preview) body.append('reviewed', await reviewedDigest(preview));
+  const response = await request('/api/documents/' + encodeURIComponent(id) + '/drawing-set', {
+    method: 'POST', body, _timeout: UPLOAD_TIMEOUT_MS,
+  });
+  const file = await response.blob();
+  if (preview) return file;
+  return { file, report: JSON.parse(await file.text()), revision: response.headers.get('X-Drawing-Revision') };
 }

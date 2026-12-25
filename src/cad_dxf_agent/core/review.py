@@ -9,7 +9,9 @@ from typing import Literal, ParamSpec, TypeVar
 from ezdxf.lldxf.const import DXFError
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-Reason = Literal["invalid", "limit", "unavailable", "sheet", "mixed", "changed", "before", "after"]
+Reason = Literal[
+    "invalid", "limit", "unavailable", "sheet", "mixed", "changed", "drawing_set", "before", "after"
+]
 MAX_EVIDENCE = 25 * 1024 * 1024
 MAX_SOURCE = 512 * 1024 * 1024
 
