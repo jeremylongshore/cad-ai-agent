@@ -26,7 +26,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY web/backend/ ./web/backend/
 COPY scripts/verify_pillow.py ./scripts/verify_pillow.py
 
-RUN groupadd --system app && useradd --system --gid app --create-home --home-dir /home/app app
+# A private checkout can have 0600 files and 0700 directories. Keep the code
+# root-owned while allowing the runtime group to read it.
+RUN groupadd --system app && useradd --system --gid app --create-home --home-dir /home/app app \
+    && chgrp -R app src web scripts \
+    && chmod -R g+rX,go-w src web scripts
 USER app
 RUN python scripts/verify_pillow.py
 
