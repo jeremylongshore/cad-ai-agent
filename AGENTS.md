@@ -123,6 +123,8 @@ For historical DXF reviews, load the table_names issued and revised fixtures int
 
 For browser review changes, record a correction, download the review JSON, open it on a freshly measured pair and reconcile the corrected CSV against the original measured delta.
 
+For packet manifests, reissue the archived version 13 review and slab comparison with `--with-manifest`. Reopen both in the workstation and run the installed CLI with `--require-manifest`. Compare the CSV after repacking and reject a changed marked sheet, duplicate entry, removed manifest and rehashed wrong original. [Packet checks](README.md#check-every-file-in-a-quantity-packet)
+
 For a quantity handoff, run the installed CLI on the unopened ZIP from a fresh directory. Compare its exported CSV with the delivery, check that modifying the spreadsheet prevents output, and reconcile reviewed rows with the indexed PDF.
 
 For quantity PDF exports, check the page references in the change index against both source pages. Include an unchanged row with a decision, a pending change and a schedule with no changes. Verify both source hashes in the exported document.

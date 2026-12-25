@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { BlobReader, Uint8ArrayWriter, ZipWriter } from '@zip.js/zip.js';
+import { BlobReader, Uint8ArrayWriter, ZipReader, ZipWriter } from '@zip.js/zip.js';
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -8,7 +8,16 @@ const root = path.resolve(import.meta.dirname, '../../..');
 const slab = path.join(root, 'src/cad_dxf_agent/examples/slab');
 const records = path.join(root, 'tests/fixtures/pdf_review');
 
-async function tryReceivedPacket(page, info, packet, changeJson, csvPath) {
+async function tryReceivedPacket(page, info, packet, changeJson, csvPath, inventoried) {
+  const source = new ZipReader(new BlobReader(new Blob([await readFile(inventoried)])));
+  const altered = new ZipWriter(new Uint8ArrayWriter());
+  for (const entry of await source.getEntries()) {
+    const payload = await entry.getData(new Uint8ArrayWriter());
+    const body = new Blob([payload, entry.filename === 'after/marked.pdf' ? 'changed' : '']);
+    await altered.add(entry.filename, new BlobReader(body));
+  }
+  await source.close();
+  const wrongSheet = Buffer.from(await altered.close());
   const csv = await readFile(csvPath);
   const different = csv.toString().replace(',60.00,', ',600.00,');
   expect(different).not.toEqual(csv.toString());
@@ -35,8 +44,15 @@ async function tryReceivedPacket(page, info, packet, changeJson, csvPath) {
   await launch.press('Enter');
   const mobile = page.getByRole('dialog', { name: 'Compare PDF quantities' });
   await mobile.getByLabel('Comparison mode').selectOption('packet');
-  await mobile.getByLabel('PDF change ZIP').setInputFiles(packet);
-  await mobile.getByRole('button', { name: 'Verify review ZIP' }).click();
+  await mobile.getByLabel('PDF change ZIP').setInputFiles(inventoried);
+  // Only packets that pass local integrity checks should reach source replay.
+  async function replay(button) {
+    const response = page.waitForResponse(r =>
+      r.url().endsWith('/api/pdf/changes') && r.request().method() === 'POST');
+    await button.click();
+    expect((await response).status()).toBe(200);
+  }
+  await replay(mobile.getByRole('button', { name: 'Verify review ZIP' }));
   await expect(mobile.getByLabel('Verified quantity difference')).toHaveText('+60.00 ft²');
   const exported = page.waitForEvent('download');
   await mobile.getByRole('button', { name: 'Save change CSV' }).click();
@@ -59,15 +75,17 @@ async function tryReceivedPacket(page, info, packet, changeJson, csvPath) {
   for (const [name, buffer, message] of [
     ['unreadable.zip', Buffer.from('Incomplete download'), 'Could not open the PDF change ZIP'],
     ['changed.zip', changed, 'spreadsheet in this ZIP differs'],
+    ['changed-sheet.zip', wrongSheet, 'packet manifest'],
   ]) {
     await pick.setInputFiles({ name, mimeType: 'application/zip', buffer });
-    await verify.click();
+    if (name === 'changed.zip') await replay(verify);
+    else await verify.click();
     await expect(dialog.getByRole('alert')).toContainText(message);
     await expect(dialog.getByRole('region', { name: 'Verified PDF quantity change' })).toHaveCount(0);
     await expect(dialog.getByRole('button', { name: 'Save change CSV' })).toHaveCount(0);
   }
   await pick.setInputFiles(packet);
-  await verify.click();
+  await replay(verify);
   const result = dialog.getByRole('region', { name: 'Verified PDF quantity change' });
   await expect(result.getByLabel('Verified quantity difference')).toHaveText('+60.00 ft²');
   for (const [name, number] of [['slab.pdf', 1], ['addendum.pdf', 2]]) {
@@ -193,6 +211,8 @@ test('compare verified slab quantities and reopen the signed difference on both 
   const packet = await download('Download review packet', 'pdf-change.zip', 'application/zip');
   const repeated = await download('Download review packet', 'repeated-pdf-change.zip', 'application/zip');
   expect((await readFile(packet)).equals(await readFile(repeated))).toBe(true);
+  await dialog.getByLabel('Include a file manifest for integrity checks').check();
+  const inventoried = await download('Download review packet', 'manifested.zip', 'application/zip');
   await expect(result.getByRole('alert')).toHaveCount(0);
   await click('Edit inputs');
   const altered = JSON.parse(await readFile(saved, 'utf8'));
@@ -209,7 +229,7 @@ test('compare verified slab quantities and reopen the signed difference on both 
   try {
     const recipientPage = await recipient.newPage();
     recipientPage.on('pageerror', error => errors.push(error.message));
-    await tryReceivedPacket(recipientPage, info, packet, saved, csvPath);
+    await tryReceivedPacket(recipientPage, info, packet, saved, csvPath, inventoried);
   } finally {
     await recipient.close();
   }

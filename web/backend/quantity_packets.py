@@ -144,11 +144,13 @@ def quantity_spreadsheet(review: QuantityReview) -> Response:
     )
 
 
-def quantity_packet_response(review: QuantityReview, before: Path, after: Path) -> FileResponse:
+def quantity_packet_response(
+    review: QuantityReview, before: Path, after: Path, *, with_manifest: bool = False
+) -> FileResponse:
     directory = TemporaryDirectory(prefix="cad-quantity-packet-")
     try:
         packet = Path(directory.name) / "quantity-review.zip"
-        export_review_packet(review, before, after, packet)
+        export_review_packet(review, before, after, packet, with_manifest=with_manifest)
         return FileResponse(
             packet,
             media_type="application/zip",
@@ -170,5 +172,5 @@ def quantity_packet_response(review: QuantityReview, before: Path, after: Path) 
         200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}
     },
 )
-def reissue_quantity_packet(source: ReceivedReview) -> FileResponse:
-    return quantity_packet_response(*source)
+def reissue_quantity_packet(source: ReceivedReview, with_manifest: bool = False) -> FileResponse:
+    return quantity_packet_response(*source, with_manifest=with_manifest)

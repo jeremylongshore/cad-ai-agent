@@ -366,6 +366,25 @@ Trace each opening strictly inside the exterior, with space between openings. In
 edge recesses in the exterior trace. The entire gross footprint, including openings,
 must lie within a confirmed viewport and use one scale.
 
+### Verify a PDF quantity against its original files
+
+For a length, route or area, export a separate evidence file after measuring.
+The slab example above records 1,120 ft² net. A reviewer can recalculate that
+quantity and check the page, crop, rotation, scale and units in one command.
+
+```bash
+cad-analyze review-pdf-measurement slab-net.json --source slab.pdf \
+  --calibration slab-scale.json --export-evidence slab-evidence.json
+cad-analyze review-pdf-measurement slab-net.json --source slab.pdf \
+  --calibration slab-scale.json --check-evidence slab-evidence.json
+```
+
+Choose a new filename for the export. Give the reviewer all four files.
+Version 1 records SHA-256 hashes of the original PDF, full calibration and saved
+measurement. Even reformatting either input JSON file changes its hash. A mismatch
+returns exit code 2. This check establishes consistency with the supplied files.
+It cannot authenticate their author or confirm the accuracy of the chosen scale.
+
 ### Review a saved PDF measurement
 
 For a straight length, route or area, add `--output report.json` when measuring to save
@@ -958,6 +977,21 @@ cad-analyze review-takeoff bid-review.zip --csv-file checked-bid.csv
 ```
 
 In the self-hosted browser, choose **Documents → Open DXF review packet** and select the received ZIP. The workstation checks the delivered CSV and remeasures the enclosed DXFs using the recorded measurement version. Open a row to inspect the highlighted sources, read the sender’s decisions, and record a correction or RFI. **Download verified CSV** saves the current spreadsheet. **Download review packet** includes the original drawings and the continued history for the next recipient. The files stay out of the document library. The workstation accepts ZIPs up to 100 MiB, with a 25 MiB limit for each original DXF, review JSON, CSV and HTML table.
+
+### Check every file in a quantity packet
+
+To include the marked sheets, offline guide and other attachments in the integrity check, select **Include a file manifest for integrity checks** before downloading a DXF or PDF review. The CLI offers the same option on a ZIP export. Use fresh output paths.
+
+```bash
+cad-analyze review-takeoff bid-review.zip --packet bid-files.zip --with-manifest
+cad-analyze review-takeoff bid-files.zip --require-manifest --csv-file received-bid.csv
+cad-analyze review-pdf-change change.zip --output sheet-files.zip --with-manifest
+cad-analyze review-pdf-change sheet-files.zip --require-manifest --output received-change.csv
+```
+
+The workstation and CLI check `manifest.json` whenever present, then replay the quantities against the originals. Version 1 inventories each payload by relative name, role, media type, byte length, SHA-256, producing software version and source members. Reordering the ZIP or changing its timestamps is fine. Editing a file, adding a member or repeating a name fails verification. The workstation limits each inventoried payload to 25 MiB.
+
+Older deliveries still open without a manifest. When you expect one, use `--require-manifest` to catch removal. Select the export option again for each new delivery. An inventory can detect corruption. Anyone can rebuild it, so confirm the sender and the expected drawing hashes separately.
 
 ### Run All Quality Checks
 

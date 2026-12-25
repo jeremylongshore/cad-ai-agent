@@ -104,7 +104,7 @@ def _portable_source_name(name: str) -> bool:
 
 def _packet_inputs(args: Namespace, root: Path) -> Namespace:
     inputs = vars(args).copy()
-    with read_packet(args.change) as archive:
+    with read_packet(args.change, "pdf-change", require_manifest=args.require_manifest) as archive:
         inputs["change"] = root / "change.json"
         for name in ("change.json", "change.csv"):
             copy_packet_member(archive, name, root / name)
@@ -164,7 +164,7 @@ def _export_packet(change: PdfQuantityChange, args: Namespace) -> None:
             path.relative_to(root).as_posix(): path for path in root.rglob("*") if path.is_file()
         }
         members["README.txt"] = _PACKET_GUIDE.encode()
-        publish_packet(output, members)
+        publish_packet(output, members, manifest="pdf-change" if args.with_manifest else None)
 
 
 def _compare_and_export(args: Namespace, delivered_csv: Path | None = None) -> None:
@@ -212,7 +212,11 @@ def _compare_and_export(args: Namespace, delivered_csv: Path | None = None) -> N
 
 def cmd_pdf_change(args: Namespace) -> int:
     try:
+        if args.with_manifest and (not args.output or args.output.suffix.lower() != ".zip"):
+            raise ValueError("--with-manifest requires a .zip output")
         if args.command == "review-pdf-change":
+            if args.require_manifest and args.change.suffix.lower() != ".zip":
+                raise ValueError("--require-manifest requires an input ZIP")
             sources = (
                 args.before_source,
                 args.before_calibration,
@@ -268,7 +272,17 @@ def add_pdf_change_commands(sub):
     review.add_argument(
         "change", type=Path, help="Saved comparison JSON or PDF quantity change ZIP"
     )
+    review.add_argument(
+        "--require-manifest",
+        action="store_true",
+        help="Reject an input ZIP without a v1 file inventory",
+    )
     for parser in (compare, review):
+        parser.add_argument(
+            "--with-manifest",
+            action="store_true",
+            help="Include a v1 file inventory in a .zip output",
+        )
         for side in ("before", "after"):
             parser.add_argument(
                 f"--{side}-source",
