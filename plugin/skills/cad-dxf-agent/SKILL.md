@@ -54,7 +54,14 @@ If a required capability is missing, explain the gap and the network installatio
 python -m pip install "cad-dxf-agent @ git+https://github.com/jeremylongshore/cad-ai-agent.git@f2b9cf3db195d68a572a86f34888f27d175513e7"
 ```
 
-For PDF highlights use `cad-dxf-agent[draw]` before the ` @ ` in the same pinned requirement. Repeat the capability check after installation. An already-installed compatible build works offline.
+For PDF highlights check the installed image build with `python scripts/verify_pillow.py` from the current CAD source root. If setup is needed, explain the native build prerequisites in README.md under **Install the patched image dependency** and get installation consent as above. If the requirements file or verifier is missing, obtain a current checkout before proceeding with PDF highlights. Base DXF operations work offline without Pillow.
+
+```bash
+python -m pip install -r web/backend/requirements-pillow.txt "cad-dxf-agent[draw] @ git+https://github.com/jeremylongshore/cad-ai-agent.git@f2b9cf3db195d68a572a86f34888f27d175513e7"
+python scripts/verify_pillow.py
+```
+
+Continue with PDF highlights only after verification passes and `cad-analyze review-takeoff --help` lists `--pdf`.
 
 ## Instructions
 

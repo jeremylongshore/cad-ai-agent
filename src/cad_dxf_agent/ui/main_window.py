@@ -44,6 +44,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core.image_setup import image_setup
 from ..core.save_as import check_save_path, staged_save
 from ..models.cad_schema import DrawingContext
 from ..models.config_schema import RevisionNoteConfig, RuleConfig
@@ -408,8 +409,9 @@ class MainWindow(QMainWindow):
                         QMessageBox.warning(
                             self,
                             "Missing Converter",
-                            "DWG/PDF conversion requires the convert extra.\n"
-                            "Install with: pip install -e '.[convert]'",
+                            image_setup("convert")
+                            if file_path.suffix.lower() == ".pdf"
+                            else "DWG conversion requires the ODA File Converter. See README.md.",
                         )
                         return
 
