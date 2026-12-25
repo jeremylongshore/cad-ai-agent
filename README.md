@@ -533,6 +533,27 @@ before running the two Python commands above.
 ./scripts/prepare_pillow.ps1
 ```
 
+**Using uv on Linux.** After installing the native headers above, create an
+environment with pip included. Run these commands from the repository root.
+
+```bash
+uv venv --seed --python 3.12 .venv
+source .venv/bin/activate
+python -m pip install -r web/backend/requirements-pillow.txt ".[draw,convert]"
+python scripts/verify_pillow.py
+```
+
+Keep pip for the source install. In our tests, `uv pip install` checked the
+download but left the installed archive digest empty. The verifier requires
+that digest even if the version matches. If verification reports a missing
+digest, activate the affected environment. If it lacks pip, run
+`uv pip install pip` first. Then rebuild only Pillow and verify again.
+
+```bash
+python -m pip install --force-reinstall --no-deps -r web/backend/requirements-pillow.txt
+python scripts/verify_pillow.py
+```
+
 Rebuild existing workstations or reinstall the affected extras in a fresh environment.
 The verification script checks the downloaded source identity and exercises PNG,
 JPEG and ImageMath. It expects a direct source installation. Keep the requirements
