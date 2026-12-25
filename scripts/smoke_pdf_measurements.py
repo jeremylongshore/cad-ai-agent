@@ -88,6 +88,24 @@ def rehearse(directory: Path) -> None:
         review = ("review-pdf-measurement", name, "--source", sheet, "--calibration", scale)
         if command == "measure-area-pdf":
             assert [opening["physical_area"] for opening in data["openings"]] == [60, 20]
+            evidence = "slab-evidence 測定.json"
+            run(*review, "--export-evidence", evidence)
+            result = json.loads((directory / evidence).read_bytes())
+            assert (result["operation"], result["value"], result["unit"]) == (
+                "pdf.net_area",
+                1120,
+                "ft2",
+            )
+            source = result["sources"][0]
+            assert source["source_sha256"] == source_digest
+            assert source["calibration_sha256"] == hashlib.sha256(calibration).hexdigest()
+            assert result["artifacts"][0]["sha256"] == hashlib.sha256(saved).hexdigest()
+            run(*review, "--check-evidence", evidence)
+            altered = "altered-evidence.json"
+            (directory / altered).write_text(
+                json.dumps({**result, "value": 1200}), encoding="utf-8"
+            )
+            run(*review, "--check-evidence", altered, expected=2)
             run(*review, "--pdf", "slab-review.pdf")
             with pdfplumber.open(directory / "slab-review.pdf") as pdf:
                 assert len(pdf.pages) == 2

@@ -12,6 +12,19 @@ from ..core.pdf_measure_highlights import export_review, quantity_label
 
 def cmd_review_pdf(args: Namespace) -> int:
     try:
+        if args.export_evidence or args.check_evidence:
+            from ..core.coordination import pdf_result, verify_pdf_result
+            from ..core.sheet_manifest import save_sidecar
+
+            inputs = (args.source, args.calibration, args.report)
+            if args.export_evidence:
+                result = pdf_result(*inputs)
+                save_sidecar(result, args.export_evidence)
+                print(f"Saved coordination evidence for {result.operation}")
+            else:
+                result = verify_pdf_result(args.check_evidence, *inputs)
+                print(f"Verified coordination evidence for {result.operation}")
+            return 0
         saved = read_measurement(args.report)
         with verified_measurement(saved, args.source, args.calibration) as (actual, page):
             if args.pdf:
