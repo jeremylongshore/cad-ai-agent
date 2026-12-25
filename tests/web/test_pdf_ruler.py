@@ -391,3 +391,44 @@ def test_review_printed_label_from_original_page(client, drawing, auth_user, mon
         assert client.post("/api/pdf/label", json={**confirmed, **overrides}).status_code == 422
     auth_user["uid"] = "other-reviewer"
     assert client.post("/api/pdf/label", json=confirmed).status_code == 404
+
+
+def test_measurement_checks_other_calibrated_pages_in_both_clients(
+    client, drawing, tmp_path, capsys
+):
+    from cad_dxf_agent.cli.analyze import main
+
+    body = request_for(client, drawing)
+    scale = json.loads(body["calibration_json"])
+    extra = deepcopy(scale["viewports"][0])
+    extra["frame"]["page"] = 3
+    scale["viewports"].append(extra)
+    body["calibration_json"] = json.dumps(scale)
+    result = client.post(
+        "/api/pdf/length", json={**body, "line": [[100, 120], [100, 280]], "unit": "ft"}
+    )
+    assert result.status_code == 422
+    assert result.json()["detail"] == "A calibrated page does not exist in this source PDF."
+    path = tmp_path / "scale.json"
+    path.write_text(body["calibration_json"])
+    assert (
+        main(
+            [
+                "measure-pdf",
+                str(SLAB),
+                "--page",
+                "2",
+                "--calibration",
+                str(path),
+                "--unit",
+                "ft",
+                "--line",
+                "100",
+                "120",
+                "100",
+                "280",
+            ]
+        )
+        == 2
+    )
+    assert result.json()["detail"] in capsys.readouterr().err

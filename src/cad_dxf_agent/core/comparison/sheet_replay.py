@@ -9,6 +9,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from ..pdf_measure import read_evidence_json
+from ..review import ReviewError
 from ..sheet_manifest import (
     DrawingManifest,
     LayoutSheet,
@@ -27,7 +28,7 @@ def _original(source: Path, saved: DrawingManifest, side: str) -> DrawingManifes
         for label in sheet.reviewed_labels
     )
     if source.suffix.lower() != "." + saved.source_format:
-        raise ValueError(f"Saved report does not match the {side} drawing.")
+        raise ReviewError("sheet", f"Saved report does not match the {side} drawing.")
     try:
         manifest = build_manifest(
             source,
@@ -36,7 +37,7 @@ def _original(source: Path, saved: DrawingManifest, side: str) -> DrawingManifes
             expected_sha256=saved.source_sha256,
         )
     except ManifestSourceChangedError as exc:
-        raise ValueError(f"Saved report does not match the {side} drawing.") from exc
+        raise ReviewError("sheet", f"Saved report does not match the {side} drawing.") from exc
     # Filenames are display metadata. Never resolve a path recorded in a report.
     return manifest.model_copy(update={"filename": saved.filename})
 
@@ -86,7 +87,7 @@ def resume_sheet_report(
             or type(raw.get("schema_version")) is not int
             or raw["schema_version"] != 1
         ):
-            raise ValueError("Unsupported sheet report version.")
+            raise ReviewError("sheet", "Unsupported sheet report version.")
         saved = SheetComparison.model_validate_json(json.dumps(raw, allow_nan=False), strict=True)
     except (ValidationError, UnicodeError, json.JSONDecodeError, RecursionError) as exc:
         raise ValueError("Invalid saved sheet report.") from exc
@@ -115,5 +116,7 @@ def resume_sheet_report(
                 if entry["kind"] != "pdf":
                     del entry["sheet_title"], entry["sheet_title_candidates"]
     if not _same_json(raw, expected):
-        raise ValueError("Saved sheet evidence does not reproduce from the original drawings.")
+        raise ReviewError(
+            "sheet", "Saved sheet evidence does not reproduce from the original drawings."
+        )
     return reproduced if pairs is None else match_sheets(old, new, pairs)

@@ -1,7 +1,5 @@
-"""Verify both sides of a PDF takeoff comparison in a disposable CLI process."""
+"""Verify both sides of a PDF takeoff comparison in a disposable native process."""
 
-import subprocess
-import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore
@@ -10,7 +8,11 @@ from fastapi import HTTPException, UploadFile
 from pydantic import BaseModel
 
 from cad_dxf_agent.core.pdf_measure import Unit
+from cad_dxf_agent.core.review import ReviewError
+from cad_dxf_agent.core.review_jobs import ReviewJob
+from cad_dxf_agent.core.review_pdf_change import PdfChangeRequest
 
+from .review_worker import run_review
 from .workstation_uploads import copy_upload, save_source
 
 
@@ -22,24 +24,18 @@ class PdfChangeFiles(BaseModel):
 _slot = BoundedSemaphore(1)
 
 
-def _comparison_error(stderr: bytes) -> str:
-    first = next(
-        (
-            line.removeprefix("cad-analyze: ")
-            for line in stderr.decode(errors="replace").splitlines()
-            if line.startswith("cad-analyze: ")
-        ),
-        "",
-    )
-    if first == "area and length cannot be compared":
+def _comparison_error(error: ReviewError) -> str:
+    if error.reason == "mixed":
         return "Choose two lengths or two areas for the same scope."
-    if first == "saved quantity change differs from the source-verified comparison":
+    if error.reason == "changed":
         return (
             "The saved change differs from the quantities verified against the original drawings."
         )
-    for side in ("before", "after"):
-        if first.startswith(side + ":"):
-            return f"Could not verify the {side} trace. Check its PDF, measurement and calibration."
+    if error.reason in ("before", "after"):
+        return (
+            f"Could not verify the {error.reason} trace. "
+            "Check its PDF, measurement and calibration."
+        )
     return (
         "Could not verify the PDF comparison. Check the evidence files and both original drawings."
     )
@@ -90,59 +86,41 @@ def compare_uploaded_quantities(
             old_scale, new_scale = root / "before-scale.json", root / "after-scale.json"
             copy_upload(before_calibration, old_scale, max_size)
             copy_upload(after_calibration, new_scale, max_size)
+            saved = old_trace = new_trace = None
             if saved_change is not None:
                 saved = root / "saved.json"
                 copy_upload(saved_change, saved, max_size)
-                args = ["review-pdf-change", str(saved)]
             else:
                 assert before_measurement is not None and after_measurement is not None
                 old_trace, new_trace = root / "before.json", root / "after.json"
                 copy_upload(before_measurement, old_trace, max_size)
                 copy_upload(after_measurement, new_trace, max_size)
-                args = [
-                    "compare-pdf-measurements",
-                    str(old_trace),
-                    str(new_trace),
-                    f"--scope={scope}",
-                    f"--unit={unit}",
-                    f"--decimals={2 if decimals is None else decimals}",
-                ]
-            csv = root / "change.csv"
-            if packet is None:
-                args.append("--json")
-            elif with_manifest:
-                args.append("--with-manifest")
-            result = subprocess.run(  # noqa: S603 — fixed CLI and isolated upload paths
-                [
-                    sys.executable,
-                    "-m",
-                    "cad_dxf_agent.cli.analyze",
-                    *args,
-                    "--before-source",
-                    str(old),
-                    "--after-source",
-                    str(new),
-                    "--before-calibration",
-                    str(old_scale),
-                    "--after-calibration",
-                    str(new_scale),
-                    "--output",
-                    str(packet or csv),
-                ],
-                capture_output=True,
-                timeout=180,
-                check=False,
+            request = PdfChangeRequest(
+                before_source=old,
+                after_source=new,
+                before_calibration=old_scale,
+                after_calibration=new_scale,
+                before=old_trace,
+                after=new_trace,
+                change=saved,
+                scope=scope,
+                unit=unit,
+                decimals=decimals,
             )
-            if result.returncode == 2:
-                raise HTTPException(422, _comparison_error(result.stderr))
-            if result.returncode:
-                raise HTTPException(503, "PDF comparison stopped before producing a report.")
+            run_review(
+                root,
+                ReviewJob(request=request, packet=packet, with_manifest=with_manifest),
+                timeout=180,
+                stopped="PDF comparison stopped before producing a report.",
+                expired="PDF comparison timed out. Try smaller source drawings.",
+            )
             if packet is not None:
                 return None
             return PdfChangeFiles(
-                change_json=result.stdout.decode("utf-8"), csv=csv.read_bytes().decode("utf-8")
+                change_json=(root / "report.json").read_bytes().decode("utf-8"),
+                csv=(root / "change.csv").read_bytes().decode("utf-8"),
             )
-    except subprocess.TimeoutExpired:
-        raise HTTPException(503, "PDF comparison timed out. Try smaller source drawings.") from None
+    except ReviewError as exc:
+        raise HTTPException(422, _comparison_error(exc)) from None
     finally:
         _slot.release()

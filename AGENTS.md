@@ -84,6 +84,8 @@ For PDF label editing, exercise the local OCR suggestion on the original page, c
 
 For reviewed PDF labels, match S-101 from page 1 of the slab to page 2 of the addendum. Check the title change, reject a label from the other revision, and reopen the downloaded report with the CLI.
 
+For shared review operations, run `python -m pytest tests/unit/test_review_operations.py tests/web/test_review_worker.py` with the web and conversion dependencies installed. Exercise a changed original, an invalid calibration on a second page, explicit pair clearing, and redline approval after replay. Check that a crashed or timed-out worker produces HTTP 503 without a download. [Review boundaries](CLAUDE.md#shared-drawing-review)
+
 For sheet-review changes, verify an exported report against both originals with `match-sheets --resume`. Reopen the same report in the workstation, test a wrong revision, undo a restored pair and compare the download with the CLI output.
 
 For invalid room boundaries, test zero and nonzero signed-area crossings, confirm the source handle in the exported review, and replay a version 10 schedule.

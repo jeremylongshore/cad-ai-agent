@@ -73,6 +73,10 @@ class ManifestError(ValueError):
     """The input could not be inventoried reliably."""
 
 
+class LabelEvidenceError(ManifestError):
+    """A reviewed label does not belong to this sheet."""
+
+
 class ManifestSourceChangedError(ManifestError):
     """The snapshot is not the source recorded in the supplied manifest."""
 
@@ -202,7 +206,7 @@ def _pdf_sheets(path: Path, revision: str | None, labels: list[ReviewedLabel]) -
         by_page: dict[int, list[ReviewedLabel]] = {}
         for label in labels:
             if label.frame.page > len(rendered):
-                raise ManifestError("reviewed label refers to a missing PDF page")
+                raise LabelEvidenceError("reviewed label refers to a missing PDF page")
             entries = by_page.setdefault(label.frame.page, [])
             if label not in entries:
                 entries.append(label)
@@ -212,7 +216,7 @@ def _pdf_sheets(path: Path, revision: str | None, labels: list[ReviewedLabel]) -
                 size = visible.get_size()
                 reviewed = sorted(by_page.get(index, []), key=lambda v: (v.field, v.region, v.text))
                 if any((v.frame.width, v.frame.height) != size for v in reviewed):
-                    raise ManifestError(
+                    raise LabelEvidenceError(
                         "label frame dimensions disagree with the displayed PDF page"
                     )
                 longest = max(size)
@@ -308,7 +312,7 @@ def build_manifest(
         labels = [ReviewedLabel.model_validate_json(path.read_bytes()) for path in label_files]
         labels.extend(reviewed_labels)
         if any(label.frame.source_sha256 != source_hash for label in labels):
-            raise ManifestError("reviewed label belongs to a different source revision")
+            raise LabelEvidenceError("reviewed label belongs to a different source revision")
         # Parsers raise different exceptions for malformed binaries and unavailable renderers.
         try:
             sheets: list[LayoutSheet | PageSheet] = []

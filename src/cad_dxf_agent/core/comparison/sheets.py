@@ -8,6 +8,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from ..review import ReviewError
 from ..sheet_manifest import DrawingManifest, LayoutSheet, PageSheet
 
 DrawingSheet = LayoutSheet | PageSheet
@@ -108,11 +109,11 @@ def match_sheets(
     used_new: set[str] = set()
     for reviewed_before, reviewed_after in pairs:
         if reviewed_before not in old or reviewed_after not in new:
-            raise ValueError(
-                f"unknown sheet in reviewed pair {reviewed_before!r} to {reviewed_after!r}"
+            raise ReviewError(
+                "sheet", f"unknown sheet in reviewed pair {reviewed_before!r} to {reviewed_after!r}"
             )
         if reviewed_before in used_old or reviewed_after in used_new:
-            raise ValueError("reviewed sheet pairs must be one-to-one")
+            raise ReviewError("sheet", "reviewed sheet pairs must be one-to-one")
         matches.append(
             SheetMatch(
                 before=reviewed_before,

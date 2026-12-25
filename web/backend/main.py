@@ -1321,16 +1321,18 @@ def _library_quantity_review(
 ) -> QuantityReview:
     from ezdxf.lldxf.const import DXFError
 
-    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+    from cad_dxf_agent.core.review_drawings import TakeoffRequest, compare_quantities
 
     names = _stage_quantity_originals(body, uid, work)
     try:
-        schedule = compare_takeoff(
-            work / "before.dxf",
-            work / "after.dxf",
-            unit=body.unit,
-            before_confirmation=body.before_confirmation,
-            after_confirmation=body.after_confirmation,
+        schedule = compare_quantities(
+            TakeoffRequest(
+                before=work / "before.dxf",
+                after=work / "after.dxf",
+                unit=body.unit,
+                before_confirmation=body.before_confirmation,
+                after_confirmation=body.after_confirmation,
+            )
         )
     except (ValueError, DXFError) as exc:
         raise HTTPException(422, str(exc)) from exc

@@ -89,6 +89,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The CLI now checks every calibrated page against the original PDF before measuring. A calibration that points to a missing page or a changed crop stops the measurement in either client.
+- Workstation sheet matching, PDF quantity changes and redline review now read structured results from isolated workers. Diagnostic messages can no longer be mistaken for a comparison or a refusal.
+
 - Quantity differences now measure a closed outline drawn with separate lines and arcs. A revision that redraws it as a polyline keeps the original enclosed area as its baseline.
 
 - Multi-row quantity review PDFs reuse each original drawing’s vector background. Large CNC drawings with repeated text now export faster.

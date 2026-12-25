@@ -8,6 +8,14 @@ Use this guide for architecture, planner behavior, and test commands. Follow the
 
 Drawing Intelligence Platform built on DXF. Started as a local-first DXF layout editor with LLM-assisted planning; now a multi-capability platform that handles edits, compliance checks, quantity takeoffs, health reports, drawing summaries, RFI generation, and zone detection — all via natural-language prompts. The LLM returns structured JSON operations (never raw DXF) which are validated and applied deterministically. Original files are never modified (save-as workflow).
 
+## Shared drawing review
+
+Use `core/review_drawings.py` for DXF quantity comparisons and sheet matches, `core/review_measure.py` for calibration and traces, `core/review_pdf_change.py` for verified deltas and `llm/review_redline.py` for native proposals and replay. Keep geometry and historical readers in the existing engines. A redline that still needs review is a valid result. Only replay of an exact approved preview may write a new DXF.
+
+The workstation stages uploads and constructs a `ReviewJob` in `core/review_jobs.py`. Only the server chooses paths. `web/backend/review_worker.py` starts `cli/review_worker.py` with a bounded JSON message for sheets, PDF changes or redlines. The worker writes files in a fresh private workspace. Keep PDF and sheet jobs within 180 seconds and redlines within 120 seconds. Translate `ReviewError.reason` at the boundary and keep private paths and parser diagnostics out of responses. CLI formatting belongs to the command adapters.
+
+Run `python -m pytest tests/unit/test_review_operations.py tests/web/test_{review_worker,pdf_changes,pdf_redline,pdf_ruler,sheet_matches,document_compare}.py` in Bash. Replay the seeded workstation sheet, slab, redline and quantity cases. Compare the downloaded report or approved DXF with the installed CLI.
+
 ## Quantity ZIP integrity
 
 `core/packet_manifest.py` defines the v1 inventory. `cli/packet.py` checks the archive before replay and publishes with an exclusive link. Keep the browser PDF reader in `web/frontend/src/lib/pdfChangePacket.js` aligned with the canonical UTF-8 JSON, sorted keys and members, compact separators and one final LF. DXF receipts use the Python reader. Check `python -m pytest tests/unit/test_packet_manifest.py tests/unit/test_pdf_quantity_change.py -k manifest` and the seeded DXF recipient and PDF slab Playwright journeys. [Handoff commands](README.md#check-every-file-in-a-quantity-packet)
