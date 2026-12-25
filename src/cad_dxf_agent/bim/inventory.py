@@ -145,15 +145,20 @@ class GeometryInventory(Inventory):
 Report = TypeVar("Report", bound=Inventory)
 
 
-def _read_model(source: Path, schema: type[Report], transform: Matrix | None) -> Report:
-    if find_spec("ifcopenshell") is None:
-        raise ValueError("Install the optional BIM backend with pip install 'cad-dxf-agent[bim]'")
+def snapshot(source: Path) -> bytes:
     if not stat.S_ISREG(source.stat().st_mode):
         raise ValueError("Expected a regular IFC file")
     with source.open("rb") as stream:
         data = stream.read(worker.MAX_INPUT + 1)
     if not data or len(data) > worker.MAX_INPUT:
         raise ValueError("Expected a non-empty IFC file up to 32 MiB")
+    return data
+
+
+def _read_model(source: Path, schema: type[Report], transform: Matrix | None) -> Report:
+    if find_spec("ifcopenshell") is None:
+        raise ValueError("Install the optional BIM backend with pip install 'cad-dxf-agent[bim]'")
+    data = snapshot(source)
     command = [sys.executable, "-I", worker.__file__]
     if transform is not None:
         command.append(json.dumps(transform, allow_nan=False))

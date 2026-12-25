@@ -645,6 +645,49 @@ The inventory limits apply to each file, with a two-million-vertex budget per
 model. Confirmation binds the ordered inputs, reported geometry, backend and
 transform. It records the operator's choice without authenticating a reviewer.
 
+### Check IFC4 solids and required clearance
+
+Install the optional solid engine from this checkout. Use the same two files,
+order and reviewed alignment ID as in the [plant example](#align-two-ifc4-models-and-screen-their-bounding-boxes).
+The class filter below checks beams against ducts in either direction.
+
+```bash
+python -m pip install ".[bim-solids]"
+cad-analyze ifc-clashes tests/fixtures/ifc/plant-m.ifc tests/fixtures/ifc/plant-mm.ifc \
+  --matrix 0 -1 0 6  1 0 0 -13  0 0 1 -0.5 \
+  --classes IfcBeam IfcDuctSegment --clearance-m 0.05 \
+  --confirm-alignment REVIEWED_ID --output solids.json
+```
+
+You can also start with `ifc-clashes` and omit `--confirm-alignment` to get
+a preview. Check `status` before using the totals. Only a confirmed frame
+can produce solid results. Each pair ID follows both model hashes and GlobalIds
+when you reverse the files. Review the inverse alignment separately.
+
+For the plant example, expect two eligible pairs. One is outside the search
+distance. The other shows the moving duct inside the beam with 0.08 m³ of
+common volume. Inspect `results[].evidence` for the common volume, gap and
+two witness points in reference metres. The gap is zero for intersecting solids.
+The common volume does not measure penetration depth.
+
+| Result | Interpretation |
+| --- | --- |
+| `penetration`, `containment`, `coincident` | Positive common volume. Always flagged. |
+| `touch` | Zero common volume and a gap within `--contact-m` (default 0.000001 m, minimum 0.0000001 m). Use `--touch-policy allow` to permit contact when the required clearance is met. |
+| `clearance` | A larger gap still falls short of `--clearance-m`. The comparison allows 0.000000001 m for rounding. |
+| `separated` | Tested solids meet the requested separation. |
+| `review` | The geometry operation could not establish a decision. |
+
+The worker reads IFC Body geometry with openings applied, validates closed
+solids and uses Open CASCADE distance and Boolean operations. It expands
+the search to include nearby solids whose mesh boxes do not overlap.
+Subtraction features are listed as exclusions when selected directly.
+Use `--classes` with exact IFC class names to scope the check to physical
+elements. A missing solid, empty scope, unresolved pair or exceeded candidate
+limit withholds the violation count. A failed worker stops publication.
+Each run permits 2,000 selected elements, 2,000 solid candidates and 90 seconds
+for the solid worker in addition to the inventory limits.
+
 ### Optional DWG support
 
 DWG import and export use the separately installed [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter). Install it on the computer that runs the CLI or desktop app. For browser users, the converter belongs on the API server. The [server image instructions](#host-the-browser-app-for-a-team) cover the optional ODA package.

@@ -1,4 +1,4 @@
-name: IFC4 example, inventory and federation
+name: IFC4 coordination
 on:
   pull_request:
     paths:
@@ -56,3 +56,15 @@ jobs:
           python -m pip install --only-binary=ifcopenshell "$GITHUB_WORKSPACE/${wheels[0]}[bim]" ifcclash==0.9.0 pytest
           python -I "$GITHUB_WORKSPACE/scripts/verify_ifc_example.py"
           python -I -m pytest "$GITHUB_WORKSPACE/tests/unit/test_ifc_inventory.py" "$GITHUB_WORKSPACE/tests/unit/test_ifc_federation.py" -q
+      - name: Verify optional solid checks and reviewed placements
+        shell: bash
+        run: |
+          wheels=(dist/*.whl)
+          cd "$RUNNER_TEMP"
+          fixtures="$GITHUB_WORKSPACE/tests/fixtures/ifc"
+          if cad-analyze ifc-clashes "$fixtures/plant-m.ifc" "$fixtures/plant-mm.ifc" --output denied.json 2>solid.log; then exit 1; else test "$?" = 2; fi
+          grep -F 'cad-dxf-agent[bim-solids]' solid.log
+          test ! -e denied.json
+          python -m pip install --only-binary=:all: "$GITHUB_WORKSPACE/${wheels[0]}[bim-solids]"
+          python -I -c "import OCP, ifcopenshell"
+          python -I -m pytest "$GITHUB_WORKSPACE/tests/unit/test_ifc_solids.py" -q

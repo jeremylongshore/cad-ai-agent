@@ -164,6 +164,12 @@ metres. The parent checks the ordered alignment preview and uses a 3D
 spatial index for candidate selection. Preserve null totals on review.
 [Federation walkthrough](README.md#align-two-ifc4-models-and-screen-their-bounding-boxes)
 
+For `ifc-clashes`, install `python -m pip install ".[dev,bim-solids]"`.
+`bim/solids.py` checks the reviewed frame and verifies candidate coverage.
+`bim/solid_worker.py` loads native closed solids and measures overlap and
+distance in isolation. Run `python -m pytest -k "ifc or bcf" --no-cov`.
+[Solid evidence and contact policy](README.md#check-ifc4-solids-and-required-clearance)
+
 ### Source Layout
 
 ```
