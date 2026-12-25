@@ -4,6 +4,8 @@ Run `make lint format-check` from the repository root to check first-party Pytho
 
 This project uses **bd** (beads) for issue tracking. Run `bd prime` to load the current workflow and `bd ready` to see available work.
 
+For dimension dependencies, use the [coincident source control](tests/fixtures/revision/README.md#check-coincident-dimension-sources). Compare the workstation export with `cad-analyze dimensions` against the original file and selected handle. Check the locked neighbor, manual text, detached detail, aligned deletion, bad mapping and mismatched report. Keep stale graphics visible until verified regeneration.
+
 For drawing picks, upload an approved mirrored DXF, click the visible endpoint and check the old object-coordinate location misses. Check a tilted native arc against the rendered pixels, partial-ellipse bounds and a paper-space bulged path.
 
 When changing native edit review, compare a mirrored arc with the downloaded DXF. Verify world center, start, end and elevation on a tilted sheet, and click the review row to check the viewer focus.

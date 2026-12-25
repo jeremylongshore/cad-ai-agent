@@ -1,0 +1,69 @@
+"""Read-only dimension dependency evidence shared by native preview and CLI."""
+
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+Relation = Literal["linked", "detached", "ambiguous", "broken", "unsupported", "mapped"]
+
+Impact = Literal["linked", "affected", "deleted", "unrelated", "unknown"]
+
+
+class Evidence(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class Endpoint(Evidence):
+    handle: str = Field(pattern=r"^[A-F0-9]+$")
+    endpoint: Literal["start", "end"]
+
+
+class MappingChoice(Evidence):
+    layout: str
+    dimension: str
+    points: tuple[Endpoint, Endpoint]
+
+
+class ReviewerMapping(Evidence):
+    source_sha256: str
+    choices: list[MappingChoice] = Field(min_length=1)
+
+
+class Association(Evidence):
+    handle: str
+    flags: int | None
+    snaps: list[int]
+    sources: list[str]
+    issues: list[str]
+    endpoints: list[Endpoint]
+
+
+class DimensionRow(Evidence):
+    layout: str
+    handle: str
+    layer: str
+    kind: str
+    style: str
+    precision: int | None
+    unit_format: int | None
+    scale: float | None
+    text: str
+    graphics: str | None
+    definition_points: dict[str, tuple[float, float, float]]
+    associations: list[Association]
+    reviewer: MappingChoice | None
+    sources: list[str]
+    changed_sources: list[str]
+    relation: Relation
+    impact: Impact
+    review: list[str]
+
+
+class DimensionReport(Evidence):
+    version: Literal[1] = 1
+    source_sha256: str
+    units: str
+    edited: list[str]
+    deleted: list[str]
+    dimensions: list[DimensionRow]
+    unassigned_associations: list[str]

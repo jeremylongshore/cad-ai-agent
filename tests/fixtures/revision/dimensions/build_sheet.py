@@ -1,0 +1,79 @@
+"""Generate a synthetic native association control with two coincident source lines."""
+
+from pathlib import Path
+
+import ezdxf
+from ezdxf.entities import factory
+from ezdxf.lldxf.extendedtags import ExtendedTags
+
+
+def associate(doc, dim, line):
+    extension = dim.new_extension_dict()
+    owner = extension.dictionary.dxf.handle
+    handle = doc.entitydb.next_handle()
+    tags = [
+        (0, "DIMASSOC"),
+        (5, handle),
+        (102, "{ACAD_REACTORS"),
+        (330, owner),
+        (102, "}"),
+        (330, owner),
+        (100, "AcDbDimAssoc"),
+        (330, dim.dxf.handle),
+        (90, 3),
+        (70, 0),
+        (71, 0),
+    ]
+    for point in (line.dxf.start, line.dxf.end):
+        tags.extend(
+            [
+                (1, "AcDbOsnapPointRef"),
+                (72, 1),
+                (331, line.dxf.handle),
+                (73, 2),
+                (91, 0),
+                (40, 0.0),
+                (10, point.x),
+                (20, point.y),
+                (30, point.z),
+                (75, 0),
+            ]
+        )
+    text = "".join(f"{code}\n{value}\n" for code, value in tags)
+    obj = factory.load(ExtendedTags.from_text(text), doc)
+    doc.entitydb.add(obj)
+    doc.objects.add_object(obj)
+    extension["ACAD_DIMASSOC"] = obj
+    for entity in (dim, line):
+        entity.append_reactor_handle(handle)
+
+
+def build():
+    doc = ezdxf.new("R2013", units=4)
+    model = doc.modelspace()
+    doc.layers.new("Survey").lock()
+    doc.dimstyles.new("Shop", dxfattribs={"dimdec": 2, "dimlfac": 1.0, "dimlunit": 2})
+    ends = {"p1": (0, 0), "p2": (120, 0)}
+    driver = model.add_line((0, 0), (120, 0))
+    other = model.add_line((0, 0), (120, 0), dxfattribs={"layer": "Survey"})
+    for y, source in [(15, driver), (30, other), (45, None), (60, driver)]:
+        dim = model.add_linear_dim(
+            base=(0, y), **ends, dimstyle="Shop", text="FIELD" if y == 60 else "<>"
+        )
+        dim.render()
+        if source:
+            associate(doc, dim.dimension, source)
+    slope = model.add_line((0, -20), (30, -60))
+    aligned = model.add_aligned_dim(
+        p1=(0, -20), p2=(30, -60), distance=10, dimstyle="Shop", override={"dimdec": 3}
+    )
+    aligned.render()
+    aligned.dimension.dxf.dimtype = (aligned.dimension.dxf.dimtype & ~15) | 1
+    associate(doc, aligned.dimension, slope)
+    paper = doc.layout()
+    paper.add_linear_dim(base=(0, 20), **ends, dimstyle="Shop").render()
+    doc.saveas(Path(__file__).with_name("shop.dxf"))
+
+
+if __name__ == "__main__":
+    build()

@@ -375,6 +375,7 @@ class ResponseBuilder:
             risk_level=RiskLevel(preview_dict.get("risk_level", "low")),
             confidence=preview_dict.get("confidence"),
             data={
+                "dimension_report": preview_dict.get("dimension_report"),
                 "preview_id": preview_dict.get("preview_id"),
                 "plan_id": preview_dict.get("plan_id"),
                 "status": preview_dict.get("status"),

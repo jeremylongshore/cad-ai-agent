@@ -63,7 +63,8 @@ This single-user setup runs on your computer with a local SQLite document librar
 |-----------|---------|
 | DXF files (2D) | DWG native editing; DWG import/export requires the separately installed ODA File Converter |
 | Model space + paper space layouts | |
-| LINE, LWPOLYLINE, TEXT, MTEXT, INSERT, CIRCLE, ARC | Dimension regeneration |
+| LINE, LWPOLYLINE, TEXT, MTEXT, INSERT, CIRCLE, ARC | |
+| [Review dimension dependencies](#check-dimensions-before-an-edit) | Dimension regeneration |
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
 | [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) · [Save and reissue a drawing set](#save-and-reissue-a-drawing-set) | Editing externally owned entities through the host |
 | Compliance screening (ADA, IBC 2021, residential) | Title block revision table |
@@ -80,6 +81,51 @@ This single-user setup runs on your computer with a local SQLite document librar
 | Desktop app (Windows + Linux) | |
 | Pluggable LLM provider (bring your own) | |
 | OpenTelemetry tracing (console, OTLP, GCP Trace) | |
+
+### Check dimensions before an edit
+
+In the workstation, open a DXF, propose a move and choose **Review Selected**.
+**Dimensions** lists the affected annotations before approval. Expand **Needs review**
+to inspect detached dimensions and **Other links** to see the sources of neighboring
+annotations. **Save dimension review** exports the evidence. Applying the edit
+can leave old dimension values and graphics in the DXF. Check these before issue.
+
+For a reproducible example, upload the following file and request `move 31 by (3, -2)`.
+Replay the downloaded JSON from the checkout with the installed CLI.
+
+```bash
+sheet=tests/fixtures/revision/dimensions/shop.dxf
+cad-analyze dimensions "$sheet" --edit 31 --verify dimension-review.json
+cad-analyze dimensions "$sheet" --delete 7D --output deletion.json
+```
+
+Repeat `--edit` or `--delete` for multiple handles. Verification covers the exact source bytes,
+the selected source handles, deletion status and the dependency report. It does not
+authorize a transform or check its displacement. The report covers top-level dimensions in
+model and paper layouts. A linked linear or aligned dimension has two recorded extension
+points matching specific LINE endpoints. A link describes the association only. A manual
+label, missing graphics or a locked layer can still require review. Angular dimensions,
+external references, other snap types and incomplete associations need manual checks.
+
+To document a detached or disputed association, save a mapping like this as
+`mapping.json`. Copy the source digest from the report. Confirm the two endpoints
+in definition point order against the original drawing, especially for overlapping lines.
+
+```json
+{
+  "source_sha256": "84920daf5d59b235bec2d26605390e08476ec10b6a2cac6da39c5ed3a379b428",
+  "choices": [{
+    "layout": "Model",
+    "dimension": "5B",
+    "points": [{"handle": "31", "endpoint": "start"}, {"handle": "31", "endpoint": "end"}]
+  }]
+}
+```
+
+Run `cad-analyze dimensions "$sheet" --mapping mapping.json --edit 31 --output mapped.json`.
+The CLI checks both picks on the named layout and keeps disputed native links visible.
+Use the same mapping when replaying the report. This read-only check leaves the DXF and
+its native associations intact.
 
 ### Identify drawing sheets and revisions
 

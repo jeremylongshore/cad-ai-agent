@@ -5,6 +5,20 @@ Test corpus proving the deterministic revision workflow is correct and stable.
 Each fixture is a **master + revision DXF pair** that exercises the
 convert → align → diff → dry-run → apply → verify pipeline.
 
+## Check coincident dimension sources
+
+In `dimensions/shop.dxf`, the editable line 31 and locked Survey line 32 occupy the
+same 120 mm segment. In the workstation request `move 31 by (3, -2)` and review
+the selection. Dimensions 33 and 6B depend on 31. The latter reads FIELD.
+Dimension 49 depends on 32. Detached 5B and paper detail 90 have no assigned source.
+Reopen the download with the [CLI checks](../../../README.md#check-dimensions-before-an-edit).
+Deleting 7D affects aligned 7E, which has a 50 mm span and three decimal places.
+
+The synthetic generator `dimensions/build_sheet.py` constructs native DIMASSOC objects
+with owner, target, snap and reactor records. Regenerating the DXF changes its digest.
+The separate MIT-licensed `nasty/uncommon_entities/master.dxf` supplies partial and
+angular association records for the unsupported cases.
+
 ## Reopen a portable set
 
 The synthetic `xrefs/project.zip` adds an editable host line and two files that must stay out of the delivery. Check `site.dxf`, save the set, reopen the library and use **Review set** to download the original. Open the host card and approve `move 3E by (3, -2)`. Under **Info → Review set**, verify the saved revision and download it. Reopen each ZIP in a new folder.

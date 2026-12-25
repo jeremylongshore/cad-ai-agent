@@ -13,6 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from .dimensions import DimensionReport
 from .response_schema import RiskLevel
 
 
@@ -64,4 +65,5 @@ class EditPreview(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     approval_requirements: list[str] = Field(default_factory=list)
     requires_approval: bool = True
+    dimension_report: DimensionReport | None = None
     preview_build_ms: float | None = None

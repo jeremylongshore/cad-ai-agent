@@ -13,12 +13,15 @@ from ezdxf.document import Drawing
 from ezdxf.entities import Arc, DXFGraphic
 from ezdxf.lldxf.const import DXFError
 from ezdxf.math import Vec3
+from pydantic import ValidationError
 
 from ..models.cad_schema import DrawingContext, EntityRef
+from ..models.ops_schema import OpType
 from ..models.plan_schema import EditAction, EditActionType, EditPlan
 from ..models.preview_schema import ActionPreview, EditPreview, PreviewStatus
 from ..models.response_schema import RiskLevel
 from ..otel import get_tracer
+from .dimensions import inspect_dimensions
 from .dxf_reader import read_entity_ref
 from .edit_engine import EditEngine
 from .plan_converter import drawing_digest, plan_to_changeset
@@ -79,7 +82,13 @@ class EditPreviewBuilder:
                     return preview
                 with tracer.start_as_current_span("cad.rehearse_edit_preview") as span:
                     span.set_attribute("cad.ops.count", len(plan.actions))
-                    action_previews = self._rehearse(plan, source_path)
+                    action_previews = self._rehearse(plan, source_path, preview)
+            except ValidationError:
+                preview.status = PreviewStatus.BLOCKED
+                preview.summary = "Cannot verify the native edit data. Check the source DXF."
+                preview.warnings = [preview.summary]
+                preview.preview_build_ms = (time.monotonic() - start) * 1000
+                return preview
             except (OSError, DXFError):
                 preview.status = PreviewStatus.BLOCKED
                 preview.summary = (
@@ -112,6 +121,11 @@ class EditPreviewBuilder:
         all_warnings: list[str] = []
         for ap in action_previews:
             all_warnings.extend(ap.warnings)
+        if preview.dimension_report and (
+            preview.dimension_report.unassigned_associations
+            or any(row.review for row in preview.dimension_report.dimensions)
+        ):
+            all_warnings.append("Review dimension dependencies. Graphics are not regenerated.")
         preview.warnings = all_warnings
 
         # Summary
@@ -127,9 +141,33 @@ class EditPreviewBuilder:
         preview.preview_build_ms = (time.monotonic() - start) * 1000
         return preview
 
-    def _rehearse(self, plan: EditPlan, source_path: Path) -> list[ActionPreview]:
+    def _rehearse(
+        self, plan: EditPlan, source_path: Path, report: EditPreview
+    ) -> list[ActionPreview]:
         engine = EditEngine(source_path)
         changeset, action_indices = plan_to_changeset(plan, self._context)
+        transforms = {
+            OpType.MOVE_ENTITY,
+            OpType.SCALE_ENTITY,
+            OpType.ROTATE_ENTITY,
+            OpType.MIRROR_ENTITY,
+        }
+        dimensions = inspect_dimensions(
+            engine.doc,
+            plan.source_sha256 or drawing_digest(source_path),
+            edited=[
+                op.target_handle
+                for op in changeset.operations
+                if op.target_handle and op.op_type in transforms
+            ],
+            deleted=[
+                op.target_handle
+                for op in changeset.operations
+                if op.target_handle and op.op_type == OpType.DELETE_ENTITY
+            ],
+        )
+        if dimensions.dimensions or dimensions.unassigned_associations:
+            report.dimension_report = dimensions
         previews = []
         by_action = {action_indices[i]: op for i, op in enumerate(changeset.operations)}
         for index, action in enumerate(plan.actions):
