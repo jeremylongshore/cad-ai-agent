@@ -22,10 +22,18 @@ from .takeoff_exports import export_review_packet, open_quantity_packet, write_r
 
 def _run(args: argparse.Namespace) -> int:
     try:
+        if args.with_manifest and not args.packet:
+            raise ValueError("--with-manifest requires --packet")
+        if args.require_manifest and args.schedule.suffix.lower() != ".zip":
+            raise ValueError("--require-manifest requires an input ZIP")
         if args.schedule.suffix.lower() == ".zip":
             if args.before or args.after:
                 raise ValueError("A quantity packet supplies both DXFs; omit --before and --after")
-            with open_quantity_packet(args.schedule) as (review, before, after):
+            with open_quantity_packet(args.schedule, require_manifest=args.require_manifest) as (
+                review,
+                before,
+                after,
+            ):
                 return _review(args, review, before, after, packet=True)
         return _review(args, load_review(args.schedule), args.before, args.after)
     except (ValueError, OSError, DXFError) as exc:
@@ -66,7 +74,9 @@ def _review(
         ):
             raise ValueError("Save decisions in a review before exporting it")
         if args.packet:
-            export_review_packet(review, source_before, source_after, args.packet)
+            export_review_packet(
+                review, source_before, source_after, args.packet, with_manifest=args.with_manifest
+            )
             print("Saved verified quantity review packet.")
             return 0
         from ..core.takeoff_highlights import export_highlight_pdf
@@ -160,6 +170,14 @@ def add_review_takeoff_command(sub) -> None:
         "schedule",
         type=Path,
         help="Original schedule JSON, saved review JSON, or quantity review ZIP",
+    )
+    parser.add_argument(
+        "--with-manifest", action="store_true", help="Include a v1 file inventory with --packet"
+    )
+    parser.add_argument(
+        "--require-manifest",
+        action="store_true",
+        help="Reject an input ZIP without a v1 file inventory",
     )
     parser.add_argument("--row", help="Stable row ID or unique prefix")
     actions = parser.add_mutually_exclusive_group()

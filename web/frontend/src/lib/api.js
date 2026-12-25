@@ -335,8 +335,8 @@ export async function compareLibraryDocuments(masterDocId, revisionDocId, profil
   return output === 'overlay' ? res.blob() : res.json();
 }
 
-export async function measureLibraryPair(masterDocId, revisionDocId, unit, operation = '', evidence = {}) {
-  const res = await request('/api/documents/quantities' + operation, {
+export async function measureLibraryPair(masterDocId, revisionDocId, unit, operation = '', { withManifest, ...evidence } = {}) {
+  const res = await request('/api/documents/quantities' + operation + (withManifest ? '?with_manifest=true' : ''), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ master_doc_id: masterDocId, revision_doc_id: revisionDocId, unit, ...evidence }),
@@ -352,7 +352,7 @@ export async function reviewQuantityPacket(packet, operation, evidence = {}) {
   if (evidence.review_json) data.append('review_json', new Blob([evidence.review_json], { type: 'application/json' }), 'review.json');
   if (evidence.action) data.append('action', JSON.stringify(evidence.action));
   if (evidence.row_id) data.append('row_id', evidence.row_id);
-  const res = await request('/api/quantity-packets' + operation, {
+  const res = await request('/api/quantity-packets' + operation + (evidence.withManifest ? '?with_manifest=true' : ''), {
     method: 'POST', body: data, _timeout: UPLOAD_TIMEOUT_MS,
   });
   return operation === '/packet' || operation === '/csv' ? res.blob() : res.text();
@@ -435,13 +435,13 @@ export async function comparePdfQuantities(data) {
   return { ...files, report: JSON.parse(files.change_json) };
 }
 
-export async function downloadPdfChangePacket(files, changeJson) {
+export async function downloadPdfChangePacket(files, changeJson, withManifest) {
   const body = new FormData();
   for (const key of ['before', 'after', 'before_calibration', 'after_calibration']) {
     body.append(key, files[key]);
   }
   body.append('saved_change', new Blob([changeJson], { type: 'application/json' }), 'change.json');
-  const response = await request('/api/pdf/changes/packet', { method: 'POST', body, _timeout: UPLOAD_TIMEOUT_MS });
+  const response = await request('/api/pdf/changes/packet' + (withManifest ? '?with_manifest=true' : ''), { method: 'POST', body, _timeout: UPLOAD_TIMEOUT_MS });
   return response.blob();
 }
 

@@ -59,6 +59,7 @@ def compare_uploaded_quantities(
     max_size: int,
     *,
     packet: Path | None = None,
+    with_manifest: bool = False,
 ) -> PdfChangeFiles | None:
     if scope and "\x00" in scope:
         raise HTTPException(422, "Scope contains an invalid character.")
@@ -109,6 +110,8 @@ def compare_uploaded_quantities(
             csv = root / "change.csv"
             if packet is None:
                 args.append("--json")
+            elif with_manifest:
+                args.append("--with-manifest")
             result = subprocess.run(  # noqa: S603 — fixed CLI and isolated upload paths
                 [
                     sys.executable,

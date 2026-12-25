@@ -221,8 +221,9 @@ class TestCompareLibraryDocuments:
 
 
 @pytest.mark.web
+@pytest.mark.parametrize("with_manifest", [False, True])
 def test_library_quantity_packet_matches_originals_and_cli(
-    client, tmp_path, _use_inmemory_doc_store
+    client, tmp_path, _use_inmemory_doc_store, with_manifest
 ):
     from zipfile import ZipFile
 
@@ -245,12 +246,14 @@ def test_library_quantity_packet_matches_originals_and_cli(
     assert not preview["actions"]
     packet_body = {**body, "schedule_sha256": preview["schedule_sha256"]}
     assert client.post(route + "/packet", json={**packet_body, "unit": "m"}).status_code == 409
-    packet = client.post(route + "/packet", json=packet_body)
+    suffix = "?with_manifest=true" if with_manifest else ""
+    packet = client.post(route + "/packet" + suffix, json=packet_body)
     assert packet.status_code == 200 and packet.headers["content-type"] == "application/zip"
     archive = tmp_path / "packet.zip"
     archive.write_bytes(packet.content)
     with ZipFile(archive) as zipped:
         assert zipped.testzip() is None
+        assert ("manifest.json" in zipped.namelist()) == with_manifest
         assert zipped.read("before.dxf") == before.read_bytes()
         assert zipped.read("after.dxf") == after.read_bytes()
         assert zipped.read("changes.pdf").startswith(b"%PDF")

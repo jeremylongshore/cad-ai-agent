@@ -428,6 +428,7 @@ def pdf_quantity_changes(
     },
 )
 def pdf_change_packet(
+    with_manifest: bool = False,
     before: UploadFile = File(...),
     after: UploadFile = File(...),
     before_calibration: UploadFile = File(...),
@@ -453,6 +454,7 @@ def pdf_change_packet(
             decimals=None,
             max_size=MAX_UPLOAD_SIZE,
             packet=packet,
+            with_manifest=with_manifest,
         )
         return FileResponse(
             packet,
@@ -1414,12 +1416,16 @@ def library_quantity_source_views(
         200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}
     },
 )
-def library_quantity_packet(body: LibraryReviewSource, user: dict = Depends(get_user)):
+def library_quantity_packet(
+    body: LibraryReviewSource, with_manifest: bool = False, user: dict = Depends(get_user)
+):
     """Export the displayed schedule and its verified original drawings for offline review."""
     with TemporaryDirectory(prefix="cad-library-originals-") as directory:
         work = Path(directory)
         review = _bound_library_review(body, user["uid"], work)
-        return quantity_packet_response(review, work / "before.dxf", work / "after.dxf")
+        return quantity_packet_response(
+            review, work / "before.dxf", work / "after.dxf", with_manifest=with_manifest
+        )
 
 
 @app.post(

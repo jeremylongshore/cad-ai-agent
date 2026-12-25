@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Open a quantity review packet’s offline table to jump from a schedule row to its before and after drawing pages. The reviewed CSV includes the same source references.
 
+- Include a file manifest in DXF and PDF quantity review ZIPs from the workstation or CLI. Recipients can check every attachment and still replay older reviews. Use `--require-manifest` when a sender promised an inventory.
+
 - Compare an original unitless DXF using a documented physical reference in the CLI or workstation. Saved reviews and CSVs retain the unit evidence for each drawing.
 
 - Reopen a saved manual registration in the workstation or CLI to locate another comment on the same PDF page and native DXF.
