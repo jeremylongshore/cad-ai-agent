@@ -84,19 +84,6 @@ can run locally even if the plugin is unavailable. [Custom provider contract](RE
 
 ## Architecture
 
-### Read-only IFC4 inventory
-
-`cad-analyze ifc-inventory` calls `bim.inventory.inventory` with one file.
-The CLI checks the typed report before publishing a new JSON file. Only the
-isolated `bim/inventory_worker.py` process loads IfcOpenShell. Keep the input
-hash bound to the bytes sent to that worker. Placement matrices use project
-units and the reported origin uses local metres. Preserve review reasons
-when consuming a row. [Limits and fixture walkthrough](README.md#inspect-an-ifc4-project)
-
-Install with `python -m pip install ".[dev,bim]"` and run
-`python -m pytest -k "ifc or bcf" --no-cov`. The installed wheel matrix in
-`.github/workflows/ifc-example.yml` also exercises the base installation.
-
 ### Request Flow (v0.10.1)
 
 ```
@@ -158,6 +145,19 @@ Tool definitions in `llm/tool_definitions.py` — 20+ tools split into query (re
 - **Revision notes are deterministic** — generated from operation metadata, never from freeform LLM output.
 - **Supported entity types** are defined canonically by `EntityType` in `models/cad_schema.py`: LINE, LWPOLYLINE, TEXT, MTEXT, INSERT, CIRCLE, ARC, DIMENSION, HATCH, SPLINE, POLYLINE, ELLIPSE, SOLID, and LEADER. Types outside that enum are recorded and skipped during load; do not maintain a shorter hand-copied subset here.
 - **Response contracts** — every API response wraps in `PlatformResponse` with `TaskFamily` (11 categories), `ResponseType` (7 kinds), and `AuditMetadata` for traceability.
+
+### Read-only IFC4 inventory
+
+`cad-analyze ifc-inventory` calls `bim.inventory.inventory` with one file.
+The CLI checks the typed report before publishing a new JSON file. Only the
+isolated `bim/inventory_worker.py` process loads IfcOpenShell. Keep the input
+hash bound to the bytes sent to that worker. Placement matrices use project
+units and the reported origin uses local metres. Preserve review reasons
+when consuming a row. [Limits and fixture walkthrough](README.md#inspect-an-ifc4-project)
+
+Install with `python -m pip install ".[dev,bim]"` and run
+`python -m pytest -k "ifc or bcf" --no-cov`. The installed wheel matrix in
+`.github/workflows/ifc-example.yml` also exercises the base installation.
 
 ### Source Layout
 
