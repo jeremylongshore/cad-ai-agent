@@ -125,6 +125,7 @@ entries keep their distinct names. The template is outside the numbered sequence
 
 | # | Type | File |
 |---|------|------|
+| 086 | AACR | [CAD coordination planning review](000-aars/086-AA-AACR-planning-baseline.md) |
 
 ## Chronological Listing
 
@@ -207,6 +208,7 @@ entries keep their distinct names. The template is outside the numbered sequence
 | 083 | AT | ADEC | BIM and agent boundaries |
 | 084 | TQ | TEST | Evidence and model evaluation |
 | 085 | PP | PLAN | Incremental release plan |
+| 086 | AA | AACR | CAD coordination planning review |
 
 ## Quick Reference
 
