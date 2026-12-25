@@ -5,6 +5,40 @@ Test corpus proving the deterministic revision workflow is correct and stable.
 Each fixture is a **master + revision DXF pair** that exercises the
 convert → align → diff → dry-run → apply → verify pipeline.
 
+## Issue a referenced sheet
+
+In an empty directory with a copy of `xrefs/combined.zip`, run the installed CLI.
+The package step verifies the saved report before including reachable drawings.
+
+```bash
+python -m zipfile -e combined.zip project
+cad-analyze xrefs host.dxf --root project --output links.json
+cad-analyze xrefs host.dxf --root project --verify links.json --package reviewed.zip
+cad-analyze revision-table project/host.dxf --drawing-set reviewed.zip \
+  --layout A-102 --target 5C --row REV_1 DATE_1 DESC_1 BY_1 \
+  --row REV_2 DATE_2 DESC_2 BY_2 --row REV_3 DATE_3 DESC_3 BY_3 \
+  --entry C 2026-12-25 "Coordination update" JD --output row.json
+cad-analyze revision-table project/host.dxf --drawing-set reviewed.zip --verify row.json
+```
+
+Check the nested frame, direct rail, survey overlay and excluded nested overlay.
+Confirm A and B survive and C goes into the blank third row. Set `approval` to
+the printed preview SHA-256 and `reviewer` to your name.
+
+```bash
+cad-analyze issue-revision project/host.dxf --drawing-set reviewed.zip \
+  --preview row.json --approve "$approval" --reviewer "$reviewer" --output issued
+cad-analyze issue-revision project/host.dxf --drawing-set reviewed.zip --verify issued
+cad-analyze xrefs --archive issued/issued-set.zip --geometry
+```
+
+For the browser edit path, run `revision-tables.spec.js` against the workstation.
+It scales line 84 before issuing. Check 75 → 150 mm on dimension 8B and a
+75 mm model length increase. The CLI example alone leaves the length unchanged.
+`tests/unit/test_issue_set.py` removes the rail and separately sends it back to
+the host. Each case should flag two affected instances, retain the unaffected
+survey and require a new review after repair.
+
 ## Check coincident dimension sources
 
 In `dimensions/shop.dxf`, the editable line 31 and locked Survey line 32 occupy the

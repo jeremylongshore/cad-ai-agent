@@ -34,6 +34,7 @@ from ..models.revision_table import (
     Preview,
     RowApproval,
     Selection,
+    SetPreview,
 )
 
 _LABELS = ("Revision", "Issue date", "Description", "Initials")
@@ -66,6 +67,7 @@ class RevisionTableDialog(QDialog):
         self.inventory: Inventory | None = None
         self.preview: Preview | None = None
         self.output: Path | None = None
+        self.drawing_set: Path | None = None
         layout = QVBoxLayout(self)
         if ".partial." in path.name.lower():
             layout.addWidget(
@@ -80,6 +82,9 @@ class RevisionTableDialog(QDialog):
         form.setContentsMargins(0, 0, 0, 0)
         self.tables = QComboBox()
         form.addRow("Sheet and source", self.tables)
+        self.choose_set = QPushButton("Choose verified ZIP…")
+        self.choose_set.clicked.connect(self._choose_set)
+        form.addRow("Drawing set", self.choose_set)
         self.available = QPlainTextEdit()
         self.available.setReadOnly(True)
         self.available.setMaximumHeight(100)
@@ -171,6 +176,14 @@ class RevisionTableDialog(QDialog):
                 f"Row {i}: " + " | ".join(f"{c.handle} {c.text or 'Blank'}" for c in row)
                 for i, row in enumerate(result.current, 1)
             ]
+            if isinstance(result, SetPreview):
+                binding = result.drawing_set
+                lines.insert(
+                    0,
+                    f"{binding.host} · {len(binding.drawings)} drawings · "
+                    f"{binding.resolved} resolved · "
+                    f"{binding.excluded_overlays} nested overlays excluded",
+                )
             if result.destination:
                 self.preview = result
                 entry = result.selection.entry
@@ -247,6 +260,20 @@ class RevisionTableDialog(QDialog):
         if table.kind == "text":
             self.status.setText("Enter all text handles in row order, including the blank row.")
 
+    def _choose_set(self):
+        if self.drawing_set:
+            self.drawing_set = None
+            self.choose_set.setText("Choose verified ZIP…")
+        else:
+            name, _ = QFileDialog.getOpenFileName(
+                self, "Set containing this host", "", "Verified drawing ZIP (*.zip)"
+            )
+            if not name:
+                return
+            self.drawing_set = Path(name)
+            self.choose_set.setText(f"Remove {self.drawing_set.name}")
+        self._invalidate()
+
     def _review(self):
         self._invalidate()
         assert self.inventory
@@ -269,7 +296,10 @@ class RevisionTableDialog(QDialog):
             self.status.setText(f"{'.'.join(map(str, first['loc']))} · {first['msg']}")
             return
         digest = self.inventory.source_sha256
-        self._start("Checking row…", lambda: review_table(self.source, selection, digest))
+        self._start(
+            "Checking row…",
+            lambda: review_table(self.source, selection, digest, drawing_set=self.drawing_set),
+        )
 
     def _issue(self):
         if self.preview is None:
@@ -291,5 +321,7 @@ class RevisionTableDialog(QDialog):
         self.output = path
         self._start(
             "Verifying issued copy…",
-            lambda: issue_packet(self.source, saved, approval, path, rules=self.rules),
+            lambda: issue_packet(
+                self.source, saved, approval, path, rules=self.rules, drawing_set=self.drawing_set
+            ),
         )

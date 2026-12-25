@@ -16,14 +16,17 @@ from ..models.revision_table import (
     Cell,
     Inventory,
     Preview,
+    ReviewedSet,
     Row,
     Selection,
+    SetPreview,
     Table,
     Template,
 )
 from ..settings import settings
 from .plan_converter import drawing_digest
 from .review import MAX_SOURCE, ReviewError, check_files, operation, same_review
+from .xref_graph import XrefRequest, resolve_xrefs, standalone_gap
 
 _TAG = re.compile(
     r"(REV(?:ISION)?|DATE|DESC(?:RIPTION)?|BY|INITIALS)[_-]?(\d{1,3})", re.I | re.ASCII
@@ -254,7 +257,11 @@ def _resolve(doc, table: Table, selection: Selection, digest: str) -> Preview:
 
 @operation
 def review_table(
-    source: Path, selection: Selection | None = None, expected: str | None = None
+    source: Path,
+    selection: Selection | None = None,
+    expected: str | None = None,
+    *,
+    drawing_set: Path | None = None,
 ) -> Inventory | Preview:
     check_files(source, limit=MAX_SOURCE)
     digest = drawing_digest(source)
@@ -267,13 +274,51 @@ def review_table(
         return Inventory(source_sha256=digest, tables=list(_tables(doc)))
     for table in _tables(doc):
         if table.layout == selection.layout and table.target == selection.target:
-            return _resolve(doc, table, selection, digest)
+            preview = _resolve(doc, table, selection, digest)
+            if drawing_set is not None:
+                return _bind_set(preview, drawing_set)
+            if gap := standalone_gap(doc, digest):
+                return preview.model_copy(
+                    update={
+                        "destination": None,
+                        "problems": [
+                            *preview.problems,
+                            f"Incomplete drawing set. {gap.host_layout} [{gap.source.handle}] "
+                            f"{gap.block} ({gap.status}). Open a verified set before issuing.",
+                        ],
+                    }
+                )
+            return preview
     raise ReviewError("sheet", "Choose an existing table on the selected layout.")
 
 
-def replay_table(source: Path, saved: dict) -> Preview:
-    prior = Preview.model_validate(saved)
-    actual = review_table(source, prior.selection, prior.source_sha256)
+def _bind_set(preview: Preview, archive: Path) -> SetPreview:
+    # A packaged set has a canonical manifest. No host override or ambient search paths.
+    from .xref_files import MAX_TOTAL
+
+    check_files(archive, limit=MAX_TOTAL)
+    digest = drawing_digest(archive)
+    report = resolve_xrefs(XrefRequest(archive=archive, host=""))
+    drawings = {item.path: item.sha256 for item in report.drawings}
+    if drawings.get(report.host) != preview.source_sha256 or drawing_digest(archive) != digest:
+        raise ReviewError("changed", "The reviewed set must contain the exact working host DXF.")
+    binding = ReviewedSet(
+        sha256=digest,
+        host=report.host,
+        drawings=drawings,
+        resolved=report.resolved,
+        excluded_overlays=report.excluded_overlays,
+    )
+    return SetPreview(**preview.model_dump(), drawing_set=binding)
+
+
+def replay_table(source: Path, saved: dict, *, drawing_set: Path | None = None) -> Preview:
+    prior = (
+        SetPreview if isinstance(saved, dict) and "drawing_set" in saved else Preview
+    ).model_validate(saved)
+    if isinstance(prior, SetPreview) and drawing_set is None:
+        raise ReviewError("drawing_set", "Supply the reviewed --drawing-set ZIP for this preview.")
+    actual = review_table(source, prior.selection, prior.source_sha256, drawing_set=drawing_set)
     if not isinstance(actual, Preview) or not same_review(saved, actual.model_dump(mode="json")):
         raise ReviewError(
             "changed", "Saved revision preview differs from the drawing or selection."

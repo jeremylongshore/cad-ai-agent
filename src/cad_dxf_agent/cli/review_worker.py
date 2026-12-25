@@ -5,10 +5,10 @@ from pathlib import Path
 
 from ..core.review import Reason, ReviewError
 from ..core.review_drawings import SheetRequest, compare_sheets
-from ..core.review_jobs import MAX_JOB_BYTES, Refusal, ReviewJob
+from ..core.review_jobs import MAX_JOB_BYTES, Refusal, ReviewJob, SetRowRequest
 from ..core.review_pdf_change import PdfChangeRequest, verify_change
 from ..core.sheet_manifest import save_sidecar
-from ..core.xref_delivery import DeliveryRequest, prepare_delivery
+from ..core.xref_delivery import DeliveryRequest, package_working_set, prepare_delivery
 from ..core.xref_geometry import GeometryRequest, review_geometry
 from ..core.xref_graph import XrefRequest, resolve_xrefs
 
@@ -17,6 +17,29 @@ def execute(job: ReviewJob, work: Path) -> None:
     request = job.request
     if isinstance(request, SheetRequest):
         save_sidecar(compare_sheets(request), work / "report.json")
+    elif isinstance(request, SetRowRequest):
+        from ..core.issue_packet import issue_packet
+        from ..core.revision_table import review_table
+
+        archive = work / "working.zip"
+        package_working_set(work / "saved.zip", request.source, archive)
+        if job.packet is not None:
+            assert request.approval is not None
+            run = work / "revision-run.json"
+            issue_packet(
+                request.source,
+                (work / "preview.json").read_bytes(),
+                request.approval,
+                job.packet,
+                drawing_set=archive,
+                run_record=run.read_bytes() if run.exists() else None,
+            )
+        else:
+            assert request.selection is not None
+            preview = review_table(
+                request.source, request.selection, request.source_sha256, drawing_set=archive
+            )
+            save_sidecar(preview, work / "report.json")
     elif isinstance(request, DeliveryRequest):
         save_sidecar(prepare_delivery(request, work, job.packet), work / "report.json")
     elif isinstance(request, GeometryRequest):

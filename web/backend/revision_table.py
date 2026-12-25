@@ -9,16 +9,22 @@ from zipfile import BadZipFile, ZipFile
 from fastapi import HTTPException
 from pydantic import Field, model_validator
 
+from cad_dxf_agent.core.document_store import DocumentStore
 from cad_dxf_agent.core.issue_packet import issue_packet
 from cad_dxf_agent.core.plan_converter import drawing_digest
 from cad_dxf_agent.core.review import MAX_EVIDENCE, ReviewError, ReviewRequest
+from cad_dxf_agent.core.review_jobs import ReviewJob, SetRowRequest
 from cad_dxf_agent.core.revision_table import review_table
 from cad_dxf_agent.models.comparison_schema import ApplyResult
+from cad_dxf_agent.models.document_schema import UserDocument
 from cad_dxf_agent.models.revision_table import Digest, Inventory, Preview, RowApproval, Selection
 
+from .drawing_sets import original_host
+from .review_worker import run_review
 from .revision_bundle import open_archive
 from .session import Session
 from .workstation_uploads import MAX_UPLOAD_SIZE
+from .xrefs import _slot
 
 
 class PublishedRun(ReviewRequest):
@@ -89,8 +95,55 @@ def _published(session: Session, run: PublishedRun, target: Path) -> dict:
     }
 
 
+def _set_row(
+    work: Path,
+    session: Session,
+    store: DocumentStore,
+    doc: UserDocument,
+    source: Path,
+    body: TableRequest | IssueRequest,
+    packet: Path | None,
+    record: dict | None,
+) -> dict | None:
+    # Keep native archive parsing in a disposable worker. Only the session owner
+    # can supply the original library package, never a path from the request.
+    data = store.get_file_data(session.user_id, session.document_id)
+    if not data:
+        raise HTTPException(409, "Saved set unavailable. Reopen the drawing set.")
+    if original_host(doc, data) != session.original_path.read_bytes():
+        raise HTTPException(409, "The original host changed. Reopen the drawing set.")
+    (work / "saved.zip").write_bytes(data)
+    if record:
+        (work / "revision-run.json").write_bytes(json.dumps(record, indent=2).encode())
+    if isinstance(body, IssueRequest):
+        (work / "preview.json").write_bytes(body.preview_json.encode())
+        job = SetRowRequest(source=source, approval=body.approval)
+    else:
+        job = SetRowRequest(
+            source=source, selection=body.selection, source_sha256=body.source_sha256
+        )
+    if not _slot.acquire(blocking=False):
+        raise HTTPException(429, "A reference check is already running.")
+    try:
+        run_review(
+            work,
+            ReviewJob(request=job, packet=packet),
+            timeout=180,
+            stopped="Drawing set verification stopped.",
+            expired="Drawing set verification timed out.",
+        )
+    finally:
+        _slot.release()
+    if packet is None:
+        return json.loads((work / "report.json").read_bytes())
+    return None
+
+
 def process_table(
-    session: Session, body: TableRequest | IssueRequest, packet: Path | None = None
+    session: Session,
+    body: TableRequest | IssueRequest,
+    packet: Path | None = None,
+    store: DocumentStore | None = None,
 ) -> Inventory | Preview | dict | None:
     with TemporaryDirectory() as temp:
         source = session.working_path or session.original_path
@@ -99,6 +152,10 @@ def process_table(
             source = Path(temp) / "published.dxf"
             record = _published(session, body.run, source)
         try:
+            if store and session.document_id and (isinstance(body, IssueRequest) or body.selection):
+                doc = store.get_document(session.user_id, session.document_id)
+                if doc and "drawing_set_sha256" in doc.metadata:
+                    return _set_row(Path(temp), session, store, doc, source, body, packet, record)
             if isinstance(body, TableRequest):
                 report = review_table(source, body.selection, body.source_sha256)
                 if isinstance(report, Inventory) and record:
@@ -114,6 +171,10 @@ def process_table(
             )
             return None
         except ReviewError as exc:
+            if exc.reason == "drawing_set":
+                raise HTTPException(
+                    409, "Incomplete or changed drawing set. Review the references again."
+                ) from exc
             if exc.reason in {"changed", "sheet"}:
                 raise HTTPException(
                     409, "Drawing or preview changed. Review the row again."

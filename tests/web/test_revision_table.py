@@ -242,3 +242,29 @@ def test_issue_uses_sealed_partial_output_and_refuses_changed_archive(
     assert client.post(url, json=wrong).status_code == 409
     sealed.write_bytes(sealed.read_bytes() + b" ")
     assert client.post(url, json=body).status_code == 409
+
+
+def test_issue_rechecks_drawing_set_owner_and_saved_bytes(client, monkeypatch, auth_user):
+    from web.backend import main
+
+    from cad_dxf_agent.core.document_store import InMemoryDocumentStore
+    from tests.web.test_xref_delivery import digest, upload
+
+    store = InMemoryDocumentStore()
+    monkeypatch.setattr(main, "_document_store", store)
+    data = {"host": "host.dxf"}
+    data["reviewed"] = digest(client.post("/api/xrefs", files=upload("combined.zip"), data=data))
+    result = client.post("/api/xrefs/save", files=upload("combined.zip"), data=data)
+    assert result.status_code == 200, result.text
+    key = result.json()["document"]["doc_id"]
+    session = client.post(f"/api/documents/{key}/load").json()["session_id"]
+    request = _request(client, {"session_id": session})
+    route = URL + "/issue"
+    with monkeypatch.context() as other:
+        other.setitem(auth_user, "uid", "different-user")
+        assert client.post(route, json=request).status_code == 404
+    original = store._file_data[key]
+    store._file_data[key] = b"changed"
+    assert client.post(route, json=request).status_code == 409
+    store._file_data[key] = original
+    assert client.post(route, json=request).status_code == 200

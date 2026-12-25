@@ -17,6 +17,8 @@ from ..models.revision_table import (
     RevisionEntry,
     RowApproval,
     Selection,
+    SetPreview,
+    SetReceipt,
     Template,
 )
 from .formatters import model_json
@@ -38,11 +40,15 @@ def _run(args):
                 "Verify the saved selection without supplying another mapping or entry."
             )
         saved = args.verify.read_bytes()
-        verified = replay_table(source, parse_evidence_json(saved, args.verify.name))
+        verified = replay_table(
+            source, parse_evidence_json(saved, args.verify.name), drawing_set=args.drawing_set
+        )
         if not args.json and verified.destination:
             _line("Preview SHA-256", hashlib.sha256(saved).hexdigest())
         return verified
     if not any((args.layout, args.target, args.entry, args.row, args.template)):
+        if args.drawing_set:
+            raise ValueError("Use --drawing-set with a row selection or --verify.")
         return review_table(source)
     if not (args.layout and args.target and args.entry and (args.template or args.row)):
         raise ValueError("Provide --layout, --target, --entry and either --row or --template.")
@@ -54,7 +60,7 @@ def _run(args):
         template_identity=template.identity if template else None,
         entry=RevisionEntry.model_validate(dict(zip(FIELDS, args.entry, strict=True))),
     )
-    report = review_table(source, selection)
+    report = review_table(source, selection, drawing_set=args.drawing_set)
     if template and (isinstance(report, Inventory) or template.kind != report.kind):
         raise ValueError("Template kind does not match the selected table.")
     return report
@@ -102,6 +108,19 @@ def run_revision_table(args):
         )
         for n, row in enumerate(report.current, 1):
             _line(f"  Row {n}", " · ".join(f"{c.handle} {c.text!r}" for c in row))
+        if isinstance(report, SetPreview):
+            binding = report.drawing_set
+            _line(
+                "Drawing set",
+                binding.host,
+                len(binding.drawings),
+                "files",
+                binding.resolved,
+                "resolved",
+                binding.excluded_overlays,
+                "nested overlays excluded",
+            )
+            _line("Set SHA-256", binding.sha256)
         if report.destination:
             _line(
                 f"Proposed row {report.destination}",
@@ -117,7 +136,7 @@ def run_issue_revision(args):
         if args.verify:
             if any(value is not None for value in (args.approve, args.reviewer, args.output)):
                 raise ValueError("Verify an existing issue without new approvals or output.")
-            receipt = verify_issue(args.source, args.verify)
+            receipt = verify_issue(args.source, args.verify, drawing_set=args.drawing_set)
         else:
             if not (args.approve and args.reviewer and args.output):
                 raise ValueError(
@@ -125,7 +144,13 @@ def run_issue_revision(args):
                 )
             check_files(args.preview)
             approval = RowApproval(preview_sha256=args.approve, reviewer=args.reviewer)
-            receipt = issue_revision(args.source, args.preview.read_bytes(), approval, args.output)
+            receipt = issue_revision(
+                args.source,
+                args.preview.read_bytes(),
+                approval,
+                args.output,
+                drawing_set=args.drawing_set,
+            )
     except (OSError, ValueError, RecursionError) as exc:
         message = (
             exc.errors(include_input=False)[0]["msg"]
@@ -150,6 +175,8 @@ def run_issue_revision(args):
             _line(change.handle, change.tag, repr(change.before), "->", repr(change.after))
         _line("Dimensions checked", receipt.dimensions_checked)
         _line("DXF SHA-256", receipt.output_sha256)
+        if isinstance(receipt, SetReceipt):
+            _line("issued-set.zip SHA-256", receipt.issued_set_sha256)
     return 0
 
 
@@ -172,6 +199,12 @@ def add_revision_table_command(sub):
     parser = sub.add_parser(
         "revision-table", help="List title-block fields or preview a revision row without editing"
     )
+    for command in (parser, issue):
+        command.add_argument(
+            "--drawing-set",
+            type=Path,
+            help="Verified portable ZIP containing the exact source DXF as host",
+        )
     parser.add_argument("source", type=Path)
     parser.add_argument("--layout", help="Exact model or paper layout name")
     parser.add_argument(

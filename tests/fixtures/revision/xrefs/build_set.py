@@ -61,9 +61,48 @@ def build(path, *, broken, end=6, editable=False):
         write(bundle, "survey/rail.dxf", survey)
 
 
+def build_combined(site, output):
+    """Add nested steel, a locked survey and one linked dimension to a local issue sheet."""
+    from tests.fixtures.revision.dimensions.build_sheet import associate
+
+    doc = ezdxf.readfile(Path(__file__).parents[1] / "title_blocks/sheets.dxf")
+    doc.dimstyles.new("Shop", dxfattribs={"dimdec": 2, "dimlfac": 1.0, "dimlunit": 2})
+    style = doc.dimstyles.get("Shop")
+    for k in (
+        "dimasz",
+        "dimexo",
+        "dimexe",
+        "dimtxt",
+        "dimgap",
+        "dimtad",
+        "dimclrd",
+        "dimclre",
+        "dimclrt",
+    ):
+        setattr(style.dxf, k, getattr(style.dxf, k))
+    dim = doc.modelspace().add_linear_dim(base=(0, 10), p1=(0, 0), p2=(75, 0), dimstyle="Shop")
+    dim.render()
+    associate(doc, dim.dimension, doc.entitydb["84"])
+    xref.attach(
+        doc,
+        block_name="Frame",
+        filename="discipline/frame.dxf",
+        insert=(100, 200),
+        rotation=90,
+        scale=2,
+    )
+    xref.attach(doc, block_name="Rail", filename="steel/rail.dxf", insert=(15, 18))
+    xref.attach(doc, block_name="Survey", filename="survey/rail.dxf", overlay=True)
+    with ZipFile(site) as z, ZipFile(output, "x") as out:
+        write(out, "host.dxf", doc)
+        for name in ["discipline/frame.dxf", "steel/rail.dxf", "survey/rail.dxf"]:
+            out.writestr(z.getinfo(name), z.read(name))
+
+
 if __name__ == "__main__":
     ezdxf.options.write_fixed_meta_data_for_testing = True
     build(Path("circular.zip"), broken=True)
     build(Path("repaired.zip"), broken=False)
     build(Path("extended.zip"), broken=False, end=8)
     build(Path("project.zip"), broken=False, editable=True)
+    build_combined(Path("project.zip"), Path("combined.zip"))

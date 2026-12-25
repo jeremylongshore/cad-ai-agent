@@ -124,3 +124,20 @@ class IssueReceipt(Record):
     row: int
     changes: list[FieldChange]
     dimensions_checked: int
+
+
+class ReviewedSet(Record):
+    sha256: Digest
+    host: str
+    drawings: dict[str, Digest]
+    resolved: int
+    excluded_overlays: int
+
+
+class SetPreview(Preview):
+    drawing_set: ReviewedSet
+
+
+class SetReceipt(IssueReceipt):
+    source_set_sha256: Digest
+    issued_set_sha256: Digest

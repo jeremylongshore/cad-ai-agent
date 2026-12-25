@@ -24,7 +24,9 @@ The Qt dialog in `ui/revision_table.py` and the authenticated `POST /api/revisio
 
 `core/issue_revision.py` qualifies the three-row ISSUE_BOX template after replaying the approved preview. For a text grid, `core/revision_grid.py` checks the two mapped rows against the sheet headers, nine ruling lines and original native records. Check every cell and rule for protection before writing. Keep the snapshot, raw DXF value substitution and dimension readback inside the same staging operation. Only publish a complete directory. On retry or verification compare every delivered file with the reproduced result. The reviewer string records the operator's claim.
 
-Run `python -m pytest tests/unit/test_issue_revision.py tests/unit/test_revision_table.py tests/web/test_revision_table.py`. From `web/frontend`, run `TARGET=workstation npx playwright test revision-tables.spec.js` against the running workstation and follow the [CLI replay](README.md#preview-a-title-block-revision).
+For a referenced host, `core/revision_table.py` binds the preview to a verified portable set. The browser retrieves the original from the session owner's library. The review worker packages the current host before checking the row. `core/issue_revision.py` rechecks the set and delivers the stamped host with unchanged children. Use [the combined fixture](tests/fixtures/revision/README.md#issue-a-referenced-sheet) to check missing and circular references, stale approvals and recipient replay.
+
+Run `python -m pytest tests/unit/test_issue_set.py tests/unit/test_issue_revision.py tests/unit/test_revision_table.py tests/web/test_revision_table.py`. From `web/frontend`, run `TARGET=workstation npx playwright test revision-tables.spec.js` against the running workstation and follow the [CLI replay](README.md#preview-a-title-block-revision).
 
 ## Native dimension review
 

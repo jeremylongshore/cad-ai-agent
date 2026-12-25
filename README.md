@@ -66,7 +66,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | LINE, LWPOLYLINE, TEXT, MTEXT, INSERT, CIRCLE, ARC | |
 | [Regenerate linked linear, aligned, angular, radius and diameter dimensions](#check-dimensions-before-an-edit) | Ordinate, nested and cross-layout dimension updates |
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
-| [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) · [Save and reissue a drawing set](#save-and-reissue-a-drawing-set) | Editing externally owned entities through the host |
+| [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) · [Save a drawing set](#save-and-reissue-a-drawing-set) · [Issue a host revision with its references](#issue-a-referenced-sheet) | Editing externally owned entities through the host |
 | Compliance screening (ADA, IBC 2021, residential) | |
 | [Preview title-block rows](#preview-a-title-block-revision) and [issue an approved ISSUE_BOX or text grid row in the browser, desktop or CLI](#issue-an-approved-title-block-row) | Native writes to other templates and ACAD_TABLE entities |
 | Health reports + quality metrics | |
@@ -1423,6 +1423,33 @@ and run this command from that directory to verify the row against the included 
 ```bash
 cad-analyze issue-revision source.dxf --verify issue
 ```
+
+#### Issue a referenced sheet
+
+When a host uses external DXFs, keep the reference files with the drawing. In the
+browser, [save the complete set](#save-and-reissue-a-drawing-set) in Documents,
+open it and apply any host edits. Inspect the updated dimensions. Review the row
+and check the drawing and placement counts before approving. Save the full issue
+ZIP for verification. Send `issued-set.zip` to someone who needs to open the
+stamped host with its dependencies.
+
+On desktop, open the host and use **Choose verified ZIP…** in the revision table
+dialog. For the CLI, add `--drawing-set reviewed.zip` to the row preview, preview
+verification and issue commands below. Use the portable ZIP from `xrefs --package`
+with the exact working host. After editing the host, package the updated drawing
+with its dependencies and review the row again. A bare host with unresolved links,
+missing files or circular attachments cannot be issued. Direct overlays travel
+with the set. Nested overlays stay excluded.
+
+Extract the **full issue ZIP** into a fresh folder. It includes the pre-stamp
+`source-set.zip` and the new `issue/issued-set.zip`. Verify both from that folder.
+
+```bash
+cad-analyze issue-revision source.dxf --drawing-set source-set.zip --verify issue
+cad-analyze xrefs --archive issue/issued-set.zip --geometry
+```
+
+[Try the referenced sheet example](tests/fixtures/revision/README.md#issue-a-referenced-sheet)
 
 #### CLI approval
 

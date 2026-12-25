@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import Field
 
 from ..models.pdf_page import Point
+from ..models.revision_table import Digest, RowApproval, Selection
 from .review import Reason, ReviewRequest
 from .review_drawings import SheetRequest
 from .review_pdf_change import PdfChangeRequest
@@ -36,6 +37,16 @@ class RedlineRequest(ReviewRequest):
 MAX_JOB_BYTES = 1024 * 1024
 
 
+class SetRowRequest(ReviewRequest):
+    """The parent stages the original archive and any approved preview in work."""
+
+    kind: Literal["set_row"] = "set_row"
+    source: Path
+    source_sha256: Digest | None = None
+    selection: Selection | None = None
+    approval: RowApproval | None = None
+
+
 class ReviewJob(ReviewRequest):
     request: (
         SheetRequest
@@ -44,6 +55,7 @@ class ReviewJob(ReviewRequest):
         | XrefRequest
         | GeometryRequest
         | DeliveryRequest
+        | SetRowRequest
     ) = Field(discriminator="kind")
     packet: Path | None = None
     with_manifest: bool = False

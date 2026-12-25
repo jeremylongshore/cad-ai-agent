@@ -191,3 +191,82 @@ test('choose the published partial output and retain its successful edit', { tag
   const doc = new DxfParser().parseSync(member('issue/issued.dxf').toString());
   expect(doc.entities.find(e => e.layer === 'FIELD-LINES').vertices[1]).toMatchObject({ x: 64, y: 60, z: 10 });
 });
+
+test('issue a referenced set after editing a dimension and reopen the recipient ZIP',
+  { tag: '@seeded-workstation' }, async ({ page, browser }, info) => {
+    test.slow();
+    const archive = path.resolve(import.meta.dirname, '../../../tests/fixtures/revision/xrefs/combined.zip');
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Check DXF references' }).click();
+    const check = page.getByRole('dialog', { name: 'Check DXF references' });
+    await check.getByLabel(/Drawing ZIP/).setInputFiles(archive);
+    await check.getByLabel('Host path in ZIP').fill('host.dxf');
+    await check.getByRole('button', { name: 'Check references' }).click();
+    await expect(check.getByText('Files in this set (4)')).toBeVisible({ timeout: 45000 });
+    const save = page.waitForResponse(r => r.url().endsWith('/api/xrefs/save') && r.request().method() === 'POST');
+    await check.getByRole('button', { name: 'Save drawing set' }).click();
+    const response = await save;
+    expect(response.ok()).toBeTruthy();
+    const doc = (await response.json()).document;
+    const headers = { Authorization: await response.request().headerValue('authorization') };
+    try {
+      await expect(check.getByText(/Saved host.dxf/)).toBeVisible();
+      await check.getByRole('button', { name: 'Close' }).click();
+      await page.reload();
+      await page.getByRole('button', { name: 'host.dxf', exact: true }).click();
+      await page.getByTestId('chat-textarea').fill('scale 84 by 2 about (0,0)');
+      await page.getByTestId('chat-send').click();
+      await page.getByRole('button', { name: 'Review Selected' }).click();
+      await expect(page.getByText('75 → 150 Millimeters · Prints “150”')).toBeVisible();
+      await page.getByRole('button', { name: 'Approve & Apply' }).click();
+      await download(page, page, 'Save dimension receipt', 'dimension-receipt.json', info);
+      await page.getByRole('button', { name: 'Info', exact: true }).click();
+      await page.getByRole('button', { name: 'Revision table', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Revision table' });
+      await dialog.getByLabel('Sheet and revision source').selectOption({ label: 'A-102 · ISSUE_BOX · 5C' });
+      await entry(dialog, 'C');
+      await expect(dialog.getByText(/Verified set · 4 resolved · 1 nested/)).toBeVisible({ timeout: 60000 });
+      await info.attach('Reviewed set', { body: await page.screenshot(), contentType: 'image/png' });
+      await dialog.getByLabel('Reviewer name').fill('Seeded operator');
+      const attempt = page.waitForResponse(r => r.url().endsWith('/api/revision-table/issue'));
+      await dialog.getByRole('button', { name: 'Approve and issue copy' }).click();
+      const issued = await attempt;
+      expect(issued.status()).toBe(200);
+      await expect(dialog.getByText('Issued A-102 · Row 3')).toBeVisible({ timeout: 30000 });
+      await expect(dialog.getByRole('button', { name: 'Download issued DXF' })).toHaveCount(0);
+      const packet = await download(page, dialog, 'Download issue ZIP', 'issue.zip', info);
+      const set = await download(page, dialog, 'Download issued drawing set', 'issued-set.zip', info);
+      const retry = await page.request.post('/api/revision-table/issue', { headers, data: issued.request().postDataJSON() });
+      expect(retry.status()).toBe(200);
+      expect((await retry.body()).equals(await readFile(packet))).toBe(true);
+      const extract = (file, name) => execFileSync('unzip', ['-p', file, name], { maxBuffer: 25 * 1024 * 1024 });
+      const native = extract(set, 'host.dxf');
+      expect(native.equals(extract(packet, 'issue/issued.dxf'))).toBe(true);
+      const parsed = new DxfParser().parseSync(native.toString());
+      const dimension = parsed.entities.find(e => e.handle === '8B');
+      expect(dimension.actualMeasurement).toBe(150);
+      expect(parsed.blocks[dimension.block].entities.find(e => e.type === 'MTEXT').text).toBe('150');
+      const attrs = parsed.blocks['*Paper_Space0'].entities;
+      expect(attrs.find(e => e.handle === '60').text).toBe('C');
+      expect(attrs.find(e => e.handle === '5F').text).toBe('B');
+      for (const child of ['discipline/frame.dxf', 'steel/rail.dxf', 'survey/rail.dxf']) {
+        expect(extract(set, child).equals(extract(archive, child))).toBe(true);
+      }
+      const recipient = await browser.newPage();
+      try {
+        await recipient.goto(page.url().split('?')[0]);
+        await recipient.getByRole('button', { name: 'Check DXF references' }).click();
+        await recipient.getByLabel(/Drawing ZIP/).setInputFiles(set);
+        await recipient.getByRole('button', { name: 'Check references' }).click();
+        await expect(recipient.getByText('Files in this set (4)')).toBeVisible({ timeout: 45000 });
+        await info.attach('Recipient set', { body: await recipient.screenshot(), contentType: 'image/png' });
+      } finally {
+        await recipient.close();
+      }
+      expect(errors).toEqual([]);
+    } finally {
+      expect((await page.request.delete('/api/documents/' + doc.doc_id, { headers })).ok()).toBe(true);
+    }
+  });

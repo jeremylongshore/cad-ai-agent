@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Check nested DXF references in the workstation or with `cad-analyze xrefs`. Reopen the report after relocating a drawing set to verify original hashes, repeated placements and unresolved links. Choose **View and measure paths** or `--geometry` to inspect linked paths, compare two drawing sets and verify length changes. Incomplete layouts retain measured subtotals and withhold deltas.
 
+- Issue a title-block revision with the reviewed host and its referenced DXFs. Reopen the stamped set or verify the full packet against the original set. Incomplete references and changed inputs stop publication.
+
 - Save a reviewed DXF drawing set in Documents. Reopen its original or approved host revision and deliver a verified ZIP with the required sidecars. The installed CLI can create a set from a directory and reopen it after relocation.
 
 - Approve a title-block row in the browser or desktop and save both DXFs, the reviewed preview and the receipt in one ZIP. The browser also supports the verified output of a comparison run and identifies partial deliveries.

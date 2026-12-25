@@ -302,6 +302,25 @@ class _Graph:
         )
 
 
+def standalone_gap(doc: Document, digest: str) -> Reference | None:
+    """Trace placed INSERTs without granting access to any neighboring files."""
+    name = "host.dxf"
+    graph = _Graph(FileIndex((), None), XrefRequest(host=name), None)
+    units = drawing_unit_from_document(doc)
+    host = Drawing(
+        path=name,
+        sha256=digest,
+        units=units.name.lower(),
+        base_point=Vec3(doc.header.get("$INSBASE", (0, 0, 0))).xyz,
+    )
+    source = _Source(host, doc, units)
+    for layout in doc.layouts:
+        graph.walk(Placement(source, (name,), layout.name, layout.name, Matrix44()), layout)
+        if graph.edges:
+            return graph.edges[0]
+    return None
+
+
 @operation
 def resolve_xrefs(request: XrefRequest, *, visitor: Visitor | None = None) -> ReferenceReport:
     """Resolve only the host's reachable placements within the supplied project."""

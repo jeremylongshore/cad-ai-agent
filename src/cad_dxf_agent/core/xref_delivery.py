@@ -52,3 +52,25 @@ def prepare_delivery(job: DeliveryRequest, work: Path, packet: Path | None) -> R
             raise ReviewError("changed", "Review the current set before publishing.")
         package_xrefs(source, report, packet)
     return report
+
+
+@operation
+def package_working_set(archive: Path, working: Path, output: Path) -> ReferenceReport:
+    """Reopen a sealed set and resolve the new host against its original children."""
+    from tempfile import TemporaryDirectory
+
+    with TemporaryDirectory(dir=output.parent) as temp:
+        request = _replace_host(
+            XrefRequest(archive=archive, host=""), working, Path(temp) / "working.zip"
+        )
+        report = resolve_xrefs(request)
+        if report.coverage != "complete":
+            gap = next(
+                r for r in report.references if r.status not in {"resolved", "nested_overlay"}
+            )
+            raise ReviewError(
+                "drawing_set",
+                f"Incomplete drawing set. {gap.parent} [{gap.source.handle}] {gap.status}.",
+            )
+        package_xrefs(request, report, output)
+        return report

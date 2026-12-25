@@ -31,6 +31,12 @@ function Approval({ preview, sessionId, run, issuing, setIssuing, onIssued }) {
     <fieldset disabled={issuing}>
       <legend>Approve a separate copy</legend>
       <p>Check the four blank fields above. The ZIP includes the source DXF, issued DXF, preview and receipt.</p>
+      {preview.drawing_set && <details open>
+        <summary>Verified set · {preview.drawing_set.resolved} resolved · {preview.drawing_set.excluded_overlays} nested overlays excluded</summary>
+        <p>The issue ZIP includes both sets. Send the issued drawing set to keep the references with the sheet.</p>
+        <ul>{Object.entries(preview.drawing_set.drawings).map(([file, digest]) =>
+          <li key={file}>{file}{file === preview.drawing_set.host ? ' (host)' : ''} · <code>{digest.slice(0, 12)}</code></li>)}</ul>
+      </details>}
       <label>Reviewer name
         <input required maxLength={255} value={reviewer} onChange={e => setReviewer(e.target.value)} />
       </label>
@@ -43,7 +49,7 @@ function Approval({ preview, sessionId, run, issuing, setIssuing, onIssued }) {
 }
 
 function Delivery({ delivery }) {
-  const { receipt, packet, drawing, run } = delivery;
+  const { receipt, packet, drawing, run, issuedSet } = delivery;
   const id = receipt.output_sha256.slice(0, 12);
   const name = (run?.outcome === 'partial' ? 'partial-' : '') + 'issue-' + id;
   const heading = useRef(null);
@@ -63,7 +69,9 @@ function Delivery({ delivery }) {
     </details>
     <div className="revision-table__actions">
       <button className="btn btn--primary" onClick={() => saveBlob(packet, name + '.zip')}>Download issue ZIP</button>
-      <button className="btn btn--secondary" onClick={() => saveBlob(drawing, name + '.dxf')}>Download issued DXF</button>
+      {issuedSet
+        ? <button className="btn btn--secondary" onClick={() => saveBlob(issuedSet, name + '-set.zip')}>Download issued drawing set</button>
+        : <button className="btn btn--secondary" onClick={() => saveBlob(drawing, name + '.dxf')}>Download issued DXF</button>}
     </div>
   </section>;
 }

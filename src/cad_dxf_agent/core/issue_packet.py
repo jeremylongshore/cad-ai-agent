@@ -14,6 +14,7 @@ from .issue_revision import issue_revision
 from .plan_converter import drawing_digest
 from .review import MAX_SOURCE, ReviewError, check_files, operation
 from .save_as import check_save_path
+from .xref_files import MAX_TOTAL
 
 
 @operation
@@ -25,17 +26,27 @@ def issue_packet(
     *,
     rules: RuleConfig | None = None,
     run_record: bytes | None = None,
+    drawing_set: Path | None = None,
 ) -> IssueReceipt:
     """Bundle the exact input with a CLI-replayable delivery. Never replace a file."""
     check_files(source, limit=MAX_SOURCE)
-    check_save_path(packet, source)
+    check_save_path(packet, source, drawing_set)
     if packet.is_symlink() or (packet.exists() and not packet.is_file()):
         raise ValueError("Choose a new ZIP filename.")
     with TemporaryDirectory(dir=packet.parent) as directory:
         root = Path(directory)
         snapshot = root / "source.dxf"
         shutil.copyfile(source, snapshot)
-        receipt = issue_revision(snapshot, saved, approval, root / "issue", rules=rules)
+        extra: tuple[str, ...] = ()
+        original = None
+        if drawing_set is not None:
+            check_files(drawing_set, limit=MAX_TOTAL)
+            original = root / "source-set.zip"
+            shutil.copyfile(drawing_set, original)
+            extra = ("source-set.zip", "issue/issued-set.zip")
+        receipt = issue_revision(
+            snapshot, saved, approval, root / "issue", rules=rules, drawing_set=original
+        )
         staged = root / "delivery.zip"
         with ZipFile(staged, "x") as archive:
             # Fixed member order and timestamps keep retries byte-identical.
@@ -44,13 +55,16 @@ def issue_packet(
                 "issue/issued.dxf",
                 "issue/preview.json",
                 "issue/receipt.json",
+                *extra,
             ):
                 info = ZipInfo(name)
                 info.compress_type = ZIP_DEFLATED
-                with (root / name).open("rb") as original, archive.open(info, "w") as member:
-                    shutil.copyfileobj(original, member)
+                with (root / name).open("rb") as stream, archive.open(info, "w") as member:
+                    shutil.copyfileobj(stream, member)
             if run_record is not None:
                 archive.writestr(ZipInfo("revision-run.json"), run_record)
+        if original and drawing_set and drawing_digest(drawing_set) != drawing_digest(original):
+            raise ReviewError("changed", "Drawing set changed during approval.")
         if drawing_digest(source) != receipt.source_sha256:
             raise ReviewError("changed", "Drawing changed during approval.")
         try:

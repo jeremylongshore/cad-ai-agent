@@ -19,6 +19,8 @@ from ..models.revision_table import (
     IssueReceipt,
     Preview,
     RowApproval,
+    SetPreview,
+    SetReceipt,
 )
 from ..settings import settings
 from .dimensions import inspect_dimensions
@@ -28,6 +30,9 @@ from .review import MAX_EVIDENCE, MAX_SOURCE, ReviewError, check_files, operatio
 from .revision_grid import HEADERS, grid_entities
 from .revision_table import cell_text, replay_table
 from .save_as import check_save_path
+from .xref_delivery import package_working_set
+from .xref_files import MAX_TOTAL
+from .xref_graph import XrefRequest, resolve_xrefs
 
 # Both templates use four 2 mm fields. Limit text to leave room for letter bearings.
 _BLOCK_X = (0, 20, 57, 145)
@@ -262,7 +267,13 @@ def _readback(doc, path: Path, preview: Preview, changes: list[FieldChange], dig
 def _compare(directory: Path, candidate: Path) -> None:
     if directory.is_symlink() or not directory.is_dir():
         raise ValueError("Choose a new issue directory or an exact existing delivery.")
-    for name in _FILES:
+    if (candidate / "issued-set.zip").exists():
+        names: tuple[str, ...] = (*_FILES, "issued-set.zip")
+    else:
+        names = _FILES
+        if os.path.lexists(directory / "issued-set.zip"):
+            raise ValueError("Unexpected drawing set in standalone issue.")
+    for name in names:
         other = directory / name
         if (
             other.is_symlink()
@@ -282,19 +293,27 @@ def issue_revision(
     *,
     rules: RuleConfig | None = None,
     verify_only: bool = False,
+    drawing_set: Path | None = None,
 ) -> IssueReceipt:
     """Stage a complete issue and publish in one rename, or compare on a retry."""
     if len(saved) > MAX_EVIDENCE or hashlib.sha256(saved).hexdigest() != approval.preview_sha256:
         raise ReviewError("changed", "Approval does not match this preview file.")
     check_files(source, limit=MAX_SOURCE)
-    check_save_path(output, source)
+    check_save_path(output, source, drawing_set)
     if not verify_only:
         output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=None if verify_only else output.parent) as temp:
         # Bind every read, including the raw tag pass, to the same snapshot.
         snapshot = Path(temp) / "source.dxf"
         shutil.copyfile(source, snapshot)
-        preview = replay_table(snapshot, parse_evidence_json(saved, "preview.json"))
+        archive = None
+        if drawing_set is not None:
+            check_files(drawing_set, limit=MAX_TOTAL)
+            archive = Path(temp) / "source-set.zip"
+            shutil.copyfile(drawing_set, archive)
+        preview = replay_table(
+            snapshot, parse_evidence_json(saved, "preview.json"), drawing_set=archive
+        )
         doc = ezdxf.readfile(snapshot)
         changes = _qualify(doc, preview, rules or RuleConfig(), snapshot)
         assert preview.template and preview.destination
@@ -316,6 +335,39 @@ def issue_revision(
             changes=changes,
             dimensions_checked=count,
         )
+        if isinstance(preview, SetPreview):
+            assert archive is not None and drawing_set is not None
+            binding = preview.drawing_set
+            issued = staging / "issued-set.zip"
+            report = package_working_set(archive, native, issued)
+            # The row patch cannot add, remove or replace any reference.
+            if (
+                report.host != binding.host
+                or {d.path: d.sha256 for d in report.drawings}
+                != {**binding.drawings, binding.host: digest}
+                or report.resolved != binding.resolved
+                or report.excluded_overlays != binding.excluded_overlays
+                or drawing_digest(drawing_set) != binding.sha256
+            ):
+                raise ReviewError("changed", "Drawing set changed during approval.")
+            if verify_only:
+                # Compression and ZIP platform fields can differ on the recipient's OS.
+                # Reopen the actual archive and compare its complete placement graph
+                # with the regenerated graph, then check its exact recorded digest.
+                delivered = output / "issued-set.zip"
+                if delivered.is_symlink():
+                    raise ValueError("Choose the original issued drawing set.")
+                check_files(delivered, limit=MAX_TOTAL)
+                shutil.copyfile(delivered, issued)
+                if resolve_xrefs(XrefRequest(host="", archive=issued)) != report:
+                    raise ReviewError(
+                        "changed", "Issued drawing set differs from the approved set."
+                    )
+            receipt = SetReceipt(
+                **receipt.model_dump(),
+                source_set_sha256=binding.sha256,
+                issued_set_sha256=drawing_digest(issued),
+            )
         (staging / "preview.json").write_bytes(saved)
         (staging / "receipt.json").write_text(
             receipt.model_dump_json(indent=2), encoding="utf-8", newline="\n"
@@ -333,14 +385,31 @@ def issue_revision(
         return receipt
 
 
-def verify_issue(source: Path, directory: Path, *, rules: RuleConfig | None = None) -> IssueReceipt:
+def verify_issue(
+    source: Path,
+    directory: Path,
+    *,
+    rules: RuleConfig | None = None,
+    drawing_set: Path | None = None,
+) -> IssueReceipt:
     """Reproduce a delivery from the original and the supplied review record."""
     preview = directory / "preview.json"
     receipt = directory / "receipt.json"
     if directory.is_symlink() or preview.is_symlink() or receipt.is_symlink():
         raise ValueError("Choose the original issue directory.")
     check_files(receipt, preview)
-    record = IssueReceipt.model_validate_json(receipt.read_bytes())
+    raw = parse_evidence_json(receipt.read_bytes(), receipt.name)
+    if isinstance(raw, dict) and "source_set_sha256" in raw and drawing_set is None:
+        raise ReviewError(
+            "drawing_set", "Supply the original --drawing-set ZIP to verify this issue."
+        )
+    record = (SetReceipt if drawing_set is not None else IssueReceipt).model_validate(raw)
     return issue_revision(
-        source, preview.read_bytes(), record.approval, directory, rules=rules, verify_only=True
+        source,
+        preview.read_bytes(),
+        record.approval,
+        directory,
+        rules=rules,
+        verify_only=True,
+        drawing_set=drawing_set,
     )

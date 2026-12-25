@@ -478,7 +478,8 @@ async def _table_request(body: TableRequest | IssueRequest, uid: str, packet: Pa
     except (KeyError, PermissionError) as exc:
         raise HTTPException(404, "Session unavailable") from exc
     async with session_mgr.session_lock(body.session_id):
-        return await to_thread.run_sync(process_table, session, body, packet)
+        store = _get_document_store() if session.document_id else None
+        return await to_thread.run_sync(process_table, session, body, packet, store)
 
 
 @app.post("/api/revision-table")

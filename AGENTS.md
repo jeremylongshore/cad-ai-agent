@@ -32,6 +32,8 @@ For manual registration, use `piping-scan.pdf` in `tests/fixtures/revision/footp
 
 When testing a saved manual registration, reopen the location in a new session on another comment. Verify the original PDF frame and native DXF hash, rejected mismatches, recalculated targets and independent approval of the new edit.
 
+For a referenced issue, use [the combined set](tests/fixtures/revision/README.md#issue-a-referenced-sheet). Scale line 84 by two and check dimension 8B, A-102 row 3, both copies of the nested rail and the locked survey. Replay both receipts from a fresh directory. Test a missing rail, a return link to the host and a changed child under the same filename. Require a fresh review after repair.
+
 ## Working on a module
 
 Record the design, dependencies and acceptance checks in Beads before changing a module.
