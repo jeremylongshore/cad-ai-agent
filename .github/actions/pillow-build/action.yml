@@ -11,10 +11,6 @@ runs:
     - if: runner.os == 'Windows'
       shell: pwsh
       run: |
-        $triplet = 'x64-windows-static-md'
-        vcpkg install "libjpeg-turbo:$triplet" "zlib:$triplet"
-        if ($LASTEXITCODE) { exit $LASTEXITCODE }
-        $root = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed/$triplet"
-        if (!(Test-Path "$root/include/jpeglib.h")) { throw 'JPEG headers missing' }
-        "INCLUDE=$root/include;$env:INCLUDE" >> $env:GITHUB_ENV
-        "LIB=$root/lib;$env:LIB" >> $env:GITHUB_ENV
+        & ./scripts/prepare_pillow.ps1
+        "JPEG_ROOT=$env:JPEG_ROOT" >> $env:GITHUB_ENV
+        "ZLIB_ROOT=$env:ZLIB_ROOT" >> $env:GITHUB_ENV

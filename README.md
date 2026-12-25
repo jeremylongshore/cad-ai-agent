@@ -80,44 +80,9 @@ This single-user setup runs on your computer with a local SQLite document librar
 | Pluggable LLM provider (bring your own) | |
 | OpenTelemetry tracing (console, OTLP, GCP Trace) | |
 
-### Install the patched image dependency
-
-The base DXF CLI does not require Pillow. PDF conversion, drawing previews and the
-developer environment do. The [Pillow advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)
-affects releases through 13.0.0. Until a patched release is available, install image
-extras from this checkout or its source archive with the supplied requirements file.
-It pins the [upstream fix](https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08)
-and the SHA-256 of its source archive. The resulting build is a development snapshot.
-Asking PyPI alone for these extras can fail while it has no matching release.
-
-For Ubuntu, install the compiler and headers in your development environment.
-The Docker builds handle these steps for you.
-
-```bash
-sudo apt-get install build-essential python3-dev libjpeg-dev zlib1g-dev libfreetype6-dev
-python -m pip install -r web/backend/requirements-pillow.txt ".[draw,convert]"
-python scripts/verify_pillow.py
-```
-
-On Windows x64, use the Visual Studio C++ build tools and vcpkg. In PowerShell,
-with `VCPKG_ROOT` set to the vcpkg installation directory, prepare the libraries
-before running the two Python commands above.
-
-```powershell
-vcpkg install libjpeg-turbo:x64-windows-static-md zlib:x64-windows-static-md
-$libs = Join-Path $env:VCPKG_ROOT "installed/x64-windows-static-md"
-$env:INCLUDE = "$libs/include;$env:INCLUDE"
-$env:LIB = "$libs/lib;$env:LIB"
-```
-
-Rebuild existing workstations or reinstall the affected extras in a fresh environment.
-The verification script checks the downloaded source identity and exercises PNG,
-JPEG and ImageMath. It expects a direct source installation. Keep the requirements
-file and build record with any offline wheels you prepare.
-
 ### Identify drawing sheets and revisions
 
-From a checkout, install the CLI with `python -m pip install -r web/backend/requirements-pillow.txt -e '.[convert]'` for PDF support.
+From a checkout, [prepare the image build](#install-the-patched-image-dependency), then install the CLI with `python -m pip install -r web/backend/requirements-pillow.txt -e '.[convert]'` for PDF support.
 Run either example locally. Add `--json` to print the full manifest, or use `--output` to
 save a new JSON file for later review.
 
@@ -540,6 +505,38 @@ The installed CLI compares two bundled office plans. Look for **PARTITIONS +20.0
 On Windows PowerShell, create the environment with `py -m venv .venv` and activate it with `.\.venv\Scripts\Activate.ps1`. Run `cad-analyze health your-drawing.dxf --json` to analyze your own drawing. Use `cad-analyze summary` for a description, `cad-analyze takeoff` for quantities, or `cad-revision diff` to compare two DXFs.
 
 To ask Claude Code about a drawing, keep the virtual environment active and run `claude --plugin-dir ./plugin` from the repository root. For example, ask it to run a health report on the sample DXF. The plugin invokes the local analysis commands. [Plugin guide](plugin/README.md)
+
+#### Install the patched image dependency
+
+The base DXF CLI does not require Pillow. PDF conversion, drawing previews and the
+developer environment do. The [Pillow advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)
+affects releases through 13.0.0. Until a patched release is available, install image
+extras from this checkout or its source archive with the supplied requirements file.
+It pins the [upstream fix](https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08)
+and the SHA-256 of its source archive. The resulting build is a development snapshot.
+Asking PyPI alone for these extras can fail while it has no matching release.
+
+For Ubuntu, install the compiler and headers in your development environment.
+The Docker builds handle these steps for you.
+
+```bash
+sudo apt-get install build-essential python3-dev libjpeg-dev zlib1g-dev libfreetype6-dev
+python -m pip install -r web/backend/requirements-pillow.txt ".[draw,convert]"
+python scripts/verify_pillow.py
+```
+
+On Windows x64, use the Visual Studio C++ build tools and vcpkg. In PowerShell,
+with `VCPKG_ROOT` set to the vcpkg installation directory, prepare the libraries
+before running the two Python commands above.
+
+```powershell
+./scripts/prepare_pillow.ps1
+```
+
+Rebuild existing workstations or reinstall the affected extras in a fresh environment.
+The verification script checks the downloaded source identity and exercises PNG,
+JPEG and ImageMath. It expects a direct source installation. Keep the requirements
+file and build record with any offline wheels you prepare.
 
 #### Install the CLI on a disconnected workstation
 
