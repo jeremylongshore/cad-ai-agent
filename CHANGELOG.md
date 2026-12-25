@@ -9,8 +9,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Preview a title-block revision on a specific DXF sheet in the workstation or with `cad-analyze revision-table`. Reuse checked field mappings, inspect occupied rows and replay a saved proposal without changing the drawing.
-
 - Documented how to transfer the released DXF CLI and its Python dependencies to a disconnected workstation and verify the installation with the bundled office plans.
 
 - Open a quantity review packet’s offline table to jump from a schedule row to its before and after drawing pages. The reviewed CSV includes the same source references.
@@ -20,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Check nested DXF references in the workstation or with `cad-analyze xrefs`. Reopen the report after relocating a drawing set to verify original hashes, repeated placements and unresolved links. Choose **View and measure paths** or `--geometry` to inspect linked paths, compare two drawing sets and verify length changes. Incomplete layouts retain measured subtotals and withhold deltas.
 
 - Save a reviewed DXF drawing set in Documents. Reopen its original or approved host revision and deliver a verified ZIP with the required sidecars. The installed CLI can create a set from a directory and reopen it after relocation.
+
+- Preview a title-block revision on a specific DXF sheet in the workstation or with `cad-analyze revision-table`. Reuse checked field mappings, inspect occupied rows and replay a saved proposal without changing the drawing.
 
 - Review native dimension links before an edit. The workstation flags affected annotations, detached dimensions and manual labels. Replay the report with `cad-analyze dimensions` or check explicit endpoint choices.
 
