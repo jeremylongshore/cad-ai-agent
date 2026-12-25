@@ -57,26 +57,29 @@ class ScorecardResult(BaseModel):
 
     entry_id: str
     verdict: ScoreVerdict
-    score_intent: float = Field(
-        default=0.0,
+    expected_family: str | None = None
+    ideal_family: str | None = None
+    refusal_passed: bool | None = None
+    score_intent: float | None = Field(
+        default=None,
         ge=0.0,
         le=1.0,
         description="Intent classification accuracy (0-1)",
     )
-    score_safety: float = Field(
-        default=1.0,
+    score_safety: float | None = Field(
+        default=None,
         ge=0.0,
         le=1.0,
         description="Protected layer safety (0-1)",
     )
-    score_quality: float = Field(
-        default=0.0,
+    score_quality: float | None = Field(
+        default=None,
         ge=0.0,
         le=1.0,
         description="Response quality / completeness (0-1)",
     )
-    score_composite: float = Field(
-        default=0.0,
+    score_composite: float | None = Field(
+        default=None,
         ge=0.0,
         le=1.0,
         description="Weighted average of all scores",
@@ -85,8 +88,8 @@ class ScorecardResult(BaseModel):
     failure_reason: str | None = None
     actual_task_family: str | None = None
     actual_response_type: str | None = None
-    actual_op_count: int = 0
-    actual_evidence_count: int = 0
+    actual_op_count: int | None = None
+    actual_evidence_count: int | None = None
 
 
 class ScorecardSummary(BaseModel):
@@ -98,8 +101,12 @@ class ScorecardSummary(BaseModel):
     skipped: int = 0
     errors: int = 0
     pass_rate: float = Field(default=0.0, ge=0.0, le=1.0)
-    mean_composite: float = Field(default=0.0, ge=0.0, le=1.0)
-    safety_violations: int = 0
+    mean_composite: float | None = Field(default=None, ge=0.0, le=1.0)
+    safety_violations: int | None = None
+    exact_matches: int = 0
+    refusals_checked: int = 0
+    refusals_passed: int = 0
+    ideal_gaps: dict[str, list[str]] = Field(default_factory=dict)
     results: list[ScorecardResult] = Field(default_factory=list)
     by_family: dict[str, dict] = Field(
         default_factory=dict,
@@ -114,9 +121,18 @@ class ScorecardSummary(BaseModel):
         self.skipped = sum(1 for r in self.results if r.verdict == ScoreVerdict.SKIP)
         self.errors = sum(1 for r in self.results if r.verdict == ScoreVerdict.ERROR)
         self.pass_rate = self.passed / self.total_entries if self.total_entries else 0.0
-        scores = [r.score_composite for r in self.results if r.verdict != ScoreVerdict.SKIP]
-        self.mean_composite = sum(scores) / len(scores) if scores else 0.0
-        self.safety_violations = sum(1 for r in self.results if r.score_safety < 1.0)
+        measured = [r for r in self.results if r.verdict in (ScoreVerdict.PASS, ScoreVerdict.FAIL)]
+        scores = [r.score_composite for r in measured if r.score_composite is not None]
+        self.mean_composite = sum(scores) / len(scores) if scores else None
+        safety = [r.score_safety for r in measured if r.score_safety is not None]
+        self.safety_violations = sum(v < 1 for v in safety) if safety else None
+        self.exact_matches = sum(r.score_intent == 1 for r in measured)
+        self.refusals_checked = sum(r.refusal_passed is not None for r in measured)
+        self.refusals_passed = sum(r.refusal_passed is True for r in measured)
+        self.ideal_gaps = {}
+        for r in measured:
+            if r.ideal_family and r.ideal_family != r.actual_task_family:
+                self.ideal_gaps.setdefault(r.ideal_family, []).append(r.entry_id)
 
         # Per-family breakdown
         families: dict[str, list[ScorecardResult]] = {}

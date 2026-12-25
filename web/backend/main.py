@@ -1694,7 +1694,22 @@ async def _plan_legacy_edit(session: Session, prompt: str):
     if session.context is None:
         raise HTTPException(status_code=400, detail="No file loaded in session")
 
+    from cad_dxf_agent.llm.intent_router import explicit_refusal
+
     session.clear_pending_edits()
+    refusal = explicit_refusal(prompt)
+    if refusal:
+        return {
+            "operations": [],
+            "summary": "No operations planned.",
+            "message": refusal.refusal_message,
+            "validation": {
+                "blockers": [{"message": refusal.refusal_message}],
+                "warnings": [],
+                "is_valid": False,
+            },
+        }
+
     try:
         from cad_dxf_agent.core.semantic_model import build_planner_context
         from cad_dxf_agent.core.validators import validate_changeset
@@ -1830,10 +1845,13 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                 ).model_dump()
             )
 
-        # Handle needs_clarification
-        if intent.family == TaskFamily.NEEDS_CLARIFICATION:
-            audit.total_request_time_ms = (_time.monotonic() - total_start) * 1000
-            return _enrich(ResponseBuilder.needs_clarification(audit=audit).model_dump())
+        terminal = ResponseBuilder.routing_response(intent, audit)
+        if terminal is not None:
+            if intent.refusal_message:
+                async with session_mgr.session_lock(body.session_id):
+                    session.clear_pending_edits()
+            terminal.audit.total_request_time_ms = (_time.monotonic() - total_start) * 1000
+            return _enrich(terminal.model_dump())
 
         # Handle Q&A — deterministic, no LLM
         if intent.family == TaskFamily.QNA:

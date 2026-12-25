@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from cad_dxf_agent.llm.intent_router import IntentRouter
+from cad_dxf_agent.llm.router_evaluation import evaluate_route
 from cad_dxf_agent.models.scorecard_schema import (
     ScorecardEntry,
     ScorecardResult,
@@ -63,15 +64,8 @@ class TestScorecardIntentClassification:
 
     @pytest.mark.parametrize("entry", ENTRIES, ids=ENTRY_IDS)
     def test_intent_classification(self, router, entry):
-        intent = router.classify(entry.prompt)
-        # For needs_clarification and unsupported, router may legitimately
-        # classify as another family — skip strict check for these
-        if entry.task_family in ("needs_clarification", "unsupported"):
-            return  # Cross-cutting entries don't require exact match
-        assert intent.family.value == entry.task_family, (
-            f"{entry.entry_id}: expected '{entry.task_family}', "
-            f"got '{intent.family.value}' for prompt '{entry.prompt}'"
-        )
+        result = evaluate_route(entry, router)
+        assert result.verdict == ScoreVerdict.PASS, result.failure_reason
 
 
 class TestScorecardSchema:
@@ -141,3 +135,65 @@ class TestScorecardSchema:
         assert isinstance(data, dict)
         assert "results" in data
         assert "by_family" in data
+
+
+def test_unmeasured_outputs_stay_unknown_even_on_exact_match():
+    result = evaluate_route(
+        ScorecardEntry(entry_id="query", task_family="qna", prompt="What is on layer NOTES?"),
+        IntentRouter(),
+    )
+    assert result.score_intent == 1 and result.refusal_passed is None
+    assert result.actual_op_count is None and result.actual_evidence_count is None
+    assert result.score_quality is None and result.score_safety is None
+    summary = ScorecardSummary(results=[result])
+    summary.compute()
+    assert summary.safety_violations is None and summary.mean_composite is None
+    assert summary.refusals_checked == 0
+
+
+def test_exact_family_cannot_hide_a_refusal_that_returns_operations(monkeypatch):
+    from cad_dxf_agent.llm.response_builder import ResponseBuilder
+
+    response = ResponseBuilder.needs_clarification()
+    response.operations.append({"op_type": "delete_entity"})
+    monkeypatch.setattr(ResponseBuilder, "routing_response", lambda intent: response)
+    result = evaluate_route(
+        ScorecardEntry(entry_id="ambiguous", task_family="needs_clarification", prompt="Fix it"),
+        IntentRouter(),
+    )
+    assert result.score_intent == 1 and result.refusal_passed is False
+    assert result.actual_op_count == 1 and result.verdict == ScoreVerdict.FAIL
+
+
+@pytest.mark.parametrize(
+    ("prompt", "expected"),
+    [
+        ("Please print the sheet.", "unsupported"),
+        ("Set revision no. to 4", "needs_clarification"),
+        ("Compare the revision numbers", "compare"),
+        ('Change text of 200 to "Print this drawing"', "edit_plan"),
+    ],
+)
+def test_output_commands_preserve_comparisons_and_quoted_labels(prompt, expected):
+    assert IntentRouter().classify(prompt).family.value == expected
+
+
+def test_export_separates_aspirational_gap_from_refusal(tmp_path, monkeypatch):
+    import sys
+
+    from scripts import run_eval
+
+    prompts = ENTRIES_PATH.parents[1] / "fixtures" / "realworld_prompts.json"
+    monkeypatch.setattr(
+        sys, "argv", ["run_eval", "--entries", str(prompts), "--output", str(tmp_path)]
+    )
+    with pytest.raises(SystemExit) as exit_status:
+        run_eval.main()
+    assert exit_status.value.code == 0
+    report = json.loads(next(tmp_path.glob("scorecard-*.json")).read_text())
+    assert report["exact_matches"] == len(report["results"])
+    assert report["mean_composite"] is None
+    assert "rw-prot-002" in report["ideal_gaps"]["edit_plan"]
+    row = next(r for r in report["results"] if r["entry_id"] == "rw-prot-002")
+    assert row["refusal_passed"] and row["actual_op_count"] == 0
+    assert row["score_safety"] is None

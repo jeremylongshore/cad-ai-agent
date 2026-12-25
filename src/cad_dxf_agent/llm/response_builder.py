@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from cad_dxf_agent.llm.intent_router import IntentResult
 from cad_dxf_agent.models.plan_schema import EditPlan
 from cad_dxf_agent.models.response_schema import (
     AuditMetadata,
@@ -20,6 +21,28 @@ from cad_dxf_agent.models.response_schema import (
 
 class ResponseBuilder:
     """Factory for typed PlatformResponse objects."""
+
+    @staticmethod
+    def routing_response(
+        intent: IntentResult, audit: AuditMetadata | None = None
+    ) -> PlatformResponse | None:
+        """Return the actual terminal response, or None when dispatch is still needed."""
+        if intent.refusal_message:
+            return PlatformResponse(
+                task_family=intent.family,
+                response_type=(
+                    ResponseType.UNSUPPORTED_OPERATION
+                    if intent.family == TaskFamily.UNSUPPORTED
+                    else ResponseType.NEEDS_CLARIFICATION
+                ),
+                message=intent.refusal_message,
+                audit=audit or AuditMetadata(),
+            )
+        if intent.family == TaskFamily.NEEDS_CLARIFICATION:
+            return ResponseBuilder.needs_clarification(audit=audit)
+        if intent.family == TaskFamily.UNSUPPORTED:
+            return ResponseBuilder.unsupported_operation(family=intent.family, audit=audit)
+        return None
 
     @staticmethod
     def plan_only(
