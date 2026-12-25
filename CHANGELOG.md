@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Preview a title-block revision on a specific DXF sheet in the workstation or with `cad-analyze revision-table`. Reuse checked field mappings, inspect occupied rows and replay a saved proposal without changing the drawing.
 
+- Review selected dimensions on desktop and preview revision changes with `cad-revision dry-run --dimensions`. Save a dimension receipt in desktop or browser and check the delivered DXF against its source with `cad-analyze dimensions --issued`.
+
 - Review native dimension links before an edit. The workstation flags affected annotations, detached dimensions and manual labels. Replay the report with `cad-analyze dimensions` or check explicit endpoint choices.
 
 - Update linked angles, radii and diameters during approved edits and revision delivery. Review angle changes in degrees, preserve literal labels and block conflicting source records. A radius-only revision now refreshes both circular dimensions.

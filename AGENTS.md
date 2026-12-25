@@ -8,6 +8,14 @@ For dimension dependencies, use the [coincident source control](tests/fixtures/r
 
 For angular and circular dimensions, run `python -m pytest tests/unit/test_dimension_curves.py --no-cov` and the [inch and metric browser replay](tests/fixtures/revision/README.md#turn-a-line-and-resize-a-circle). Reopen each delivery and both history states. Verify the angle sector and arrows, R30, Ø60, FIELD, the unchanged survey and the stored radians. Include a revision with only a radius change and a circle whose association names another source.
 
+For dimension delivery, review the 120 to 180 mm change on the styled shop sheet in
+desktop and workstation. Deselect the circle on the angle fixture, review again
+and verify both saved history states. Reopen each DXF and replay the exported
+receipt with `cad-analyze dimensions SOURCE --issued EDITED --verify RECEIPT`.
+Compare `cad-revision dry-run MASTER REVISION --dimensions` with the approved
+copy in an independent CAD application. Check stale approvals, dropped responses,
+duplicate blocks, missing handles and the literal FIELD label.
+
 For drawing picks, upload an approved mirrored DXF, click the visible endpoint and check the old object-coordinate location misses. Check a tilted native arc against the rendered pixels, partial-ellipse bounds and a paper-space bulged path.
 
 When changing native edit review, compare a mirrored arc with the downloaded DXF. Verify world center, start, end and elevation on a tilted sheet, and click the review row to check the viewer focus.

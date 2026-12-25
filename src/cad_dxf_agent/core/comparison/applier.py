@@ -83,6 +83,16 @@ def _changes_geometry(op: RevisionOp) -> bool:
     return op.op_type in {RevisionOpType.MOVE, RevisionOpType.MODIFY_GEOMETRY}
 
 
+def revision_dimensions(doc: Drawing, ops: list[RevisionOp], digest: str):
+    """Inspect proposed revision sources, including radius-only changes."""
+    return inspect_dimensions(
+        doc,
+        digest,
+        edited={op.target_handle for op in ops if _changes_geometry(op)},
+        deleted={op.target_handle for op in ops if op.op_type == RevisionOpType.DELETE},
+    )
+
+
 class RevisionApplier:
     """Applies approved RevisionOps to a master ezdxf document.
 
@@ -123,12 +133,10 @@ class RevisionApplier:
             and not approval_error(op, statuses[op.op_id], approval_set.config)
         ]
         geometric_ids = {op.op_id for op in selected if _changes_geometry(op)}
-        edits = {op.target_handle for op in selected if op.op_id in geometric_ids}
-        deleted = {op.target_handle for op in selected if op.op_type == RevisionOpType.DELETE}
         rows = []
         orphans: set[str] = set()
-        if edits or deleted:
-            report = inspect_dimensions(self.doc, "", edited=edits, deleted=deleted)
+        if geometric_ids or any(op.op_type == RevisionOpType.DELETE for op in selected):
+            report = revision_dimensions(self.doc, selected, "")
             rows = affected(report)
             orphans = orphaned_drivers(self.doc, report)
         drivers = orphans | {h for row in rows for h in row.changed_sources}

@@ -97,6 +97,34 @@ Both measurements change from 120 to 180 mm. One label prints 180 and the other
 keeps the drafter’s literal FIELD. Choose **Approve & Apply** and **Download Edited DXF**.
 The coincident locked Survey line and its 120 mm dimension stay unchanged.
 
+In the desktop editor, use **Plan & Preview**, check the operations you want
+and choose **Review Selected**. Check the affected handles, printed labels and
+detached annotations. Changing the selection requires another review. Choose
+**Approve & Apply** and save a new DXF.
+
+After an edit regenerates dimensions, choose **Save dimension receipt** in the
+workstation or desktop. Keep the exact DXF from immediately before that edit
+and the saved copy. For the example above, save the copy as `edited.dxf` and run
+
+```bash
+sheet=tests/fixtures/revision/dimensions/styled.dxf
+cad-analyze dimensions "$sheet" --issued edited.dxf --verify dimension-receipt.json
+```
+
+The check reads both drawings, finds changed LINE and CIRCLE sources, rebuilds the
+expected measurements and checks native links, labels, graphics and the two file
+hashes. It covers the regenerated annotations. Check unrelated geometry and
+unresolved warnings separately. A receipt alone cannot establish who authorized
+an edit. Desktop Undo and Redo restore the receipt for the active history entry.
+Keep the exported JSON to check the copy in another session.
+
+For a pair of revisions, run `cad-revision dry-run original.dxf revised.dxf --dimensions`.
+This previews the effects of `apply --approve-all` in memory. Pending decisions
+stay pending. Inspect any failures before applying. After saving the delivery,
+use `cad-analyze dimensions original.dxf --issued edited.dxf --output receipt.json`
+to record a fresh check. Repeat `--edit HANDLE` for each affected source if a
+transform left its coordinates unchanged.
+
 For decimal linear and aligned dimensions in the XY plane at zero elevation, each extension
 point must have a verified native link to a LINE endpoint on the same layout.
 The edit updates the snap points, native measurement, arrows and label in the

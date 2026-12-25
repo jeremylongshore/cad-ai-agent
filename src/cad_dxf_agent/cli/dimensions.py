@@ -6,19 +6,38 @@ from pathlib import Path
 import ezdxf
 from ezdxf.lldxf.const import DXFError
 
+from ..core.dimension_delivery import replay_delivery
 from ..core.dimensions import inspect_dimensions
 from ..core.pdf_measure import read_evidence_json
 from ..core.plan_converter import drawing_digest
 from ..core.review import MAX_SOURCE, check_files, same_review
 from ..core.sheet_manifest import save_sidecar
 from ..models.dimensions import ReviewerMapping
-from .formatters import model_json
+from .formatters import dimension_change, model_json
 
 
 def run_dimensions(args):
     try:
-        check_files(args.source, limit=MAX_SOURCE)
+        check_files(args.source, args.issued, limit=MAX_SOURCE)
         check_files(args.mapping, args.verify)
+        if args.issued:
+            if args.delete or args.mapping:
+                raise ValueError(
+                    "An issued copy requires native links without mappings or deletions."
+                )
+            saved = read_evidence_json(args.verify) if args.verify else None
+            if args.verify and not isinstance(saved, dict):
+                raise ValueError("Choose a dimension receipt JSON object.")
+            delivery = replay_delivery(args.source, args.issued, args.edit, saved)
+            if args.output:
+                save_sidecar(delivery, args.output)
+            if args.json:
+                print(model_json(delivery))
+            else:
+                print(f"Verified {len(delivery.dimension_updates)} regenerated dimensions")
+                for update in delivery.dimension_updates:
+                    print(f"{update.layout} · {update.handle} · {dimension_change(update)}")
+            return 0
         digest = drawing_digest(args.source)
         doc = ezdxf.readfile(args.source)
         if digest != drawing_digest(args.source):
@@ -70,10 +89,9 @@ def add_dimensions_command(sub):
     parser.add_argument(
         "--delete", action="append", default=[], help="Proposed deletion handle (repeatable)"
     )
+    parser.add_argument("--issued", type=Path, help="Replay a regenerated DXF against the original")
     parser.add_argument("--mapping", type=Path, help="Explicit source-bound endpoint choices")
-    parser.add_argument(
-        "--verify", type=Path, help="Check saved review against this DXF and selection"
-    )
+    parser.add_argument("--verify", type=Path, help="Check saved review or issued receipt")
     parser.add_argument("--output", type=Path, help="New review JSON file")
     parser.add_argument("--json", action="store_true")
     parser.set_defaults(handler=run_dimensions)

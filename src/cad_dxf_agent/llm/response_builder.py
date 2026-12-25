@@ -417,6 +417,7 @@ class ResponseBuilder:
             operations=operations,
             risk_level=RiskLevel.NONE,
             data={
+                "dimension_drivers": result_dict.get("dimension_drivers", []),
                 "dimension_updates": result_dict.get("dimension_updates", []),
                 "apply_id": result_dict.get("apply_id"),
                 "preview_id": result_dict.get("preview_id"),

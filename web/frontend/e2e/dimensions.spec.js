@@ -1,8 +1,22 @@
 // @ts-check
 import { expect, test } from '@playwright/test';
+import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import DxfParser from 'dxf-viewer/src/parser/DxfParser.js';
+
+async function checkReceipt(page, info, sheet, dest, result, drivers) {
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save dimension receipt' }).click();
+  const file = info.outputPath('dimension-receipt.json');
+  await (await download).saveAs(file);
+  await info.attach('dimension-receipt.json', { path: file, contentType: 'application/json' });
+  const digest = async filename => createHash('sha256').update(await readFile(filename)).digest('hex');
+  expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
+    version: 1, source_sha256: await digest(sheet), output_sha256: await digest(dest),
+    drivers, dimension_updates: result.data.dimension_updates,
+  });
+}
 
 test('review a changed dimension beside an identical locked survey line',
   { tag: '@seeded-workstation' }, async ({ page }, info) => {
@@ -80,6 +94,7 @@ test('regenerate styled dimensions and reopen the approved DXF',
     const dest = info.outputPath('regenerated.dxf');
     await (await pending).saveAs(dest);
     await info.attach('regenerated.dxf', { path: dest, contentType: 'application/dxf' });
+    await checkReceipt(page, info, sheet, dest, receipt, ['31']);
     const doc = new DxfParser().parseSync(await readFile(dest, 'utf8'));
     const entity = handle => doc.entities.find(e => e.handle === handle);
     expect(entity('33')).toMatchObject({
@@ -184,6 +199,7 @@ for (const [name, units] of [['angles-mm', 'Millimeters'], ['angles-in', 'Inches
       const dest = info.outputPath(name + '-approved.dxf');
       await (await download).saveAs(dest);
       await info.attach(name + '-approved.dxf', { path: dest, contentType: 'application/dxf' });
+      await checkReceipt(page, info, sheet, dest, first, ['32', '33']);
       checkCurvedDrawing(await readFile(dest), true);
       for (const action of ['Undo', 'Redo']) {
         const restored = response(action.toLowerCase());

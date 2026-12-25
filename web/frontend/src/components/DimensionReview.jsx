@@ -75,3 +75,19 @@ export default function DimensionReview({ report, updates = [], blocked }) {
     </section>
   );
 }
+
+export function DimensionReceipt({ result }) {
+  if (!result?.output_path || !result.dimension_updates?.length) return null;
+  const { source_sha256, output_sha256, dimension_drivers: drivers, dimension_updates } = result;
+  const receipt = { version: 1, source_sha256, output_sha256, drivers, dimension_updates };
+  const save = () => saveBlob(
+    new Blob([JSON.stringify(receipt, null, 2)], { type: 'application/json' }),
+    'dimension-receipt.json',
+  );
+  return (
+    <div className="dimension-review__header text-sm">
+      <span>Verified dimensions {dimension_updates.map(update => update.handle).join(', ')}</span>
+      <button className="btn btn--ghost btn--sm" onClick={save}>Save dimension receipt</button>
+    </div>
+  );
+}

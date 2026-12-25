@@ -32,6 +32,15 @@ Run `python -m pytest tests/unit/test_issue_revision.py tests/unit/test_revision
 
 `core/dimension_regeneration.py` resolves endpoints after the entire approved batch. Keep pre-edit `dimension_report` evidence separate from proposed or delivered `dimension_updates`. Both `EditEngine` and `RevisionApplier` must verify the staged DXF, including any optional revision note, before publishing it. Run `python -m pytest tests/unit/test_dimension_regeneration.py --no-cov` from the root. In the seeded browser replay, check a blocked style mismatch on shop.dxf and independently read the approved 180 mm copy from styled.dxf. Detached or unsupported annotations still need review.
 
+For a saved dimension receipt, `core/dimension_delivery.py` rebuilds the expected
+changes from the actual DXF pair. The desktop worker rehearses a frozen selection
+via `EditPreviewBuilder`. `DrawingHistory` keeps the receipt with its saved copy.
+The browser exports the successful Apply result separately from its dependency
+preview. Run `python -m pytest tests/unit/test_dimension_delivery.py tests/gui/test_dimension_review.py --no-cov`
+with PySide6 and `QT_QPA_PLATFORM=offscreen`, then run the workstation dimension
+tests above. Check the [installed replay](README.md#check-dimensions-before-an-edit)
+against both original files.
+
 `core/dimension_forms.py` resolves the angular sector from the issued arc point and rays. The native measurement and renderer use radians, while reviewer values use degrees. Check ARC primitives and both arrow positions. Circle size changes arrive in `RevisionApplier` as attribute operations. Keep them in dependency discovery and the successful edit set. For center snaps, verify the forward handle, source reactor and circle geometry together. Use [the two-unit replay](tests/fixtures/revision/README.md#turn-a-line-and-resize-a-circle).
 
 ## External DXF references

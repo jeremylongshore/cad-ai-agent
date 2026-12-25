@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { fetchProfiles } from '../lib/api';
-import DimensionReview from './DimensionReview';
+import DimensionReview, { DimensionReceipt } from './DimensionReview';
 import PdfSource from './PdfSource';
 import DxfViewerComponent from './DxfViewerComponent';
 
@@ -826,6 +826,7 @@ export default function PreviewPanel({
               {structuredApplyResult.data?.warnings?.map((warning) => (
                 <p key={warning} role="status">{warning}</p>
               ))}
+              <DimensionReceipt result={structuredApplyResult.data} />
               {structuredApplyResult.data?.output_path && <EditedDownloads loading={loading} onDownload={onDownload} />}
             </div>
           )}

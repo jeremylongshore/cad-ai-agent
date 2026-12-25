@@ -44,6 +44,7 @@ class ApplyResult(BaseModel):
     preview_id: str = ""
     request_id: str = ""
     status: ApplyStatus = ApplyStatus.SUCCESS
+    dimension_drivers: list[str] = Field(default_factory=list)
     dimension_updates: list[DimensionUpdate] = Field(default_factory=list)
     action_results: list[ActionResult] = Field(default_factory=list)
     success_count: int = 0

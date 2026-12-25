@@ -174,6 +174,7 @@ class ApplyPipeline:
                             result.warnings.append(f"Revision note failed: {exc}")
                     engine.verify_delivery(staged)
                 result.output_path = str(output_path)
+                result.dimension_drivers = sorted(engine.dimension_drivers)
                 result.dimension_updates = engine.dimension_updates
             except Exception as exc:
                 logger.error("Save failed: %s", exc, exc_info=True)

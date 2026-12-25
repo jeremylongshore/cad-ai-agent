@@ -43,6 +43,7 @@ class EditEngine:
         self.doc = ezdxf.readfile(str(self.dxf_path))
         self.msp = self.doc.modelspace()
         self.rules = rules or RuleConfig()
+        self.dimension_drivers: set[str] = set()
         self.dimension_updates: list[DimensionUpdate] = []
         self._applied: list[AppliedChange] = []
 
@@ -102,6 +103,7 @@ class EditEngine:
             ]
             self._applied.extend(failed)
             return failed
+        self.dimension_drivers.update(h for row in rows for h in row.changed_sources)
         combined = {u.handle: u for u in self.dimension_updates}
         combined.update({u.handle: u for u in updates})
         self.dimension_updates = list(combined.values())

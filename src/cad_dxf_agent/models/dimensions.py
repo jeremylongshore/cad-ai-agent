@@ -94,3 +94,13 @@ class DimensionUpdate(Evidence):
     labels: list[str]
     before: float
     after: float
+
+
+class DimensionReceipt(Evidence):
+    """The native dependencies regenerated in one published edit."""
+
+    version: Literal[1] = 1
+    source_sha256: str
+    output_sha256: str
+    drivers: list[str] = Field(min_length=1)
+    dimension_updates: list[DimensionUpdate] = Field(min_length=1)
