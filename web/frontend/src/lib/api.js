@@ -51,7 +51,7 @@ async function request(path, options = {}) {
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    const libraryRequest = path.startsWith('/api/quantity-packets/') || path === '/api/pdf/changes' || path === '/api/sheet-matches' || path.startsWith('/api/documents/quantities') || path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
+    const libraryRequest = path.startsWith('/api/quantity-packets/') || path === '/api/pdf/changes' || path === '/api/xrefs' || path === '/api/sheet-matches' || path.startsWith('/api/documents/quantities') || path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
     const bundleUnavailable = path.startsWith('/api/revision/download?') && typeof body.detail === 'string' && body.detail.startsWith('No bundle available');
     const missingSession = !bundleUnavailable && !libraryRequest && (res.status === 404 || /not found/i.test(body.detail || ''));
     const detail = Array.isArray(body.detail) ? body.detail.map(item => item.msg).join(' · ') : body.detail?.message || body.detail;
@@ -443,6 +443,17 @@ export async function downloadPdfChangePacket(files, changeJson, withManifest) {
   body.append('saved_change', new Blob([changeJson], { type: 'application/json' }), 'change.json');
   const response = await request('/api/pdf/changes/packet' + (withManifest ? '?with_manifest=true' : ''), { method: 'POST', body, _timeout: UPLOAD_TIMEOUT_MS });
   return response.blob();
+}
+
+export async function checkReferences(archive, host, remaps, unloaded) {
+  const body = new FormData();
+  body.append('archive', archive);
+  body.append('host', host);
+  body.append('remaps', JSON.stringify(remaps));
+  body.append('unloaded', JSON.stringify(unloaded));
+  const response = await request('/api/xrefs', { method: 'POST', body, _timeout: 185000 });
+  const file = await response.blob();
+  return { file, report: JSON.parse(await file.text()) };
 }
 
 export async function matchSheetSets(before, after, pairs, savedReport, beforeLabels = [], afterLabels = []) {

@@ -16,6 +16,12 @@ The workstation stages uploads and constructs a `ReviewJob` in `core/review_jobs
 
 Run `python -m pytest tests/unit/test_review_operations.py tests/web/test_{review_worker,pdf_changes,pdf_redline,pdf_ruler,sheet_matches,document_compare}.py` in Bash. Replay the seeded workstation sheet, slab, redline and quantity cases. Compare the downloaded report or approved DXF with the installed CLI.
 
+## External DXF references
+
+`core/xref_files.py` confines lookups to an indexed directory or ZIP. Never resolve a drawing-supplied name against the process working directory. `core/xref_graph.py` caches sources separately from the active insertion ancestry. Apply native INSERT scales once, use the child's insertion base, and retain repeated placements. A cycle affects only its active path. `models/xrefs.py` defines the report and layout-specific gaps.
+
+The CLI takes an explicit root or archive. The authenticated `/api/xrefs` route accepts only a staged archive and runs the same resolver in a disposable worker. See `ReferenceCheck.jsx` for the review controls. Run `python -m pytest tests/unit/test_xrefs.py tests/web/test_xrefs.py` and replay [the seeded checks](tests/fixtures/revision/README.md#check-a-relocated-drawing-set). Host-only geometry consumers still need separate coverage checks.
+
 ## Quantity ZIP integrity
 
 `core/packet_manifest.py` defines the v1 inventory. `cli/packet.py` checks the archive before replay and publishes with an exclusive link. Keep the browser PDF reader in `web/frontend/src/lib/pdfChangePacket.js` aligned with the canonical UTF-8 JSON, sorted keys and members, compact separators and one final LF. DXF receipts use the Python reader. Check `python -m pytest tests/unit/test_packet_manifest.py tests/unit/test_pdf_quantity_change.py -k manifest` and the seeded DXF recipient and PDF slab Playwright journeys. [Handoff commands](README.md#check-every-file-in-a-quantity-packet)

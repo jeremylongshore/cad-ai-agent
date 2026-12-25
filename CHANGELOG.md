@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Include a file manifest in DXF and PDF quantity review ZIPs from the workstation or CLI. Recipients can check every attachment and still replay older reviews. Use `--require-manifest` when a sender promised an inventory.
 
+- Check nested DXF references in the workstation or with `cad-analyze xrefs`. Reopen the report after relocating a drawing set to verify original hashes, repeated placements and unresolved links. Host views and takeoff still exclude sidecar geometry.
+
 - Compare an original unitless DXF using a documented physical reference in the CLI or workstation. Saved reviews and CSVs retain the unit evidence for each drawing.
 
 - Reopen a saved manual registration in the workstation or CLI to locate another comment on the same PDF page and native DXF.

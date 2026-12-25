@@ -290,6 +290,7 @@ def build_parser() -> argparse.ArgumentParser:
     from .review_redline import add_redline_command
     from .review_takeoff import add_review_takeoff_command
     from .sheet_label import add_sheet_label_command
+    from .xrefs import add_xrefs_command
 
     backup = sub.add_parser(
         "backup-library", help="Back up the running local SQLite drawing library"
@@ -324,6 +325,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_redline_command(sub)
     add_review_takeoff_command(sub)
     add_sheet_label_command(sub)
+    add_xrefs_command(sub)
     return parser
 
 

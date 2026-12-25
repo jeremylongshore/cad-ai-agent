@@ -82,6 +82,7 @@ from cad_dxf_agent.core.pdf_markups import PageMarkups, read_page_markups  # noq
 from cad_dxf_agent.core.takeoff_comparison import SourceUnitConfirmation  # noqa: E402
 from cad_dxf_agent.core.takeoff_review import QuantityReview, ReviewAction  # noqa: E402
 from cad_dxf_agent.models.pdf_page import ReviewedLabel, SuggestedLabel  # noqa: E402
+from cad_dxf_agent.models.xrefs import ReferenceReport  # noqa: E402
 from cad_dxf_agent.otel import span as otel_span  # noqa: E402
 from cad_dxf_agent.settings import settings as cad_settings  # noqa: E402
 
@@ -127,6 +128,7 @@ from .revision_bundle import (  # noqa: E402
 from .session import Session, SessionManager  # noqa: E402
 from .sheet_matching import compare_sources  # noqa: E402
 from .workstation_uploads import MAX_UPLOAD_SIZE  # noqa: E402
+from .xrefs import inspect_set  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -465,6 +467,18 @@ def pdf_change_packet(
     except Exception:
         directory.cleanup()
         raise
+
+
+@app.post("/api/xrefs", response_model=ReferenceReport)
+def check_xrefs(
+    archive: UploadFile = File(...),
+    host: str = Form(..., max_length=1024),
+    remaps: str = Form("[]"),
+    unloaded: str = Form("[]"),
+    user: dict = Depends(get_user),
+) -> Response:
+    """Check nested DXF references without opening or saving a library document."""
+    return inspect_set(archive, host, remaps, unloaded)
 
 
 @app.post("/api/sheet-matches", response_model=SheetComparison)

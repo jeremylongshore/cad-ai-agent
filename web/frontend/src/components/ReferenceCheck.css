@@ -1,0 +1,19 @@
+.xref-pair, .xref-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2);
+  margin-block: var(--space-2);
+}
+.xref-pair label { min-width: 0; flex: 1 1 12rem; }
+.xref-summary {
+  border-inline-start: 3px solid var(--success, #288564);
+  padding: var(--space-1) var(--space-3);
+  background: var(--bg-secondary);
+}
+.xref-summary--incomplete { border-color: var(--warning, #c58220); }
+.xref-summary p, .xref-edges p { margin-block: var(--space-1); }
+.xref-edges { padding: 0; list-style: none; }
+.xref-edges li { padding-block: var(--space-2); border-bottom: 1px solid var(--border-default); }
+.xref-edges summary { cursor: pointer; color: var(--text-secondary); }
+.xref-edges code { word-break: break-all; }

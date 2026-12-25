@@ -5,6 +5,19 @@ Test corpus proving the deterministic revision workflow is correct and stable.
 Each fixture is a **master + revision DXF pair** that exercises the
 convert → align → diff → dry-run → apply → verify pipeline.
 
+## Check a relocated drawing set
+
+The synthetic `xrefs` ZIPs contain native DXFs. From an empty output directory, run `PYTHONHASHSEED=4 python /path/to/xrefs/build_set.py` with CPython 3.12.3 and ezdxf 1.4.4 to reproduce the fixtures. A different hash seed can change DXF class ordering and invalidate saved reports. In **Documents → Check DXF references**, enter `site.dxf`. Save the circular review, map the old survey path and save again. Switch to the repaired set, save the complete report and mark Survey unloaded. Save each report under the name used below.
+
+```bash
+cad-analyze xrefs site.dxf --archive circular.zip --verify circular.json
+cad-analyze xrefs site.dxf --archive circular.zip --remap 'C:\Issued\survey.dxf' survey/rail.dxf --verify remapped.json
+cad-analyze xrefs site.dxf --archive repaired.zip --verify repaired.json
+cad-analyze xrefs site.dxf --archive repaired.zip --unload site.dxf Survey --verify unloaded.json
+```
+
+Expect exit codes 1, 1, 0 and 1 with five, four, zero and one unresolved placements respectively. Unpack the repaired set in a new folder and repeat with `--root` in place of `--archive`. The frame is rotated 90 degrees and doubled. Its mirrored steel line runs from (90, 206) to (90, 198), while the directly placed line runs from (15, 18) to (19, 18). The survey shares the filename `rail.dxf` but has a different path, digest and locked layer. The nested survey overlay stays excluded.
+
 ## Directory Layout
 
 ```

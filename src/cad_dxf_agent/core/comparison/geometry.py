@@ -323,9 +323,8 @@ def _detect_xrefs_and_dynblocks(
         if block_record is None:
             continue
 
-        # Check xref flag (bit 4 = 0x04 in block flags)
         flags = block_record.dxf.get("flags", 0)
-        if flags & 4:  # BLK_XREF
+        if flags & (4 | 8):  # BLK_XREF or BLK_XREF_OVERLAY
             xref_blocks.add(block_layout.name)
 
         # Check for dynamic block (ACAD_ENHANCEDBLOCK in extension dict)

@@ -1,3 +1,4 @@
+import ReferenceCheck from './ReferenceCheck';
 import DxfReviewPacket from './DxfReviewPacket';
 import PdfChanges from './PdfChanges';
 import SheetMatches from './SheetMatches';
@@ -167,6 +168,7 @@ export default function DocumentLibrary({
         ))}
       </div>
 
+      <ReferenceCheck />
       <SheetMatches />
       <PdfChanges />
       <DxfReviewPacket />

@@ -64,7 +64,8 @@ This single-user setup runs on your computer with a local SQLite document librar
 | DXF files (2D) | DWG native editing; DWG import/export requires the separately installed ODA File Converter |
 | Model space + paper space layouts | |
 | LINE, LWPOLYLINE, TEXT, MTEXT, INSERT, CIRCLE, ARC | Dimension regeneration |
-| 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | Xrefs |
+| 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
+| [Check nested DXF references](#check-external-dxf-references) | Displaying or counting sidecar geometry in host views, comparisons and takeoff |
 | Compliance screening (ADA, IBC 2021, residential) | Title block revision table |
 | Health reports + quality metrics | |
 | Automated quantity takeoff | |
@@ -105,6 +106,31 @@ The manifest records the page label separately from the drawing sheet number. It
 the media and crop boxes, visible bounds, rotation, and PDF UserUnit. The six values in
 `to_display` map a source point to the visible page measured from the top left as
 `(a*x + c*y + e, b*x + d*y + f)` in page units. Real-world quantities require a calibrated scale.
+
+### Check external DXF references
+
+In **Documents → Check DXF references**, select a ZIP that preserves the project folders. Enter the host path inside the ZIP, such as `plans/site.dxf`, then choose **Check references**. This temporary check leaves the document library and current drawing alone. A complete report means all eligible links were resolved. The viewer, revision comparison and takeoff still use the host drawing alone.
+
+Use the installed CLI to inspect the same ZIP or a relocated project directory. The host path is relative to the supplied directory or archive. Save the review in a new file.
+
+```bash
+cad-analyze xrefs plans/site.dxf --archive project.zip --output links.json
+cad-analyze xrefs plans/site.dxf --root relocated-project --verify links.json
+```
+
+To replace an old absolute path, open the affected row, choose **Map recorded path**, enter the target's path in the ZIP and check again. The mapping applies to every occurrence of that recorded path. To declare an intentionally unloaded reference, choose **Mark block unloaded** on the resolved entry. The report flags affected quantities until the block is included again. Repeat the same decisions explicitly when verifying with the CLI.
+
+```bash
+cad-analyze xrefs plans/site.dxf --archive project.zip \
+  --remap 'C:\Issued\base.dxf' survey/base.dxf \
+  --unload plans/site.dxf Underlay --output reviewed-links.json
+```
+
+The check follows attachments in each linked model and includes direct overlays. It lists nested overlays as excluded. It stops a circular path at the returning insert, preserves valid siblings and records the exact loop. The report identifies the host layout, parent handles, array cells, original reference paths, source hashes and each resolved placement. Check recorded paths before sharing the JSON.
+
+Exit **0** means complete reference coverage. Exit **1** still gives a report with gaps, even on a successful replay. Do not issue quantities as complete for the listed layouts. Exit **2** means invalid input, a limit violation, a report mismatch or an output error. A missing file never falls back to a matching basename. Absolute paths require explicit remapping. A different unit system requires the corresponding uniform conversion in the native insert scale, which is applied once. Unknown or contradictory units require review.
+
+Use a dedicated project folder with regular DXF files. The check limits each DXF to 25 MiB, the ZIP and total bytes read from drawings to 100 MiB each, the index to 1,024 DXFs in 10,000 entries, and traversal to 100,000 insert cells, 10,000 reference records and 32 levels. Reference reports up to 25 MiB can be replayed. [Try the nested steel drawing set](tests/fixtures/revision/README.md#check-a-relocated-drawing-set)
 
 ### Drawing review limits
 
@@ -1269,7 +1295,7 @@ The web revision workflow is a 5-step wizard in the **Compare** tab:
 
 - **Different drawing units** — The comparator reads both DXF `$INSUNITS` headers and converts revision geometry and control points into master units. For example, to pair master X = 10 inches with revision X = 304.8 millimetres at Y = 0, enter `10,0:304.8,0`. If one drawing is unitless, set its actual units before comparison. If both are unitless, alignment uses raw coordinates. Python callers supplying native revision coordinates can set `AlignmentConfig(control_point_units="native", ...)`. The default for existing Python configurations is master-unit anchors.
 - **Partial revisions** — Revision contains only a subset of the drawing → alignment may fail. Use manual control points (`--control-points` in CLI, or the manual alignment UI in the web app).
-- **Xrefs and dynamic blocks** — Not yet supported. These are detected and skipped with a warning message.
+- **Xrefs and dynamic blocks** — Check DXF link coverage separately with [the reference report](#check-external-dxf-references). Ordinary comparisons use host geometry and warn about external inserts. Dynamic block behavior remains unsupported.
 
 ## Protected Layers
 
