@@ -10,7 +10,7 @@ import subprocess
 import sys
 from importlib.util import find_spec
 from pathlib import Path
-from typing import Annotated, Literal, Self
+from typing import Annotated, Literal, Self, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -111,7 +111,41 @@ class Inventory(_Record):
         return self
 
 
-def inventory(source: Path) -> Inventory:
+Point = tuple[float, float, float]
+Bounds = tuple[Point, Point]
+
+
+class Mesh(_Record):
+    step_id: StepId
+    bounds_m: Bounds | None
+    exclusion: Annotated[str, Field(min_length=1)] | None
+
+    @model_validator(mode="after")
+    def validate_bounds(self) -> Self:
+        if (self.bounds_m is None) == (self.exclusion is None):
+            raise ValueError("Expected either bounds or an exclusion")
+        if self.bounds_m:
+            low, high = self.bounds_m
+            if any(a > b for a, b in zip(low, high, strict=True)):
+                raise ValueError("Inverted IFC bounds")
+        return self
+
+
+class GeometryInventory(Inventory):
+    geometry: tuple[Mesh, ...]
+
+    @model_validator(mode="after")
+    def match_steps(self) -> Self:
+        steps = [item.step_id for item in self.elements]
+        if len(set(steps)) != len(steps) or [g.step_id for g in self.geometry] != steps:
+            raise ValueError("IFC mesh coverage differs from inventory")
+        return self
+
+
+Report = TypeVar("Report", bound=Inventory)
+
+
+def _read_model(source: Path, schema: type[Report], transform: Matrix | None) -> Report:
     if find_spec("ifcopenshell") is None:
         raise ValueError("Install the optional BIM backend with pip install 'cad-dxf-agent[bim]'")
     if not stat.S_ISREG(source.stat().st_mode):
@@ -120,9 +154,12 @@ def inventory(source: Path) -> Inventory:
         data = stream.read(worker.MAX_INPUT + 1)
     if not data or len(data) > worker.MAX_INPUT:
         raise ValueError("Expected a non-empty IFC file up to 32 MiB")
+    command = [sys.executable, "-I", worker.__file__]
+    if transform is not None:
+        command.append(json.dumps(transform, allow_nan=False))
     try:
         result = subprocess.run(  # noqa: S603 - fixed interpreter and packaged reader
-            [sys.executable, "-I", worker.__file__],
+            command,
             input=data,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -137,7 +174,7 @@ def inventory(source: Path) -> Inventory:
     if len(result.stdout) > worker.MAX_REPORT + 2:
         raise ValueError("IFC inventory exceeds 16 MiB")
     try:
-        report = Inventory.model_validate_json(result.stdout)
+        report = schema.model_validate_json(result.stdout)
     except ValidationError:
         try:
             failure = json.loads(result.stdout)
@@ -149,3 +186,11 @@ def inventory(source: Path) -> Inventory:
     if report.source_sha256 != hashlib.sha256(data).hexdigest():
         raise ValueError("IFC inventory source mismatch")
     return report
+
+
+def inventory(source: Path) -> Inventory:
+    return _read_model(source, Inventory, None)
+
+
+def geometry_inventory(source: Path, transform: Matrix) -> GeometryInventory:
+    return _read_model(source, GeometryInventory, transform)

@@ -2,19 +2,27 @@
 
 import sys
 from argparse import Namespace
+from collections.abc import Callable
+from pathlib import Path
+
+from pydantic import BaseModel
 
 from ..bim.inventory import inventory
 from ..core.sheet_manifest import new_text_output
 
 
 def run_ifc_inventory(args: Namespace) -> int:
+    return publish_ifc(args.output, lambda: inventory(args.source))
+
+
+def publish_ifc(output: Path | None, read: Callable[[], BaseModel]) -> int:
     try:
-        if args.output and args.output.suffix.lower() != ".json":
+        if output and output.suffix.lower() != ".json":
             raise ValueError("Choose a new .json destination")
-        report = inventory(args.source)
+        report = read()
         encoded = report.model_dump_json()
-        if args.output:
-            with new_text_output(args.output) as stream:
+        if output:
+            with new_text_output(output) as stream:
                 stream.write(encoded + "\n")
         else:
             sys.stdout.buffer.write(encoded.encode("utf-8") + b"\n")

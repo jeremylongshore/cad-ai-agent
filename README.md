@@ -601,6 +601,50 @@ escapes for non-ASCII text. Unsupported schemas, duplicate identities, parser
 diagnostics and invalid placements stop publication with exit code 2.
 The reader leaves existing files intact.
 
+### Align two IFC4 models and screen their bounding boxes
+
+Use the first model as the reference. Run `cad-analyze ifc-federate fixed.ifc moving.ifc`
+to inspect each file in its own local coordinates. Equal project names, units or
+GlobalIds alone cannot establish a shared origin. When you have checked the
+coordinate systems, propose `--shared-frame` or supply `--matrix` with three
+rows of four numbers. The last column is translation in metres. The other
+columns must form a rotation. Both models are converted to metres first.
+
+Try this example from the checkout with the BIM extra installed. The matrix
+turns the millimetre model 90 degrees about Z, then translates it by
+(6, −13, −0.5) metres. Neither source file is changed.
+
+```bash
+cad-analyze ifc-federate tests/fixtures/ifc/plant-m.ifc tests/fixtures/ifc/plant-mm.ifc \
+  --matrix 0 -1 0 6  1 0 0 -13  0 0 1 -0.5 --output preview.json
+```
+
+Inspect `preview.json`. The moving duct D1 should extend from (8.9, −3, 4.5)
+to (9.1, −1, 4.7) m in the reference frame. Verify the model hashes, axes,
+translation and exclusions. If those are correct, replace `REVIEWED_ID` below
+with the preview's `alignment_id` and repeat the operation.
+
+```bash
+cad-analyze ifc-federate tests/fixtures/ifc/plant-m.ifc tests/fixtures/ifc/plant-mm.ifc \
+  --matrix 0 -1 0 6  1 0 0 -13  0 0 1 -0.5 \
+  --confirm-alignment REVIEWED_ID --output candidates.json
+```
+
+Expect one candidate pairing reference beam B1 with moving duct D1.
+Each pair identifies both elements by file hash and GlobalId. A candidate
+means their mesh bounds overlap or approach within 0.0000001 m on each axis.
+It does **not** establish a solid clash or certify clearance. This screen
+uses tessellated geometry and does not evaluate solid intersections.
+
+Always check `status`. A missing or stale confirmation, invalid transform,
+empty model, excluded geometry or candidate overflow returns `review` with
+`candidate_count: null`. The command can successfully write a review report.
+If some elements lack bounds, a confirmed run lists candidates only for the
+available geometry. A result over 10,000 candidates withholds the whole list.
+The inventory limits apply to each file, with a two-million-vertex budget per
+model. Confirmation binds the ordered inputs, reported geometry, backend and
+transform. It records the operator's choice without authenticating a reviewer.
+
 ### Optional DWG support
 
 DWG import and export use the separately installed [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter). Install it on the computer that runs the CLI or desktop app. For browser users, the converter belongs on the API server. The [server image instructions](#host-the-browser-app-for-a-team) cover the optional ODA package.

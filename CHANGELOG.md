@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Preview a shared frame or rigid transform between two IFC4 models with `cad-analyze ifc-federate`. Confirm the alignment to list bounding-box candidates and identify elements missing from the screen.
+
 - Inspect a local IFC4 project with `cad-analyze ifc-inventory`. Find each element by model hash and GlobalId, check its storey, properties and placement in metres, and see which records need review.
 
 - Run `cad-analyze ifc-example` with the optional BIM extra to verify a 400 mm duct penetration and its cleared revision. Export the three bundled IFC4 models and a source-linked JSON report for independent inspection.

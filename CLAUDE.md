@@ -159,6 +159,11 @@ Install with `python -m pip install ".[dev,bim]"` and run
 `python -m pytest -k "ifc or bcf" --no-cov`. The installed wheel matrix in
 `.github/workflows/ifc-example.yml` also exercises the base installation.
 
+`ifc-federate` reuses the inventory worker to transform Body vertices in
+metres. The parent checks the ordered alignment preview and uses a 3D
+spatial index for candidate selection. Preserve null totals on review.
+[Federation walkthrough](README.md#align-two-ifc4-models-and-screen-their-bounding-boxes)
+
 ### Source Layout
 
 ```

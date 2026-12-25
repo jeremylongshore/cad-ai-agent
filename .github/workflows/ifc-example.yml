@@ -1,4 +1,4 @@
-name: IFC4 example and inventory
+name: IFC4 example, inventory and federation
 on:
   pull_request:
     paths:
@@ -55,4 +55,4 @@ jobs:
           test ! -e denied.json
           python -m pip install --only-binary=ifcopenshell "$GITHUB_WORKSPACE/${wheels[0]}[bim]" ifcclash==0.9.0 pytest
           python -I "$GITHUB_WORKSPACE/scripts/verify_ifc_example.py"
-          python -I -m pytest "$GITHUB_WORKSPACE/tests/unit/test_ifc_inventory.py" -q
+          python -I -m pytest "$GITHUB_WORKSPACE/tests/unit/test_ifc_inventory.py" "$GITHUB_WORKSPACE/tests/unit/test_ifc_federation.py" -q

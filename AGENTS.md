@@ -28,6 +28,11 @@ an independent viewer. Check two elements, the source hash and GlobalIds,
 the rotated Level 2 beam at (9, −2, 4.5) m and duct at (11, −3, 5) m.
 Verify missing support, duplicate identities and cyclic placement refusals.
 
+For IFC4 federation, follow the [plant alignment example](README.md#align-two-ifc4-models-and-screen-their-bounding-boxes).
+Compare the transformed mesh bounds with an independent geometry reader.
+Check the B1 and D1 candidate, a stale confirmation, missing Body geometry,
+touching faces and the raised duct. Keep solid decisions separate.
+
 Record the design, dependencies and acceptance checks in Beads before changing a module.
 Implement on a feature branch. Explain the user-visible change, rationale and verification
 in the commit and PR. Run repo-sweep after each module, record its findings in Beads, and

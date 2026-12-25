@@ -14,6 +14,7 @@ from typing import Any
 MAX_INPUT = 32 * 1024**2
 MAX_REPORT = 16 * 1024**2
 MAX_ELEMENTS = 10_000
+MAX_VERTICES = 2_000_000
 MAX_DEPTH = 64
 UNITS = {None: ("m", 1.0), "MILLI": ("mm", 0.001), "CENTI": ("cm", 0.01)}
 
@@ -190,7 +191,58 @@ def describe(element, project, digest, scale, np):
     }
 
 
-def read_inventory(data: bytes) -> dict:
+def mesh_bounds(model, rows, transform, backend, np):
+    """Measure Body meshes in SI world coordinates inside the existing process limits."""
+    geom = import_module("ifcopenshell.geom")
+    settings = geom.settings()
+    settings.set(settings.USE_WORLD_COORDS, True)
+    settings.set("context-identifiers", ["Body"])
+    matrix = np.array(transform, dtype=float)
+    remaining = MAX_VERTICES
+    results = []
+    for row in rows:
+        element = model.by_id(row["step_id"])
+        reason = None
+        bounds = None
+        if element.is_a("IfcFeatureElementSubtraction"):
+            reason = "Subtraction feature"
+        elif not row["placement"] or "No path to project" in row["review"]:
+            reason = "Unavailable project placement"
+        elif "Missing Body representation" in row["review"]:
+            reason = "Missing Body representation"
+        elif remaining <= 0:
+            reason = "Model vertex budget exhausted"
+        else:
+            try:
+                shape = geom.create_shape(settings, element)
+            except RuntimeError:
+                shape = None
+            diagnostics = backend.get_log()
+            if shape is None:
+                reason = "Body tessellation unavailable"
+            elif shape.id != element.id() or shape.guid != element.GlobalId:
+                raise InventoryError("Geometry identity differs from IFC inventory")
+            elif "[error]" in diagnostics.lower():
+                reason = "Geometry backend reported an error"
+            else:
+                # Borrow the mesh buffer only while its native shape is alive.
+                vertices = np.frombuffer(shape.geometry.verts_buffer, dtype=np.float64)
+                remaining -= vertices.size // 3
+                if remaining < 0:
+                    reason = "Model vertex budget exhausted"
+                elif not vertices.size or vertices.size % 3 or not shape.geometry.faces_buffer:
+                    reason = "Body has no triangulated surface"
+                else:
+                    points = vertices.reshape(-1, 3) @ matrix[:, :3].T + matrix[:, 3]
+                    if not np.isfinite(points).all():
+                        reason = "Non-finite geometry"
+                    else:
+                        bounds = [points.min(axis=0).tolist(), points.max(axis=0).tolist()]
+        results.append({"step_id": element.id(), "bounds_m": bounds, "exclusion": reason})
+    return results
+
+
+def read_inventory(data: bytes, *, transform=None) -> dict:
     if not data or len(data) > MAX_INPUT:
         raise InventoryError("Expected a non-empty IFC file up to 32 MiB")
     if not data.strip().endswith(b"END-ISO-10303-21;") or b"\x00" in data:
@@ -234,7 +286,7 @@ def read_inventory(data: bytes) -> dict:
     if backend.get_log():
         raise InventoryError("IFC parser reported incomplete records")
     flagged = sum(bool(row["review"]) for row in rows)
-    return {
+    report = {
         "schema_version": 1,
         "schema_id": "IFC4",
         "source_sha256": digest,
@@ -246,6 +298,9 @@ def read_inventory(data: bytes) -> dict:
         "review_count": flagged,
         "elements": rows,
     }
+    if transform is not None:
+        report["geometry"] = mesh_bounds(model, rows, transform, backend, np)
+    return report
 
 
 def main():
@@ -256,7 +311,8 @@ def main():
         if soft == resource.RLIM_INFINITY or soft > 2 * 1024**3:
             resource.setrlimit(resource.RLIMIT_AS, (2 * 1024**3, hard))
     try:
-        report = read_inventory(sys.stdin.buffer.read(MAX_INPUT + 1))
+        transform = json.loads(sys.argv[1]) if len(sys.argv) == 2 else None
+        report = read_inventory(sys.stdin.buffer.read(MAX_INPUT + 1), transform=transform)
         encoded = json.dumps(report, allow_nan=False)
         if len(encoded) > MAX_REPORT:
             raise InventoryError("Inventory exceeds 16 MiB")
