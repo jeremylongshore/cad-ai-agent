@@ -18,6 +18,7 @@ from shapely.geometry import LineString, Polygon, box
 
 from ..models.cad_schema import DrawingUnit
 from ..models.pdf_page import PageFrame, Point, PositiveLength, Rectangle, Segment
+from .image_setup import image_setup
 from .sheet_manifest import drawing_snapshot
 from .units import conversion_factor
 
@@ -235,7 +236,9 @@ def open_pdf_page(source: Path, number: int):
     try:
         import pypdfium2 as pdfium
     except ImportError as exc:
-        raise ValueError("PDF measurement requires the convert extra") from exc
+        raise ValueError(
+            "PDF measurement requires the convert extra. " + image_setup("convert")
+        ) from exc
     if number < 1:
         raise ValueError("page numbers start at 1")
     if source.suffix.lower() != ".pdf":

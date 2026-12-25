@@ -7,6 +7,7 @@ from argparse import Namespace
 from contextlib import closing
 from pathlib import Path
 
+from ..core.image_setup import image_setup
 from ..core.pdf_measure import (
     UNITS,
     AreaMeasurement,
@@ -69,7 +70,9 @@ def pick_pdf_points(
     try:
         import matplotlib.pyplot as plt
     except ImportError as exc:
-        raise ValueError("point picking requires the draw extra and a desktop display") from exc
+        raise ValueError(
+            "point picking requires the draw extra and a desktop display. " + image_setup("draw")
+        ) from exc
     fig, ax = plt.subplots(figsize=(10, 8))
     try:
         if not fig.canvas.required_interactive_framework:
