@@ -28,6 +28,22 @@ measure 180 mm. The first prints 180 with arrows at (0,15) and (180,15), while 6
 prints FIELD. The locked survey dimension 48 stays at 120 mm. Compare aligned 7E
 on shop (source 7D) with 7A on styled (source 79).
 
+## Turn a line and resize a circle
+
+Run `TARGET=workstation npx playwright test dimensions.spec.js` in `web/frontend`
+against the compiled workstation. The synthetic controls in `dimensions/angles-mm.dxf`
+and `dimensions/angles-in.dxf` use the same drawing coordinates in different units.
+The generator `dimensions/build_curved.py` uses the native association writer in
+`build_sheet.py`. Rebuilding either DXF changes its source hash.
+
+Use the [angle and circle edit](../../../README.md#check-dimensions-before-an-edit).
+Check the printed 60° on 35 and FIELD on 4C, both measuring π/3 radians in the DXF.
+Radius 5E and diameter 6B should print R30 and Ø60. Check the source masks 15, 7,
+2 and 2, the circle center at (90,0) and locked neighbor 34. Interrupt the first
+Apply response. Retry should preserve the edited geometry and four dimension blocks.
+Undo restores π/2 radians and a radius of 20. Reject the stale approval and Redo
+to verify both angular arrows and the two diameter endpoints in the active file.
+
 ## Reopen a portable set
 
 The synthetic `xrefs/project.zip` adds an editable host line and two files that must stay out of the delivery. Check `site.dxf`, save the set, reopen the library and use **Review set** to download the original. Open the host card and approve `move 3E by (3, -2)`. Under **Info → Review set**, verify the saved revision and download it. Reopen each ZIP in a new folder.

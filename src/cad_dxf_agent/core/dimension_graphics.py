@@ -13,6 +13,7 @@ MAX_CHECKS = 256
 MAX_PRIMITIVES = 128
 _NAMES = {
     "LINE": "lines",
+    "ARC": "arcs",
     "INSERT": "arrows",
     "MTEXT": "labels",
     "TEXT": "labels",

@@ -8,6 +8,10 @@ from ezdxf.lldxf.extendedtags import ExtendedTags
 
 
 def associate(doc, dim, line):
+    attach(doc, dim, 3, [(line, 1, line.dxf.start), (line, 1, line.dxf.end)])
+
+
+def attach(doc, dim, flags, references):
     extension = dim.new_extension_dict()
     owner = extension.dictionary.dxf.handle
     handle = doc.entitydb.next_handle()
@@ -20,16 +24,16 @@ def associate(doc, dim, line):
         (330, owner),
         (100, "AcDbDimAssoc"),
         (330, dim.dxf.handle),
-        (90, 3),
+        (90, flags),
         (70, 0),
         (71, 0),
     ]
-    for point in (line.dxf.start, line.dxf.end):
+    for source, snap, point in references:
         tags.extend(
             [
                 (1, "AcDbOsnapPointRef"),
-                (72, 1),
-                (331, line.dxf.handle),
+                (72, snap),
+                (331, source.dxf.handle),
                 (73, 2),
                 (91, 0),
                 (40, 0.0),
@@ -44,7 +48,7 @@ def associate(doc, dim, line):
     doc.entitydb.add(obj)
     doc.objects.add_object(obj)
     extension["ACAD_DIMASSOC"] = obj
-    for entity in (dim, line):
+    for entity in (dim, *dict.fromkeys(source for source, _, _ in references)):
         entity.append_reactor_handle(handle)
 
 

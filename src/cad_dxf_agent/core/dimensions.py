@@ -7,6 +7,7 @@ from ezdxf.math import Vec3
 from ezdxf.units import unit_name
 
 from ..models.dimensions import DimensionReport, DimensionRow, Impact, Relation, ReviewerMapping
+from .dimension_forms import ANGULAR, CIRCULAR, LINE_POINTS
 from .dimension_graphics import MAX_CHECKS, check_graphics
 from .dimension_links import attached_handle, endpoint_matches, index_links, inspect_link
 
@@ -36,24 +37,42 @@ def _style(dim, review):
         return None, None, None
 
 
-def _row(doc, layout, dim, records, owners, changes, deleted, choice) -> DimensionRow:
+def definition_points(dim):
+    return {
+        key: tuple(dim.dxf.get(key))
+        for key in ("defpoint", "defpoint2", "defpoint3", "defpoint4", "defpoint5")
+        if dim.dxf.hasattr(key)
+    }
+
+
+def _row(doc, layout, dim, records, owners, reactors, changes, deleted, choice) -> DimensionRow:
     handle = dim.dxf.handle
     attached = attached_handle(dim)
     keys = list(owners.get(handle, []))
     if attached and attached not in keys:
         keys.append(attached)
     links = [inspect_link(doc, dim, key, attached, records.get(key, [])) for key in keys]
+    for link in links:
+        unexpected = reactors.get(link.handle, set()).difference(link.sources)
+        if unexpected:
+            link.sources.extend(sorted(unexpected))
+            link.issues.append("Source reactor disagrees with association")
     review = [issue for link in links for issue in link.issues]
     sources = {source for link in links for source in link.sources}
-    points = {
-        key: tuple(dim.dxf.get(key))
-        for key in ("defpoint", "defpoint2", "defpoint3", "defpoint4", "defpoint5")
-        if dim.dxf.hasattr(key)
-    }
+    points = definition_points(dim)
     kind = _KINDS.get(dim.dimtype, dim.dxftype())
-    supported = dim.dxftype() == "DIMENSION" and dim.dimtype in {0, 1}
+    supported = dim.dxftype() == "DIMENSION" and (
+        dim.dimtype in LINE_POINTS or dim.dimtype in CIRCULAR
+    )
+    if dim.dimtype in ANGULAR | CIRCULAR:
+        expected = "LINE" if dim.dimtype in ANGULAR else "CIRCLE"
+        if dim.dxf.dimtype & 128 or any(
+            (source := doc.entitydb.get(h)) is not None and source.dxftype() != expected
+            for h in sources
+        ):
+            supported = False
     if not supported:
-        review.append(f"Unsupported {kind} dimension")
+        review.insert(0, f"Unsupported {kind} dimension")
     relation: Relation
     impact: Impact
     if not links:
@@ -70,7 +89,12 @@ def _row(doc, layout, dim, records, owners, changes, deleted, choice) -> Dimensi
         relation = "linked"
 
     if choice:
-        if not supported or relation == "linked" or choice.layout != layout:
+        if (
+            not supported
+            or dim.dimtype not in {0, 1}
+            or relation == "linked"
+            or choice.layout != layout
+        ):
             raise ValueError(f"Invalid mapping for dimension {handle}.")
         for i, pick in enumerate(choice.points, 2):
             point = dim.dxf.get(f"defpoint{i}")
@@ -139,7 +163,7 @@ def inspect_dimensions(
     choices = {c.dimension: c for c in mapping.choices} if mapping else {}
     if mapping and len(choices) != len(mapping.choices):
         raise ValueError("Choose only one mapping per dimension.")
-    records, owners = index_links(doc)
+    records, owners, reactors = index_links(doc)
     rows = [
         _row(
             doc,
@@ -147,6 +171,7 @@ def inspect_dimensions(
             dim,
             records,
             owners,
+            reactors,
             changes,
             removals,
             choices.pop(dim.dxf.handle, None),

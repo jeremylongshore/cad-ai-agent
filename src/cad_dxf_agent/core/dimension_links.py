@@ -2,12 +2,13 @@
 
 from collections import defaultdict
 
-from ezdxf.entities import Dimension, Line
+from ezdxf.entities import Circle, Dimension, Line
 from ezdxf.entities.dxfentity import DXFTagStorage
 from ezdxf.lldxf.tags import Tags
 from ezdxf.math import Vec3
 
 from ..models.dimensions import Association, Endpoint
+from .dimension_forms import ANGULAR, CIRCULAR, EPS, LINE_POINTS, native_measurement, spoke
 
 
 def index_links(doc):
@@ -22,7 +23,18 @@ def index_links(doc):
         records[obj.dxf.handle] = tags
         for target in {value for code, value in tags if code == 330}:
             owners[target].append(obj.dxf.handle)
-    return records, owners
+    # A corrupt single-point reference can name a different object while
+    # the original source still points back to this record. Retain both
+    # handles for review, never use the backlink to repair a forward pick.
+    reactors = defaultdict(set)
+    if records:
+        for layout in doc.layouts:
+            for entity in layout:
+                if not isinstance(entity, Dimension) and entity.reactors:
+                    for key in entity.get_reactors():
+                        if key in records:
+                            reactors[key].add(entity.dxf.handle)
+    return records, owners, reactors
 
 
 def attached_handle(dim: Dimension) -> str | None:
@@ -46,6 +58,25 @@ def endpoint_matches(doc, dim, point, handle):
     ]
 
 
+def _circle_pick(doc, dim, source, point):
+    circle = doc.entitydb.get(source)
+    if (
+        not isinstance(circle, Circle)
+        or circle.dxftype() != "CIRCLE"
+        or circle.dxf.owner != dim.dxf.owner
+        or circle.dxf.extrusion != Vec3(0, 0, 1)
+    ):
+        raise ValueError("Expected one planar CIRCLE on this layout")
+    center, arm = spoke(dim)
+    if (
+        circle.dxf.center.distance(point) > EPS
+        or center.distance(circle.dxf.center) > EPS
+        or abs(arm.magnitude - circle.dxf.radius) > EPS
+    ):
+        raise ValueError("Circle center or radius disagrees with dimension")
+    return Endpoint(handle=source, endpoint="center")
+
+
 def inspect_link(doc, dim, handle, attached, tags) -> Association:
     """DXF DIMASSOC, groups 90 (point mask), 1 (start reference), 72 and 331."""
 
@@ -62,7 +93,11 @@ def inspect_link(doc, dim, handle, attached, tags) -> Association:
         issues.append("Wrong extension dictionary")
     if any(doc.entitydb.get(source) is None for source in sources):
         issues.append("Missing source geometry")
-    if dim.dimtype not in {0, 1} or dim.dxftype() != "DIMENSION":
+    if (
+        dim.dimtype not in LINE_POINTS
+        and dim.dimtype not in CIRCULAR
+        or dim.dxftype() != "DIMENSION"
+    ):
         return Association(
             handle=handle,
             flags=flags[0] if len(flags) == 1 else None,
@@ -73,38 +108,76 @@ def inspect_link(doc, dim, handle, attached, tags) -> Association:
         )
     if handle not in dim.get_reactors():
         issues.append("Dimension is missing its association reactor")
-    if flags != [3]:
-        issues.append("Expected two associated extension points")
+    circular = dim.dimtype in CIRCULAR
+    fields = LINE_POINTS.get(dim.dimtype, ())
+    size = 1 if circular else len(fields)
+    expected_flags = 2 if circular else (1 << size) - 1
+    if flags != [expected_flags]:
+        issues.append("Unexpected association point mask")
     if any(values(70)) or any(values(71)):
         issues.append("Cross-space or rotated association mode")
     if any(values(301) + values(302)) or values(332) or any(values(75)):
         issues.append("External, intersecting or chained reference")
     starts = [i for i, (code, _) in enumerate(tags) if code == 1]
-    if values(1) != ["AcDbOsnapPointRef"] * 2 or len(sources) != 2 or len(values(72)) != 2:
+    if (
+        values(1) != ["AcDbOsnapPointRef"] * size
+        or len(sources) != size
+        or len(values(72)) != size
+        or len(values(10)) != size
+    ):
         issues.append("Incomplete or multiple point references")
     else:
         for index, start in enumerate(starts):
-            group = tags[start : starts[1] if index == 0 else None]
+            group = tags[start : starts[index + 1] if index + 1 < size else None]
             handles = [v for c, v in group if c == 331]
             snaps = [v for c, v in group if c == 72]
-            if len(handles) != 1 or snaps not in ([1], [13]):
-                issues.append("Unsupported snap or nested source")
-                continue
-            point = dim.dxf.get(f"defpoint{index + 2}")
-            if point is None:
-                issues.append("Missing definition point")
+            if len(handles) != 1 or any(v for c, v in group if c == 91):
+                issues.append("Unsupported nested source")
                 continue
             snaps_at = [Vec3(v) for c, v in group if c == 10]
-            if len(snaps_at) != 1 or snaps_at[0].distance(point) > 1e-8:
-                issues.append("Stored snap disagrees with definition point")
+            if len(snaps_at) != 1:
+                issues.append("Missing or repeated snap location")
                 continue
-            matches = endpoint_matches(doc, dim, point, handles[0])
-            if len(matches) != 1 or (snaps == [13] and matches[0].endpoint != "start"):
-                issues.append("Expected one matching LINE endpoint on this layout")
-                continue
-            if handle not in doc.entitydb[handles[0]].get_reactors():
+            if circular:
+                if snaps != [3]:
+                    issues.append("Expected circle center snap")
+                    continue
+                try:
+                    pick = _circle_pick(doc, dim, handles[0], snaps_at[0])
+                except ValueError as exc:
+                    issues.append(str(exc))
+                    continue
+            else:
+                point = dim.dxf.get(fields[index])
+                if point is None or snaps_at[0].distance(point) > EPS:
+                    issues.append("Stored snap disagrees with definition point")
+                    continue
+                matches = endpoint_matches(doc, dim, point, handles[0])
+                if (
+                    len(matches) != 1
+                    or snaps not in ([1], [13])
+                    or (snaps == [13] and matches[0].endpoint != "start")
+                ):
+                    issues.append("Expected one matching LINE endpoint on this layout")
+                    continue
+                pick = matches[0]
+            if handle not in doc.entitydb[pick.handle].get_reactors():
                 issues.append("Source is missing its association reactor")
-            endpoints.append(matches[0])
+            endpoints.append(pick)
+    if not issues and dim.dimtype in ANGULAR:
+        if dim.dimtype == 2 and (
+            sources[0] != sources[1] or sources[2] != sources[3] or sources[0] == sources[2]
+        ):
+            issues.append("Expected two distinct LINE pairs")
+        if dim.dimtype == 5 and len({(e.handle, e.endpoint) for e in endpoints}) != 3:
+            issues.append("Expected three distinct angular picks")
+    if not issues and dim.dimtype in ANGULAR | CIRCULAR:
+        try:
+            measured = native_measurement(dim)
+            if abs(dim.dxf.get("actual_measurement", measured) - measured) > EPS:
+                issues.append("Stored measurement disagrees with geometry")
+        except ValueError as exc:
+            issues.append(str(exc))
     if len(endpoints) == 2 and endpoints[0] == endpoints[1]:
         issues.append("Coincident extension points")
     return Association(

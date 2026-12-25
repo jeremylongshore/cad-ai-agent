@@ -6,6 +6,8 @@ This project uses **bd** (beads) for issue tracking. Run `bd prime` to load the 
 
 For dimension dependencies, use the [coincident source control](tests/fixtures/revision/README.md#check-coincident-dimension-sources). Compare the workstation export with `cad-analyze dimensions` against the original file and selected handle. Check the locked neighbor, manual text, detached detail, aligned deletion, bad mapping and mismatched report. Verify that a move on shop.dxf blocks approval on style drift. On styled.dxf, scale 31 by 1.5 about the origin, approve and reopen the download in the independent workstation parser. Check 180 mm, FIELD, the two arrows and the locked 120 mm survey control. Run `python -m pytest tests/unit/test_dimension_regeneration.py --no-cov` for the rotated aligned dimension, inch and metric controls and rollback during a second render.
 
+For angular and circular dimensions, run `python -m pytest tests/unit/test_dimension_curves.py --no-cov` and the [inch and metric browser replay](tests/fixtures/revision/README.md#turn-a-line-and-resize-a-circle). Reopen each delivery and both history states. Verify the angle sector and arrows, R30, Ø60, FIELD, the unchanged survey and the stored radians. Include a revision with only a radius change and a circle whose association names another source.
+
 For drawing picks, upload an approved mirrored DXF, click the visible endpoint and check the old object-coordinate location misses. Check a tilted native arc against the rendered pixels, partial-ellipse bounds and a paper-space bulged path.
 
 When changing native edit review, compare a mirrored arc with the downloaded DXF. Verify world center, start, end and elevation on a tilted sheet, and click the review row to check the viewer focus.

@@ -22,6 +22,8 @@ Run `python -m pytest tests/unit/test_review_operations.py tests/web/test_{revie
 
 `core/dimension_regeneration.py` resolves endpoints after the entire approved batch. Keep pre-edit `dimension_report` evidence separate from proposed or delivered `dimension_updates`. Both `EditEngine` and `RevisionApplier` must verify the staged DXF, including any optional revision note, before publishing it. Run `python -m pytest tests/unit/test_dimension_regeneration.py --no-cov` from the root. In the seeded browser replay, check a blocked style mismatch on shop.dxf and independently read the approved 180 mm copy from styled.dxf. Detached or unsupported annotations still need review.
 
+`core/dimension_forms.py` resolves the angular sector from the issued arc point and rays. The native measurement and renderer use radians, while reviewer values use degrees. Check ARC primitives and both arrow positions. Circle size changes arrive in `RevisionApplier` as attribute operations. Keep them in dependency discovery and the successful edit set. For center snaps, verify the forward handle, source reactor and circle geometry together. Use [the two-unit replay](tests/fixtures/revision/README.md#turn-a-line-and-resize-a-circle).
+
 ## External DXF references
 
 `core/xref_files.py` confines lookups to an indexed directory or ZIP. Never resolve a drawing-supplied name against the process working directory. `core/xref_graph.py` caches sources separately from the active insertion ancestry. Apply native INSERT scales once, use the child's insertion base, and retain repeated placements. A cycle affects only its active path. `models/xrefs.py` defines the report and layout-specific gaps.

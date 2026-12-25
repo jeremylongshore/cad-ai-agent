@@ -29,7 +29,13 @@ from ...models.comparison_schema import (
 )
 from ...models.config_schema import RuleConfig
 from ...settings import settings
-from ..dimension_regeneration import DimensionError, affected, regenerate, validate_drivers
+from ..dimension_regeneration import (
+    DimensionError,
+    affected,
+    orphaned_drivers,
+    regenerate,
+    validate_drivers,
+)
 from ..dimensions import inspect_dimensions
 from .annotations import COLUMN_FIELDS, MTEXT_FIELDS, STYLE_FIELDS, TEXT_FIELDS, style_data
 from .appearance import (
@@ -57,6 +63,24 @@ _OP_ORDER = {
     RevisionOpType.DELETE: 4,
     RevisionOpType.ADD: 5,
 }
+
+
+def _changes_geometry(op: RevisionOp) -> bool:
+    # The comparison engine emits a radius-only change as MODIFY_ATTRIBUTES.
+    if op.op_type == RevisionOpType.MODIFY_ATTRIBUTES:
+        return bool(
+            op.forward.keys()
+            & {
+                "radius",
+                "center",
+                "start",
+                "end",
+                "extrusion",
+                "start_angle",
+                "end_angle",
+            }
+        )
+    return op.op_type in {RevisionOpType.MOVE, RevisionOpType.MODIFY_GEOMETRY}
 
 
 class RevisionApplier:
@@ -98,25 +122,23 @@ class RevisionApplier:
             if op.op_id in approved_ids
             and not approval_error(op, statuses[op.op_id], approval_set.config)
         ]
-        edits = {
-            op.target_handle
-            for op in selected
-            if op.op_type in {RevisionOpType.MOVE, RevisionOpType.MODIFY_GEOMETRY}
-        }
+        geometric_ids = {op.op_id for op in selected if _changes_geometry(op)}
+        edits = {op.target_handle for op in selected if op.op_id in geometric_ids}
         deleted = {op.target_handle for op in selected if op.op_type == RevisionOpType.DELETE}
-        rows = (
-            affected(inspect_dimensions(self.doc, "", edited=edits, deleted=deleted))
-            if edits or deleted
-            else []
-        )
-        drivers = {h for row in rows for h in row.changed_sources}
+        rows = []
+        orphans: set[str] = set()
+        if edits or deleted:
+            report = inspect_dimensions(self.doc, "", edited=edits, deleted=deleted)
+            rows = affected(report)
+            orphans = orphaned_drivers(self.doc, report)
+        drivers = orphans | {h for row in rows for h in row.changed_sources}
         linked_ops = {op.op_id for op in selected if op.target_handle in drivers}
         blocked = None
         originals = {}
-        if rows:
+        if rows or orphans:
             try:
                 validate_drivers(
-                    self.doc, rows, RuleConfig(protected_layers=settings.protected_layers)
+                    self.doc, rows, RuleConfig(protected_layers=settings.protected_layers), orphans
                 )
                 for h in drivers:
                     entity = self.doc.entitydb[h]
@@ -155,9 +177,7 @@ class RevisionApplier:
         changed = {
             r.entity_handle
             for r in applied
-            if r.op_id in linked_ops
-            and r.success
-            and r.op_type in {RevisionOpType.MODIFY_GEOMETRY, RevisionOpType.MOVE}
+            if r.op_id in linked_ops and r.success and r.op_id in geometric_ids
         }
         if changed:
             try:

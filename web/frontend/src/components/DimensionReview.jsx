@@ -1,6 +1,17 @@
 import { useState } from 'react';
 import { saveBlob } from '../lib/api';
 
+function Measurement({ update, units }) {
+  const degrees = update.measurement_unit === 'degrees';
+  const format = value => degrees ? Number(value.toPrecision(12)) + '°' : value;
+  const label = update.labels.join(' ').replace(/%%c/gi, 'Ø');
+  return (
+    <div>
+      {format(update.before)} → {format(update.after)}{degrees ? '' : ' ' + units} · Prints “{label}”
+    </div>
+  );
+}
+
 function DimensionGroup({ label, group, units }) {
   const [limit, setLimit] = useState(20);
   if (!group.length) return null;
@@ -16,11 +27,7 @@ function DimensionGroup({ label, group, units }) {
             </div>
           </div>
           <div>
-            {row.update && (
-              <div>
-                {row.update.before} → {row.update.after} {units} · Prints “{row.update.labels.join(' ')}”
-              </div>
-            )}
+            {row.update && <Measurement update={row.update} units={units} />}
             {row.review.filter(note => !row.update || !note.startsWith('Source will change.')).map(note => <div key={note}>{note}</div>)}
             {row.text && row.text !== '<>' && <div>Label “{row.text}”</div>}
           </div>

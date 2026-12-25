@@ -25,6 +25,7 @@ from .dimension_regeneration import (
     DimensionError,
     affected,
     edit_dependencies,
+    orphaned_drivers,
     regenerate,
     validate_drivers,
 )
@@ -158,6 +159,7 @@ class EditPreviewBuilder:
         dimensions = edit_dependencies(
             engine.doc, changeset, plan.source_sha256 or drawing_digest(source_path)
         )
+        orphans = orphaned_drivers(engine.doc, dimensions)
         if dimensions.dimensions or dimensions.unassigned_associations:
             report.dimension_report = dimensions
         previews = []
@@ -190,12 +192,12 @@ class EditPreviewBuilder:
                 preview.before_state.update(before)
                 preview.after_state.update(after)
         rows = affected(dimensions)
-        if rows and previews and not any(p.blockers for p in previews):
+        if (rows or orphans) and previews and not any(p.blockers for p in previews):
             try:
-                validate_drivers(engine.doc, rows, self._rules)
+                validate_drivers(engine.doc, rows, self._rules, orphans)
                 report.dimension_updates = regenerate(engine.doc, rows)
             except DimensionError as exc:
-                drivers = {h for row in rows for h in row.changed_sources}
+                drivers = orphans | {h for row in rows for h in row.changed_sources}
                 item = next((p for p in previews if p.target_handle in drivers), previews[-1])
                 item.validation_status = "blocked"
                 item.blockers.append(str(exc))

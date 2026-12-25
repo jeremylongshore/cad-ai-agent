@@ -64,7 +64,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | DXF files (2D) | DWG native editing; DWG import/export requires the separately installed ODA File Converter |
 | Model space + paper space layouts | |
 | LINE, LWPOLYLINE, TEXT, MTEXT, INSERT, CIRCLE, ARC | |
-| [Review and regenerate linked linear and aligned dimensions](#check-dimensions-before-an-edit) | Angular, radial and diameter regeneration |
+| [Regenerate linked linear, aligned, angular, radius and diameter dimensions](#check-dimensions-before-an-edit) | Ordinate, nested and cross-layout dimension updates |
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
 | [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) · [Save and reissue a drawing set](#save-and-reissue-a-drawing-set) | Editing externally owned entities through the host |
 | Compliance screening (ADA, IBC 2021, residential) | Title block revision table |
@@ -104,8 +104,28 @@ A linear dimension keeps its projection angle. The app reopens the saved DXF
 and withholds the copy if these checks fail. Revision bundles record the results
 in `dimension_verification` and can retain independent successful edits.
 
-Deleting a driving line, collapsing its measured span or affecting a link with
-inconsistent graphics, shared blocks or protected content blocks that change.
+For a worked angle and circle example, open
+`tests/fixtures/revision/dimensions/angles-mm.dxf` and request
+`rotate 32 by -30 degrees about (0,0) then scale 33 by 1.5 about (90,0)`.
+Both angles change from 90° to 60°. The literal FIELD stays visible. The
+circle now reads R30 and Ø60. Undo returns to 90°, R20 and Ø40. To check the
+original dependency report, save it before approving and run
+
+```bash
+cad-analyze dimensions tests/fixtures/revision/dimensions/angles-mm.dxf \
+  --edit 32 --edit 33 --verify dimension-review.json
+```
+
+The same zero-elevation and layout limits apply. A two-line angle requires
+two LINEs meeting at one endpoint. A three-point angle requires three
+verified LINE endpoint picks. The arc stays in the measured sector, with
+its original radius. The review displays decimal degrees. A radius or
+diameter requires a verified CIRCLE center snap and matching rim geometry.
+Moving or resizing the circle preserves the direction of the dimension line.
+
+The app blocks affected changes when a source is deleted, a span collapses,
+a sector becomes ambiguous, or a source and its association disagree.
+It also guards against shared graphics, locked layers and style drift.
 Detached annotations and reviewer mappings require a separate manual check.
 No proximity matching is performed.
 
@@ -123,11 +143,12 @@ the selected source handles, deletion status and the dependency report. It does 
 authorize a transform or check its displacement. The report covers top-level dimensions in
 model and paper layouts. A linked linear or aligned dimension has two recorded extension
 points matching specific LINE endpoints. A link describes the association only. A manual
-label, missing graphics or a locked layer can still require review. Angular dimensions,
-external references, other snap types and incomplete associations need manual checks.
+label, missing graphics or a locked layer can still require review. Angles driven by polyline
+subentities, manually placed text, external references, other snap types and
+incomplete associations need manual checks.
 
 For affected linked and mapped pairs the reviewer also renders the original endpoints in
-a scratch drawing. **Saved style would change** identifies differences in lines, arrow
+a scratch drawing. **Saved style would change** identifies differences in lines, arcs, arrow
 inserts, labels or definition points even before geometry moves. Check those annotations
 against the issued drawing. This compares native primitives in order, including arrow
 names and scales. It does not compare font files or custom arrow block contents. An

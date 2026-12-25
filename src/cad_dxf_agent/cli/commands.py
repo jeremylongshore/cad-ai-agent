@@ -190,9 +190,11 @@ def cmd_apply(args: Namespace) -> int:
 
     print(f"Applied {apply_result.success_count} ops, {apply_result.failure_count} failures.")
     for update in apply_result.dimension_updates:
+        suffix = "°" if update.measurement_unit == "degrees" else ""
+        label = ", ".join(update.labels).replace("%%c", "Ø").replace("%%C", "Ø")
         print(
             f"Verified {update.layout} dimension {update.handle} "
-            f"({update.before:g} → {update.after:g}), label {', '.join(update.labels)}"
+            f"({update.before:g}{suffix} → {update.after:g}{suffix}), label {label}"
         )
     print(f"Output: {output_path}")
 

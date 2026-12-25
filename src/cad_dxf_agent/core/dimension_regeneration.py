@@ -1,4 +1,4 @@
-"""Regenerate proven LINE endpoint dimensions once per approved native edit."""
+"""Regenerate verified planar dimensions once per approved native edit."""
 
 from __future__ import annotations
 
@@ -8,15 +8,16 @@ from pathlib import Path
 
 import ezdxf
 from ezdxf.blkrefs import BlockReferenceCounter
-from ezdxf.entities import Dimension, Line
+from ezdxf.entities import Circle, Dimension, Line
 from ezdxf.lldxf.types import DXFVertex
 from ezdxf.math import Vec3
 
 from ..models.config_schema import RuleConfig
 from ..models.dimensions import DimensionReport, DimensionRow, DimensionUpdate
 from ..models.ops_schema import ChangeSet, OpType
+from .dimension_forms import ANGULAR, CIRCULAR, native_measurement, update_angle, update_circle
 from .dimension_graphics import check_graphics, dimension_renderer
-from .dimensions import inspect_dimensions
+from .dimensions import definition_points, inspect_dimensions
 
 
 class DimensionError(ValueError):
@@ -50,6 +51,26 @@ def affected(report: DimensionReport) -> list[DimensionRow]:
     return [row for row in report.dimensions if row.changed_sources]
 
 
+def orphaned_drivers(doc, report: DimensionReport) -> set[str]:
+    """Unassigned records only block operations on their own sources."""
+    if not report.unassigned_associations:
+        return set()
+    changes = set(report.edited) | set(report.deleted)
+    unassigned = set(report.unassigned_associations)
+    result = set()
+    for h in changes:
+        entity = doc.entitydb.get(h)
+        if entity is not None and unassigned.intersection(entity.get_reactors()):
+            result.add(h)
+    for key in unassigned:
+        obj = doc.entitydb[key]
+        if hasattr(obj, "xtags") and obj.xtags.has_subclass("AcDbDimAssoc"):
+            for code, source in obj.xtags.get_subclass("AcDbDimAssoc"):
+                if code in (331, 332) and source in changes:
+                    result.add(source)
+    return result
+
+
 def _problem(doc, row, counter, protected):
     if row.impact == "deleted":
         return "deleting a source would break its association"
@@ -67,7 +88,7 @@ def _problem(doc, row, counter, protected):
     for handle in row.changed_sources:
         line = doc.entitydb.get(handle)
         if (
-            not isinstance(line, Line)
+            not isinstance(line, (Line, Circle))
             or line.dxf.layer.upper() in protected
             or line.dxf.layer not in doc.layers
             or doc.layers.get(line.dxf.layer).is_locked()
@@ -76,9 +97,9 @@ def _problem(doc, row, counter, protected):
     dim = doc.entitydb[row.handle]
     if dim.dxf.dimtype & 128 or dim.dxf.get("oblique_angle", 90) != 90:
         return "manual text position or oblique extension lines"
-    if row.kind not in ("linear", "aligned") or not row.graphics:
+    if not row.graphics:
         return "unsupported dimension"
-    if row.unit_format != 2:
+    if row.unit_format != (0 if dim.dimtype in ANGULAR else 2):
         return "only decimal unit formatting is supported"
     if not row.graphics.upper().startswith("*D") or counter.by_name(row.graphics) != 1:
         return "shared or non-dedicated graphics block"
@@ -92,7 +113,11 @@ def _problem(doc, row, counter, protected):
     return None
 
 
-def validate_drivers(doc, rows: list[DimensionRow], rules: RuleConfig) -> None:
+def validate_drivers(doc, rows: list[DimensionRow], rules: RuleConfig, orphans: set[str]) -> None:
+    if orphans:
+        raise DimensionError(
+            f"Dimension association has no verified owner for source {min(orphans)}."
+        )
     if not rows:
         return
     protected = {s.upper() for s in rules.protected_layers}
@@ -104,7 +129,7 @@ def validate_drivers(doc, rows: list[DimensionRow], rules: RuleConfig) -> None:
 
 def _point(doc, dim, pick) -> Vec3:
     line = doc.entitydb.get(pick.handle)
-    if not isinstance(line, Line) or not line.is_alive or line.dxf.owner != dim.dxf.owner:
+    if not isinstance(line, (Line, Circle)) or not line.is_alive or line.dxf.owner != dim.dxf.owner:
         raise DimensionError(f"Dimension {dim.dxf.handle} lost source {pick.handle}.")
     return Vec3(line.dxf.get(pick.endpoint))
 
@@ -117,13 +142,9 @@ def _labels(dim):
     ]
 
 
-def _rebuild(doc, row: DimensionRow) -> DimensionUpdate:
-    dim = doc.entitydb[row.handle]
-    link = row.associations[0]
-    points = [_point(doc, dim, pick) for pick in link.endpoints]
+def _update_linear(dim, row, points):
     start, end = points
     old = dim.dxf.defpoint2
-    before = dim.get_measurement()
     if any(p.z != 0 for p in (*points, old, dim.dxf.defpoint3, dim.dxf.defpoint)):
         raise DimensionError(f"Dimension {row.handle} requires a zero-elevation XY plane.")
     old_angle = dim.dxf.get("angle", 0.0)
@@ -139,6 +160,28 @@ def _rebuild(doc, row: DimensionRow) -> DimensionUpdate:
     dim.dxf.defpoint2 = start
     dim.dxf.defpoint3 = end
     dim.dxf.angle = angle
+    return after
+
+
+def _rebuild(doc, row: DimensionRow) -> DimensionUpdate:
+    dim = doc.entitydb[row.handle]
+    link = row.associations[0]
+    if link.flags is None:
+        raise DimensionError(f"Dimension {row.handle} lacks a point mask.")
+    points = [_point(doc, dim, pick) for pick in link.endpoints]
+    before = native_measurement(dim)
+    angular = dim.dimtype in ANGULAR
+    try:
+        if angular:
+            after = update_angle(dim, points)
+        elif dim.dimtype in CIRCULAR:
+            after = update_circle(dim, doc.entitydb[link.endpoints[0].handle])
+        else:
+            after = _update_linear(dim, row, points)
+    except DimensionError:
+        raise
+    except ValueError as exc:
+        raise DimensionError(f"Dimension {row.handle}: {exc}.") from exc
     dim.dxf.actual_measurement = after
     tags = doc.entitydb[link.handle].xtags.get_subclass("AcDbDimAssoc")
     positions = [i for i, (code, _) in enumerate(tags) if code == 10]
@@ -165,7 +208,11 @@ def _rebuild(doc, row: DimensionRow) -> DimensionUpdate:
         endpoints=link.endpoints,
         points=[tuple(p) for p in points],
         anchor=tuple(dim.dxf.defpoint),
-        angle=angle,
+        angle=dim.dxf.get("angle", 0.0),
+        flags=link.flags,
+        snaps=link.snaps,
+        definition_points=definition_points(dim),
+        measurement_unit="degrees" if angular else "drawing",
         graphics=dim.dxf.geometry,
         style=row.style,
         unit_format=row.unit_format,
@@ -173,8 +220,8 @@ def _rebuild(doc, row: DimensionRow) -> DimensionUpdate:
         scale=row.scale,
         text=row.text,
         labels=labels,
-        before=before,
-        after=after,
+        before=math.degrees(before) if angular else before,
+        after=math.degrees(after) if angular else after,
     )
 
 
@@ -220,12 +267,23 @@ def verify_dimensions(path: Path, updates: list[DimensionUpdate]) -> None:
     for update in updates:
         dim = doc.entitydb.get(update.handle)
         row = rows.get(update.handle)
+        expected = (
+            math.radians(update.after) if update.measurement_unit == "degrees" else update.after
+        )
         if (
             not isinstance(dim, Dimension)
             or not row
             or row.relation != "linked"
             or row.associations[0].handle != update.association
             or row.associations[0].endpoints != update.endpoints
+            or row.associations[0].flags != update.flags
+            or row.associations[0].snaps != update.snaps
+            or row.definition_points.keys() != update.definition_points.keys()
+            or any(
+                Vec3(row.definition_points[key]).distance(value) > 1e-8
+                for key, value in update.definition_points.items()
+            )
+            or [tuple(_point(doc, dim, pick)) for pick in update.endpoints] != update.points
             or row.layout != update.layout
             or row.kind != update.kind
             or row.layer != update.layer
@@ -237,11 +295,9 @@ def verify_dimensions(path: Path, updates: list[DimensionUpdate]) -> None:
             or row.precision != update.precision
             or not math.isclose(dim.dxf.get("angle", 0.0), update.angle, abs_tol=1e-8, rel_tol=0)
             or not dim.dxf.hasattr("actual_measurement")
-            or not math.isclose(dim.dxf.actual_measurement, update.after, abs_tol=1e-8, rel_tol=0)
-            or not math.isclose(float(dim.get_measurement()), update.after, abs_tol=1e-8, rel_tol=0)
+            or not math.isclose(dim.dxf.actual_measurement, expected, abs_tol=1e-8, rel_tol=0)
+            or not math.isclose(native_measurement(dim), expected, abs_tol=1e-8, rel_tol=0)
             or Vec3(update.anchor).distance(dim.dxf.defpoint) > 1e-8
-            or Vec3(update.points[0]).distance(dim.dxf.defpoint2) > 1e-8
-            or Vec3(update.points[1]).distance(dim.dxf.defpoint3) > 1e-8
             or check_graphics(dim)
             or _labels(dim) != update.labels
         ):

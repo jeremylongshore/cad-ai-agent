@@ -15,7 +15,7 @@ class Evidence(BaseModel):
 
 class Endpoint(Evidence):
     handle: str = Field(pattern=r"^[A-F0-9]+$")
-    endpoint: Literal["start", "end"]
+    endpoint: Literal["start", "end", "center"]
 
 
 class MappingChoice(Evidence):
@@ -78,6 +78,10 @@ class DimensionUpdate(Evidence):
     layer: str
     association: str
     endpoints: list[Endpoint]
+    flags: int
+    snaps: list[int]
+    definition_points: dict[str, tuple[float, float, float]]
+    measurement_unit: Literal["degrees", "drawing"] = "drawing"
     points: list[tuple[float, float, float]]
     anchor: tuple[float, float, float]
     angle: float

@@ -19,6 +19,7 @@ from .dimension_regeneration import (
     DimensionError,
     affected,
     edit_dependencies,
+    orphaned_drivers,
     regenerate,
     validate_drivers,
     verify_dimensions,
@@ -62,21 +63,23 @@ class EditEngine:
         """
         with tracer.start_as_current_span("cad.apply_changeset") as span:
             span.set_attribute("cad.ops.count", changeset.op_count)
-            rows = affected(edit_dependencies(self.doc, changeset, ""))
-            if rows:
-                results = self._linked_batch(changeset, rows)
+            report = edit_dependencies(self.doc, changeset, "")
+            rows = affected(report)
+            orphans = orphaned_drivers(self.doc, report)
+            if rows or orphans:
+                results = self._linked_batch(changeset, rows, orphans)
             else:
                 results = [self._execute_geometry(op) for op in changeset.operations]
             span.set_attribute("cad.ops.success_count", sum(1 for r in results if r.success))
             return results
 
-    def _linked_batch(self, changeset, rows) -> list[AppliedChange]:
+    def _linked_batch(self, changeset, rows, orphans) -> list[AppliedChange]:
         # Execute the entire selection on a candidate. If the last measurement
         # fails, earlier moves and renders must not leak into a later save.
         original = self.doc
         count = len(self._applied)
         try:
-            validate_drivers(original, rows, self.rules)
+            validate_drivers(original, rows, self.rules, orphans)
             self.doc = deepcopy(original)
             self.msp = self.doc.modelspace()
             results = [self._execute_geometry(op) for op in changeset.operations]
