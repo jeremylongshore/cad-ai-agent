@@ -39,12 +39,16 @@ entries keep their distinct names. The template is outside the numbered sequence
 | 058 | ARCH | [058-AT-ARCH-v080-ui-ux-design-strategy.md](058-AT-ARCH-v080-ui-ux-design-strategy.md) |
 | 074 | ARCH | [074-AT-ARCH-adk-agent-engine-architecture.md](074-AT-ARCH-adk-agent-engine-architecture.md) |
 | 079 | ARCH | [079-AT-ARCH-cad-ai-agent-system-architecture.mmd](079-AT-ARCH-cad-ai-agent-system-architecture.mmd) |
+| 082 | ARCH | [082-AT-ARCH-cad-coordination-blueprint.md](082-AT-ARCH-cad-coordination-blueprint.md) |
+| 083 | ADEC | [083-AT-ADEC-bim-and-agent-boundaries.md](083-AT-ADEC-bim-and-agent-boundaries.md) |
 
 ### PP — Product & Planning
 | # | Type | File |
 |---|------|------|
 | 008 | PROD | [008-PP-PROD-prd-addendum.md](008-PP-PROD-prd-addendum.md) |
 | 021 | PROD | [021-PP-PROD-v2-prd-scope-expansion.md](021-PP-PROD-v2-prd-scope-expansion.md) |
+| 081 | PROD | [081-PP-PROD-cad-coordination-requirements.md](081-PP-PROD-cad-coordination-requirements.md) |
+| 085 | PLAN | [085-PP-PLAN-incremental-release-plan.md](085-PP-PLAN-incremental-release-plan.md) |
 
 ### PM — Project Management
 | # | Type | File |
@@ -83,6 +87,7 @@ entries keep their distinct names. The template is outside the numbered sequence
 | 071 | TEST | [071-TQ-TEST-production-quality-proof-system.md](071-TQ-TEST-production-quality-proof-system.md) |
 | 072 | TEST | [072-TQ-TEST-realworld-user-profiles.md](072-TQ-TEST-realworld-user-profiles.md) |
 | 077 | TEST | [077-TQ-TEST-manual-qa-comparison-workflow.md](077-TQ-TEST-manual-qa-comparison-workflow.md) |
+| 084 | TEST | [084-TQ-TEST-evidence-and-model-evaluation.md](084-TQ-TEST-evidence-and-model-evaluation.md) |
 
 ### RL — Reports & Releases
 | # | Type | File |
@@ -197,6 +202,11 @@ entries keep their distinct names. The template is outside the numbered sequence
 | 078 | RL | REPT | Release v0.12.0 report |
 | 079 | AT | ARCH | CAD AI Agent system architecture diagram |
 | 080 | RL | REPT | CAD workstation v1.0.0 release and installation verification |
+| 081 | PP | PROD | CAD coordination requirements |
+| 082 | AT | ARCH | CAD coordination architecture |
+| 083 | AT | ADEC | BIM and agent boundaries |
+| 084 | TQ | TEST | Evidence and model evaluation |
+| 085 | PP | PLAN | Incremental release plan |
 
 ## Quick Reference
 

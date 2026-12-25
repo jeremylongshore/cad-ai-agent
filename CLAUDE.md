@@ -12,6 +12,8 @@ Start with [supported features and limitations](README.md#scope). The single-use
 
 ## Coordination plan
 
+Read the [seven requirements](000-docs/081-PP-PROD-cad-coordination-requirements.md) and the [acceptance map](000-docs/085-PP-PLAN-incremental-release-plan.md) for the proposed design.
+
 Read [the startup procedure](AGENTS.md#start-here) before claiming work. The shared tracker holds current status, acceptance criteria and owners. Use `bd show cad-dxf-agent-bnf` for the program index, `bd list --all --label cad-plan-26 --limit 0` for all mapped items and `bd ready --label cad-plan-26 --type task --limit 0` for executable work. The [epic registry](#epic-registry) describes earlier development.
 
 The baseline (`cad-dxf-agent-bnf`) covers documentation, evaluation, dependency checks, CI and release qualification. The shared contracts (`cad-dxf-agent-7y4`) cover identity, physical units, evidence, review packets and independent test data. The following outcomes are **proposed**. Use the full ID by prefixing each suffix with `cad-dxf-agent-`.
