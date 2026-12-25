@@ -394,7 +394,10 @@ def test_library_source_views_locate_added_symbol_and_check_evidence(
     monkeypatch.setattr(builtins, "__import__", without_draw)
     unavailable = client.post(route, json=evidence)
     assert unavailable.status_code == 503
-    assert "cad-dxf-agent[draw]" in unavailable.json()["detail"]
+    detail = unavailable.json()["detail"]
+    assert "cad-dxf-agent[draw]" in detail
+    assert 'install -r web/backend/requirements-pillow.txt ".[draw]"' in detail
+    assert "python scripts/verify_pillow.py" in detail
 
 
 @pytest.mark.web

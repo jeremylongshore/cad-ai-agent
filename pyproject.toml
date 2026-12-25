@@ -63,16 +63,16 @@ gcp-trace = [
 convert = [
     "pdfplumber>=0.10",
     "pypdfium2>=4.18",
-    "Pillow>=10.0",
+    "Pillow>=13.1.0.dev0",
 ]
 convert-fallback = [
     "pdfplumber>=0.10",
     "pypdfium2>=4.18",
-    "Pillow>=10.0",
+    "Pillow>=13.1.0.dev0",
 ]
 draw = [
     "matplotlib>=3.8",
-    "Pillow>=10.0",
+    "Pillow>=13.1.0.dev0",
 ]
 adk = [
     "google-adk>=1.18.0,<2.18.0",
@@ -94,7 +94,7 @@ dev = [
     "opentelemetry-sdk>=1.21",
     "pdfplumber>=0.10",
     "pypdfium2>=4.18",
-    "Pillow>=10.0",
+    "Pillow>=13.1.0.dev0",
     "matplotlib>=3.8",
     "fpdf2>=2.7",
     "pyinstaller>=6.0",
@@ -135,7 +135,7 @@ packages = ["src/cad_dxf_agent"]
 "CHANGELOG.md" = "cad_dxf_agent/CHANGELOG.md"
 
 [tool.hatch.build.targets.sdist]
-include = ["/src", "/pyproject.toml", "/README.md", "/CHANGELOG.md", "/LICENSE", "/.env.example"]
+include = ["/src", "/pyproject.toml", "/README.md", "/CHANGELOG.md", "/LICENSE", "/.env.example", "/web/backend/requirements-pillow.txt", "/scripts/verify_pillow.py", "/scripts/prepare_pillow.ps1"]
 
 [tool.ruff]
 target-version = "py311"
