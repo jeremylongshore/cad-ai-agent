@@ -48,11 +48,25 @@ def associate(doc, dim, line):
         entity.append_reactor_handle(handle)
 
 
-def build():
+def build(*, explicit_style=False):
     doc = ezdxf.new("R2013", units=4)
     model = doc.modelspace()
     doc.layers.new("Survey").lock()
     doc.dimstyles.new("Shop", dxfattribs={"dimdec": 2, "dimlfac": 1.0, "dimlunit": 2})
+    if explicit_style:
+        style = doc.dimstyles.get("Shop")
+        for key in (
+            "dimasz",
+            "dimexo",
+            "dimexe",
+            "dimtxt",
+            "dimgap",
+            "dimtad",
+            "dimclrd",
+            "dimclre",
+            "dimclrt",
+        ):
+            setattr(style.dxf, key, getattr(style.dxf, key))
     ends = {"p1": (0, 0), "p2": (120, 0)}
     driver = model.add_line((0, 0), (120, 0))
     other = model.add_line((0, 0), (120, 0), dxfattribs={"layer": "Survey"})
@@ -72,8 +86,9 @@ def build():
     associate(doc, aligned.dimension, slope)
     paper = doc.layout()
     paper.add_linear_dim(base=(0, 20), **ends, dimstyle="Shop").render()
-    doc.saveas(Path(__file__).with_name("shop.dxf"))
+    doc.saveas(Path(__file__).with_name("styled.dxf" if explicit_style else "shop.dxf"))
 
 
 if __name__ == "__main__":
     build()
+    build(explicit_style=True)

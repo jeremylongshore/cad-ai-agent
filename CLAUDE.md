@@ -18,7 +18,7 @@ Run `python -m pytest tests/unit/test_review_operations.py tests/web/test_{revie
 
 ## Native dimension review
 
-`core/dimension_links.py` reads the AcDbDimAssoc subclass separately from reactor and owner tags. `core/dimensions.py` traces the pre-edit source, including model and paper layouts. The CLI and `EditPreviewBuilder` use the same read-only report. `DimensionReview.jsx` shows the result before approval. Never derive a source handle from geometry alone. Run `python -m pytest tests/unit/test_dimension_dependencies.py` and `TARGET=workstation npx playwright test dimensions.spec.js` from the frontend for the browser test. [Installed replay and mapping](README.md#check-dimensions-before-an-edit)
+`core/dimension_links.py` reads the AcDbDimAssoc subclass separately from reactor and owner tags. `core/dimensions.py` traces the pre-edit source, including model and paper layouts. The CLI and `EditPreviewBuilder` use the same read-only report. `DimensionReview.jsx` shows the result before approval. Never derive a source handle from geometry alone. `core/dimension_graphics.py` must render an unbound copy into a separate document. Use `tests/unit/test_dimension_graphics.py` for issued styles that differ from the actual arrows and text. Run `python -m pytest tests/unit/test_dimension_dependencies.py` and `TARGET=workstation npx playwright test dimensions.spec.js` from the frontend for the browser test. [Installed replay and mapping](README.md#check-dimensions-before-an-edit)
 
 ## External DXF references
 

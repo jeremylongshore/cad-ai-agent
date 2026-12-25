@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Review native dimension links before an edit. The workstation flags affected annotations, detached dimensions and manual labels. Replay the report with `cad-analyze dimensions` or check explicit endpoint choices. Dimension graphics still require manual updates.
 
+- Flag differences between the saved style and issued dimension graphics before changing a driving line. Check arrow size, labels and linework in a separate drawing.
+
 - Compare an original unitless DXF using a documented physical reference in the CLI or workstation. Saved reviews and CSVs retain the unit evidence for each drawing.
 
 - Reopen a saved manual registration in the workstation or CLI to locate another comment on the same PDF page and native DXF.

@@ -19,6 +19,13 @@ with owner, target, snap and reactor records. Regenerating the DXF changes its d
 The separate MIT-licensed `nasty/uncommon_entities/master.dxf` supplies partial and
 angular association records for the unsupported cases.
 
+The issued graphics in `shop.dxf` use a 0.25 arrow scale and text height 1. The stored
+style specifies 2.5 for both. Review a move on 31 to see the lines, arrows and labels
+that a new render would change. Repeat on `dimensions/styled.dxf`, which materializes
+the same style settings before first rendering. Only the source-change and manual
+label warnings should remain for the two affected annotations. Compare aligned 7E
+on shop (source 7D) with 7A on styled (source 79).
+
 ## Reopen a portable set
 
 The synthetic `xrefs/project.zip` adds an editable host line and two files that must stay out of the delivery. Check `site.dxf`, save the set, reopen the library and use **Review set** to download the original. Open the host card and approve `move 3E by (3, -2)`. Under **Info → Review set**, verify the saved revision and download it. Reopen each ZIP in a new folder.

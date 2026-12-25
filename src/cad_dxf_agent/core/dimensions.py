@@ -7,6 +7,7 @@ from ezdxf.math import Vec3
 from ezdxf.units import unit_name
 
 from ..models.dimensions import DimensionReport, DimensionRow, Impact, Relation, ReviewerMapping
+from .dimension_graphics import MAX_CHECKS, check_graphics
 from .dimension_links import attached_handle, endpoint_matches, index_links, inspect_link
 
 _KINDS = {
@@ -156,6 +157,19 @@ def inspect_dimensions(
     ]
     if choices:
         raise ValueError("Unknown dimension in reviewer mapping.")
+    checked = 0
+    for row in rows:
+        if not row.changed_sources or row.relation not in ("linked", "mapped"):
+            continue
+        if checked >= MAX_CHECKS:
+            row.review.append("Dimension rendering limit reached. Check graphics manually")
+            continue
+        checked += 1
+        dim = doc.entitydb[row.handle]
+        assert isinstance(dim, Dimension)
+        reason = check_graphics(dim)
+        if reason and reason not in row.review:
+            row.review.append(reason)
     used = {link.handle for row in rows for link in row.associations}
     return DimensionReport(
         source_sha256=digest,

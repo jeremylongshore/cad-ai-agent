@@ -107,6 +107,14 @@ points matching specific LINE endpoints. A link describes the association only. 
 label, missing graphics or a locked layer can still require review. Angular dimensions,
 external references, other snap types and incomplete associations need manual checks.
 
+For affected linked and mapped pairs the reviewer also renders the original endpoints in
+a scratch drawing. **Saved style would change** identifies differences in lines, arrow
+inserts, labels or definition points even before geometry moves. Check those annotations
+against the issued drawing. This compares native primitives in order, including arrow
+names and scales. It does not compare font files or custom arrow block contents. An
+unusual primitive order can require review. The check covers up to 256 affected pairs
+and 128 primitives per dimension. Larger cases get an explicit review notice.
+
 To document a detached or disputed association, save a mapping like this as
 `mapping.json`. Copy the source digest from the report. Confirm the two endpoints
 in definition point order against the original drawing, especially for overlapping lines.
