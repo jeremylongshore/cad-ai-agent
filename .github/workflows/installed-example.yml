@@ -10,8 +10,28 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      scope: ${{ steps.select.outputs.scope }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: select
+        name: Classify changes against the event base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || (github.event_name == 'push' && github.event.before) || '' }}
+        run: python3 scripts/ci/check_scope.py >> "$GITHUB_OUTPUT"
+
   installed-example:
+    needs: scope
+    if: needs.scope.outputs.scope != 'guides'
     name: Installed analyst example (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     strategy:
@@ -21,6 +41,8 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
         with:
+          cache: pip
+          cache-dependency-path: pyproject.toml
           python-version: "3.12"
       - name: Build the analyst wheel from the source distribution
         run: |
@@ -57,3 +79,14 @@ jobs:
           name: pdf-measurements-${{ matrix.os }}
           path: ${{ runner.temp }}/pdf-measurement-trial/
           if-no-files-found: warn
+
+  wheel-summary:
+    if: always()
+    needs: [scope, installed-example]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require every selected check
+        env:
+          CHECKS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci/check_scope.py wheel
