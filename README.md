@@ -68,7 +68,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
 | [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) · [Save and reissue a drawing set](#save-and-reissue-a-drawing-set) | Editing externally owned entities through the host |
 | Compliance screening (ADA, IBC 2021, residential) | |
-| [Map and preview title-block revision rows](#preview-a-title-block-revision) | Writing a revision into the drawing |
+| [Preview title-block rows](#preview-a-title-block-revision) and [issue an approved ISSUE_BOX row by CLI](#issue-an-approved-title-block-row) | Native writes to other templates, text grids and ACAD_TABLE entities |
 | Health reports + quality metrics | |
 | Automated quantity takeoff | |
 | Plain-English drawing summaries | |
@@ -1335,7 +1335,9 @@ and initials. A ruled space with no text entities cannot be mapped.
 Enter the proposed issue details and choose **Preview row**. Check the first blank row,
 native handles and earlier entries. **Save preview** exports JSON for this drawing.
 **Save template** exports a field mapping that you can load on another instance.
-These steps leave the DXF unchanged. You still enter the approved revision in CAD.
+These steps leave the DXF unchanged. The CLI can [issue a copy](#issue-an-approved-title-block-row)
+for the supported ISSUE_BOX template. For other layouts, keep the reviewed JSON with the sheet
+and enter the approved revision in CAD.
 
 Try the two sheets in this checkout with the installed CLI. Use a fresh output directory.
 
@@ -1364,6 +1366,40 @@ Full tables, gaps, partial rows, duplicate revisions, ambiguous fields, locked o
 layers and external blocks block the proposal. Native ACAD_TABLE records are inventory only.
 The CLI exits 0 for an inventory or usable preview, 1 for a blocked proposal and 2 for
 invalid input or a failed replay. Add `--json` to print the complete report.
+
+### Issue an approved title-block row
+
+Use the original DXF and either a workstation preview or `second.json` from the example
+above. Run the first command, check the sheet, existing entries, destination and all four
+proposed values, then copy the printed preview SHA-256 into the approval command.
+Use your own reviewer name. In this example A-102 gets revision C in row 3.
+
+```bash
+cad-analyze revision-table "$sheet" --verify second.json
+cad-analyze issue-revision "$sheet" --preview second.json \
+  --approve "<reviewed preview SHA-256>" --reviewer "JD" --output issue-C
+cad-analyze issue-revision "$sheet" --verify issue-C
+```
+
+Open `issue-C/issued.dxf` and check the sheet before distribution. The new directory includes
+the exact `preview.json` and a `receipt.json` with the reviewer, sheet, INSERT, row, old and
+new values, attribute handles, dimension count and hashes. The original stays intact.
+The writer reopens the staged copy before publishing all three files together. An exact
+retry verifies the existing delivery. A mismatch stops without replacing it. Verification
+reproduces the approved result from the original and the supplied records. The reviewer name
+is self-reported. Keep an independently trusted approval record if you need proof of identity.
+
+The first supported template is the three-row, millimetre ISSUE_BOX in
+`tests/fixtures/revision/title_blocks/sheets.dxf`. It needs an ordinary unscaled, unrotated
+paper-space INSERT in an R2007 or newer text DXF, the original field positions and Standard
+text style, and four empty attributes on the destination row. Map rows 1 through 3 in order.
+The revision and initials each allow six characters, the date uses YYYY-MM-DD and the
+description allows 28 characters. Use plain ASCII without DXF formatting, field or caret codes.
+These are conservative field limits. Inspect the lettering with the fonts on the receiving system.
+
+The CLI refuses stale input, protected or locked layers, unqualified templates and unsupported
+text. Keep the preview as a sidecar in those cases. Issuing this row leaves any existing
+AI notes alone. It never creates a note, unlocks a layer or changes a shared definition.
 
 ## Revision Workflow
 

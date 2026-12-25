@@ -20,7 +20,9 @@ Run `python -m pytest tests/unit/test_review_operations.py tests/web/test_{revie
 
 `core/revision_table.py` inventories top-level INSERT attributes, sheet text and unsupported tables. Keep the reusable template identity separate from the exact source hash of a preview. Both `cli/revision_table.py` and the authenticated `/api/revision-table` route use the same resolver. The workstation reads the current working DXF under the session lock. This preview has no write or approval authority. Automatic AI notes remain independent.
 
-Run `python -m pytest tests/unit/test_revision_table.py tests/web/test_revision_table.py`. From `web/frontend`, run `TARGET=workstation npx playwright test revision-tables.spec.js` against the running workstation and follow the [CLI replay](README.md#preview-a-title-block-revision).
+`core/issue_revision.py` qualifies the three-row ISSUE_BOX template after replaying the approved preview. Keep the snapshot, raw DXF value substitution and dimension readback inside the same staging operation. Only publish a complete directory. On retry or verification compare every delivered file with the reproduced result. The reviewer string records the operator's claim.
+
+Run `python -m pytest tests/unit/test_issue_revision.py tests/unit/test_revision_table.py tests/web/test_revision_table.py`. From `web/frontend`, run `TARGET=workstation npx playwright test revision-tables.spec.js` against the running workstation and follow the [CLI replay](README.md#preview-a-title-block-revision).
 
 ## Native dimension review
 

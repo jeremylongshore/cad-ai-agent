@@ -89,3 +89,38 @@ class Preview(Record):
     current: list[list[Cell]]
     destination: int | None
     problems: list[str]
+
+
+class RowApproval(Record):
+    """Explicit approval of one exact preview file by a named operator."""
+
+    preview_sha256: Digest
+    reviewer: Name
+
+    @field_validator("reviewer")
+    @classmethod
+    def single_line(cls, value: str) -> str:
+        if not value.isprintable():
+            raise ValueError("Use a single-line reviewer name")
+        return value
+
+
+class FieldChange(Record):
+    tag: str
+    handle: str
+    before: str
+    after: str
+
+
+class IssueReceipt(Record):
+    version: Literal[1] = 1
+    approval: RowApproval
+    source_sha256: Digest
+    output_sha256: Digest
+    template_identity: Digest
+    layout: str
+    target: str
+    block: str
+    row: int
+    changes: list[FieldChange]
+    dimensions_checked: int
