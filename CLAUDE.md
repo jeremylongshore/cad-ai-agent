@@ -44,6 +44,8 @@ Run commands from the repository root in the active development environment. Use
 
 Follow the [AAR filing and privacy rules](AGENTS.md#after-action-reports-and-public-milestones). The optional `cad-journey` helper belongs to the operator workstation. The CAD app, CI jobs and contributor machines need no mail credentials.
 
+Use the [CAD report template](000-docs/000-AA-TMPL-after-action-report.md). Run `python scripts/check_docs_index.py` before choosing a number and after adding the report. Check open PRs for competing numbers.
+
 The local timer checks GitHub every 20 minutes while the workstation is available. New numbered AARs qualify when submitted for review in a non-draft PR from a maintainer or collaborator in this repository, or when added directly to main. Published stable version releases and merged PRs titled with `feat:` or `perf:` (including scopes) qualify automatically. A merged PR with the `newsworthy` label also qualifies. For another significant public result, use its merged PR number below. Report submission, merge and release are distinct facts.
 
 ```bash

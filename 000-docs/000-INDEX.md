@@ -1,5 +1,14 @@
 # 000-docs Index — cad-dxf-agent
 
+## Filing a report
+
+Use the [CAD after-action report template](000-AA-TMPL-after-action-report.md) for a
+planning decision, epic, phase or incident. New reports go in [000-aars/](000-aars/).
+Earlier reports keep their original links. Run `python scripts/check_docs_index.py`
+from the repository root before choosing the next number and again after updating
+both tables. All numbered files share a single sequence. The two historical 055
+entries keep their distinct names. The template is outside the numbered sequence.
+
 ## By Category
 
 ### AT — Architecture & Technical
@@ -107,6 +116,11 @@
 | 073 | AUDT | [073-AA-AUDT-appaudit-devops-playbook.md](073-AA-AUDT-appaudit-devops-playbook.md) |
 | 076 | AUDT | [076-AA-AUDT-appaudit-devops-playbook.md](076-AA-AUDT-appaudit-devops-playbook.md) |
 
+### AA — Reports filed under 000-aars
+
+| # | Type | File |
+|---|------|------|
+
 ## Chronological Listing
 
 | # | CC | Type | Description |
@@ -176,11 +190,12 @@
 | 071 | TQ | TEST | Production quality proof system |
 | 072 | TQ | TEST | Real-world user profiles |
 | 073 | AA | AUDT | DevOps operator playbook (appaudit v0.10.1) |
-| 077 | TQ | TEST | Manual QA test plan for comparison workflow |
 | 074 | AT | ARCH | ADK Agent Engine architecture (EPIC-CAD-31) |
 | 075 | RL | REPT | Release v0.11.0 report |
 | 076 | AA | AUDT | DevOps operator playbook (appaudit v0.12.0) |
+| 077 | TQ | TEST | Manual QA test plan for comparison workflow |
 | 078 | RL | REPT | Release v0.12.0 report |
+| 079 | AT | ARCH | CAD AI Agent system architecture diagram |
 | 080 | RL | REPT | CAD workstation v1.0.0 release and installation verification |
 
 ## Quick Reference
