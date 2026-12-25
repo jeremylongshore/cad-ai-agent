@@ -20,7 +20,7 @@ Run `python -m pytest tests/unit/test_review_operations.py tests/web/test_{revie
 
 `core/xref_files.py` confines lookups to an indexed directory or ZIP. Never resolve a drawing-supplied name against the process working directory. `core/xref_graph.py` caches sources separately from the active insertion ancestry. Apply native INSERT scales once, use the child's insertion base, and retain repeated placements. A cycle affects only its active path. `models/xrefs.py` defines the report and layout-specific gaps.
 
-The CLI takes an explicit root or archive. The authenticated `/api/xrefs` route accepts only a staged archive and runs the same resolver in a disposable worker. See `ReferenceCheck.jsx` for the review controls. Run `python -m pytest tests/unit/test_xrefs.py tests/web/test_xrefs.py` and replay [the seeded checks](tests/fixtures/revision/README.md#check-a-relocated-drawing-set). Host-only geometry consumers still need separate coverage checks.
+The CLI takes an explicit root or archive. The authenticated `/api/xrefs` route accepts only a staged archive and runs the same resolver in a disposable worker. See `ReferenceCheck.jsx` for the review controls. Run `python -m pytest tests/unit/test_xrefs.py tests/web/test_xrefs.py` and replay [the seeded checks](tests/fixtures/revision/README.md#check-a-relocated-drawing-set). For placed paths, `core/xref_geometry.py` visits the graph during resolution. `core/xref_paths.py` measures native XYZ lengths independently of the sampled XY display in `ReferenceGeometry.jsx`. Keep source handles scoped to their drawing and placement. Use `cad-analyze xrefs` with `--geometry` or `--compare-archive` and replay the download with `--verify`. Single-file editing and takeoff remain separate.
 
 ## Quantity ZIP integrity
 

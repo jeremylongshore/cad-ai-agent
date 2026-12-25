@@ -82,6 +82,7 @@ from cad_dxf_agent.core.pdf_markups import PageMarkups, read_page_markups  # noq
 from cad_dxf_agent.core.takeoff_comparison import SourceUnitConfirmation  # noqa: E402
 from cad_dxf_agent.core.takeoff_review import QuantityReview, ReviewAction  # noqa: E402
 from cad_dxf_agent.models.pdf_page import ReviewedLabel, SuggestedLabel  # noqa: E402
+from cad_dxf_agent.models.xref_geometry import GeometryReport  # noqa: E402
 from cad_dxf_agent.models.xrefs import ReferenceReport  # noqa: E402
 from cad_dxf_agent.otel import span as otel_span  # noqa: E402
 from cad_dxf_agent.settings import settings as cad_settings  # noqa: E402
@@ -469,16 +470,18 @@ def pdf_change_packet(
         raise
 
 
-@app.post("/api/xrefs", response_model=ReferenceReport)
+@app.post("/api/xrefs", response_model=ReferenceReport | GeometryReport)
 def check_xrefs(
     archive: UploadFile = File(...),
     host: str = Form(..., max_length=1024),
     remaps: str = Form("[]"),
     unloaded: str = Form("[]"),
+    geometry: bool = Form(False),
+    revision: UploadFile | None = File(None),
     user: dict = Depends(get_user),
 ) -> Response:
     """Check nested DXF references without opening or saving a library document."""
-    return inspect_set(archive, host, remaps, unloaded)
+    return inspect_set(archive, host, remaps, unloaded, geometry, revision)
 
 
 @app.post("/api/sheet-matches", response_model=SheetComparison)

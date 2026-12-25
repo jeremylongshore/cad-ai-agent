@@ -91,3 +91,82 @@ test('review circular DXF references, remap a legacy path and verify the repaire
     expect(ids(await after.json())).toEqual(before);
     expect(errors).toEqual([]);
   });
+
+test('inspect placed paths and compare a steel-only revision without editing the host',
+  { tag: '@seeded-workstation' }, async ({ page }, info) => {
+    test.slow();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const writes = [];
+    page.on('request', req => {
+      if (req.method() !== 'GET' && /\/api\/(documents|apply|edit)/.test(req.url())) writes.push(req.url());
+    });
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Check DXF references' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Check DXF references' });
+    await dialog.getByLabel(/Drawing ZIP/).setInputFiles(path.join(sets, 'repaired.zip'));
+    await dialog.getByLabel('Host path in ZIP').fill('site.dxf');
+    await dialog.getByLabel('View and measure paths').check();
+    const revision = dialog.getByLabel(/Revision ZIP/);
+    const download = dialog.getByRole('button', { name: 'Download geometry report' });
+    async function save(name) {
+      const event = page.waitForEvent('download');
+      await download.click();
+      const file = info.outputPath(name);
+      await (await event).saveAs(file);
+      await info.attach(name, { path: file, contentType: 'application/json' });
+      return JSON.parse(await readFile(file, 'utf8'));
+    }
+
+    await dialog.getByRole('button', { name: 'Measure paths' }).click();
+    await expect(dialog.getByText('Original · 40.284271 millimeters')).toBeVisible({ timeout: 30000 });
+    const plan = dialog.getByRole('img', { name: 'Placed paths in plan view' });
+    await expect(plan.locator('polyline')).toHaveCount(3);
+    await expect(plan.locator('polyline').first()).toHaveAttribute('points', '90,-206 90,-198');
+    const single = await save('placed.json');
+    expect(single.original.layouts[0].layer_lengths['0']).toBe(12);
+    await revision.setInputFiles(path.join(sets, 'extended.zip'));
+    await expect(download).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Compare paths' }).click();
+    await expect(dialog.getByText('Length change +6 millimeters')).toBeVisible({ timeout: 30000 });
+    await expect(dialog.getByText('Changed source files · steel/rail.dxf')).toBeVisible();
+    const changes = dialog.getByRole('button', { name: /^modified/ });
+    await expect(changes).toHaveCount(2);
+    await changes.first().click();
+    await expect(dialog.getByText('XYZ · 90, 206, 0 → 90, 194, 0')).toBeVisible();
+    const bounds = await plan.getAttribute('viewBox');
+    await expect(plan.locator('polyline').first()).toHaveAttribute('points', '90,-206 90,-198');
+    await expect(plan.locator('polyline').nth(1)).toHaveAttribute('points', '90,-206 90,-194');
+    await dialog.getByRole('button', { name: 'Original', exact: true }).click();
+    await expect(dialog.getByText('XYZ · 90, 206, 0 → 90, 198, 0')).toBeVisible();
+    expect(await plan.getAttribute('viewBox')).toBe(bounds);
+    await expect(plan.locator('polyline').first()).toHaveAttribute('points', '90,-206 90,-194');
+    await plan.scrollIntoViewIfNeeded();
+    await info.attach('focused overlay', { body: await page.screenshot(), contentType: 'image/png' });
+    await changes.last().click();
+    await expect(dialog.getByText('XYZ · 15, 18, 0 → 21, 18, 0')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Fit all paths' }).click();
+    await plan.scrollIntoViewIfNeeded();
+    await info.attach('steel revision', { body: await page.screenshot(), contentType: 'image/png' });
+    const revised = await save('extended.json');
+    expect(revised.changes[0].length_delta).toBe(6);
+    expect(revised.original).toEqual(single.original);
+    await dialog.getByLabel('Host layout').selectOption('Layout1');
+    await expect(plan).toHaveCount(0);
+    await dialog.getByLabel('Host layout').selectOption('Model');
+    await page.setViewportSize({ width: 360, height: 740 });
+    await revision.setInputFiles(path.join(sets, 'circular.zip'));
+    await dialog.getByRole('button', { name: 'Compare paths' }).click();
+    await expect(dialog.getByText('Change withheld')).toBeVisible({ timeout: 30000 });
+    await expect(dialog.getByText('Incomplete path totals · Model')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: /^removed/ })).toHaveCount(0);
+    expect(await dialog.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    await plan.scrollIntoViewIfNeeded();
+    await info.attach('incomplete on phone', { body: await page.screenshot(), contentType: 'image/png' });
+    const partial = await save('partial.json');
+    expect(partial.changes[0].length_delta).toBeNull();
+    expect(partial.complete).toBe(false);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    expect(writes).toEqual([]);
+    expect(errors).toEqual([]);
+  });

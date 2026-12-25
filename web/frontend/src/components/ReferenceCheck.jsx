@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { checkReferences, saveBlob } from '../lib/api';
 import './SheetMatches.css';
+import ReferenceGeometry from './ReferenceGeometry';
 import './ReferenceCheck.css';
 
 function Decisions({ items, onChange }) {
@@ -18,8 +19,7 @@ function Decisions({ items, onChange }) {
   </div>);
 }
 
-function Results({ result, onMap, onUnload }) {
-  const { report, file } = result;
+function Links({ report, file, onMap, onUnload }) {
   const [gapsOnly, setGapsOnly] = useState(Boolean(report.unresolved));
   const incomplete = report.coverage === 'incomplete';
   const sources = new Map(report.drawings.map(source => [source.path, source]));
@@ -30,8 +30,8 @@ function Results({ result, onMap, onUnload }) {
       {incomplete && <p>Quantities are incomplete on {Object.keys(report.quantity_gaps).join(', ')}.</p>}
     </div>
     <div className="xref-actions">
-      <button className="btn btn--primary btn--sm"
-        onClick={() => saveBlob(file, 'drawing-references.json')}>Download reference report</button>
+      {file && <button className="btn btn--primary btn--sm"
+        onClick={() => saveBlob(file, 'drawing-references.json')}>Download reference report</button>}
       {incomplete && <button className="btn btn--ghost btn--sm"
         onClick={() => setGapsOnly(!gapsOnly)}>{gapsOnly ? 'Show all placements' : 'Show unresolved only'}</button>}
     </div>
@@ -61,9 +61,25 @@ function Results({ result, onMap, onUnload }) {
   </section>;
 }
 
+function Results({ result, ...actions }) {
+  const { report, file } = result;
+  if (report.kind !== 'xref_geometry') return <Links report={report} file={file} {...actions} />;
+  return <>
+    <ReferenceGeometry report={report} file={file} />
+    <h3>Original links</h3>
+    <Links report={report.original.links} {...actions} />
+    {report.revision && <>
+      <h3>Revision links</h3>
+      <Links report={report.revision.links} {...actions} />
+    </>}
+  </>;
+}
+
 function CheckDialog({ onClose }) {
   const dialog = useRef(null);
   const title = useId();
+  const [geometry, setGeometry] = useState(false);
+  const [revision, setRevision] = useState(null);
   const [archive, setArchive] = useState(null);
   const [host, setHost] = useState('');
   const [remaps, setRemaps] = useState([]);
@@ -101,7 +117,7 @@ function CheckDialog({ onClose }) {
     reset();
     setBusy(true);
     try {
-      setResult(await checkReferences(archive, host, remaps, unloaded));
+      setResult(await checkReferences(archive, host, remaps, unloaded, geometry, revision));
     } catch (err) {
       setError(err.message);
     } finally {
@@ -113,7 +129,7 @@ function CheckDialog({ onClose }) {
     <header><h2 id={title}>Check DXF references</h2>
       <button className="btn btn--ghost btn--sm" disabled={busy} onClick={onClose}>Close</button>
     </header>
-    <p>Keep the original folders in one ZIP. This check only reviews links. The viewer, comparisons and quantities still use the host drawing.</p>
+    <p>Keep the original folders in one ZIP. Review links or inspect and compare placed paths. The original files and your library stay unchanged.</p>
     <form onSubmit={check}>
       <fieldset disabled={busy}>
         <legend>Drawing set</legend>
@@ -129,6 +145,23 @@ function CheckDialog({ onClose }) {
               onChange={e => { changeSet(); setHost(e.target.value); }} />
           </label>
         </div>
+        <label className="xref-mode">
+          <input type="checkbox" checked={geometry} onChange={event => {
+            reset();
+            setGeometry(event.target.checked);
+            setRevision(null);
+          }} />
+          View and measure paths
+        </label>
+        {geometry && <>
+          <label>Revision ZIP (optional)
+            <input type="file" accept=".zip,application/zip" onChange={event => {
+              reset();
+              setRevision(event.target.files[0] || null);
+            }} />
+          </label>
+          <p>Use the same host path and drawing units. Remaps and unloads apply to both sets.</p>
+        </>}
         {remaps.length > 0 && <p>Each mapping applies to all occurrences of the recorded path in this set.</p>}
         {unloaded.map(([parent, block], index) => <p key={index}>
           Unloaded · {parent} · {block}{' '}
@@ -139,7 +172,7 @@ function CheckDialog({ onClose }) {
         </p>)}
         <Decisions items={remaps} onChange={updateMaps} />
         <div className="xref-actions">
-          <button className="btn btn--primary" disabled={!archive || !host.trim()}>Check references</button>
+          <button className="btn btn--primary" disabled={!archive || !host.trim()}>{revision ? 'Compare paths' : geometry ? 'Measure paths' : 'Check references'}</button>
           <button type="button" className="btn btn--ghost btn--sm" disabled={remaps.length >= 256}
             onClick={() => addMap()}>Add path mapping</button>
         </div>

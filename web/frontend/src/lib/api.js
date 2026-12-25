@@ -445,12 +445,14 @@ export async function downloadPdfChangePacket(files, changeJson, withManifest) {
   return response.blob();
 }
 
-export async function checkReferences(archive, host, remaps, unloaded) {
+export async function checkReferences(archive, host, remaps, unloaded, geometry, revision) {
   const body = new FormData();
   body.append('archive', archive);
   body.append('host', host);
   body.append('remaps', JSON.stringify(remaps));
   body.append('unloaded', JSON.stringify(unloaded));
+  if (geometry) body.append('geometry', 'true');
+  if (revision) body.append('revision', revision);
   const response = await request('/api/xrefs', { method: 'POST', body, _timeout: 185000 });
   const file = await response.blob();
   return { file, report: JSON.parse(await file.text()) };

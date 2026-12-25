@@ -5,6 +5,18 @@ Test corpus proving the deterministic revision workflow is correct and stable.
 Each fixture is a **master + revision DXF pair** that exercises the
 convert → align → diff → dry-run → apply → verify pipeline.
 
+## Compare linked paths
+
+Open `repaired.zip` with host `site.dxf` and choose **View and measure paths**. Download the single set, then supply `extended.zip` as the revision. Compare the two modified rows in both views. Replace the revision with `circular.zip` and save the partial report.
+
+```bash
+cad-analyze xrefs site.dxf --archive repaired.zip --geometry --verify placed.json
+cad-analyze xrefs site.dxf --archive repaired.zip --compare-archive extended.zip --verify extended.json
+cad-analyze xrefs site.dxf --archive repaired.zip --compare-archive circular.zip --verify partial.json
+```
+
+Only `steel/rail.dxf` changes in the extension. The original four-millimeter line grows to six. Check the mirrored placement from (90, 206) to (90, 194) and the direct placement from (15, 18) to (21, 18). Layer 0 grows from 12 to 18 mm. Survey remains √800 mm. The circular comparison exits 1 and withholds the model length change.
+
 ## Check a relocated drawing set
 
 The synthetic `xrefs` ZIPs contain native DXFs. From an empty output directory, run `PYTHONHASHSEED=4 python /path/to/xrefs/build_set.py` with CPython 3.12.3 and ezdxf 1.4.4 to reproduce the fixtures. A different hash seed can change DXF class ordering and invalidate saved reports. In **Documents → Check DXF references**, enter `site.dxf`. Save the circular review, map the old survey path and save again. Switch to the repaired set, save the complete report and mark Survey unloaded. Save each report under the name used below.

@@ -65,7 +65,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | Model space + paper space layouts | |
 | LINE, LWPOLYLINE, TEXT, MTEXT, INSERT, CIRCLE, ARC | Dimension regeneration |
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
-| [Check nested DXF references](#check-external-dxf-references) | Displaying or counting sidecar geometry in host views, comparisons and takeoff |
+| [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) | Editing linked entities, saving and reissuing a drawing set with dependencies |
 | Compliance screening (ADA, IBC 2021, residential) | Title block revision table |
 | Health reports + quality metrics | |
 | Automated quantity takeoff | |
@@ -109,7 +109,7 @@ the media and crop boxes, visible bounds, rotation, and PDF UserUnit. The six va
 
 ### Check external DXF references
 
-In **Documents → Check DXF references**, select a ZIP that preserves the project folders. Enter the host path inside the ZIP, such as `plans/site.dxf`, then choose **Check references**. This temporary check leaves the document library and current drawing alone. A complete report means all eligible links were resolved. The viewer, revision comparison and takeoff still use the host drawing alone.
+In **Documents → Check DXF references**, select a ZIP that preserves the project folders. Enter the host path inside the ZIP, such as `plans/site.dxf`, then choose **Check references**. This temporary check leaves the document library and current drawing alone. A complete report means all eligible links were resolved. Choose **View and measure paths** to inspect the host and linked paths together. Ordinary single-file commands and the main editor still read the host alone.
 
 Use the installed CLI to inspect the same ZIP or a relocated project directory. The host path is relative to the supplied directory or archive. Save the review in a new file.
 
@@ -131,6 +131,20 @@ The check follows attachments in each linked model and includes direct overlays.
 Exit **0** means complete reference coverage. Exit **1** still gives a report with gaps, even on a successful replay. Do not issue quantities as complete for the listed layouts. Exit **2** means invalid input, a limit violation, a report mismatch or an output error. A missing file never falls back to a matching basename. Absolute paths require explicit remapping. A different unit system requires the corresponding uniform conversion in the native insert scale, which is applied once. Unknown or contradictory units require review.
 
 Use a dedicated project folder with regular DXF files. The check limits each DXF to 25 MiB, the ZIP and total bytes read from drawings to 100 MiB each, the index to 1,024 DXFs in 10,000 entries, and traversal to 100,000 insert cells, 10,000 reference records and 32 levels. Reference reports up to 25 MiB can be replayed. [Try the nested steel drawing set](tests/fixtures/revision/README.md#check-a-relocated-drawing-set)
+
+#### Review paths and sidecar changes
+
+Choose **Documents → Check DXF references → View and measure paths**. Add a **Revision ZIP** to compare two sets with the same host path and host units. The path mappings and unloaded blocks apply to both sets. Select **Compare paths** and choose a changed path to zoom in. Switch between **Original** and **Revision** at the same scale. The dashed line shows the other version. Inspect the source file, handle, array cells, XYZ endpoints and length. Use **Fit all paths** to see the placement in context. The read-only view never adds foreign handles to the active drawing.
+
+```bash
+cad-analyze xrefs plans/site.dxf --archive issued.zip --geometry --output paths.json
+cad-analyze xrefs plans/site.dxf --archive issued.zip --compare-archive revised.zip --output changes.json
+cad-analyze xrefs plans/site.dxf --root issued --compare-root revised --verify changes.json
+```
+
+The report counts each placement once, including coincident placements on separate branches. Plan views project paths onto XY. Lengths use XYZ after the full insertion transform. The length calculation uses native line segments and curves, independent of preview sampling. It covers LINE, straight and bulged polylines, 3D polylines, ARC, CIRCLE, ELLIPSE and supported control-point splines. Totals include paths on hidden and locked layers and use the full geometry before display clipping. Each layout has separate totals by source layer. Paper space uses layout units. Annotations, filled faces, images and viewports are outside the linear measurement and listed separately. This review does not calculate floor area or symbol quantities.
+
+The review matches each owner path, sequence of insert handles and array cells, and entity handle within a host layout. It reports changed file digests separately, even for a metadata change. Renaming a file or replacing handles can appear as removals and additions. An unresolved reference, unmeasurable path or missing model units leaves the affected subtotal incomplete. The report withholds that layout’s change and marks unmatched paths unverified. Exit 1 preserves this warning when replaying a partial report. Geometry review allows 100,000 placed entities and 150,000 preview points per set within the report size limit.
 
 ### Drawing review limits
 

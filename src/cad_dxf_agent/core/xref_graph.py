@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import math
 from collections import defaultdict
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -46,7 +47,7 @@ class _Source:
 
 
 @dataclass(frozen=True)
-class _Frame:
+class Placement:
     source: _Source
     ancestry: tuple[str, ...]
     host_layout: str
@@ -85,8 +86,12 @@ def _matrix(insert: Insert, point: Vec3, base: Vec3, parent: Matrix44) -> Matrix
     return matrix @ parent
 
 
+Visitor = Callable[[Placement, BaseLayout], None]
+
+
 class _Graph:
-    def __init__(self, files: FileIndex, request: XrefRequest):
+    def __init__(self, files: FileIndex, request: XrefRequest, visitor: Visitor | None):
+        self.visitor = visitor
         self.files = files
         self.sources: dict[str, _Source] = {}
         self.failed: set[str] = set()
@@ -136,7 +141,9 @@ class _Graph:
             self.sources[path] = _Source(drawing, doc, units)
         return self.sources[path]
 
-    def walk(self, frame: _Frame, space: BaseLayout) -> None:
+    def walk(self, frame: Placement, space: BaseLayout) -> None:
+        if self.visitor is not None:
+            self.visitor(frame, space)
         # Avoid rescanning a whole drawing's geometry for every repeated placement.
         if space not in self.inserts:
             self.inserts[space] = tuple(e for e in space if isinstance(e, Insert))
@@ -147,7 +154,7 @@ class _Graph:
                     raise ReviewError("limit", "Drawing set exceeds the INSERT expansion limit.")
                 self.visit(frame, entity, row, column, point)
 
-    def visit(self, frame: _Frame, insert: Insert, row: int, column: int, point: Vec3) -> None:
+    def visit(self, frame: Placement, insert: Insert, row: int, column: int, point: Vec3) -> None:
         source = frame.source.drawing
         dxf = insert.dxf
         cell = Insertion(parent_sha256=source.sha256, handle=dxf.handle, row=row, column=column)
@@ -174,7 +181,7 @@ class _Graph:
             elif len(path) >= MAX_DEPTH:
                 status = "depth_limit"
             else:
-                local = _Frame(
+                local = Placement(
                     frame.source,
                     frame.ancestry,
                     frame.host_layout,
@@ -257,7 +264,7 @@ class _Graph:
         if self.evidence_bytes > MAX_EVIDENCE:
             raise ReviewError("limit", "Reference report exceeds the evidence limit.")
         if child is not None and transform is not None:
-            nested = _Frame(
+            nested = Placement(
                 child,
                 (*frame.ancestry, child.drawing.path),
                 frame.host_layout,
@@ -275,7 +282,9 @@ class _Graph:
         if root is None:
             raise ValueError("The host DXF is unreadable.")
         for layout in root.document.layouts:
-            self.walk(_Frame(root, (identity.path,), layout.name, layout.name, Matrix44()), layout)
+            self.walk(
+                Placement(root, (identity.path,), layout.name, layout.name, Matrix44()), layout
+            )
         if self.seen_unloaded != self.unloaded:
             raise ValueError("An unloaded block did not match a reachable external reference.")
         return ReferenceReport(
@@ -291,10 +300,10 @@ class _Graph:
 
 
 @operation
-def resolve_xrefs(request: XrefRequest) -> ReferenceReport:
+def resolve_xrefs(request: XrefRequest, *, visitor: Visitor | None = None) -> ReferenceReport:
     """Resolve only the host's reachable placements within the supplied project."""
     with index_files(request.root, request.archive, request.remaps) as files:
-        report = _Graph(files, request).report(request.host)
+        report = _Graph(files, request, visitor).report(request.host)
         if len(report.model_dump_json(indent=2).encode()) + 1 > MAX_EVIDENCE:
             raise ReviewError("limit", "Reference report exceeds the evidence limit.")
         return report

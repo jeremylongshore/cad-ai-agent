@@ -8,6 +8,7 @@ from ..core.review_drawings import SheetRequest, compare_sheets
 from ..core.review_jobs import MAX_JOB_BYTES, Refusal, ReviewJob
 from ..core.review_pdf_change import PdfChangeRequest, verify_change
 from ..core.sheet_manifest import save_sidecar
+from ..core.xref_geometry import GeometryRequest, review_geometry
 from ..core.xref_graph import XrefRequest, resolve_xrefs
 
 
@@ -15,6 +16,8 @@ def execute(job: ReviewJob, work: Path) -> None:
     request = job.request
     if isinstance(request, SheetRequest):
         save_sidecar(compare_sheets(request), work / "report.json")
+    elif isinstance(request, GeometryRequest):
+        save_sidecar(review_geometry(request), work / "report.json")
     elif isinstance(request, XrefRequest):
         save_sidecar(resolve_xrefs(request), work / "report.json")
     elif isinstance(request, PdfChangeRequest):

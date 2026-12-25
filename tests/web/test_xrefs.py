@@ -67,3 +67,20 @@ def test_requires_user(unauth_client, monkeypatch):
         ).status_code
         == 401
     )
+
+
+@pytest.mark.parametrize(
+    ("revision", "code"), [("extended.zip", 0), ("circular.zip", 1), (None, 0)]
+)
+def test_path_evidence_matches_installed_contract(client, tmp_path, revision, code):
+    files = payload("repaired.zip")
+    args = ["xrefs", "site.dxf", "--geometry", "--archive", str(SETS / "repaired.zip")]
+    if revision:
+        files["revision"] = payload(revision)["archive"]
+        args += ["--compare-archive", str(SETS / revision)]
+    response = client.post("/api/xrefs", files=files, data={"host": "site.dxf", "geometry": "true"})
+    assert response.status_code == 200, response.text
+    report = tmp_path / "paths.json"
+    assert main([*args, "--output", str(report)]) == code
+    assert response.content == report.read_bytes()
+    assert response.json()["complete"] == (code == 0)

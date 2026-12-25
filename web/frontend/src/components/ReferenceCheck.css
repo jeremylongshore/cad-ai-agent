@@ -17,3 +17,20 @@
 .xref-edges li { padding-block: var(--space-2); border-bottom: 1px solid var(--border-default); }
 .xref-edges summary { cursor: pointer; color: var(--text-secondary); }
 .xref-edges code { word-break: break-all; }
+.sheet-review .xref-mode { display: flex; align-items: center; gap: var(--space-2); margin-block: var(--space-3); }
+.sheet-review .xref-mode input { width: auto; }
+.xref-plan { display: block; width: 100%; height: clamp(12rem, 34vh, 24rem); background: #101d30; border-radius: var(--radius-md); }
+.xref-evidence { padding-block: var(--space-2); font-variant-numeric: tabular-nums; }
+.xref-row {
+  display: block; background: transparent; color: inherit; font: inherit; text-align: left;
+  width: 100%; padding: var(--space-2); border: 0; border-bottom: 1px solid var(--border-default);
+  cursor: pointer; overflow-wrap: anywhere;
+}
+.xref-row:hover, .xref-row[aria-pressed="true"], .xref-actions [aria-pressed="true"] {
+  background: var(--bg-secondary);
+  box-shadow: inset 3px 0 #339c93;
+}
+.xref-key { display: flex; gap: var(--space-3); flex-wrap: wrap; background: #101d30; color: #e3edf9; padding: var(--space-2); font-size: 0.875rem; }
+.xref-key span::before { content: ""; display: inline-block; width: 1.5rem; border-top: 3px solid #ffd065; margin-right: var(--space-2); vertical-align: middle; }
+.xref-key span + span::before { border-top: 2px dashed #c0d1e7; }
+.xref-plan:has(+ .xref-key) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }

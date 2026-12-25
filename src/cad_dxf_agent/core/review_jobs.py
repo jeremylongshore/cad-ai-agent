@@ -9,6 +9,7 @@ from ..models.pdf_page import Point
 from .review import Reason, ReviewRequest
 from .review_drawings import SheetRequest
 from .review_pdf_change import PdfChangeRequest
+from .xref_geometry import GeometryRequest
 from .xref_graph import XrefRequest
 
 MAX_REGISTRATION_PAIRS = 4096
@@ -35,8 +36,8 @@ MAX_JOB_BYTES = 1024 * 1024
 
 
 class ReviewJob(ReviewRequest):
-    request: SheetRequest | PdfChangeRequest | RedlineRequest | XrefRequest = Field(
-        discriminator="kind"
+    request: SheetRequest | PdfChangeRequest | RedlineRequest | XrefRequest | GeometryRequest = (
+        Field(discriminator="kind")
     )
     packet: Path | None = None
     with_manifest: bool = False

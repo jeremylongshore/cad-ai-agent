@@ -18,7 +18,7 @@ def write(bundle, path, doc):
     bundle.writestr(ZipInfo(path), stream.getvalue().encode(), compress_type=ZIP_DEFLATED)
 
 
-def build(path, *, broken):
+def build(path, *, broken, end=6):
     with ZipFile(path, "x") as bundle:
         site = drawing()
         xref.attach(
@@ -46,7 +46,7 @@ def build(path, *, broken):
 
         rail = drawing()
         rail.header["$INSBASE"] = (2, 3, 0)
-        rail.modelspace().add_line((2, 3), (6, 3))
+        rail.modelspace().add_line((2, 3), (end, 3))
         if broken:
             xref.attach(rail, block_name="Back", filename="../site.dxf")
         write(bundle, "steel/rail.dxf", rail)
@@ -61,3 +61,4 @@ if __name__ == "__main__":
     ezdxf.options.write_fixed_meta_data_for_testing = True
     build(Path("circular.zip"), broken=True)
     build(Path("repaired.zip"), broken=False)
+    build(Path("extended.zip"), broken=False, end=8)

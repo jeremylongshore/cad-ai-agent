@@ -8,20 +8,60 @@ from pathlib import Path
 from ..core.pdf_measure import read_evidence_json
 from ..core.review import check_files
 from ..core.sheet_manifest import save_sidecar
+from ..core.xref_geometry import GeometryRequest, review_geometry
 from ..core.xref_graph import XrefRequest, resolve_xrefs
+from ..models.xref_geometry import GeometryReport
 from .formatters import model_json
+
+
+def _describe_paths(report: GeometryReport) -> None:
+    for title, scene in (("Original", report.original), ("Revision", report.revision)):
+        if not scene:
+            continue
+        print(f"{title} — {scene.links.host} · {scene.links.unresolved} unresolved")
+        for layout in scene.layouts:
+            coverage = "measured" if layout.complete else "INCOMPLETE subtotal"
+            print(f"  {layout.layout} · {coverage} {layout.measured_length:.10g} {layout.unit}")
+            for i, path in enumerate(layout.paths):
+                chain = "/".join(
+                    f"{cell.handle}[{cell.row},{cell.column}]" for cell in path.source.instance_path
+                )
+                quantity = f"{path.length:.10g}" if path.length is not None else "unmeasured"
+                print(
+                    f"    #{i} {path.owner} {chain} / {path.source.handle} "
+                    f"{path.layer} {path.entity} {quantity}"
+                )
+    for source in report.changed_sources:
+        print(f"Changed source: {source}")
+    for change in report.changes:
+        delta = f"{change.length_delta:+.10g}" if change.length_delta is not None else "withheld"
+        print(f"{change.layout} · length change {delta}")
+        for item in change.paths:
+            print(f"  {item.status} · {item.before} → {item.after}")
 
 
 def run_xrefs(args: Namespace) -> int:
     try:
-        report = resolve_xrefs(
-            XrefRequest(
+        original = XrefRequest(
+            host=args.host,
+            root=args.root,
+            archive=args.archive,
+            remaps=args.remap,
+            unloaded=args.unload,
+        )
+        revision = None
+        if args.compare_archive or args.compare_root:
+            revision = XrefRequest(
                 host=args.host,
-                root=args.root,
-                archive=args.archive,
+                archive=args.compare_archive,
+                root=args.compare_root,
                 remaps=args.remap,
                 unloaded=args.unload,
             )
+        report = (
+            review_geometry(GeometryRequest(original=original, revision=revision))
+            if args.geometry or revision
+            else resolve_xrefs(original)
         )
         if args.verify:
             check_files(args.verify)
@@ -38,6 +78,8 @@ def run_xrefs(args: Namespace) -> int:
         return 2
     if args.json:
         print(model_json(report))
+    elif isinstance(report, GeometryReport):
+        _describe_paths(report)
     else:
         prefix = "Verified " if args.verify else ""
         print(
@@ -53,6 +95,8 @@ def run_xrefs(args: Namespace) -> int:
             )
         if report.unresolved:
             print("Quantities are incomplete on " + ", ".join(report.quantity_gaps))
+    if isinstance(report, GeometryReport):
+        return 0 if report.complete else 1
     return 1 if report.unresolved else 0
 
 
@@ -79,6 +123,20 @@ def add_xrefs_command(sub) -> None:
         default=[],
         metavar=("PARENT", "BLOCK"),
         help="Mark a named link in a parent drawing as unloaded",
+    )
+    parser.add_argument(
+        "--geometry",
+        action="store_true",
+        help="Review placed paths and measured lengths per layout",
+    )
+    comparison = parser.add_mutually_exclusive_group()
+    comparison.add_argument(
+        "--compare-root", type=Path, help="Compare geometry with a revised project directory"
+    )
+    comparison.add_argument(
+        "--compare-archive",
+        type=Path,
+        help="Compare geometry with a revised ZIP at the same host path",
     )
     parser.add_argument("--output", type=Path, help="Save a new JSON reference report")
     parser.add_argument(

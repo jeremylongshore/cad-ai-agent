@@ -29,6 +29,8 @@ verify the pushed branch. Use [the Claude guide](CLAUDE.md) for architecture and
 
 For [external DXF references](README.md#check-external-dxf-references), run `python -m pytest -k "xref or dimension or revision" --no-cov` and the seeded `web/frontend/e2e/xrefs.spec.js` against the workstation. Replay the circular, remapped, repaired and unloaded browser downloads with the installed CLI from another directory. Verify both steel placements, the separate locked survey, the excluded nested overlay and the exact return edges. A partial report must stay incomplete on replay.
 
+For linked path measurements, compare repaired.zip with extended.zip in Documents and the installed CLI. Check the two changed paths, +6 mm total, unchanged host and survey hashes, and preserved lock. Switch to circular.zip and verify a withheld model delta and an unaffected paper layout. [Linked geometry checks](tests/fixtures/revision/README.md#compare-linked-paths)
+
 For revision benchmark changes, run the scorer on seeded DXF and PDF observations. Compare two runs in different pair orders, then introduce a wrong unit and a missing observation. Verify the correct-job timing count and both individual error reports. [Benchmark comparison](tests/fixtures/revision/README.md#compare-two-workflows-on-the-same-drawing-pairs)
 
 For compliance profile changes, run the same labeled rooms, corridor and door in feet, inches and millimeters through CLI and HTTP. Check a paper-only detail, unknown units, a PDF-derived drawing and an opening on another floor.
