@@ -685,7 +685,9 @@ class TestNoLibraryInstalled:
 
         result = _convert_pdf(pdf_path, tmp_path)
         assert result.success is False
-        assert "No PDF library installed" in (result.error or "")
+        assert result.error and "No PDF library installed" in result.error
+        assert 'install -r web/backend/requirements-pillow.txt ".[convert]"' in result.error
+        assert "python scripts/verify_pillow.py" in result.error
 
 
 class TestDwgConversionWithOda:

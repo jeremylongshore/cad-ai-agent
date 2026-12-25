@@ -29,10 +29,14 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
+      - uses: ./.github/actions/pillow-build
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: pip install -r web/backend/requirements-pillow.txt -e ".[dev]"
+      - name: Verify patched archive and image support
+        run: python scripts/verify_pillow.py
       - name: Run pip-audit
-        run: pip-audit --local --ignore-vuln CVE-2026-4539  # pygments 2.19.2, no fix released yet
+        # OSV covers source versions that have no release entry on PyPI.
+        run: pip-audit --local --strict --vulnerability-service osv
 
   trivy-dockerfile:
     runs-on: ubuntu-latest

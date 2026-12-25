@@ -82,7 +82,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 
 ### Identify drawing sheets and revisions
 
-From a checkout, install the CLI with `python -m pip install -e '.[convert]'` for PDF support.
+From a checkout, [prepare the image build](#install-the-patched-image-dependency), then install the CLI with `python -m pip install -r web/backend/requirements-pillow.txt -e '.[convert]'` for PDF support.
 Run either example locally. Add `--json` to print the full manifest, or use `--output` to
 save a new JSON file for later review.
 
@@ -264,7 +264,7 @@ of the detail, then the two ends of the 12-foot dimension. The second command op
 same page with the confirmed viewport outlined. Click the endpoints of the length you need.
 
 ```bash
-python -m pip install -e '.[convert,draw,gui]'
+python -m pip install -r web/backend/requirements-pillow.txt -e '.[convert,draw,gui]'
 cad-analyze calibrate-pdf drawing.pdf --page 1 --distance 12 --unit ft --output plan.json
 cad-analyze measure-pdf drawing.pdf --page 1 --calibration plan.json --unit mm --json
 ```
@@ -283,7 +283,7 @@ source hash, page, selected endpoints, reference dimension, and unit. Segments o
 confirmed viewport or crossing a conflicting inset require review. Calibrate again for a
 revised file. A single reference assumes uniform scale within the selected rectangle.
 
-For a headless workflow, install `.[convert]` and pass `--viewport X1 Y1 X2 Y2` and
+For a headless workflow, [install PDF support](#install-the-patched-image-dependency) and pass `--viewport X1 Y1 X2 Y2` and
 `--reference X1 Y1 X2 Y2` when calibrating, then `--line X1 Y1 X2 Y2` when measuring.
 Coordinates are displayed PDF page units, measured right and down from the top left of
 the rotated, cropped page. Newly converted PDF-to-DXF files store unitless paper geometry.
@@ -506,6 +506,67 @@ On Windows PowerShell, create the environment with `py -m venv .venv` and activa
 
 To ask Claude Code about a drawing, keep the virtual environment active and run `claude --plugin-dir ./plugin` from the repository root. For example, ask it to run a health report on the sample DXF. The plugin invokes the local analysis commands. [Plugin guide](plugin/README.md)
 
+#### Install the patched image dependency
+
+The base DXF CLI does not require Pillow. PDF conversion, drawing previews and the
+developer environment do. The [Pillow advisory](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)
+affects releases through 13.0.0. Until a patched release is available, install image
+extras from this checkout or its source archive with the supplied requirements file.
+It pins the [upstream fix](https://github.com/python-pillow/Pillow/commit/f1d7ae17507a9131ee5f7599dd045a6ef4d40e08)
+and the SHA-256 of its source archive. The resulting build is a development snapshot.
+Asking PyPI alone for these extras can fail while it has no matching release.
+
+The verifier checks the source digest, then compares the loaded Python and native
+image modules with the paths and SHA-256 hashes in Pillow’s installation record.
+Both API images run this check as the app user after removing the build tools.
+If the imported version or location differs, run
+`python -c "import PIL, sys; print(sys.executable, PIL.__version__, PIL.__file__)"`.
+Activate the intended environment and remove stale entries from `PYTHONPATH`
+before retrying. For changed or missing files, reinstall Pillow as shown below.
+
+For Ubuntu, install the compiler and headers in your development environment.
+The Docker builds handle these steps for you.
+
+```bash
+sudo apt-get install build-essential python3-dev libjpeg-dev zlib1g-dev libfreetype6-dev
+python -m pip install -r web/backend/requirements-pillow.txt ".[draw,convert]"
+python scripts/verify_pillow.py
+```
+
+On Windows x64, use the Visual Studio C++ build tools and vcpkg. In PowerShell,
+with `VCPKG_ROOT` set to the vcpkg installation directory, prepare the libraries
+before running the two Python commands above.
+
+```powershell
+./scripts/prepare_pillow.ps1
+```
+
+**Using uv on Linux.** After installing the native headers above, create an
+environment with pip included. Run these commands from the repository root.
+
+```bash
+uv venv --seed --python 3.12 .venv
+source .venv/bin/activate
+python -m pip install -r web/backend/requirements-pillow.txt ".[draw,convert]"
+python scripts/verify_pillow.py
+```
+
+Keep pip for the source install. In our tests, `uv pip install` checked the
+download but left the installed archive digest empty. The verifier requires
+that digest even if the version matches. If verification reports a missing
+digest, activate the affected environment. If it lacks pip, run
+`uv pip install pip` first. Then rebuild only Pillow and verify again.
+
+```bash
+python -m pip install --force-reinstall --no-deps -r web/backend/requirements-pillow.txt
+python scripts/verify_pillow.py
+```
+
+Rebuild existing workstations or reinstall the affected extras in a fresh environment.
+The verification script checks the downloaded source identity and exercises PNG,
+JPEG and ImageMath. It expects a direct source installation. Keep the requirements
+file and build record with any offline wheels you prepare.
+
 #### Install the CLI on a disconnected workstation
 
 On a connected computer, use the same operating system, CPU architecture and Python version as the destination. On Linux, use the same distribution and release so the native wheels are compatible. Start in an empty directory with the v1.0.0 wheel from the quickstart. Run `python -m pip hash cad_dxf_agent-1.0.0-py3-none-any.whl` and compare its SHA-256 with the wheel entry in the published [release checksums](https://github.com/jeremylongshore/cad-ai-agent/releases/download/v1.0.0/SHA256SUMS).
@@ -556,10 +617,12 @@ Each API worker runs one DWG conversion at a time. Additional DWG uploads, revis
 
 ### Run Tests (Mock Mode — No API Key Needed)
 
-Contributors can install the development dependencies in the activated environment:
+After [preparing the image build](#install-the-patched-image-dependency), update pip in the activated virtual environment. The security check also audits the copy of pip bundled with Python.
 
 ```bash
-python -m pip install -e ".[dev]"
+python -m pip install --upgrade pip
+python -m pip install -r web/backend/requirements-pillow.txt -e ".[dev]"
+python scripts/verify_pillow.py
 pre-commit install
 ```
 
@@ -760,7 +823,7 @@ status 2 before writing any CSV rows or saving a decision. The named CSV is writ
 You can also add the verification flags when recording a decision or listing rows.
 Corrected quantities and RFI notes remain reviewer entries alongside the verified measurements.
 
-With the drawing extra installed (`pip install '.[draw]'` from the checkout), give the same row and both original DXFs to the PDF exporter.
+With the drawing extra installed (`pip install -r web/backend/requirements-pillow.txt '.[draw]'` from the checkout), give the same row and both original DXFs to the PDF exporter.
 
 ```bash
 cad-analyze review-takeoff review-2.json --row "$ROW_ID" --before before.dxf --after after.dxf --pdf quantity-detail.pdf
@@ -832,7 +895,7 @@ To open a drawing directly, run `cad-dxf-agent "office plan.dxf"`. The editor sh
 
 On minimal Ubuntu systems, Qt needs the system graphics libraries `libegl1`, `libgl1`, `libxkbcommon0` and `libfontconfig1`. The X11 platform plugin also needs `libxcb-cursor0`.
 
-Choose **Open File…**, enter an edit request, and click **Plan & Preview**. Select the operations you want and use **Apply Selected** to save an edited copy. To export a PNG or PDF install `.[gui,draw]`. To open PDF input install `.[gui,convert]`. The desktop switches to the saved drawing after Apply. Undo and Redo switch the geometry used for statistics, subsequent plans and exports. Each published copy remains on disk. Choose a separate delivery filename. A failed save or conversion preserves the source and any previous export. The default planner uses mock responses. For model-backed editing, configure a provider as described below. [Bring your own LLM provider](#bring-your-own-llm-provider)
+Choose **Open File…**, enter an edit request, and click **Plan & Preview**. Select the operations you want and use **Apply Selected** to save an edited copy. For PNG export, PDF export or PDF input, [prepare the image build](#install-the-patched-image-dependency) and run `python -m pip install -r web/backend/requirements-pillow.txt ".[gui,draw,convert]"` followed by `python scripts/verify_pillow.py`. The desktop switches to the saved drawing after Apply. Undo and Redo switch the geometry used for statistics, subsequent plans and exports. Each published copy remains on disk. Choose a separate delivery filename. A failed save or conversion preserves the source and any previous export. The default planner uses mock responses. For model-backed editing, configure a provider as described below. [Bring your own LLM provider](#bring-your-own-llm-provider)
 
 ### Run the browser app locally
 
@@ -934,7 +997,7 @@ For development, use Python from the quickstart and Node.js 22 with npm. The fol
 In the first terminal, from the repository root with the virtual environment active:
 
 ```bash
-python -m pip install ".[draw,convert,web]"
+python -m pip install -r web/backend/requirements-pillow.txt ".[draw,convert,web]"
 CAD_LOCAL_LIBRARY_DIR="$HOME/.local/share/cad-dxf-agent" CAD_WEB_DEV_MODE=1 python -m uvicorn web.backend.main:app --host 127.0.0.1 --port 8322
 ```
 
