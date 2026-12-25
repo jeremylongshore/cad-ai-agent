@@ -108,7 +108,7 @@ the media and crop boxes, visible bounds, rotation, and PDF UserUnit. The six va
 
 ### Drawing review limits
 
-The workstation accepts individual source uploads up to 25 MiB. For local CLI sheet matching, DXF quantity comparisons, redline review and PDF quantity changes, each original can be up to 512 MiB. Use regular files for these operations. Each reviewed label, calibration, saved report or preview can be up to 25 MiB. A sheet comparison accepts up to 1,024 reviewed labels per revision and 4,096 confirmed pairs. Manual redline registration accepts up to 256 point pairs.
+The workstation accepts individual source uploads up to 25 MiB. For local CLI sheet matching, DXF quantity comparisons, redline review and PDF quantity changes, each original can be up to 512 MiB. Use regular files for these operations. Each reviewed label, calibration, saved report or preview can be up to 25 MiB. A sheet comparison accepts up to 1,024 reviewed labels per revision and 4,096 confirmed pairs. Manual redline registration accepts up to 256 point pairs in the workstation. Use the CLI to reopen a larger registration with up to 4,096 pairs.
 
 When measuring a PDF, check **all** pages in the calibration against the same original. A missing page or mismatched crop stops the measurement even if the selected page looks correct. A path or area can contain up to 100,000 vertices in total, including up to 1,024 openings.
 

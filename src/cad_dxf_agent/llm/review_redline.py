@@ -22,7 +22,7 @@ from ..core.redline_location import (
     locate_redline_snapshot,
 )
 from ..core.review import MAX_SOURCE, check_files, operation
-from ..core.review_jobs import RedlineRequest
+from ..core.review_jobs import MAX_REGISTRATION_PAIRS, RedlineRequest
 from ..core.sheet_manifest import drawing_snapshot
 from ..llm.redline import (
     ManualRedlinePreview,
@@ -74,8 +74,8 @@ def _selected_controls(request: RedlineRequest) -> ControlPairs | ManualLocation
     ) != (2, "reviewer_points"):
         raise ValueError("Choose a saved manual comment location JSON.")
     location = ManualLocation.model_validate(saved)
-    if len(location.controls) > 256:
-        raise ValueError("Supply at most 256 registration controls.")
+    if len(location.controls) > MAX_REGISTRATION_PAIRS:
+        raise ValueError(f"Supply at most {MAX_REGISTRATION_PAIRS} registration controls.")
     return location
 
 
@@ -128,8 +128,8 @@ def review_redline(
             if isinstance(previous, ManualRedlinePreview)
             else None
         )
-        if isinstance(controls, list) and len(controls) > 256:
-            raise ValueError("Supply at most 256 registration controls.")
+        if isinstance(controls, list) and len(controls) > MAX_REGISTRATION_PAIRS:
+            raise ValueError(f"Supply at most {MAX_REGISTRATION_PAIRS} registration controls.")
         page, slot, handle = previous.frame.page, previous.markup.slot, previous.selected_handle
     else:
         if request.page is None or request.slot is None or request.output:

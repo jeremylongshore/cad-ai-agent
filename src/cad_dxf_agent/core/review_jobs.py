@@ -10,6 +10,8 @@ from .review import Reason, ReviewRequest
 from .review_drawings import SheetRequest
 from .review_pdf_change import PdfChangeRequest
 
+MAX_REGISTRATION_PAIRS = 4096
+
 
 class RedlineRequest(ReviewRequest):
     kind: Literal["redline"] = "redline"
@@ -18,7 +20,9 @@ class RedlineRequest(ReviewRequest):
     page: int | None = None
     slot: int | None = None
     registration: Path | None = None
-    controls: list[tuple[Point, Point]] | None = Field(default=None, max_length=256)
+    controls: list[tuple[Point, Point]] | None = Field(
+        default=None, max_length=MAX_REGISTRATION_PAIRS
+    )
     locate: bool = False
     handle: str | None = None
     registered_handle: str | None = None

@@ -8,6 +8,14 @@ const FIXTURES = path.resolve(import.meta.dirname, '..', '..', '..', 'tests', 'f
 
 function pdfActions(panel, page, info) {
   const click = name => panel.getByRole('button', { name, exact: true }).click();
+  // Native parsing can outlast a UI assertion. Arm the listener before the action.
+  const redline = async (action, status = 200) => {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/pdf/redline'),
+      action(),
+    ]);
+    expect(response.status()).toBe(status);
+  };
   const trace = async coords => {
     for (const [x, y] of coords) {
       await panel.getByLabel('Page X').fill(String(x));
@@ -22,7 +30,7 @@ function pdfActions(panel, page, info) {
     await (await event).saveAs(dest);
     await info.attach(name, { path: dest, contentType });
   };
-  return { click, trace, download };
+  return { click, trace, download, redline };
 }
 
 for (const filename of ['simple_geometry.pdf', 'structural_plan.pdf']) {
@@ -480,17 +488,17 @@ test('resolve a duplicate PDF redline and approve its native DXF copy', { tag: '
   await page.goto('/');
   await page.getByTestId('file-upload-input').setInputFiles(path.join(seed, 'comments.pdf'));
   const panel = page.getByLabel('PDF source', { exact: true });
-  const { click, download } = pdfActions(panel, page, info);
+  const { click, download, redline } = pdfActions(panel, page, info);
   await click('Next page');
   await click('Review markups');
   const mark = panel.getByRole('listitem').filter({ hasText: 'rename TAG to VENT' });
   await mark.getByRole('button', { name: 'Show on sheet' }).click();
   await panel.getByLabel('Original DXF').setInputFiles(path.join(seed, 'issued.dxf'));
-  await click('Preview edit');
+  await redline(() => click('Preview edit'));
   await expect(panel.getByRole('button', { name: 'Choose 33' })).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Approve and download DXF' })).toHaveCount(0);
   await click('Choose 39');
-  await click('Preview edit');
+  await redline(() => click('Preview edit'));
   await expect(panel.getByText('Change label to “VENT”.')).toBeVisible();
   await download('Save edit preview', 'redline-preview.json');
   const saved = JSON.parse(await readFile(info.outputPath('redline-preview.json'), 'utf8'));
@@ -523,12 +531,12 @@ test('locate a cropped PDF comment in the native model and abstain outside the g
   await page.goto('/');
   await page.getByTestId('file-upload-input').setInputFiles(path.join(seed, 'grid.pdf'));
   const panel = page.getByLabel('PDF source', { exact: true });
-  const { click, download } = pdfActions(panel, page, info);
+  const { click, download, redline } = pdfActions(panel, page, info);
   await click('Review markups');
   async function locate(comment) {
     await panel.getByRole('listitem').filter({ hasText: comment }).getByRole('button', { name: 'Show on sheet' }).click();
     await panel.getByLabel('Original DXF').setInputFiles(path.join(seed, 'grid.dxf'));
-    await click('Locate comment in model');
+    await redline(() => click('Locate comment in model'));
   }
   await locate('Check enclosed footing');
   const location = panel.getByRole('region', { name: 'Native comment location' });
@@ -559,20 +567,20 @@ test('choose intersecting native geometry for a registered redline and approve i
   await page.goto('/');
   await page.getByTestId('file-upload-input').setInputFiles(path.join(seed, 'piping.pdf'));
   const panel = page.getByLabel('PDF source', { exact: true });
-  const { click, download } = pdfActions(panel, page, info);
+  const { click, download, redline } = pdfActions(panel, page, info);
   await click('Review markups');
   await panel.getByRole('listitem').filter({ hasText: 'Move selected by' }).getByRole('button', { name: 'Show on sheet' }).click();
   await panel.getByLabel('Original DXF').setInputFiles(path.join(seed, 'piping.dxf'));
-  await click('Locate comment in model');
+  await redline(() => click('Locate comment in model'));
   const location = panel.getByRole('region', { name: 'Native comment location' });
   await expect(location.getByRole('button', { name: /from comment/ })).toHaveCount(4);
   await expect(location).toContainText('LINE 3F · Survey · stroke · locked layer');
   await click('Select 3F from comment');
-  await click('Preview edit');
+  await redline(() => click('Preview edit'));
   await expect(panel.getByText('Cannot edit entity on protected layer: Survey')).toBeVisible();
   await expect(panel.getByRole('button', { name: 'Approve and download DXF' })).toHaveCount(0);
   await click('Select 3E from comment');
-  await click('Preview edit');
+  await redline(() => click('Preview edit'));
   await expect(panel.getByText('Move by X 8, Y -3 (millimeters).')).toBeVisible();
   await download('Save edit preview', 'footprint-preview.json');
   const preview = JSON.parse(await readFile(info.outputPath('footprint-preview.json'), 'utf8'));
@@ -604,12 +612,12 @@ test('register a scanned piping sheet with reviewer points and replay a native m
   await page.goto('/');
   await page.getByTestId('file-upload-input').setInputFiles(path.join(seed, 'piping-scan.pdf'));
   const panel = page.getByLabel('PDF source', { exact: true });
-  const { click, download } = pdfActions(panel, page, info);
+  const { click, download, redline } = pdfActions(panel, page, info);
   await click('Review markups');
   const show = text => panel.getByRole('listitem').filter({ hasText: text }).getByRole('button', { name: 'Show on sheet' }).click();
   await show('Move selected by (8, -3)');
   await panel.getByLabel('Original DXF').setInputFiles(path.join(seed, 'piping.dxf'));
-  await click('Locate comment in model');
+  await redline(() => click('Locate comment in model'));
   await expect(panel.getByText(/Need four unique shared baseline labels/)).toBeVisible({ timeout: 30000 });
   await panel.getByLabel('Pair sheet and model points manually').check();
   const picks = panel.getByRole('region', { name: 'Manual registration' });
@@ -642,17 +650,17 @@ test('register a scanned piping sheet with reviewer points and replay a native m
   await canvas.click({ position: fourth });
   await expect.poll(async () => Math.abs(parseFloat(await picks.getByLabel('Model X', { exact: true }).inputValue()) - 140)).toBeLessThan(6);
   await click('Add point pair');
-  await click('Locate comment in model');
+  await redline(() => click('Locate comment in model'));
   await expect(panel.getByText('Comment corners mapped to model XY, clockwise from the displayed top left.')).toBeVisible({ timeout: 30000 });
   await download('Save comment location', 'picked-location.json');
   await click('Remove pair 4');
   // Confirm the survey coordinates to remove screen-pixel rounding before approval.
   await exact(130,40,140,1500);
-  await click('Locate comment in model');
+  await redline(() => click('Locate comment in model'));
   await expect(panel.getByText(/4 reviewer control points/)).toBeVisible({ timeout: 30000 });
   await download('Save comment location','manual-location.json');
   await click('Select 3E from comment');
-  await click('Preview edit');
+  await redline(() => click('Preview edit'));
   await download('Save edit preview','manual-preview.json');
   const saved = JSON.parse(await readFile(info.outputPath('manual-preview.json'), 'utf8'));
   expect(saved.schema_version).toBe(3);
@@ -662,13 +670,13 @@ test('register a scanned piping sheet with reviewer points and replay a native m
   await download('Approve and download DXF','manual-edited.dxf','application/dxf');
   await show('Move selected by (2, 0)');
   await expect(picks.getByRole('listitem')).toHaveCount(4);
-  await click('Locate comment in model');
+  await redline(() => click('Locate comment in model'));
   await click('Select 3E from comment');
-  await click('Preview edit');
+  await redline(() => click('Preview edit'));
   await expect(panel.getByText('Move by X 2, Y 0 (millimeters).')).toBeVisible();
   await click('Remove pair 4');
   await expect(panel.getByRole('button', { name:'Approve and download DXF' })).toHaveCount(0);
-  await click('Locate comment in model');
+  await redline(() => click('Locate comment in model'));
   await expect(panel.getByText('Pair at least four distinct PDF and model points.')).toBeVisible();
   await panel.getByLabel('Original DXF').setInputFiles(path.join(FIXTURES, 'revision', 'registration', 'grid.dxf'));
   await expect(panel.getByLabel('Pair sheet and model points manually')).not.toBeChecked();
@@ -685,7 +693,7 @@ test('reopen archived manual landmarks on a different piping comment', { tag: '@
   const errors = [];
   page.on('pageerror', e => errors.push(e.message));
   const panel = page.getByLabel('PDF source', { exact: true });
-  const { click, download } = pdfActions(panel, page, info);
+  const { click, download, redline } = pdfActions(panel, page, info);
   const picks = panel.getByRole('region', { name: 'Manual registration' });
   await page.goto('/');
   await page.getByTestId('file-upload-input').setInputFiles(path.join(seed, 'piping-scan.pdf'));
@@ -693,21 +701,21 @@ test('reopen archived manual landmarks on a different piping comment', { tag: '@
   await panel.getByRole('listitem').filter({ hasText: 'Move selected by (2, 0)' }).getByRole('button', { name: 'Show on sheet' }).click();
   await panel.getByLabel('Original DXF').setInputFiles(path.join(seed, 'piping.dxf'));
   const restore = panel.getByLabel('Reopen saved manual location');
-  await restore.setInputFiles(archived);
+  await redline(() => restore.setInputFiles(archived));
   await expect(picks.getByRole('listitem')).toHaveCount(4);
   await download('Save comment location', 'reopened-location.json');
   await click('Select 3E from comment');
-  await click('Preview edit');
+  await redline(() => click('Preview edit'));
   await expect(panel.getByText('Move by X 2, Y 0 (millimeters).')).toBeVisible();
   await download('Save edit preview', 'reopened-preview.json');
   await download('Approve and download DXF', 'reopened-edited.dxf', 'application/dxf');
   const mismatch = { ...saved, drawing_sha256: '0'.repeat(64) };
-  await restore.setInputFiles({ name: 'wrong-source.json', mimeType: 'application/json',
-    buffer: Buffer.from(JSON.stringify(mismatch)) });
+  await redline(() => restore.setInputFiles({ name: 'wrong-source.json', mimeType: 'application/json',
+    buffer: Buffer.from(JSON.stringify(mismatch)) }), 422);
   await expect(panel.getByRole('alert')).toContainText('this PDF, page and native DXF');
   await expect(picks.getByRole('listitem')).toHaveCount(4);
   await expect(panel.getByRole('button', { name: 'Approve and download DXF' })).toHaveCount(0);
-  await restore.setInputFiles(archived);
+  await redline(() => restore.setInputFiles(archived));
   await expect(panel.getByRole('button', { name: 'Select 3E from comment' })).toBeVisible();
   expect(errors).toEqual([]);
 });

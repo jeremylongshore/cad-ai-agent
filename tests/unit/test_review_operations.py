@@ -113,3 +113,35 @@ def test_legacy_pdf_change_limits_apply_during_extraction(monkeypatch, tmp_path,
     assert main(["review-pdf-change", str(packet), "--output", str(output)]) == 2
     assert "change.json exceeds the 4-byte limit" in capsys.readouterr().err
     assert not output.exists()
+
+
+def test_cli_reopens_more_manual_controls_than_the_workstation(tmp_path, capsys):
+    seed = REVISION / "footprint"
+    saved = json.loads((seed / "manual-location-v2.json").read_bytes())
+    for i in range(253):
+        x, y = 40 + i % 20, 50 + i // 20
+        saved["controls"].append(
+            {"page_xy": [x, y], "model_xy": [450 - 3 * x + 2 * y, 1120 + 2 * x + 3 * y]}
+        )
+    registration = tmp_path / "location.json"
+    registration.write_text(json.dumps(saved))
+    command = [
+        "locate-redline",
+        str(seed / "piping-scan.pdf"),
+        str(seed / "piping.dxf"),
+        "--page",
+        "1",
+        "--slot",
+        "1",
+        "--registration",
+        str(registration),
+    ]
+    assert main(command) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert len(report["controls"]) == 257
+    for point, expected in zip(report["model_corners"], saved["model_corners"], strict=True):
+        assert point == pytest.approx(expected, abs=1e-10, rel=0)
+    saved["controls"] *= 16
+    registration.write_text(json.dumps(saved))
+    assert main(command) == 2
+    assert "4096 registration controls" in capsys.readouterr().err
