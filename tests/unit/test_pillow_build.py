@@ -1,11 +1,16 @@
 """Fail closed on older releases and on unverified same-version snapshots."""
 
+import base64
+import hashlib
 import tomllib
+from importlib.metadata import Distribution
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 from packaging.requirements import Requirement
-from scripts.verify_pillow import verify_source
+from scripts import verify_pillow
+from scripts.verify_pillow import verify_modules, verify_source
 
 ROOT = Path(__file__).parents[2]
 VERSION = "13.1.0.dev0"
@@ -61,8 +66,6 @@ def test_installer_must_record_hash_even_for_correct_url(info):
 def test_missing_provenance_gives_a_targeted_repair(monkeypatch):
     from types import SimpleNamespace
 
-    from scripts import verify_pillow
-
     dist = SimpleNamespace(version=VERSION, read_text=lambda name: '{"url":"' + URL + '"}')
     monkeypatch.setattr(verify_pillow, "distribution", lambda name: dist)
     with pytest.raises(SystemExit) as stopped:
@@ -71,3 +74,49 @@ def test_missing_provenance_gives_a_targeted_repair(monkeypatch):
     assert "did not record" in message
     assert "--force-reinstall --no-deps -r web/backend/requirements-pillow.txt" in message
     assert "python scripts/verify_pillow.py" in message
+
+
+def test_verified_metadata_cannot_mask_a_stale_import(monkeypatch):
+    import PIL
+
+    # Isolate the runtime check from the test runner's installation method.
+    monkeypatch.setattr(verify_pillow, "verify_source", lambda *args: None)
+    monkeypatch.setattr(PIL, "__version__", "13.0.0")
+    with pytest.raises(SystemExit, match=r"Imported Pillow 13\.0\.0.*") as stopped:
+        verify_pillow.main()
+    assert "PYTHONPATH" in str(stopped.value)
+
+
+def test_native_module_must_belong_to_the_verified_installation(tmp_path, monkeypatch):
+    from PIL import _imagingmath
+
+    monkeypatch.setattr(verify_pillow, "verify_source", lambda *args: None)
+    stray = tmp_path / Path(_imagingmath.__file__).name
+    stray.write_bytes(Path(_imagingmath.__file__).read_bytes())
+    monkeypatch.setattr(_imagingmath, "__file__", str(stray))
+    with pytest.raises(SystemExit, match=r"PIL\._imagingmath loaded from outside"):
+        verify_pillow.main()
+
+
+def test_installed_module_must_match_its_record(tmp_path):
+    package = tmp_path / "PIL"
+    package.mkdir()
+    path = package / "ImageMath.py"
+    path.write_bytes(b"# installed")
+    digest = (
+        base64.urlsafe_b64encode(hashlib.sha256(path.read_bytes()).digest()).decode().strip("=")
+    )
+    metadata = tmp_path / "pillow.dist-info"
+    metadata.mkdir()
+    record = metadata / "RECORD"
+    record.write_text(f"PIL/ImageMath.py,sha256={digest},11\n")
+    dist = Distribution.at(metadata)
+    module = ModuleType("PIL.ImageMath")
+    module.__file__ = str(path)
+    verify_modules(dist, module)
+    path.write_bytes(b"# rewritten")
+    with pytest.raises(ValueError, match="differs from its installation record"):
+        verify_modules(dist, module)
+    record.write_text("PIL/ImageMath.py,,\n")
+    with pytest.raises(ValueError, match="Missing installed SHA-256"):
+        verify_modules(dist, module)

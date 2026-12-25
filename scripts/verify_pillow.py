@@ -1,10 +1,13 @@
 """Verify the installed Pillow came from the reviewed archive and supports CAD previews."""
 
+import base64
+import hashlib
 import json
 import re
-from importlib.metadata import PackageNotFoundError, distribution
+from importlib.metadata import Distribution, distribution
 from io import BytesIO
 from pathlib import Path
+from types import ModuleType
 
 
 def verify_source(version: str, origin: dict, pin: str) -> None:
@@ -28,6 +31,25 @@ def verify_source(version: str, origin: dict, pin: str) -> None:
         raise ValueError("The installed source SHA-256 differs from the pinned Pillow archive.")
 
 
+def verify_modules(dist: Distribution, *modules: ModuleType) -> None:
+    """Catch stale imports and partially overwritten installations, including native libraries."""
+    records = {str(entry): entry for entry in dist.files or ()}
+    for module in modules:
+        if not module.__file__:
+            raise ValueError(f"Cannot locate {module.__name__}.")
+        path = Path(module.__file__)
+        record = records.get(f"PIL/{path.name}")
+        if record is None or Path(record.locate()).resolve() != path.resolve():
+            raise ValueError(f"{module.__name__} loaded from outside the verified installation.")
+        digest = record.hash
+        if digest is None or digest.mode != "sha256":
+            raise ValueError(f"Missing installed SHA-256 for {module.__name__}.")
+        with path.open("rb") as stream:
+            actual = hashlib.file_digest(stream, "sha256").digest()
+        if base64.urlsafe_b64encode(actual).rstrip(b"=").decode("ascii") != digest.value:
+            raise ValueError(f"{module.__name__} differs from its installation record.")
+
+
 def main() -> None:
     path = Path(__file__).resolve().parents[1] / "web/backend/requirements-pillow.txt"
     (pin,) = (
@@ -41,17 +63,27 @@ def main() -> None:
         if not isinstance(origin, dict):
             raise ValueError("Invalid Pillow source record.")
         verify_source(dist.version, origin, pin)
-    except (PackageNotFoundError, ValueError) as exc:
+
+        import PIL
+
+        version = getattr(PIL, "__version__", "unknown")
+        if version != dist.version:
+            raise ValueError(f"Imported Pillow {version}, expected {dist.version}.")
+        from PIL import Image, ImageMath, JpegImagePlugin, PngImagePlugin, _imagingmath
+
+        verify_modules(
+            dist, PIL, Image, Image.core, ImageMath, _imagingmath, JpegImagePlugin, PngImagePlugin
+        )
+    except (ImportError, OSError, ValueError) as exc:
         raise SystemExit(
             f"Cannot verify Pillow. {exc}\n"
+            "Check the active interpreter and remove stale PIL directories from PYTHONPATH.\n"
             "Prepare the native build dependencies in your active environment.\n"
             "If this uv environment has no pip, run uv pip install pip first.\n"
             "python -m pip install --force-reinstall --no-deps "
             "-r web/backend/requirements-pillow.txt\n"
             "python scripts/verify_pillow.py"
         ) from None
-
-    from PIL import Image, ImageMath
 
     for fmt in ("PNG", "JPEG"):
         stream = BytesIO()

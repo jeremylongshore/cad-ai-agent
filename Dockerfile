@@ -24,9 +24,11 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY web/backend/ ./web/backend/
+COPY scripts/verify_pillow.py ./scripts/verify_pillow.py
 
 RUN groupadd --system app && useradd --system --gid app --create-home --home-dir /home/app app
 USER app
+RUN python scripts/verify_pillow.py
 
 ENV PORT=8080
 EXPOSE 8080

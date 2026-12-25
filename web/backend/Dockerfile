@@ -49,7 +49,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY web/backend/ ./web/backend/
-COPY scripts/verify_oda_install.py ./scripts/verify_oda_install.py
+COPY scripts/verify_oda_install.py scripts/verify_pillow.py ./scripts/
 
 # ─── Runtime ──────────────────────────────────────────────────────────
 # Create XDG_RUNTIME_DIR so Qt6 doesn't emit stderr warnings
@@ -59,6 +59,7 @@ RUN mkdir -p /tmp/runtime-root \
     && chmod 700 /tmp/runtime-root
 
 USER app
+RUN python scripts/verify_pillow.py
 RUN if command -v ODAFileConverter >/dev/null; then python scripts/verify_oda_install.py; fi
 
 ENV PORT=8080
