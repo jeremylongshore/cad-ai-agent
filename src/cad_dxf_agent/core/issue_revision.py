@@ -10,7 +10,7 @@ from tempfile import TemporaryDirectory
 from typing import BinaryIO
 
 import ezdxf
-from ezdxf.entities import Insert
+from ezdxf.entities import Insert, MText, Text
 
 from ..models.config_schema import RuleConfig
 from ..models.revision_table import (
@@ -25,12 +25,13 @@ from .dimensions import inspect_dimensions
 from .pdf_measure import parse_evidence_json
 from .plan_converter import drawing_digest
 from .review import MAX_EVIDENCE, MAX_SOURCE, ReviewError, check_files, operation
-from .revision_table import replay_table
+from .revision_grid import HEADERS, grid_entities
+from .revision_table import cell_text, replay_table
 from .save_as import check_save_path
 
-# Qualified ISSUE_BOX, in millimetres. Each row has four left-aligned,
-# single-line 2 mm fields. Leave space between columns for letter bearings.
-_COLUMNS = (("REV", 0, 6), ("DATE", 20, 10), ("DESC", 57, 28), ("BY", 145, 6))
+# Both templates use four 2 mm fields. Limit text to leave room for letter bearings.
+_BLOCK_X = (0, 20, 57, 145)
+_LIMITS = (6, 10, 28, 6)
 _FILES = ("issued.dxf", "preview.json", "receipt.json")
 
 
@@ -70,14 +71,10 @@ def _plain_cell(entity, point) -> bool:
     )
 
 
-def _qualify(doc, preview: Preview, rules: RuleConfig) -> list[FieldChange]:
-    if preview.problems or not preview.destination or not preview.template:
-        raise ValueError("Blocked preview. " + " ".join(preview.problems))
+def _qualify_block(doc, preview: Preview, rules: RuleConfig, protected: set[str]) -> None:
     if preview.kind != "attributes" or preview.block != "ISSUE_BOX":
-        raise ValueError("Only ISSUE_BOX attributes can be issued. Keep the reviewed JSON.")
+        raise ValueError("Choose a qualified ISSUE_BOX or paper-space text grid.")
     selection = preview.selection
-    if doc.dxfversion < "AC1021" or doc.units != 4:
-        raise ValueError("Use an R2007 or newer UTF-8 text DXF in millimetres.")
     layout = doc.layout(selection.layout)
     ref = doc.entitydb[selection.target]
     block = doc.blocks.get(preview.block)
@@ -98,38 +95,19 @@ def _qualify(doc, preview: Preview, rules: RuleConfig) -> list[FieldChange]:
         raise ValueError("Choose one ordinary unscaled paper-space ISSUE_BOX instance.")
     if block.name.upper() in {name.upper() for name in rules.protected_blocks}:
         raise ValueError(f"Protected block {block.name}")
-    protected = {
-        name.upper()
-        for name in (
-            *RuleConfig().protected_layers,
-            *settings.protected_layers,
-            *rules.protected_layers,
-        )
-    }
     for entity in (ref, block.block, block.block_record):
         _ordinary(entity)
     for entity in (ref, block.block):
         _check_layer(doc, entity, protected)
-    style = doc.styles.get("Standard").dxf
-    if (
-        style.font.lower() not in {"txt", "txt.shx"}
-        or style.bigfont
-        or style.width != 1
-        or style.oblique
-        or style.generation_flags
-        or style.height
-    ):
-        raise ValueError("The title-block text style differs from the qualified template.")
-
     definitions = [e for e in block if e.dxftype() == "ATTDEF"]
-    expected = {f"{tag}_{i}" for tag, _, _ in _COLUMNS for i in range(1, 4)}
+    expected = {f"{tag}_{i}" for tag in HEADERS for i in range(1, 4)}
     for fields in (definitions, ref.attribs):
         if len(fields) != len(expected) or {e.dxf.tag for e in fields} != expected:
             raise ValueError("Expected three unique numbered ISSUE_BOX attribute rows.")
     if len(preview.current) != 3:
         raise ValueError("Map all three rows in order.")
     for number, row in enumerate(preview.current, 1):
-        for cell, (tag, x, _) in zip(row, _COLUMNS, strict=True):
+        for cell, tag, x in zip(row, HEADERS, _BLOCK_X, strict=True):
             key = f"{tag}_{number}"
             if cell.key != key:
                 raise ValueError("Use ISSUE_BOX tags in ascending issue order.")
@@ -143,9 +121,48 @@ def _qualify(doc, preview: Preview, rules: RuleConfig) -> list[FieldChange]:
                 _check_layer(doc, entity, protected)
                 if not _plain_cell(entity, position):
                     raise ValueError(f"Check the placement or formatting of {key}.")
+
+
+def _qualify(doc, preview: Preview, rules: RuleConfig, source: Path) -> list[FieldChange]:
+    if preview.problems or not preview.destination or not preview.template:
+        raise ValueError("Blocked preview. " + " ".join(preview.problems))
+    selection = preview.selection
+    if doc.dxfversion < "AC1021" or doc.units != 4:
+        raise ValueError("Use an R2007 or newer UTF-8 text DXF in millimetres.")
+    protected = {
+        name.upper()
+        for name in (
+            *RuleConfig().protected_layers,
+            *settings.protected_layers,
+            *rules.protected_layers,
+        )
+    }
+    style = doc.styles.get("Standard").dxf
+    if (
+        style.font.lower() not in {"txt", "txt.shx"}
+        or style.bigfont
+        or style.width != 1
+        or style.oblique
+        or style.generation_flags
+        or style.height
+    ):
+        raise ValueError("The title-block text style differs from the qualified template.")
+
+    if preview.kind == "text":
+        for entity in grid_entities(doc.layout(selection.layout), preview, source):
+            _ordinary(entity)
+            _check_layer(doc, entity, protected)
+    else:
+        _qualify_block(doc, preview, rules, protected)
+    if preview.kind == "text" and any(
+        len(cell.text) > limit
+        for row in preview.current
+        for cell, limit in zip(row, _LIMITS, strict=True)
+    ):
+        raise ValueError("Existing grid text exceeds the qualified field limits.")
     changes = []
-    for field, cell, (_, _, limit) in zip(
-        FIELDS, preview.current[preview.destination - 1], _COLUMNS, strict=True
+    for field, cell, header, limit in zip(
+        FIELDS, preview.current[preview.destination - 1], HEADERS, _LIMITS, strict=True
     ):
         value = getattr(selection.entry, field)
         if cell.text != "":
@@ -154,7 +171,8 @@ def _qualify(doc, preview: Preview, rules: RuleConfig) -> list[FieldChange]:
             raise ValueError(
                 f"Use plain ASCII without caret codes, at most {limit} characters for {field}."
             )
-        changes.append(FieldChange(tag=cell.key, handle=cell.handle, before="", after=value))
+        tag = header if preview.kind == "text" else cell.key
+        changes.append(FieldChange(tag=tag, handle=cell.handle, before="", after=value))
     return changes
 
 
@@ -183,13 +201,18 @@ def _patch(source: Path, stream: BinaryIO, target: str, changes: list[FieldChang
                 kind, handle = value, ""
             elif code == 5:
                 handle = value.strip().upper()
-                if handle == target:
+                if target != "text" and handle == target:
                     if seen_target or kind != "INSERT":
                         raise ValueError("Ambiguous raw INSERT handle.")
                     seen_target = True
                     parent = target
-                if handle in fields and (kind != "ATTRIB" or parent != target or handle in found):
-                    raise ValueError("Ambiguous raw attribute ownership.")
+                if handle in fields:
+                    if target == "text":
+                        expected_kind = "MTEXT" if fields[handle].tag == "DESC" else "TEXT"
+                        if handle in found or kind != expected_kind:
+                            raise ValueError("Ambiguous raw grid ownership.")
+                    elif kind != "ATTRIB" or parent != target or handle in found:
+                        raise ValueError("Ambiguous raw attribute ownership.")
             elif handle in fields and code == 1:
                 if value or handle in found:
                     raise ValueError("Expected one empty native text value per field.")
@@ -202,7 +225,7 @@ def _patch(source: Path, stream: BinaryIO, target: str, changes: list[FieldChang
             digest.update(code_line)
             digest.update(raw)
     if len(found) != 4:
-        raise ValueError("Could not locate four unique native attribute values.")
+        raise ValueError("Could not locate four unique native text values.")
     return digest.hexdigest()
 
 
@@ -210,17 +233,23 @@ def _readback(doc, path: Path, preview: Preview, changes: list[FieldChange], dig
     if drawing_digest(path) != digest:
         raise ValueError("The staged DXF differs from the approved bytes.")
     reopened = ezdxf.readfile(path)
-    after = reopened.entitydb[preview.selection.target]
-    if not isinstance(after, Insert):
-        raise ValueError("The issued title block is missing.")
+    after: Insert | None = None
+    if preview.kind == "attributes":
+        ref = reopened.entitydb[preview.selection.target]
+        if not isinstance(ref, Insert):
+            raise ValueError("The issued title block is missing.")
+        after = ref
+    else:
+        grid_entities(reopened.layout(preview.selection.layout), preview, path)
     expected = {c.handle: c.after for c in changes}
     for row in preview.current:
         for cell in row:
-            attr = after.get_attrib(cell.key)
+            entity = after.get_attrib(cell.key) if after else reopened.entitydb.get(cell.handle)
             if (
-                attr is None
-                or attr.dxf.handle != cell.handle
-                or attr.dxf.text != expected.get(cell.handle, cell.text)
+                not isinstance(entity, (Text, MText))
+                or entity.dxf.handle != cell.handle
+                or entity.dxftype() != cell.entity
+                or cell_text(entity) != expected.get(cell.handle, cell.text)
             ):
                 raise ValueError(f"Native readback failed for {cell.key}.")
     before = inspect_dimensions(doc, preview.source_sha256)
@@ -267,8 +296,8 @@ def issue_revision(
         shutil.copyfile(source, snapshot)
         preview = replay_table(snapshot, parse_evidence_json(saved, "preview.json"))
         doc = ezdxf.readfile(snapshot)
-        changes = _qualify(doc, preview, rules or RuleConfig())
-        assert preview.template and preview.block and preview.destination
+        changes = _qualify(doc, preview, rules or RuleConfig(), snapshot)
+        assert preview.template and preview.destination
         staging = Path(temp) / "delivery"
         staging.mkdir()
         native = staging / "issued.dxf"

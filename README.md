@@ -68,7 +68,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
 | [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) · [Save and reissue a drawing set](#save-and-reissue-a-drawing-set) | Editing externally owned entities through the host |
 | Compliance screening (ADA, IBC 2021, residential) | |
-| [Preview title-block rows](#preview-a-title-block-revision) and [issue an approved ISSUE_BOX row by CLI](#issue-an-approved-title-block-row) | Native writes to other templates, text grids and ACAD_TABLE entities |
+| [Preview title-block rows](#preview-a-title-block-revision) and [issue an approved ISSUE_BOX or text grid row by CLI](#issue-an-approved-title-block-row) | Native writes to other templates and ACAD_TABLE entities |
 | Health reports + quality metrics | |
 | Automated quantity takeoff | |
 | Plain-English drawing summaries | |
@@ -1336,7 +1336,7 @@ Enter the proposed issue details and choose **Preview row**. Check the first bla
 native handles and earlier entries. **Save preview** exports JSON for this drawing.
 **Save template** exports a field mapping that you can load on another instance.
 These steps leave the DXF unchanged. The CLI can [issue a copy](#issue-an-approved-title-block-row)
-for the supported ISSUE_BOX template. For other layouts, keep the reviewed JSON with the sheet
+for the ISSUE_BOX and two-row text grid templates. For other templates, keep the reviewed JSON
 and enter the approved revision in CAD.
 
 Try the two sheets in this checkout with the installed CLI. Use a fresh output directory.
@@ -1352,7 +1352,7 @@ cad-analyze revision-table "$sheet" --layout A-102 --target 5C \
   --template issue-box.json --entry C 2026-12-25 "Coordination update" JD --output second.json
 cad-analyze revision-table "$sheet" --verify second.json
 cad-analyze revision-table "$sheet" --layout Grid --target text \
-  --row 7C 7D 7E 7F --row 80 81 82 83 --entry B 2026-12-25 "Coordination update" JD
+  --row 7C 7D 7E 7F --row 80 81 82 83 --entry B 2026-12-25 "Coordination update" JD --output grid.json
 ```
 
 A-101 proposes row 2. A-102 already contains B and proposes row 3. Grid proposes row 2.
@@ -1382,18 +1382,37 @@ cad-analyze issue-revision "$sheet" --verify issue-C
 ```
 
 Open `issue-C/issued.dxf` and check the sheet before distribution. The new directory includes
-the exact `preview.json` and a `receipt.json` with the reviewer, sheet, INSERT, row, old and
-new values, attribute handles, dimension count and hashes. The original stays intact.
+the exact `preview.json` and a `receipt.json` with the reviewer, sheet, target, row, old and
+new values, native handles, dimension count and hashes. The original stays intact.
 The writer reopens the staged copy before publishing all three files together. An exact
 retry verifies the existing delivery. A mismatch stops without replacing it. Verification
 reproduces the approved result from the original and the supplied records. The reviewer name
 is self-reported. Keep an independently trusted approval record if you need proof of identity.
 
-The first supported template is the three-row, millimetre ISSUE_BOX in
+The three-row ISSUE_BOX uses millimetres. See the example in
 `tests/fixtures/revision/title_blocks/sheets.dxf`. It needs an ordinary unscaled, unrotated
 paper-space INSERT in an R2007 or newer text DXF, the original field positions and Standard
 text style, and four empty attributes on the destination row. Map rows 1 through 3 in order.
-The revision and initials each allow six characters, the date uses YYYY-MM-DD and the
+
+For the **Grid** example, review `grid.json` and check revision A in row 1 and the four
+empty handles 80, 81, 82 and 83 in row 2. Approve that preview's own hash.
+
+```bash
+cad-analyze revision-table "$sheet" --verify grid.json
+cad-analyze issue-revision "$sheet" --preview grid.json \
+  --approve "<reviewed grid SHA-256>" --reviewer "JD" --output grid-B
+cad-analyze issue-revision "$sheet" --verify grid-B
+```
+
+The grid can move on the sheet. It must retain its nine straight ruling lines, 170 × 30 mm
+outline, REV, DATE, DESC and BY headers, and two complete rows of existing 2 mm Standard
+text fields. Each description is a single unformatted MTEXT value. The other cells are TEXT.
+Map both rows in order, including the empty one. The same paper-space and DXF version
+requirements apply. The writer stops on ambiguous overlaps and on sheet entities it cannot
+safely rule out, including block references. The receipt records `target` as `text`,
+`block` as `null` and each column name alongside the original entity handle.
+
+For both templates, revision and initials each allow six characters, the date uses YYYY-MM-DD and the
 description allows 28 characters. Use plain ASCII without DXF formatting, field or caret codes.
 These are conservative field limits. Inspect the lettering with the fonts on the receiving system.
 

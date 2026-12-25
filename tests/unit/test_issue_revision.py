@@ -211,9 +211,9 @@ def test_refuse_ineligible_sources_without_publication(tmp_path, case, reason):
             dict(
                 layout="Grid",
                 target="text",
-                rows=[("7C", "7D", "7E", "7F"), ("80", "81", "82", "83")],
+                rows=[("80", "81", "82", "83")],
             ),
-            "Only ISSUE_BOX",
+            "Map both rows",
         ),
     ],
 )

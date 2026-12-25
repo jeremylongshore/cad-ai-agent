@@ -155,7 +155,7 @@ def run_issue_revision(args):
 
 def add_revision_table_command(sub):
     issue = sub.add_parser(
-        "issue-revision", help="Issue one approved ISSUE_BOX row or verify an existing delivery"
+        "issue-revision", help="Issue one approved ISSUE_BOX or text grid row, or verify a delivery"
     )
     issue.add_argument("source", type=Path, help="Original DXF used for the preview")
     mode = issue.add_mutually_exclusive_group(required=True)

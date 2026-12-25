@@ -120,7 +120,7 @@ class IssueReceipt(Record):
     template_identity: Digest
     layout: str
     target: str
-    block: str
+    block: str | None
     row: int
     changes: list[FieldChange]
     dimensions_checked: int

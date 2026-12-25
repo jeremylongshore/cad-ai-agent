@@ -9,6 +9,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import ezdxf
+from ezdxf.entities import MText, Text
 
 from ..models.revision_table import (
     FIELDS,
@@ -58,13 +59,21 @@ def _protection(doc, entity) -> list[str]:
     return []
 
 
+def cell_text(entity: Text | MText) -> str:
+    """Read the native value, preserving MTEXT formatting for exact comparison."""
+    value = entity.text if isinstance(entity, MText) else entity.dxf.text
+    if not isinstance(value, str):
+        raise ValueError("Expected a native text value.")
+    return value
+
+
 def _cell(doc, entity, owner) -> Cell:
     kind = entity.dxftype()
     handle = entity.dxf.handle
     issues = _protection(doc, entity)
     if entity.dxf.owner != owner:
         issues.append(f"Wrong owner for {handle}")
-    text = entity.text if kind == "MTEXT" else entity.dxf.text
+    text = cell_text(entity)
     if kind == "ATTRIB" and (
         entity.is_const or entity.is_invisible or entity.has_embedded_mtext_entity
     ):
