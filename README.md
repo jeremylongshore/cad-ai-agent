@@ -707,6 +707,43 @@ limit withholds the violation count. A failed worker stops publication.
 Each run permits 2,000 selected elements, 2,000 solid candidates and 90 seconds
 for the solid worker in addition to the inventory limits.
 
+### Share IFC4 clashes with a BCF viewer
+
+After reviewing the alignment, choose a fresh `.bcf` or `.bcfzip` path for a
+BCF XML 2.1 delivery. For the plant pair above, use the same reviewed ID and
+matrix. Run the second command with the unopened delivery and both originals.
+
+```bash
+cad-analyze ifc-clashes tests/fixtures/ifc/plant-m.ifc tests/fixtures/ifc/plant-mm.ifc \
+  --matrix 0 -1 0 6  1 0 0 -13  0 0 1 -0.5 \
+  --classes IfcBeam IfcDuctSegment --clearance-m 0.05 \
+  --confirm-alignment REVIEWED_ID --output plant.bcf
+cad-analyze ifc-clashes tests/fixtures/ifc/plant-m.ifc tests/fixtures/ifc/plant-mm.ifc \
+  --matrix 0 -1 0 6  1 0 0 -13  0 0 1 -0.5 \
+  --classes IfcBeam IfcDuctSegment --clearance-m 0.05 \
+  --confirm-alignment REVIEWED_ID --verify-bcf plant.bcf
+```
+
+Load both original IFCs in your viewer and apply the reviewed placement to
+the moving model before opening the topic. The delivery contains no model
+geometry. A BCF viewpoint records a camera and selection in the reference
+frame. It cannot move a model into that frame. Expect one containment
+topic on this pair. Select its viewpoint to locate the beam and duct.
+
+Each violation produces one topic. Its ID follows the pair across input
+order changes. A changed source hash produces a new ID. The camera looks
+at the midpoint of the two measured witnesses. The ZIP includes the full
+JSON report in `Documents/solids.json` and a file inventory with topic
+and viewpoint IDs in `Documents/manifest.json`. A complete check with
+no violations has no topics. Incomplete coverage or an ambiguous selection
+stops BCF export. Use JSON to inspect the reasons.
+
+Verification reruns the solid check and compares the individual files,
+ignoring ZIP order and timestamps. Keep the original delivery to verify
+with the same software versions, model order, alignment and policy. Save
+viewer comments separately. Verification checks content integrity and
+does not authenticate the sender.
+
 ### Optional DWG support
 
 DWG import and export use the separately installed [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter). Install it on the computer that runs the CLI or desktop app. For browser users, the converter belongs on the API server. The [server image instructions](#host-the-browser-app-for-a-team) cover the optional ODA package.

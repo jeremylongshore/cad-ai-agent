@@ -56,6 +56,14 @@ jobs:
           python -m pip install --only-binary=ifcopenshell "$GITHUB_WORKSPACE/${wheels[0]}[bim]" ifcclash==0.9.0 pytest
           python -I "$GITHUB_WORKSPACE/scripts/verify_ifc_example.py"
           python -I -m pytest "$GITHUB_WORKSPACE/tests/unit/test_ifc_inventory.py" "$GITHUB_WORKSPACE/tests/unit/test_ifc_federation.py" -q
+      - name: Load buildingSMART BCF XML 2.1 schemas
+        uses: actions/checkout@v7
+        with:
+          repository: buildingSMART/BCF-XML
+          ref: 92fdcf4bfaa8f0576e7562730f341fc7781e2065
+          path: bcf-standard
+          sparse-checkout: Schemas
+          persist-credentials: false
       - name: Verify optional solid checks and reviewed placements
         shell: bash
         run: |
@@ -67,4 +75,6 @@ jobs:
           test ! -e denied.json
           python -m pip install --only-binary=:all: "$GITHUB_WORKSPACE/${wheels[0]}[bim-solids]"
           python -I -c "import OCP, ifcopenshell"
-          python -I -m pytest "$GITHUB_WORKSPACE/tests/unit/test_ifc_solids.py" -q
+          python -m pip install --only-binary=:all: lxml
+          export BCF_SCHEMA_DIR="$GITHUB_WORKSPACE/bcf-standard/Schemas"
+          python -I -m pytest "$GITHUB_WORKSPACE/tests/unit/test_ifc_solids.py" "$GITHUB_WORKSPACE/tests/unit/test_ifc_bcf.py" -q

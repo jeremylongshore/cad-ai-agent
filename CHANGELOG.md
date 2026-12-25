@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Share confirmed IFC4 violations as BCF 2.1 topics. Open the selected pair in a viewer and replay the delivered viewpoints and measurements against the original models with `ifc-clashes --verify-bcf`.
+
 - Check reviewed IFC4 solids for penetration, containment, contact and clearance with `cad-analyze ifc-clashes`. Inspect volume, distance and witness points, including ducts routed through openings.
 
 - Preview a shared frame or rigid transform between two IFC4 models with `cad-analyze ifc-federate`. Confirm the alignment to list bounding-box candidates and identify elements missing from the screen.

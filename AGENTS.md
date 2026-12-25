@@ -33,6 +33,12 @@ Compare the transformed mesh bounds with an independent geometry reader.
 Check the B1 and D1 candidate, a stale confirmation, missing Body geometry,
 touching faces and the raised duct. Keep solid decisions separate.
 
+For [BCF deliveries](README.md#share-ifc4-clashes-with-a-bcf-viewer), export
+the bundled beam and duct in both orders. Compare the topic GUID, replay
+with `--verify-bcf`, and change a viewpoint to check refusal. Open the two
+originals in an independent viewer, check the selected GlobalIds and confirm
+the camera aims at the measured witnesses in the reviewed frame.
+
 For [IFC4 solid checks](README.md#check-ifc4-solids-and-required-clearance),
 install the BIM solids extra. Check 0.016 m³ overlap on the bundled pair,
 0.2 m separation after raising the duct and 0.05 m through the sleeve in

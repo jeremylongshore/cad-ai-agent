@@ -174,6 +174,14 @@ For `ifc-clashes`, install `python -m pip install ".[dev,bim-solids]"`.
 distance in isolation. Run `python -m pytest -k "ifc or bcf" --no-cov`.
 [Solid evidence and contact policy](README.md#check-ifc4-solids-and-required-clearance)
 
+`bim/bcf.py` creates BCF XML 2.1 topics only from confirmed solid results.
+The pair determines topic identity. The camera and selection determine
+the viewpoint ID. Replay rebuilds the files without extracting supplied
+archive paths. Run `python -m pytest tests/unit/test_ifc_bcf.py` with
+the solids extra. Set `BCF_SCHEMA_DIR` to the buildingSMART `Schemas`
+directory and install `lxml` for XSD validation. The IFC workflow pins
+the 2.1 schema revision for Linux and Windows.
+
 ### Source Layout
 
 ```
