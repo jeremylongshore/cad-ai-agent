@@ -755,7 +755,11 @@ export default function PreviewPanel({
             {editPreview.data?.selected_entity_handles?.length > 0 && (
               <p className="text-xs text-secondary">Source selection {editPreview.data.selected_entity_handles.join(', ')}</p>
             )}
-            <DimensionReview report={editPreview.data?.dimension_report} />
+            <DimensionReview
+              report={editPreview.data?.dimension_report}
+              updates={editPreview.data?.dimension_updates}
+              blocked={editPreview.data?.status === 'blocked'}
+            />
             {editPreview.operations?.map((op, i) => (
               <div key={op.action_id || i} className="revision-op-item" data-testid="edit-op-item" style={{ cursor: 'pointer' }} onClick={() => handleFocusEditOp(op)}>
                 <div className="revision-op-item__header">

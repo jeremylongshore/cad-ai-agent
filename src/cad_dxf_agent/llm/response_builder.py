@@ -375,6 +375,7 @@ class ResponseBuilder:
             risk_level=RiskLevel(preview_dict.get("risk_level", "low")),
             confidence=preview_dict.get("confidence"),
             data={
+                "dimension_updates": preview_dict.get("dimension_updates", []),
                 "dimension_report": preview_dict.get("dimension_report"),
                 "preview_id": preview_dict.get("preview_id"),
                 "plan_id": preview_dict.get("plan_id"),
@@ -416,6 +417,7 @@ class ResponseBuilder:
             operations=operations,
             risk_level=RiskLevel.NONE,
             data={
+                "dimension_updates": result_dict.get("dimension_updates", []),
                 "apply_id": result_dict.get("apply_id"),
                 "preview_id": result_dict.get("preview_id"),
                 "plan_id": result_dict.get("plan_id"),

@@ -1,4 +1,4 @@
-"""Read-only dimension dependency evidence shared by native preview and CLI."""
+"""Native dimension dependency evidence and verified edit receipts."""
 
 from typing import Literal
 
@@ -67,3 +67,26 @@ class DimensionReport(Evidence):
     deleted: list[str]
     dimensions: list[DimensionRow]
     unassigned_associations: list[str]
+
+
+class DimensionUpdate(Evidence):
+    """A regenerated native measurement and the graphics we expect to reopen."""
+
+    handle: str
+    layout: str
+    kind: str
+    layer: str
+    association: str
+    endpoints: list[Endpoint]
+    points: list[tuple[float, float, float]]
+    anchor: tuple[float, float, float]
+    angle: float
+    graphics: str
+    style: str
+    precision: int | None
+    unit_format: int | None
+    scale: float | None
+    text: str
+    labels: list[str]
+    before: float
+    after: float

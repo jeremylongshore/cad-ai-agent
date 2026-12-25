@@ -27,6 +27,10 @@ from ...models.comparison_schema import (
     RevisionOp,
     RevisionOpType,
 )
+from ...models.config_schema import RuleConfig
+from ...settings import settings
+from ..dimension_regeneration import DimensionError, affected, regenerate, validate_drivers
+from ..dimensions import inspect_dimensions
 from .annotations import COLUMN_FIELDS, MTEXT_FIELDS, STYLE_FIELDS, TEXT_FIELDS, style_data
 from .appearance import (
     BUILTIN_TYPES,
@@ -87,6 +91,39 @@ class RevisionApplier:
 
         sorted_ops = sorted(ops, key=lambda o: _OP_ORDER.get(o.op_type, 99))
 
+        approved_ids = approval_set.approved_op_ids - rejected_ids
+        selected = [
+            op
+            for op in sorted_ops
+            if op.op_id in approved_ids
+            and not approval_error(op, statuses[op.op_id], approval_set.config)
+        ]
+        edits = {
+            op.target_handle
+            for op in selected
+            if op.op_type in {RevisionOpType.MOVE, RevisionOpType.MODIFY_GEOMETRY}
+        }
+        deleted = {op.target_handle for op in selected if op.op_type == RevisionOpType.DELETE}
+        rows = (
+            affected(inspect_dimensions(self.doc, "", edited=edits, deleted=deleted))
+            if edits or deleted
+            else []
+        )
+        drivers = {h for row in rows for h in row.changed_sources}
+        linked_ops = {op.op_id for op in selected if op.target_handle in drivers}
+        blocked = None
+        originals = {}
+        if rows:
+            try:
+                validate_drivers(
+                    self.doc, rows, RuleConfig(protected_layers=settings.protected_layers)
+                )
+                for h in drivers:
+                    entity = self.doc.entitydb[h]
+                    originals[h] = entity.dxf.copy(entity)
+            except DimensionError as exc:
+                blocked = str(exc)
+
         for op in sorted_ops:
             if op.op_id in rejected_ids:
                 rejected += 1
@@ -97,6 +134,8 @@ class RevisionApplier:
                 continue
 
             error = approval_error(op, status, approval_set.config)
+            if not error and blocked and op.op_id in linked_ops:
+                error = blocked
             if error:
                 result = AppliedRevisionOp(
                     op_id=op.op_id,
@@ -112,7 +151,30 @@ class RevisionApplier:
             if fail_fast and not result.success:
                 break
 
+        updates = []
+        changed = {
+            r.entity_handle
+            for r in applied
+            if r.op_id in linked_ops
+            and r.success
+            and r.op_type in {RevisionOpType.MODIFY_GEOMETRY, RevisionOpType.MOVE}
+        }
+        if changed:
+            try:
+                updates = regenerate(
+                    self.doc, [r for r in rows if changed.intersection(r.changed_sources)]
+                )
+            except DimensionError as exc:
+                # Partial bundles may retain independent edits. Revert the linked group together.
+                for h, attrs in originals.items():
+                    self.doc.entitydb[h].dxf = attrs
+                for attempt in applied:
+                    if attempt.op_id in linked_ops and attempt.success:
+                        attempt.success = False
+                        attempt.error = str(exc)
+
         return ApplyResult(
+            dimension_updates=updates,
             run_id=run_id,
             applied=applied,
             skipped_count=skipped,

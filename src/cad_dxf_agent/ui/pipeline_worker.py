@@ -299,6 +299,7 @@ class PipelineWorker(QThread):
                 else:
                     note_text = ""
                     logger.warning("Revision note failed: %s", sr.error)
+            engine_obj.verify_delivery(staged)
             if self._cancelled:
                 raise RuntimeError("Cancelled")
 
@@ -313,7 +314,7 @@ class PipelineWorker(QThread):
 
     def _do_apply_engine(self):
         """Create EditEngine and apply changeset. Returns (engine, results)."""
-        engine = EditEngine(self._dxf_path)  # type: ignore[arg-type]
+        engine = EditEngine(self._dxf_path, self._rule_config)  # type: ignore[arg-type]
         results = engine.apply_changeset(self._changeset)  # type: ignore[arg-type]
         return engine, results
 

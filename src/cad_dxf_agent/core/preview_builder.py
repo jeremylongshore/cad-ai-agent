@@ -16,12 +16,18 @@ from ezdxf.math import Vec3
 from pydantic import ValidationError
 
 from ..models.cad_schema import DrawingContext, EntityRef
-from ..models.ops_schema import OpType
+from ..models.config_schema import RuleConfig
 from ..models.plan_schema import EditAction, EditActionType, EditPlan
 from ..models.preview_schema import ActionPreview, EditPreview, PreviewStatus
 from ..models.response_schema import RiskLevel
 from ..otel import get_tracer
-from .dimensions import inspect_dimensions
+from .dimension_regeneration import (
+    DimensionError,
+    affected,
+    edit_dependencies,
+    regenerate,
+    validate_drivers,
+)
 from .dxf_reader import read_entity_ref
 from .edit_engine import EditEngine
 from .plan_converter import drawing_digest, plan_to_changeset
@@ -32,7 +38,8 @@ tracer = get_tracer(__name__)
 class EditPreviewBuilder:
     """Builds EditPreview objects from EditPlan + DrawingContext."""
 
-    def __init__(self, context: DrawingContext) -> None:
+    def __init__(self, context: DrawingContext, rules: RuleConfig | None = None) -> None:
+        self._rules = rules or RuleConfig()
         self._context = context
 
     def build(self, plan: EditPlan, *, source_path: Path | None = None) -> EditPreview:
@@ -125,7 +132,9 @@ class EditPreviewBuilder:
             preview.dimension_report.unassigned_associations
             or any(row.review for row in preview.dimension_report.dimensions)
         ):
-            all_warnings.append("Review dimension dependencies. Graphics are not regenerated.")
+            all_warnings.append(
+                "Review affected dimensions and unresolved annotations before issue."
+            )
         preview.warnings = all_warnings
 
         # Summary
@@ -146,25 +155,8 @@ class EditPreviewBuilder:
     ) -> list[ActionPreview]:
         engine = EditEngine(source_path)
         changeset, action_indices = plan_to_changeset(plan, self._context)
-        transforms = {
-            OpType.MOVE_ENTITY,
-            OpType.SCALE_ENTITY,
-            OpType.ROTATE_ENTITY,
-            OpType.MIRROR_ENTITY,
-        }
-        dimensions = inspect_dimensions(
-            engine.doc,
-            plan.source_sha256 or drawing_digest(source_path),
-            edited=[
-                op.target_handle
-                for op in changeset.operations
-                if op.target_handle and op.op_type in transforms
-            ],
-            deleted=[
-                op.target_handle
-                for op in changeset.operations
-                if op.target_handle and op.op_type == OpType.DELETE_ENTITY
-            ],
+        dimensions = edit_dependencies(
+            engine.doc, changeset, plan.source_sha256 or drawing_digest(source_path)
         )
         if dimensions.dimensions or dimensions.unassigned_associations:
             report.dimension_report = dimensions
@@ -180,7 +172,7 @@ class EditPreviewBuilder:
             previews.append(preview)
             if index not in by_action:
                 break
-            result = engine.apply_operation(by_action[index])
+            result = engine._execute_geometry(by_action[index])
             if not result.success:
                 preview.after_state = {}
                 preview.validation_status = "blocked"
@@ -197,6 +189,16 @@ class EditPreviewBuilder:
             elif action.action_type != EditActionType.DELETE_ENTITY:
                 preview.before_state.update(before)
                 preview.after_state.update(after)
+        rows = affected(dimensions)
+        if rows and previews and not any(p.blockers for p in previews):
+            try:
+                validate_drivers(engine.doc, rows, self._rules)
+                report.dimension_updates = regenerate(engine.doc, rows)
+            except DimensionError as exc:
+                drivers = {h for row in rows for h in row.changed_sources}
+                item = next((p for p in previews if p.target_handle in drivers), previews[-1])
+                item.validation_status = "blocked"
+                item.blockers.append(str(exc))
         return previews
 
     @staticmethod

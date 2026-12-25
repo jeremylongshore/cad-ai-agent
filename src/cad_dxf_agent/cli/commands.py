@@ -189,6 +189,11 @@ def cmd_apply(args: Namespace) -> int:
         source_hashes(master_path, revision_path, result.source_sha256)
 
     print(f"Applied {apply_result.success_count} ops, {apply_result.failure_count} failures.")
+    for update in apply_result.dimension_updates:
+        print(
+            f"Verified {update.layout} dimension {update.handle} "
+            f"({update.before:g} → {update.after:g}), label {', '.join(update.labels)}"
+        )
     print(f"Output: {output_path}")
 
     return 1 if apply_result.success_count > 0 else 0

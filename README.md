@@ -64,7 +64,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | DXF files (2D) | DWG native editing; DWG import/export requires the separately installed ODA File Converter |
 | Model space + paper space layouts | |
 | LINE, LWPOLYLINE, TEXT, MTEXT, INSERT, CIRCLE, ARC | |
-| [Review dimension dependencies](#check-dimensions-before-an-edit) | Dimension regeneration |
+| [Review and regenerate linked linear and aligned dimensions](#check-dimensions-before-an-edit) | Angular, radial and diameter regeneration |
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
 | [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) · [Save and reissue a drawing set](#save-and-reissue-a-drawing-set) | Editing externally owned entities through the host |
 | Compliance screening (ADA, IBC 2021, residential) | Title block revision table |
@@ -87,10 +87,29 @@ This single-user setup runs on your computer with a local SQLite document librar
 In the workstation, open a DXF, propose a move and choose **Review Selected**.
 **Dimensions** lists the affected annotations before approval. Expand **Needs review**
 to inspect detached dimensions and **Other links** to see the sources of neighboring
-annotations. **Save dimension review** exports the evidence. Applying the edit
-can leave old dimension values and graphics in the DXF. Check these before issue.
+annotations. **Save dimension review** exports the original dependency report.
+The preview separately shows the proposed measurements in drawing units and the
+labels that will print. Check literal labels against the new values before issue.
 
-For a reproducible example, upload the following file and request `move 31 by (3, -2)`.
+Try `scale 31 by 1.5 about (0,0)` on `tests/fixtures/revision/dimensions/styled.dxf`.
+Both measurements change from 120 to 180 mm. One label prints 180 and the other
+keeps the drafter’s literal FIELD. Choose **Approve & Apply** and **Download Edited DXF**.
+The coincident locked Survey line and its 120 mm dimension stay unchanged.
+
+For decimal linear and aligned dimensions in the XY plane at zero elevation, each extension
+point must have a verified native link to a LINE endpoint on the same layout.
+The edit updates the snap points, native measurement, arrows and label in the
+existing dedicated graphics block. An aligned dimension turns with the span.
+A linear dimension keeps its projection angle. The app reopens the saved DXF
+and withholds the copy if these checks fail. Revision bundles record the results
+in `dimension_verification` and can retain independent successful edits.
+
+Deleting a driving line, collapsing its measured span or affecting a link with
+inconsistent graphics, shared blocks or protected content blocks that change.
+Detached annotations and reviewer mappings require a separate manual check.
+No proximity matching is performed.
+
+To see a blocked style mismatch, upload the following file and request `move 31 by (3, -2)`.
 Replay the downloaded JSON from the checkout with the installed CLI.
 
 ```bash

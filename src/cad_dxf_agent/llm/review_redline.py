@@ -47,7 +47,7 @@ def _apply(preview: Preview, drawing: Path, output: Path) -> AppliedRedline:
         raise ValueError("The markup needs review and has no approved operation to apply.")
     if output.suffix.lower() != ".dxf":
         raise ValueError("Choose a new .dxf output path.")
-    engine = EditEngine(drawing)
+    engine = EditEngine(drawing, RuleConfig(protected_layers=settings.protected_layers))
     result = engine.apply_operation(preview.operation)
     if not result.success or not result.entity_handle:
         raise ValueError(result.description)

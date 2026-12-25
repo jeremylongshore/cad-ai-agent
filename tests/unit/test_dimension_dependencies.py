@@ -111,7 +111,7 @@ def test_rehearsal(action, params, impact):
         actions=[EditAction(action_type=EditActionType(action), target_handle="31", params=params)],
     )
     preview = EditPreviewBuilder(load_dxf(SHOP)).build(plan, source_path=SHOP)
-    assert preview.status == "ready", preview.summary
+    assert preview.status == ("ready" if action == "copy_entity" else "blocked"), preview.summary
     assert rows(preview.dimension_report)["33"].impact == impact
     assert preview.warnings
     response = ResponseBuilder.structured_preview(preview=preview)

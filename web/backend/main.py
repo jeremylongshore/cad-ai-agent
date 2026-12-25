@@ -2403,13 +2403,13 @@ async def _preview_reviewed_edit(session: Session, body: V2PreviewRequest, actor
     from cad_dxf_agent.core.preview_builder import EditPreviewBuilder
     from cad_dxf_agent.llm.response_builder import ResponseBuilder
     from cad_dxf_agent.models.apply_schema import AuditEvent
+    from cad_dxf_agent.models.config_schema import RuleConfig
     from cad_dxf_agent.models.response_schema import AuditMetadata
 
     plan = session.edit_plan
     if body.selected_ops is not None and session.changeset is not None:
         from cad_dxf_agent.core.plan_converter import changeset_to_plan
         from cad_dxf_agent.core.validators import validate_changeset
-        from cad_dxf_agent.models.config_schema import RuleConfig
 
         indices = sorted(set(body.selected_ops))
         proposed = session.changeset.operations
@@ -2432,7 +2432,9 @@ async def _preview_reviewed_edit(session: Session, body: V2PreviewRequest, actor
                 action.rationale = _describe_op(op)
             plan = selected_plan
 
-    builder = EditPreviewBuilder(session.context)
+    builder = EditPreviewBuilder(
+        session.context, RuleConfig(protected_layers=cad_settings.protected_layers)
+    )
     preview = await asyncio.to_thread(
         builder.build, plan, source_path=session.working_path or session.original_path
     )
@@ -2745,11 +2747,19 @@ async def apply_changes(body: ApplyRequest, user: dict = Depends(get_user)):
                     status_code=422, detail="; ".join(b.message for b in validation.blockers)
                 )
 
-            engine = EditEngine(source)
+            engine = EditEngine(source, rules)
             results = engine.apply_changeset(changeset)
             if any(not result.success for result in results):
                 raise HTTPException(
-                    status_code=422, detail="Selected edits could not all be applied."
+                    status_code=422,
+                    detail=next(
+                        (
+                            r.description
+                            for r in results
+                            if not r.success and r.description.startswith("Dimension ")
+                        ),
+                        "Selected edits could not all be applied.",
+                    ),
                 )
 
             delivery = session.next_edit_path()
@@ -2776,6 +2786,7 @@ async def apply_changes(body: ApplyRequest, user: dict = Depends(get_user)):
 
             return {
                 "message": f"Applied {success_count}/{len(results)} operations.",
+                "dimension_updates": [u.model_dump(mode="json") for u in engine.dimension_updates],
                 "library_saved": library_saved,
                 "library_warning": session.library_warning,
                 "render_available": render_available,

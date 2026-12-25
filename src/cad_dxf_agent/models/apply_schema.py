@@ -13,6 +13,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from .dimensions import DimensionUpdate
+
 
 class ApplyStatus(StrEnum):
     """Outcome of applying an edit plan."""
@@ -42,6 +44,7 @@ class ApplyResult(BaseModel):
     preview_id: str = ""
     request_id: str = ""
     status: ApplyStatus = ApplyStatus.SUCCESS
+    dimension_updates: list[DimensionUpdate] = Field(default_factory=list)
     action_results: list[ActionResult] = Field(default_factory=list)
     success_count: int = 0
     failure_count: int = 0

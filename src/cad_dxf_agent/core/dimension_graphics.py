@@ -52,6 +52,15 @@ def _compare(issued, generated) -> str | None:
     return None
 
 
+def dimension_renderer(style: DimStyleOverride):
+    # A saved DIMRND of zero specifies no increment. ezdxf's xround(value, 0)
+    # would remove the fraction before DIMDEC is applied. Only adjust this
+    # transient render view, never commit it to the drawing's DSTYLE.
+    if style.get("dimrnd") == 0:
+        style["dimrnd"] = None
+    return style.get_renderer()
+
+
 def check_graphics(dim: Dimension) -> str | None:
     """Return a reason for manual review if a no-op render cannot reproduce the block."""
     try:
@@ -70,7 +79,7 @@ def check_graphics(dim: Dimension) -> str | None:
         clone = Dimension.new(
             dxfattribs=dim.dxfattribs(drop={"handle", "owner", "geometry"}), doc=doc
         )
-        renderer = DimStyleOverride(clone, dim.override().dimstyle_attribs).get_renderer()
+        renderer = dimension_renderer(DimStyleOverride(clone, dim.override().dimstyle_attribs))
         target = ezdxf.new(doc.dxfversion).modelspace()
         renderer.render(target)
         renderer.finalize()

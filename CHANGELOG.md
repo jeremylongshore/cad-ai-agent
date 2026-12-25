@@ -19,7 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Save a reviewed DXF drawing set in Documents. Reopen its original or approved host revision and deliver a verified ZIP with the required sidecars. The installed CLI can create a set from a directory and reopen it after relocation.
 
-- Review native dimension links before an edit. The workstation flags affected annotations, detached dimensions and manual labels. Replay the report with `cad-analyze dimensions` or check explicit endpoint choices. Dimension graphics still require manual updates.
+- Review native dimension links before an edit. The workstation flags affected annotations, detached dimensions and manual labels. Replay the report with `cad-analyze dimensions` or check explicit endpoint choices.
+
+- Preview and regenerate native linear and aligned dimensions linked to LINE endpoints. Preserve literal labels, update measurement placeholders and verify the staged DXF before delivery. Unsafe links block affected edits.
 
 - Flag differences between the saved style and issued dimension graphics before changing a driving line. Check arrow size, labels and linework in a separate drawing.
 

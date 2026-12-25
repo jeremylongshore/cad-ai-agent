@@ -22,8 +22,10 @@ angular association records for the unsupported cases.
 The issued graphics in `shop.dxf` use a 0.25 arrow scale and text height 1. The stored
 style specifies 2.5 for both. Review a move on 31 to see the lines, arrows and labels
 that a new render would change. Repeat on `dimensions/styled.dxf`, which materializes
-the same style settings before first rendering. Only the source-change and manual
-label warnings should remain for the two affected annotations. Compare aligned 7E
+the same style settings before first rendering. Shop should block approval. On styled,
+approve `scale 31 by 1.5 about (0,0)`. Reopen the DXF and check that 33 and 68 both
+measure 180 mm. The first prints 180 with arrows at (0,15) and (180,15), while 68
+prints FIELD. The locked survey dimension 48 stays at 120 mm. Compare aligned 7E
 on shop (source 7D) with 7A on styled (source 79).
 
 ## Reopen a portable set

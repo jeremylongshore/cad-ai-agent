@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { saveBlob } from '../lib/api';
 
-function DimensionGroup({ label, group }) {
+function DimensionGroup({ label, group, units }) {
   const [limit, setLimit] = useState(20);
   if (!group.length) return null;
   return (
@@ -16,7 +16,12 @@ function DimensionGroup({ label, group }) {
             </div>
           </div>
           <div>
-            {row.review.map(note => <div key={note}>{note}</div>)}
+            {row.update && (
+              <div>
+                {row.update.before} → {row.update.after} {units} · Prints “{row.update.labels.join(' ')}”
+              </div>
+            )}
+            {row.review.filter(note => !row.update || !note.startsWith('Source will change.')).map(note => <div key={note}>{note}</div>)}
             {row.text && row.text !== '<>' && <div>Label “{row.text}”</div>}
           </div>
         </div>
@@ -30,10 +35,12 @@ function DimensionGroup({ label, group }) {
   );
 }
 
-export default function DimensionReview({ report }) {
+export default function DimensionReview({ report, updates = [], blocked }) {
   if (!report) return null;
   const rows = report.dimensions;
-  const changed = rows.filter(row => row.changed_sources.length);
+  const byHandle = new Map(updates.map(update => [update.handle, update]));
+  const changed = rows.filter(row => row.changed_sources.length)
+    .map(row => ({ ...row, update: byHandle.get(row.handle) }));
   const exceptions = rows.filter(row => !row.changed_sources.length && row.review.length);
   const rest = rows.filter(row => !row.changed_sources.length && !row.review.length);
   const orphaned = report.unassigned_associations;
@@ -49,10 +56,12 @@ export default function DimensionReview({ report }) {
       </div>
       {(changed.length + exceptions.length + orphaned.length > 0) && (
         <p role="status">
-          Applying this edit leaves dimension graphics unchanged. Check the labels before issuing the drawing.
+          {blocked ? 'Edit blocked. The original dimensions are unchanged.'
+            : updates.length ? 'Approval regenerates the affected dimensions. Check manual labels before issue.'
+              : 'Check unresolved dimensions before issuing the drawing.'}
         </p>
       )}
-      <DimensionGroup label="Affected" group={changed} />
+      <DimensionGroup label="Affected" group={changed} units={report.units} />
       <DimensionGroup label="Needs review" group={exceptions} />
       <DimensionGroup label="Other links" group={rest} />
       {orphaned.length > 0 && <p>Unassigned associations {orphaned.join(', ')}</p>}
