@@ -2,7 +2,7 @@
 
 from ezdxf.document import Drawing
 from ezdxf.entities import Dimension
-from ezdxf.lldxf.const import DXFError
+from ezdxf.lldxf.const import DIM_ORDINATE, DIM_ORDINATE_TYPE, DXFError
 from ezdxf.math import Vec3
 from ezdxf.units import unit_name
 
@@ -61,9 +61,13 @@ def _row(doc, layout, dim, records, owners, reactors, changes, deleted, choice) 
     sources = {source for link in links for source in link.sources}
     points = definition_points(dim)
     kind = _KINDS.get(dim.dimtype, dim.dxftype())
+    if dim.dimtype == DIM_ORDINATE and links:
+        kind = "ordinate X" if dim.dxf.dimtype & DIM_ORDINATE_TYPE else "ordinate Y"
     supported = dim.dxftype() == "DIMENSION" and (
-        dim.dimtype in LINE_POINTS or dim.dimtype in CIRCULAR
+        dim.dimtype in LINE_POINTS or dim.dimtype in CIRCULAR or dim.dimtype == DIM_ORDINATE
     )
+    if dim.dimtype == DIM_ORDINATE and (dim.dxf.dimtype & 128 or dim.dxf.get("text_rotation", 0)):
+        supported = False
     if dim.dimtype in ANGULAR | CIRCULAR:
         expected = "LINE" if dim.dimtype in ANGULAR else "CIRCLE"
         if dim.dxf.dimtype & 128 or any(

@@ -94,6 +94,12 @@ Run `python -m pytest tests/unit/test_issue_set.py tests/unit/test_issue_revisio
 
 `core/dimension_regeneration.py` resolves endpoints after the entire approved batch. Keep pre-edit `dimension_report` evidence separate from proposed or delivered `dimension_updates`. Both `EditEngine` and `RevisionApplier` must verify the staged DXF, including any optional revision note, before publishing it. Run `python -m pytest tests/unit/test_dimension_regeneration.py --no-cov` from the root. In the seeded browser replay, check a blocked style mismatch on shop.dxf and independently read the approved 180 mm copy from styled.dxf. Detached or unsupported annotations still need review.
 
+For [ordinate dimensions](tests/fixtures/revision/README.md#move-a-hole-and-its-datum),
+`core/dimension_forms.py` maps association slots to the origin and feature.
+Group 14 is the leader end. Preserve its offset from the feature. Group 51
+stores the clockwise frame angle and bit 64 selects local X. Verify the axis
+even if the two readings are equal.
+
 For a saved dimension receipt, `core/dimension_delivery.py` rebuilds the expected
 changes from the actual DXF pair. The desktop worker rehearses a frozen selection
 via `EditPreviewBuilder`. `DrawingHistory` keeps the receipt with its saved copy.

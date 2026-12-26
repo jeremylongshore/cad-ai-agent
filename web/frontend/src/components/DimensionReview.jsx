@@ -3,7 +3,7 @@ import { saveBlob } from '../lib/api';
 
 function Measurement({ update, units }) {
   const degrees = update.measurement_unit === 'degrees';
-  const format = value => degrees ? Number(value.toPrecision(12)) + '°' : value;
+  const format = value => Number(value.toPrecision(12)) + (degrees ? '°' : '');
   const label = update.labels.join(' ').replace(/%%c/gi, 'Ø');
   return (
     <div>

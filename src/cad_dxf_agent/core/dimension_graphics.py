@@ -5,7 +5,7 @@ from math import isclose
 import ezdxf
 from ezdxf.entities import Dimension
 from ezdxf.entities.dimstyleoverride import DimStyleOverride
-from ezdxf.lldxf.const import DXFError
+from ezdxf.lldxf.const import DIM_ORDINATE, DXFError
 from ezdxf.math import Vec3
 
 # Bound native rendering work independently of the inventory of all dimensions.
@@ -84,6 +84,10 @@ def check_graphics(dim: Dimension) -> str | None:
         target = ezdxf.new(doc.dxfversion).modelspace()
         renderer.render(target)
         renderer.finalize()
+        if dim.dimtype == DIM_ORDINATE and not _equal(
+            dim.dxf.get("text_midpoint"), clone.dxf.text_midpoint
+        ):
+            return "Ordinate text position differs from the leader"
         return _compare(issued, target)
     except (
         DXFError,

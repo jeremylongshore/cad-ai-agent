@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- [X and Y ordinate dimensions](README.md#check-dimensions-before-an-edit) follow approved edits to linked hole centers and LINE endpoints. The review shows the new reading and printed label, including fixed text.
+
 - [Stop a pending edit](README.md#stop-a-pending-edit) in the workstation and submit another request on the same drawing. A late model reply cannot replace the new proposal.
 - [Replay manual scan reviews](tests/fixtures/revision/README.md#measure-manual-scan-review) against independent model corners. Catch a consistent fit on the wrong detail and report retries, clicks and elapsed time by project.
 - Capture individual chat attempts privately during evaluation. Replay estimated charges using dated model rates, cache discounts and retries, then check whether a full round of corrections fits a trial budget.
