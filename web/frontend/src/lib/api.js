@@ -51,7 +51,7 @@ async function request(path, options = {}) {
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    const libraryRequest = path.startsWith('/api/quantity-packets/') || path === '/api/pdf/changes' || path === '/api/sheet-matches' || path.startsWith('/api/documents/quantities') || path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
+    const libraryRequest = path.startsWith('/api/quantity-packets/') || path === '/api/pdf/changes' || path.startsWith('/api/xrefs') || path.endsWith('/drawing-set') || path === '/api/sheet-matches' || path.startsWith('/api/documents/quantities') || path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
     const bundleUnavailable = path.startsWith('/api/revision/download?') && typeof body.detail === 'string' && body.detail.startsWith('No bundle available');
     const missingSession = !bundleUnavailable && !libraryRequest && (res.status === 404 || /not found/i.test(body.detail || ''));
     const detail = Array.isArray(body.detail) ? body.detail.map(item => item.msg).join(' · ') : body.detail?.message || body.detail;
@@ -335,8 +335,8 @@ export async function compareLibraryDocuments(masterDocId, revisionDocId, profil
   return output === 'overlay' ? res.blob() : res.json();
 }
 
-export async function measureLibraryPair(masterDocId, revisionDocId, unit, operation = '', evidence = {}) {
-  const res = await request('/api/documents/quantities' + operation, {
+export async function measureLibraryPair(masterDocId, revisionDocId, unit, operation = '', { withManifest, ...evidence } = {}) {
+  const res = await request('/api/documents/quantities' + operation + (withManifest ? '?with_manifest=true' : ''), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ master_doc_id: masterDocId, revision_doc_id: revisionDocId, unit, ...evidence }),
@@ -352,7 +352,7 @@ export async function reviewQuantityPacket(packet, operation, evidence = {}) {
   if (evidence.review_json) data.append('review_json', new Blob([evidence.review_json], { type: 'application/json' }), 'review.json');
   if (evidence.action) data.append('action', JSON.stringify(evidence.action));
   if (evidence.row_id) data.append('row_id', evidence.row_id);
-  const res = await request('/api/quantity-packets' + operation, {
+  const res = await request('/api/quantity-packets' + operation + (evidence.withManifest ? '?with_manifest=true' : ''), {
     method: 'POST', body: data, _timeout: UPLOAD_TIMEOUT_MS,
   });
   return operation === '/packet' || operation === '/csv' ? res.blob() : res.text();
@@ -435,14 +435,27 @@ export async function comparePdfQuantities(data) {
   return { ...files, report: JSON.parse(files.change_json) };
 }
 
-export async function downloadPdfChangePacket(files, changeJson) {
+export async function downloadPdfChangePacket(files, changeJson, withManifest) {
   const body = new FormData();
   for (const key of ['before', 'after', 'before_calibration', 'after_calibration']) {
     body.append(key, files[key]);
   }
   body.append('saved_change', new Blob([changeJson], { type: 'application/json' }), 'change.json');
-  const response = await request('/api/pdf/changes/packet', { method: 'POST', body, _timeout: UPLOAD_TIMEOUT_MS });
+  const response = await request('/api/pdf/changes/packet' + (withManifest ? '?with_manifest=true' : ''), { method: 'POST', body, _timeout: UPLOAD_TIMEOUT_MS });
   return response.blob();
+}
+
+export async function checkReferences(archive, host, remaps, unloaded, geometry, revision) {
+  const body = new FormData();
+  body.append('archive', archive);
+  body.append('host', host);
+  body.append('remaps', JSON.stringify(remaps));
+  body.append('unloaded', JSON.stringify(unloaded));
+  if (geometry) body.append('geometry', 'true');
+  if (revision) body.append('revision', revision);
+  const response = await request('/api/xrefs', { method: 'POST', body, _timeout: 185000 });
+  const file = await response.blob();
+  return { file, report: JSON.parse(await file.text()) };
 }
 
 export async function matchSheetSets(before, after, pairs, savedReport, beforeLabels = [], afterLabels = []) {
@@ -499,4 +512,53 @@ export async function submitPdfEvidence(operation, data) {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data),
   });
   return res.json();
+}
+
+export async function reviewedDigest(file) {
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export async function saveDrawingSet(archive, host, remaps, file) {
+  const body = new FormData();
+  body.append('archive', archive);
+  body.append('host', host);
+  body.append('remaps', JSON.stringify(remaps));
+  body.append('reviewed', await reviewedDigest(file));
+  const response = await request('/api/xrefs/save', { method: 'POST', body, _timeout: UPLOAD_TIMEOUT_MS });
+  return (await response.json()).document;
+}
+
+export async function reopenDrawingSet(id, original, preview) {
+  const body = new FormData();
+  body.append('original', String(original));
+  if (preview) body.append('reviewed', await reviewedDigest(preview));
+  const response = await request('/api/documents/' + encodeURIComponent(id) + '/drawing-set', {
+    method: 'POST', body, _timeout: UPLOAD_TIMEOUT_MS,
+  });
+  const file = await response.blob();
+  if (preview) return file;
+  return { file, report: JSON.parse(await file.text()), revision: response.headers.get('X-Drawing-Revision') };
+}
+
+export async function reviewRevisionTable(sessionId, selection, sourceSha256, run) {
+  const res = await request('/api/revision-table', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: sessionId, selection, source_sha256: sourceSha256, run }),
+  });
+  return res.json();
+}
+
+export async function issueRevisionTable(sessionId, preview, reviewer, run) {
+  const preview_json = JSON.stringify(preview, null, 2);
+  const approval = { reviewer, preview_sha256: await reviewedDigest(new Blob([preview_json])) };
+  const response = await request('/api/revision-table/issue', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: sessionId, preview_json, approval, run }),
+    _timeout: UPLOAD_TIMEOUT_MS,
+  });
+  const { readIssue } = await import('./issuePacket');
+  return readIssue(await response.blob(), preview, approval, run);
 }

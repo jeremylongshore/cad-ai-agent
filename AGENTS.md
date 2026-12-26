@@ -4,6 +4,18 @@ Run `make lint format-check` from the repository root to check first-party Pytho
 
 This project uses **bd** (beads) for issue tracking. Run `bd prime` to load the current workflow and `bd ready` to see available work.
 
+For dimension dependencies, use the [coincident source control](tests/fixtures/revision/README.md#check-coincident-dimension-sources). Compare the workstation export with `cad-analyze dimensions` against the original file and selected handle. Check the locked neighbor, manual text, detached detail, aligned deletion, bad mapping and mismatched report. Verify that a move on shop.dxf blocks approval on style drift. On styled.dxf, scale 31 by 1.5 about the origin, approve and reopen the download in the independent workstation parser. Check 180 mm, FIELD, the two arrows and the locked 120 mm survey control. Run `python -m pytest tests/unit/test_dimension_regeneration.py --no-cov` for the rotated aligned dimension, inch and metric controls and rollback during a second render.
+
+For angular and circular dimensions, run `python -m pytest tests/unit/test_dimension_curves.py --no-cov` and the [inch and metric browser replay](tests/fixtures/revision/README.md#turn-a-line-and-resize-a-circle). Reopen each delivery and both history states. Verify the angle sector and arrows, R30, Ø60, FIELD, the unchanged survey and the stored radians. Include a revision with only a radius change and a circle whose association names another source.
+
+For dimension delivery, review the 120 to 180 mm change on the styled shop sheet in
+desktop and workstation. Deselect the circle on the angle fixture, review again
+and verify both saved history states. Reopen each DXF and replay the exported
+receipt with `cad-analyze dimensions SOURCE --issued EDITED --verify RECEIPT`.
+Compare `cad-revision dry-run MASTER REVISION --dimensions` with the approved
+copy in an independent CAD application. Check stale approvals, dropped responses,
+duplicate blocks, missing handles and the literal FIELD label.
+
 For drawing picks, upload an approved mirrored DXF, click the visible endpoint and check the old object-coordinate location misses. Check a tilted native arc against the rendered pixels, partial-ellipse bounds and a paper-space bulged path.
 
 When changing native edit review, compare a mirrored arc with the downloaded DXF. Verify world center, start, end and elevation on a tilted sheet, and click the review row to check the viewer focus.
@@ -20,12 +32,26 @@ For manual registration, use `piping-scan.pdf` in `tests/fixtures/revision/footp
 
 When testing a saved manual registration, reopen the location in a new session on another comment. Verify the original PDF frame and native DXF hash, rejected mismatches, recalculated targets and independent approval of the new edit.
 
+For a referenced issue, use [the combined set](tests/fixtures/revision/README.md#issue-a-referenced-sheet). Scale line 84 by two and check dimension 8B, A-102 row 3, both copies of the nested rail and the locked survey. Replay both receipts from a fresh directory. Test a missing rail, a return link to the host and a changed child under the same filename. Require a fresh review after repair.
+
 ## Working on a module
 
 Record the design, dependencies and acceptance checks in Beads before changing a module.
 Implement on a feature branch. Explain the user-visible change, rationale and verification
 in the commit and PR. Run repo-sweep after each module, record its findings in Beads, and
 verify the pushed branch. Use [the Claude guide](CLAUDE.md) for architecture and test commands and [the Gemini guide](GEMINI.md) for review priorities.
+
+For [external DXF references](README.md#check-external-dxf-references), run `python -m pytest -k "xref or dimension or revision" --no-cov` and the seeded `web/frontend/e2e/xrefs.spec.js` against the workstation. Replay the circular, remapped, repaired and unloaded browser downloads with the installed CLI from another directory. Verify both steel placements, the separate locked survey, the excluded nested overlay and the exact return edges. A partial report must stay incomplete on replay.
+
+For [portable drawing sets](README.md#save-and-reissue-a-drawing-set), verify the directory and ZIP with `cad-analyze xrefs`. Run `tests/unit/test_xref_delivery.py`, `tests/web/test_xref_delivery.py` and the seeded xrefs browser spec. Restart the API, relocate the library and open an original and a saved edit. Compare host 3E and every unchanged sidecar, confirm the survey lock, reject missing or changed members, stale previews and unrelated files, and reopen a legacy DXF.
+
+For linked path measurements, compare repaired.zip with extended.zip in Documents and the installed CLI. Check the two changed paths, +6 mm total, unchanged host and survey hashes, and preserved lock. Switch to circular.zip and verify a withheld model delta and an unaffected paper layout. [Linked geometry checks](tests/fixtures/revision/README.md#compare-linked-paths)
+
+For client approval, run `python -m pytest tests/gui/test_revision_table.py tests/web/test_revision_table.py tests/unit/test_revision_issue_packet.py` with PySide6 and `QT_QPA_PLATFORM=offscreen`. Check clean process exit. Run `TARGET=workstation npx playwright test revision-tables.spec.js` in the frontend. Compare both ZIPs from each client with `cad-analyze issue-revision source.dxf --verify issue` after extraction and `node web/frontend/e2e/verify-issued-row.js DIRECTORY/issue DIRECTORY/source.dxf` from the checkout. Check the partial run ID, applied line, failed reference, unchanged open drawing and the previous download after a failed retry.
+
+For revision tables, use [the two-sheet fixture](README.md#preview-a-title-block-revision). Save a template on A-101 and load it on A-102. Check rows 2 and 3, duplicate B, locked cells, manual Grid handles and the native table and xref refusals. Replay both workstation previews with the installed CLI. Check changed input and altered results, then compare both original and working DXF bytes.
+
+For [approved title-block rows](README.md#issue-an-approved-title-block-row), issue the A-101 and A-102 previews separately with the installed CLI. Reopen each directory with `issue-revision --verify` and run `node web/frontend/e2e/verify-issued-row.js DIRECTORY` from the checkout. Compare histories, repeated delivery hashes, linked dimensions and the four changed value lines. Verify refusal of a modified receipt and an incomplete write. Issue the Grid preview from the browser with the installed CLI. Check TEXT handles 80, 81 and 83 and MTEXT 82 in both DXF readers. Verify unchanged history 7C–7F and both ISSUE_BOX instances. Reject a missing rule, duplicate cell, split MTEXT and a protected header.
 
 For revision benchmark changes, run the scorer on seeded DXF and PDF observations. Compare two runs in different pair orders, then introduce a wrong unit and a missing observation. Verify the correct-job timing count and both individual error reports. [Benchmark comparison](tests/fixtures/revision/README.md#compare-two-workflows-on-the-same-drawing-pairs)
 
@@ -84,6 +110,8 @@ For PDF label editing, exercise the local OCR suggestion on the original page, c
 
 For reviewed PDF labels, match S-101 from page 1 of the slab to page 2 of the addendum. Check the title change, reject a label from the other revision, and reopen the downloaded report with the CLI.
 
+For shared review operations, run `python -m pytest tests/unit/test_review_operations.py tests/web/test_review_worker.py` with the web and conversion dependencies installed. Exercise a changed original, an invalid calibration on a second page, explicit pair clearing, and redline approval after replay. Check that a crashed or timed-out worker produces HTTP 503 without a download. [Review boundaries](CLAUDE.md#shared-drawing-review)
+
 For sheet-review changes, verify an exported report against both originals with `match-sheets --resume`. Reopen the same report in the workstation, test a wrong revision, undo a restored pair and compare the download with the CLI output.
 
 For invalid room boundaries, test zero and nonzero signed-area crossings, confirm the source handle in the exported review, and replay a version 10 schedule.
@@ -105,6 +133,8 @@ For a DXF packet recipient, open the seeded sender-v13.zip from Documents on a f
 For historical DXF reviews, load the table_names issued and revised fixtures into the library under new filenames. Measure in feet, reopen the archived review-v13.json, inspect the 128 conduit handles on each original, and verify that the downloaded ZIP retains the recorded +0.51 ft and a separate estimator correction. A fresh comparison should still measure zero change.
 
 For browser review changes, record a correction, download the review JSON, open it on a freshly measured pair and reconcile the corrected CSV against the original measured delta.
+
+For packet manifests, reissue the archived version 13 review and slab comparison with `--with-manifest`. Reopen both in the workstation and run the installed CLI with `--require-manifest`. Compare the CSV after repacking and reject a changed marked sheet, duplicate entry, removed manifest and rehashed wrong original. [Packet checks](README.md#check-every-file-in-a-quantity-packet)
 
 For a quantity handoff, run the installed CLI on the unopened ZIP from a fresh directory. Compare its exported CSV with the delivery, check that modifying the spreadsheet prevents output, and reconcile reviewed rows with the indexed PDF.
 

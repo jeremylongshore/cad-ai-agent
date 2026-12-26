@@ -284,12 +284,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     from .backup_library import run_backup_library
     from .compare_takeoff import add_compare_takeoff_command
+    from .dimensions import add_dimensions_command
     from .example import run_example
     from .match_sheets import add_match_sheets_command
     from .pdf_measure import add_pdf_measure_commands
     from .review_redline import add_redline_command
     from .review_takeoff import add_review_takeoff_command
+    from .revision_table import add_revision_table_command
     from .sheet_label import add_sheet_label_command
+    from .xrefs import add_xrefs_command
 
     backup = sub.add_parser(
         "backup-library", help="Back up the running local SQLite drawing library"
@@ -323,7 +326,10 @@ def build_parser() -> argparse.ArgumentParser:
     add_pdf_measure_commands(sub)
     add_redline_command(sub)
     add_review_takeoff_command(sub)
+    add_revision_table_command(sub)
     add_sheet_label_command(sub)
+    add_dimensions_command(sub)
+    add_xrefs_command(sub)
     return parser
 
 

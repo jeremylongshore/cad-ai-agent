@@ -50,6 +50,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_dryrun.add_argument(
         "--confidence", type=float, default=0.3, help="Min confidence threshold (default: 0.3)"
     )
+    p_dryrun.add_argument(
+        "--dimensions",
+        action="store_true",
+        help="Rehearse dimension changes for apply --approve-all without saving or approving",
+    )
     _add_comparison_args(p_dryrun)
 
     # --- apply ---

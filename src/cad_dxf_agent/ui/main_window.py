@@ -46,12 +46,13 @@ from PySide6.QtWidgets import (
 
 from ..core.image_setup import image_setup
 from ..core.save_as import check_save_path, staged_save
-from ..models.cad_schema import DrawingContext
+from ..core.sheet_manifest import save_sidecar
+from ..models.cad_schema import DrawingContext, EntityType
 from ..models.config_schema import RevisionNoteConfig, RuleConfig
 from ..models.ops_schema import ChangeSet, EditOperation
 from ..settings import settings
 from .drawing_history import DrawingHistory
-from .pipeline_worker import ApplyResult, PipelineWorker, PlanResult
+from .pipeline_worker import ApplyResult, PipelineWorker, PlanResult, SelectionReview
 
 logger = logging.getLogger(__name__)
 
@@ -71,6 +72,9 @@ class MainWindow(QMainWindow):
         self._context = None
         self._changeset: ChangeSet | None = None
         self._preview = None
+        self._has_dimensions = False
+        self._plan_digest = ""
+        self._review: SelectionReview | None = None
         self._history: DrawingHistory | None = None
         self._op_checkboxes: list[QCheckBox] = []
         self._prompt_history: list[str] = []
@@ -171,6 +175,10 @@ class MainWindow(QMainWindow):
         self.btn_stats.setEnabled(False)
         self.btn_stats.clicked.connect(self._on_show_stats)
         toolbar.addWidget(self.btn_stats)
+        self.btn_revision_table = QPushButton("Revision table")
+        self.btn_revision_table.setEnabled(False)
+        self.btn_revision_table.clicked.connect(self._on_revision_table)
+        toolbar.addWidget(self.btn_revision_table)
 
     # ── Main UI ───────────────────────────────────────────────────
 
@@ -275,6 +283,15 @@ class MainWindow(QMainWindow):
         self.ops_layout.setAlignment(Qt.AlignmentFlag.AlignTop)
         self.ops_scroll.setWidget(self.ops_container)
         right.addWidget(self.ops_scroll)
+        self.dimension_review = QPlainTextEdit()
+        self.dimension_review.setReadOnly(True)
+        self.dimension_review.setAccessibleName("Dimension dependencies")
+        self.dimension_review.hide()
+        right.addWidget(self.dimension_review)
+        self.btn_receipt = QPushButton("Save dimension receipt")
+        self.btn_receipt.clicked.connect(self._save_receipt)
+        self.btn_receipt.hide()
+        right.addWidget(self.btn_receipt)
 
         splitter.addWidget(right_widget)
         splitter.setSizes([450, 550])
@@ -313,10 +330,14 @@ class MainWindow(QMainWindow):
         can_redo = self._worker is None and self._history is not None and self._history.can_redo
         self._undo_action.setEnabled(can_undo)
         self._redo_action.setEnabled(can_redo)
+        self.btn_revision_table.setEnabled(self._worker is None and self._dxf_path is not None)
+        for control in (self.ops_scroll, self.btn_select_all, self.btn_select_none):
+            control.setEnabled(self._worker is None)
         self.btn_undo.setEnabled(can_undo)
         self.btn_redo.setEnabled(can_redo)
 
     def _clear_ops(self):
+        self._invalidate_review()
         self._op_checkboxes.clear()
         while self.ops_layout.count():
             child = self.ops_layout.takeAt(0)
@@ -430,6 +451,8 @@ class MainWindow(QMainWindow):
         assert self._history is not None
         self._dxf_path = self._history.path
         self._context = context
+        self._has_dimensions = any(e.entity_type == EntityType.DIMENSION for e in context.entities)
+        self.btn_receipt.setVisible(self._history.receipt is not None)
         display_name = display_name or self._dxf_path.name
         self.setWindowTitle(f"{display_name} — CAD DXF Agent")
         self.lbl_file.setText(f"{display_name} ({self._context.entity_count} entities)")
@@ -502,7 +525,12 @@ class MainWindow(QMainWindow):
         worker.start()
 
     def _on_apply(self):
-        if not self._changeset or not self._dxf_path or self._worker is not None:
+        if (
+            not self._changeset
+            or not self._context
+            or not self._dxf_path
+            or self._worker is not None
+        ):
             return
 
         # Build filtered changeset from checked operations only
@@ -513,6 +541,28 @@ class MainWindow(QMainWindow):
 
         if not selected_ops:
             QMessageBox.warning(self, "No Operations", "Select at least one operation to apply.")
+            return
+
+        filtered = ChangeSet(
+            prompt=self._changeset.prompt,
+            operations=selected_ops,
+            revision_label=self._changeset.revision_label,
+        )
+        if self._has_dimensions and self._review is None:
+            self.btn_apply.setEnabled(False)
+            self.btn_plan.setEnabled(False)
+            self._show_progress(0)
+            self.lbl_stage.setText("Checking selected dimensions…")
+            worker = PipelineWorker(self)
+            worker.setup_review(
+                filtered, self._context, self._rule_config, self._dxf_path, self._plan_digest
+            )
+            worker.reviewed.connect(self._show_review)
+            worker.apply_failed.connect(self._on_apply_failed)
+            worker.finished.connect(self._on_worker_finished)
+            self._worker = worker
+            self._update_undo_redo()
+            worker.start()
             return
 
         # File dialog stays on main thread (native dialog)
@@ -533,12 +583,6 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Save As New DXF", str(exc))
             return
 
-        filtered = ChangeSet(
-            prompt=self._changeset.prompt,
-            operations=selected_ops,
-            revision_label=self._changeset.revision_label,
-        )
-
         self.btn_plan.setEnabled(False)
         self.btn_apply.setEnabled(False)
         self._show_progress(self._apply_stage_count)
@@ -551,6 +595,8 @@ class MainWindow(QMainWindow):
             self._rule_config,
             self._rev_config,
             source_path=self._source_path,
+            source_sha256=self._plan_digest,
+            review=self._review,
         )
         worker.stage_started.connect(self._on_stage_started)
         worker.stage_finished.connect(self._on_stage_finished)
@@ -574,6 +620,7 @@ class MainWindow(QMainWindow):
     def _on_plan_succeeded(self, result: PlanResult):
         self._last_stages = result.stages
         self.btn_timings.setEnabled(True)
+        self._plan_digest = result.source_sha256
         self._changeset = result.changeset
         self._preview = result.preview
 
@@ -603,12 +650,40 @@ class MainWindow(QMainWindow):
     def _on_operation_toggled(self):
         if self._worker is not None or self._preview is None:
             return
+        self._invalidate_review()
         selected = {i for i, cb in enumerate(self._op_checkboxes) if cb.isChecked()}
         blocked = any(
             issue.operation_index is None or issue.operation_index in selected
             for issue in self._preview.validation.blockers
         )
         self.btn_apply.setEnabled(bool(selected) and not blocked)
+
+    def _invalidate_review(self):
+        self._review = None
+        self.dimension_review.hide()
+        self.btn_apply.setText("Review Selected" if self._has_dimensions else "Apply Selected")
+
+    def _show_review(self, review: SelectionReview):
+        from .dimension_review import describe_review
+
+        self._review = review
+        self.dimension_review.setPlainText(describe_review(review.preview))
+        self.dimension_review.show()
+        ready = review.preview.status == "ready"
+        self.btn_apply.setText("Approve && Apply" if ready else "Edit blocked")
+        self.btn_apply.setEnabled(ready)
+
+    def _save_receipt(self):
+        if not self._history or not self._history.receipt:
+            return
+        name, _ = QFileDialog.getSaveFileName(
+            self, "Save dimension receipt", "dimension-receipt.json", "JSON (*.json)"
+        )
+        if name:
+            try:
+                save_sidecar(self._history.receipt, Path(name))
+            except (OSError, ValueError) as exc:
+                QMessageBox.warning(self, "Save dimension receipt", str(exc))
 
     def _on_plan_failed(self, error: str):
         QMessageBox.critical(self, "Planner Error", f"Planning failed:\n{error}")
@@ -622,7 +697,7 @@ class MainWindow(QMainWindow):
         if self._history is None:
             return
         try:
-            context = self._history.record(Path(result.output_path))
+            context = self._history.record(Path(result.output_path), result.receipt)
         except Exception as exc:
             QMessageBox.critical(
                 self,
@@ -639,6 +714,11 @@ class MainWindow(QMainWindow):
         if result.note_text:
             self._log_status(f"Revision note: {result.note_text}")
 
+        if result.receipt:
+            for update in result.receipt.dimension_updates:
+                self._log_status(
+                    f"Verified {update.layout} dimension {update.handle} · {update.after:g}"
+                )
         self._log_status(f"Saved to: {result.output_path}")
         QMessageBox.information(self, "Success", f"Saved to:\n{result.output_path}")
 
@@ -648,6 +728,9 @@ class MainWindow(QMainWindow):
 
     def _on_worker_finished(self):
         self._hide_progress()
+        if self._worker:
+            self._worker.wait()
+            self._worker.deleteLater()
         self._worker = None
         self._update_undo_redo()
         self.btn_plan.setEnabled(
@@ -743,6 +826,14 @@ class MainWindow(QMainWindow):
         dlg.exec()
 
     # ── Stats dialog ─────────────────────────────────────────
+
+    def _on_revision_table(self):
+        from .revision_table import RevisionTableDialog
+
+        if self._worker is None and self._dxf_path is not None:
+            dialog = RevisionTableDialog(self._dxf_path, self._rule_config, self)
+            dialog.exec()
+            dialog.deleteLater()
 
     def _on_show_stats(self):
         if not self._context:

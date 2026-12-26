@@ -9,12 +9,13 @@ import ezdxf
 from ezdxf.entities import MText, Text
 
 from ...models.comparison_schema import ApplyResult, RevisionOp, RevisionOpType
+from ..dimension_regeneration import verify_dimensions
 from .annotation_width import annotation_width, widths_match
 from .annotations import capture_annotation
 
 
 def verify_annotations(path: Path, ops: list[RevisionOp], applied: ApplyResult) -> dict[str, dict]:
-    """Reopen once and return a receipt for each kind of successful annotation edit."""
+    """Verify staged annotation and dimension changes before publication."""
     by_id = {op.op_id: op for op in ops}
     checks: dict[tuple[str, str], dict] = {}
     for attempt in applied.applied:
@@ -56,7 +57,16 @@ def verify_annotations(path: Path, ops: list[RevisionOp], applied: ApplyResult) 
             "annotation_width": "text_width_verification",
         }.get(row["field"], "text_height_verification")
         reports.setdefault(key, {"status": "verified", "checks": []})["checks"].append(row)
-    if not reports:
+    if applied.dimension_updates:
+        try:
+            verify_dimensions(path, applied.dimension_updates)
+            reports["dimension_verification"] = {
+                "status": "verified",
+                "checks": [u.model_dump(mode="json") for u in applied.dimension_updates],
+            }
+        except (ValueError, OSError, ezdxf.DXFError) as exc:
+            reports["dimension_verification"] = {"status": "failed", "error": str(exc)}
+    if not checks:
         return reports
     try:
         saved = ezdxf.readfile(path)
@@ -66,7 +76,9 @@ def verify_annotations(path: Path, ops: list[RevisionOp], applied: ApplyResult) 
             report.update(status="failed", error=f"Cannot reopen staged DXF: {exc}")
         return reports
 
-    for report in reports.values():
+    for category, report in reports.items():
+        if category == "dimension_verification":
+            continue
         errors = []
         for row in report["checks"]:
             entity = saved.entitydb.get(row["handle"])

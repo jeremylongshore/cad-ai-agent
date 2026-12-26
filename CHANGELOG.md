@@ -21,6 +21,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Open a quantity review packet’s offline table to jump from a schedule row to its before and after drawing pages. The reviewed CSV includes the same source references.
 
+- Include a file manifest in DXF and PDF quantity review ZIPs from the workstation or CLI. Recipients can check every attachment and still replay older reviews. Use `--require-manifest` when a sender promised an inventory.
+
+- Check nested DXF references in the workstation or with `cad-analyze xrefs`. Reopen the report after relocating a drawing set to verify original hashes, repeated placements and unresolved links. Choose **View and measure paths** or `--geometry` to inspect linked paths, compare two drawing sets and verify length changes. Incomplete layouts retain measured subtotals and withhold deltas.
+
+- Issue a title-block revision with the reviewed host and its referenced DXFs. Reopen the stamped set or verify the full packet against the original set. Incomplete references and changed inputs stop publication.
+
+- Save a reviewed DXF drawing set in Documents. Reopen its original or approved host revision and deliver a verified ZIP with the required sidecars. The installed CLI can create a set from a directory and reopen it after relocation.
+
+- Approve a title-block row in the browser or desktop and save both DXFs, the reviewed preview and the receipt in one ZIP. The browser also supports the verified output of a comparison run and identifies partial deliveries.
+
+- Issue an approved revision on an existing two-row DXF text grid. The CLI checks headers, ruling lines and both rows before filling three TEXT cells and one MTEXT description. The original sheet and earlier entries stay intact.
+
+- Issue one approved row on the three-row ISSUE_BOX template with `cad-analyze issue-revision`. Reopen a new DXF alongside its preview and receipt. An exact retry verifies the earlier delivery without adding another revision.
+
+- Preview a title-block revision on a specific DXF sheet in the workstation or with `cad-analyze revision-table`. Reuse checked field mappings, inspect occupied rows and replay a saved proposal without changing the drawing.
+
+- Review selected dimensions on desktop and preview revision changes with `cad-revision dry-run --dimensions`. Save a dimension receipt in desktop or browser and check the delivered DXF against its source with `cad-analyze dimensions --issued`.
+
+- Review native dimension links before an edit. The workstation flags affected annotations, detached dimensions and manual labels. Replay the report with `cad-analyze dimensions` or check explicit endpoint choices.
+
+- Update linked angles, radii and diameters during approved edits and revision delivery. Review angle changes in degrees, preserve literal labels and block conflicting source records. A radius-only revision now refreshes both circular dimensions.
+
+- Preview and regenerate native linear and aligned dimensions linked to LINE endpoints. Preserve literal labels, update measurement placeholders and verify the staged DXF before delivery. Unsafe links block affected edits.
+
+- Flag differences between the saved style and issued dimension graphics before changing a driving line. Check arrow size, labels and linework in a separate drawing.
+
 - Compare an original unitless DXF using a documented physical reference in the CLI or workstation. Saved reviews and CSVs retain the unit evidence for each drawing.
 
 - Reopen a saved manual registration in the workstation or CLI to locate another comment on the same PDF page and native DXF.
@@ -94,6 +120,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Match a reviewed PDF sheet title to an explicit DXF `SHEET_TITLE` attribute, even when a sheet was renumbered. The sheet inventory displays native titles and the matcher flags duplicate or conflicting titles for review.
 
 ### Fixed
+
+- The CLI now checks every calibrated page against the original PDF before measuring. A calibration that points to a missing page or a changed crop stops the measurement in either client.
+- Workstation sheet matching, PDF quantity changes and redline review now read structured results from isolated workers. Diagnostic messages can no longer be mistaken for a comparison or a refusal.
 
 - Quantity differences now measure a closed outline drawn with separate lines and arcs. A revision that redraws it as a polyline keeps the original enclosed area as its baseline.
 

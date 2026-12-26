@@ -82,6 +82,8 @@ from cad_dxf_agent.core.pdf_markups import PageMarkups, read_page_markups  # noq
 from cad_dxf_agent.core.takeoff_comparison import SourceUnitConfirmation  # noqa: E402
 from cad_dxf_agent.core.takeoff_review import QuantityReview, ReviewAction  # noqa: E402
 from cad_dxf_agent.models.pdf_page import ReviewedLabel, SuggestedLabel  # noqa: E402
+from cad_dxf_agent.models.xref_geometry import GeometryReport  # noqa: E402
+from cad_dxf_agent.models.xrefs import ReferenceReport  # noqa: E402
 from cad_dxf_agent.otel import span as otel_span  # noqa: E402
 from cad_dxf_agent.settings import settings as cad_settings  # noqa: E402
 
@@ -93,6 +95,7 @@ from .auth import (  # noqa: E402
     get_licensed_user,
     is_dev_mode,
 )
+from .drawing_sets import original_host, review_saved_set, save_set  # noqa: E402
 from .pdf_changes import PdfChangeFiles, compare_uploaded_quantities  # noqa: E402
 from .pdf_workstation import (  # noqa: E402
     PdfAreaRequest,
@@ -124,9 +127,11 @@ from .revision_bundle import (  # noqa: E402
     reset_review,
     seal_archive,
 )
+from .revision_table import IssueRequest, TableRequest, process_table  # noqa: E402
 from .session import Session, SessionManager  # noqa: E402
 from .sheet_matching import compare_sources  # noqa: E402
 from .workstation_uploads import MAX_UPLOAD_SIZE  # noqa: E402
+from .xrefs import inspect_set  # noqa: E402
 
 logger = logging.getLogger(__name__)
 
@@ -428,6 +433,7 @@ def pdf_quantity_changes(
     },
 )
 def pdf_change_packet(
+    with_manifest: bool = False,
     before: UploadFile = File(...),
     after: UploadFile = File(...),
     before_calibration: UploadFile = File(...),
@@ -453,6 +459,7 @@ def pdf_change_packet(
             decimals=None,
             max_size=MAX_UPLOAD_SIZE,
             packet=packet,
+            with_manifest=with_manifest,
         )
         return FileResponse(
             packet,
@@ -463,6 +470,82 @@ def pdf_change_packet(
     except Exception:
         directory.cleanup()
         raise
+
+
+async def _table_request(body: TableRequest | IssueRequest, uid: str, packet: Path | None = None):
+    try:
+        session = session_mgr.get(body.session_id, uid)
+    except (KeyError, PermissionError) as exc:
+        raise HTTPException(404, "Session unavailable") from exc
+    async with session_mgr.session_lock(body.session_id):
+        store = _get_document_store() if session.document_id else None
+        return await to_thread.run_sync(process_table, session, body, packet, store)
+
+
+@app.post("/api/revision-table")
+async def review_revision_table(body: TableRequest, user: dict = Depends(get_user)):
+    return await _table_request(body, user["uid"])
+
+
+@app.post("/api/revision-table/issue", response_class=FileResponse)
+async def issue_revision_table(body: IssueRequest, user: dict = Depends(get_user)):
+    """Issue a download without mutating working history or replacing an apply bundle."""
+    from starlette.background import BackgroundTask
+
+    directory = TemporaryDirectory(prefix="cad-sheet-issue-")
+    try:
+        packet = Path(directory.name) / "revision-issue.zip"
+        await _table_request(body, user["uid"], packet)
+        return FileResponse(
+            packet,
+            media_type="application/zip",
+            filename=packet.name,
+            background=BackgroundTask(directory.cleanup),
+        )
+    except BaseException:
+        directory.cleanup()
+        raise
+
+
+@app.post("/api/xrefs", response_model=ReferenceReport | GeometryReport)
+def check_xrefs(
+    archive: UploadFile = File(...),
+    host: str = Form("", max_length=1024),
+    remaps: str = Form("[]"),
+    unloaded: str = Form("[]"),
+    geometry: bool = Form(False),
+    revision: UploadFile | None = File(None),
+    user: dict = Depends(get_user),
+) -> Response:
+    """Check nested DXF references without opening or saving a library document."""
+    return inspect_set(archive, host, remaps, unloaded, geometry, revision)
+
+
+@app.post("/api/xrefs/save")
+def save_drawing_set(
+    archive: UploadFile = File(...),
+    reviewed: str = Form(..., pattern=r"^[0-9a-f]{64}$"),
+    host: str = Form("", max_length=1024),
+    remaps: str = Form("[]"),
+    user: dict = Depends(get_user),
+) -> dict:
+    """Persist exactly the reviewed host and its reachable sidecars."""
+    doc = save_set(_get_document_store(), user["uid"], archive, host, remaps, reviewed)
+    return {"document": doc.model_dump()}
+
+
+@app.post("/api/documents/{doc_id}/drawing-set")
+async def reopen_drawing_set(
+    doc_id: str,
+    reviewed: str | None = Form(None, pattern=r"^[0-9a-f]{64}$"),
+    original: bool = Form(False),
+    user: dict = Depends(get_user),
+) -> Response:
+    """Preview the stored set, or publish only the exact revision reviewed."""
+    async with session_mgr.document_lock(user["uid"], doc_id):
+        return await asyncio.to_thread(
+            review_saved_set, _get_document_store(), user["uid"], doc_id, reviewed, original
+        )
 
 
 @app.post("/api/sheet-matches", response_model=SheetComparison)
@@ -1202,7 +1285,7 @@ def _open_library_session(doc_id: str, user: dict) -> tuple[Session, bool, bool]
             rollback.callback(session_mgr.delete, session.session_id)
             session.document_id = doc_id
             session.tenant_id = user.get("tenant_id", "")
-            session.original_path.write_bytes(original)
+            session.original_path.write_bytes(original_host(doc, original))
             restored = _restore_work_progress(session, uid, store)
             if doc.has_work_progress and not restored:
                 raise HTTPException(
@@ -1296,7 +1379,7 @@ def _library_original(
     data = store.get_file_data(uid, doc_id)
     if data is None:
         raise HTTPException(status_code=404, detail=f"{role} document file not found")
-    return document, data
+    return document, original_host(document, data)
 
 
 def _stage_quantity_originals(body: LibraryQuantitiesRequest, uid: str, work: Path) -> list[str]:
@@ -1319,16 +1402,18 @@ def _library_quantity_review(
 ) -> QuantityReview:
     from ezdxf.lldxf.const import DXFError
 
-    from cad_dxf_agent.core.takeoff_comparison import compare_takeoff
+    from cad_dxf_agent.core.review_drawings import TakeoffRequest, compare_quantities
 
     names = _stage_quantity_originals(body, uid, work)
     try:
-        schedule = compare_takeoff(
-            work / "before.dxf",
-            work / "after.dxf",
-            unit=body.unit,
-            before_confirmation=body.before_confirmation,
-            after_confirmation=body.after_confirmation,
+        schedule = compare_quantities(
+            TakeoffRequest(
+                before=work / "before.dxf",
+                after=work / "after.dxf",
+                unit=body.unit,
+                before_confirmation=body.before_confirmation,
+                after_confirmation=body.after_confirmation,
+            )
         )
     except (ValueError, DXFError) as exc:
         raise HTTPException(422, str(exc)) from exc
@@ -1414,12 +1499,16 @@ def library_quantity_source_views(
         200: {"content": {"application/zip": {"schema": {"type": "string", "format": "binary"}}}}
     },
 )
-def library_quantity_packet(body: LibraryReviewSource, user: dict = Depends(get_user)):
+def library_quantity_packet(
+    body: LibraryReviewSource, with_manifest: bool = False, user: dict = Depends(get_user)
+):
     """Export the displayed schedule and its verified original drawings for offline review."""
     with TemporaryDirectory(prefix="cad-library-originals-") as directory:
         work = Path(directory)
         review = _bound_library_review(body, user["uid"], work)
-        return quantity_packet_response(review, work / "before.dxf", work / "after.dxf")
+        return quantity_packet_response(
+            review, work / "before.dxf", work / "after.dxf", with_manifest=with_manifest
+        )
 
 
 @app.post(
@@ -2350,13 +2439,13 @@ async def _preview_reviewed_edit(session: Session, body: V2PreviewRequest, actor
     from cad_dxf_agent.core.preview_builder import EditPreviewBuilder
     from cad_dxf_agent.llm.response_builder import ResponseBuilder
     from cad_dxf_agent.models.apply_schema import AuditEvent
+    from cad_dxf_agent.models.config_schema import RuleConfig
     from cad_dxf_agent.models.response_schema import AuditMetadata
 
     plan = session.edit_plan
     if body.selected_ops is not None and session.changeset is not None:
         from cad_dxf_agent.core.plan_converter import changeset_to_plan
         from cad_dxf_agent.core.validators import validate_changeset
-        from cad_dxf_agent.models.config_schema import RuleConfig
 
         indices = sorted(set(body.selected_ops))
         proposed = session.changeset.operations
@@ -2379,7 +2468,9 @@ async def _preview_reviewed_edit(session: Session, body: V2PreviewRequest, actor
                 action.rationale = _describe_op(op)
             plan = selected_plan
 
-    builder = EditPreviewBuilder(session.context)
+    builder = EditPreviewBuilder(
+        session.context, RuleConfig(protected_layers=cad_settings.protected_layers)
+    )
     preview = await asyncio.to_thread(
         builder.build, plan, source_path=session.working_path or session.original_path
     )
@@ -2692,11 +2783,19 @@ async def apply_changes(body: ApplyRequest, user: dict = Depends(get_user)):
                     status_code=422, detail="; ".join(b.message for b in validation.blockers)
                 )
 
-            engine = EditEngine(source)
+            engine = EditEngine(source, rules)
             results = engine.apply_changeset(changeset)
             if any(not result.success for result in results):
                 raise HTTPException(
-                    status_code=422, detail="Selected edits could not all be applied."
+                    status_code=422,
+                    detail=next(
+                        (
+                            r.description
+                            for r in results
+                            if not r.success and r.description.startswith("Dimension ")
+                        ),
+                        "Selected edits could not all be applied.",
+                    ),
                 )
 
             delivery = session.next_edit_path()
@@ -2723,6 +2822,7 @@ async def apply_changes(body: ApplyRequest, user: dict = Depends(get_user)):
 
             return {
                 "message": f"Applied {success_count}/{len(results)} operations.",
+                "dimension_updates": [u.model_dump(mode="json") for u in engine.dimension_updates],
                 "library_saved": library_saved,
                 "library_warning": session.library_warning,
                 "render_available": render_available,

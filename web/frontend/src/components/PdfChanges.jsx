@@ -43,13 +43,14 @@ function SourceLink({ file, frame }) {
 function ChangeResult({ result, files, onEdit }) {
   const section = useRef(null);
   useEffect(() => { section.current.focus(); }, []);
+  const [withManifest, setWithManifest] = useState(false);
   const [packing, setPacking] = useState(false);
   const [packetError, setPacketError] = useState('');
   async function savePacket() {
     setPacking(true);
     setPacketError('');
     try {
-      saveBlob(await downloadPdfChangePacket(files, result.change_json), 'pdf-change.zip');
+      saveBlob(await downloadPdfChangePacket(files, result.change_json, withManifest), 'pdf-change.zip');
     } catch (err) {
       setPacketError(err.message);
     } finally {
@@ -74,6 +75,8 @@ function ChangeResult({ result, files, onEdit }) {
     </table>
     <button className="btn btn--ghost btn--sm" onClick={() => saveBlob(new Blob([result.change_json], { type: 'application/json' }), 'pdf-change.json')}>Save change JSON</button>
     <button className="btn btn--ghost btn--sm" onClick={() => saveBlob(new Blob([result.csv], { type: 'text/csv;charset=utf-8' }), 'pdf-change.csv')}>Save change CSV</button>
+    <label><input type="checkbox" disabled={packing} checked={withManifest}
+      onChange={event => setWithManifest(event.target.checked)} /> Include a file manifest for integrity checks</label>
     <button className="btn btn--primary btn--sm" disabled={packing} onClick={savePacket}>Download review packet</button>
     {packing && <p role="status">Preparing both marked sheets…</p>}
     {packetError && <p role="alert">{packetError}</p>}

@@ -13,12 +13,22 @@ from ezdxf.document import Drawing
 from ezdxf.entities import Arc, DXFGraphic
 from ezdxf.lldxf.const import DXFError
 from ezdxf.math import Vec3
+from pydantic import ValidationError
 
 from ..models.cad_schema import DrawingContext, EntityRef
+from ..models.config_schema import RuleConfig
 from ..models.plan_schema import EditAction, EditActionType, EditPlan
 from ..models.preview_schema import ActionPreview, EditPreview, PreviewStatus
 from ..models.response_schema import RiskLevel
 from ..otel import get_tracer
+from .dimension_regeneration import (
+    DimensionError,
+    affected,
+    edit_dependencies,
+    orphaned_drivers,
+    regenerate,
+    validate_drivers,
+)
 from .dxf_reader import read_entity_ref
 from .edit_engine import EditEngine
 from .plan_converter import drawing_digest, plan_to_changeset
@@ -29,7 +39,8 @@ tracer = get_tracer(__name__)
 class EditPreviewBuilder:
     """Builds EditPreview objects from EditPlan + DrawingContext."""
 
-    def __init__(self, context: DrawingContext) -> None:
+    def __init__(self, context: DrawingContext, rules: RuleConfig | None = None) -> None:
+        self._rules = rules or RuleConfig()
         self._context = context
 
     def build(self, plan: EditPlan, *, source_path: Path | None = None) -> EditPreview:
@@ -79,7 +90,13 @@ class EditPreviewBuilder:
                     return preview
                 with tracer.start_as_current_span("cad.rehearse_edit_preview") as span:
                     span.set_attribute("cad.ops.count", len(plan.actions))
-                    action_previews = self._rehearse(plan, source_path)
+                    action_previews = self._rehearse(plan, source_path, preview)
+            except ValidationError:
+                preview.status = PreviewStatus.BLOCKED
+                preview.summary = "Cannot verify the native edit data. Check the source DXF."
+                preview.warnings = [preview.summary]
+                preview.preview_build_ms = (time.monotonic() - start) * 1000
+                return preview
             except (OSError, DXFError):
                 preview.status = PreviewStatus.BLOCKED
                 preview.summary = (
@@ -112,6 +129,13 @@ class EditPreviewBuilder:
         all_warnings: list[str] = []
         for ap in action_previews:
             all_warnings.extend(ap.warnings)
+        if preview.dimension_report and (
+            preview.dimension_report.unassigned_associations
+            or any(row.review for row in preview.dimension_report.dimensions)
+        ):
+            all_warnings.append(
+                "Review affected dimensions and unresolved annotations before issue."
+            )
         preview.warnings = all_warnings
 
         # Summary
@@ -127,9 +151,17 @@ class EditPreviewBuilder:
         preview.preview_build_ms = (time.monotonic() - start) * 1000
         return preview
 
-    def _rehearse(self, plan: EditPlan, source_path: Path) -> list[ActionPreview]:
+    def _rehearse(
+        self, plan: EditPlan, source_path: Path, report: EditPreview
+    ) -> list[ActionPreview]:
         engine = EditEngine(source_path)
         changeset, action_indices = plan_to_changeset(plan, self._context)
+        dimensions = edit_dependencies(
+            engine.doc, changeset, plan.source_sha256 or drawing_digest(source_path)
+        )
+        orphans = orphaned_drivers(engine.doc, dimensions)
+        if dimensions.dimensions or dimensions.unassigned_associations:
+            report.dimension_report = dimensions
         previews = []
         by_action = {action_indices[i]: op for i, op in enumerate(changeset.operations)}
         for index, action in enumerate(plan.actions):
@@ -142,7 +174,7 @@ class EditPreviewBuilder:
             previews.append(preview)
             if index not in by_action:
                 break
-            result = engine.apply_operation(by_action[index])
+            result = engine._execute_geometry(by_action[index])
             if not result.success:
                 preview.after_state = {}
                 preview.validation_status = "blocked"
@@ -159,6 +191,16 @@ class EditPreviewBuilder:
             elif action.action_type != EditActionType.DELETE_ENTITY:
                 preview.before_state.update(before)
                 preview.after_state.update(after)
+        rows = affected(dimensions)
+        if (rows or orphans) and previews and not any(p.blockers for p in previews):
+            try:
+                validate_drivers(engine.doc, rows, self._rules, orphans)
+                report.dimension_updates = regenerate(engine.doc, rows)
+            except DimensionError as exc:
+                drivers = orphans | {h for row in rows for h in row.changed_sources}
+                item = next((p for p in previews if p.target_handle in drivers), previews[-1])
+                item.validation_status = "blocked"
+                item.blockers.append(str(exc))
         return previews
 
     @staticmethod

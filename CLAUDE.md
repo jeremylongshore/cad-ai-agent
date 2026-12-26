@@ -8,6 +8,55 @@ Use this guide for architecture, planner behavior, and test commands. Follow the
 
 Drawing Intelligence Platform built on DXF. Started as a local-first DXF layout editor with LLM-assisted planning; now a multi-capability platform that handles edits, compliance checks, quantity takeoffs, health reports, drawing summaries, RFI generation, and zone detection — all via natural-language prompts. The LLM returns structured JSON operations (never raw DXF) which are validated and applied deterministically. Original files are never modified (save-as workflow).
 
+## Shared drawing review
+
+Use `core/review_drawings.py` for DXF quantity comparisons and sheet matches, `core/review_measure.py` for calibration and traces, `core/review_pdf_change.py` for verified deltas and `llm/review_redline.py` for native proposals and replay. Keep geometry and historical readers in the existing engines. A redline that still needs review is a valid result. Only replay of an exact approved preview may write a new DXF.
+
+The workstation stages uploads and constructs a `ReviewJob` in `core/review_jobs.py`. Only the server chooses paths. `web/backend/review_worker.py` starts `cli/review_worker.py` with a bounded JSON message for sheets, PDF changes or redlines. The worker writes files in a fresh private workspace. Keep PDF and sheet jobs within 180 seconds and redlines within 120 seconds. Translate `ReviewError.reason` at the boundary and keep private paths and parser diagnostics out of responses. CLI formatting belongs to the command adapters.
+
+Run `python -m pytest tests/unit/test_review_operations.py tests/web/test_{review_worker,pdf_changes,pdf_redline,pdf_ruler,sheet_matches,document_compare}.py` in Bash. Replay the seeded workstation sheet, slab, redline and quantity cases. Compare the downloaded report or approved DXF with the installed CLI.
+
+## Title-block revision review
+
+`core/revision_table.py` inventories top-level INSERT attributes, sheet text and unsupported tables. Keep the reusable template identity separate from the exact source hash of a preview. Both `cli/revision_table.py` and the authenticated `/api/revision-table` route use the same resolver. The workstation reads the current working DXF under the session lock. The preview endpoint never writes. Automatic AI notes remain independent.
+
+The Qt dialog in `ui/revision_table.py` and the authenticated `POST /api/revision-table/issue` route call `core/issue_packet.py`. Require a named approval bound to the exact preview bytes. Package the active snapshot with its replayable delivery without changing session history. Resolve a browser run only from the owner’s verified archive, including partial results. Preserve the previous ZIP if another attempt fails. Exercise the desktop and browser checks in AGENTS.md and compare the extracted receipt with the installed CLI.
+
+`core/issue_revision.py` qualifies the three-row ISSUE_BOX template after replaying the approved preview. For a text grid, `core/revision_grid.py` checks the two mapped rows against the sheet headers, nine ruling lines and original native records. Check every cell and rule for protection before writing. Keep the snapshot, raw DXF value substitution and dimension readback inside the same staging operation. Only publish a complete directory. On retry or verification compare every delivered file with the reproduced result. The reviewer string records the operator's claim.
+
+For a referenced host, `core/revision_table.py` binds the preview to a verified portable set. The browser retrieves the original from the session owner's library. The review worker packages the current host before checking the row. `core/issue_revision.py` rechecks the set and delivers the stamped host with unchanged children. Use [the combined fixture](tests/fixtures/revision/README.md#issue-a-referenced-sheet) to check missing and circular references, stale approvals and recipient replay.
+
+Run `python -m pytest tests/unit/test_issue_set.py tests/unit/test_issue_revision.py tests/unit/test_revision_table.py tests/web/test_revision_table.py`. From `web/frontend`, run `TARGET=workstation npx playwright test revision-tables.spec.js` against the running workstation and follow the [CLI replay](README.md#preview-a-title-block-revision).
+
+## Native dimension review
+
+`core/dimension_links.py` reads the AcDbDimAssoc subclass separately from reactor and owner tags. `core/dimensions.py` traces the pre-edit source, including model and paper layouts. The CLI and `EditPreviewBuilder` use the same read-only report. `DimensionReview.jsx` shows the result before approval. Never derive a source handle from geometry alone. `core/dimension_graphics.py` must render an unbound copy into a separate document. Use `tests/unit/test_dimension_graphics.py` for issued styles that differ from the actual arrows and text. Run `python -m pytest tests/unit/test_dimension_dependencies.py` and `TARGET=workstation npx playwright test dimensions.spec.js` from the frontend for the browser test. [Installed replay and mapping](README.md#check-dimensions-before-an-edit)
+
+`core/dimension_regeneration.py` resolves endpoints after the entire approved batch. Keep pre-edit `dimension_report` evidence separate from proposed or delivered `dimension_updates`. Both `EditEngine` and `RevisionApplier` must verify the staged DXF, including any optional revision note, before publishing it. Run `python -m pytest tests/unit/test_dimension_regeneration.py --no-cov` from the root. In the seeded browser replay, check a blocked style mismatch on shop.dxf and independently read the approved 180 mm copy from styled.dxf. Detached or unsupported annotations still need review.
+
+For a saved dimension receipt, `core/dimension_delivery.py` rebuilds the expected
+changes from the actual DXF pair. The desktop worker rehearses a frozen selection
+via `EditPreviewBuilder`. `DrawingHistory` keeps the receipt with its saved copy.
+The browser exports the successful Apply result separately from its dependency
+preview. Run `python -m pytest tests/unit/test_dimension_delivery.py tests/gui/test_dimension_review.py --no-cov`
+with PySide6 and `QT_QPA_PLATFORM=offscreen`, then run the workstation dimension
+tests above. Check the [installed replay](README.md#check-dimensions-before-an-edit)
+against both original files.
+
+`core/dimension_forms.py` resolves the angular sector from the issued arc point and rays. The native measurement and renderer use radians, while reviewer values use degrees. Check ARC primitives and both arrow positions. Circle size changes arrive in `RevisionApplier` as attribute operations. Keep them in dependency discovery and the successful edit set. For center snaps, verify the forward handle, source reactor and circle geometry together. Use [the two-unit replay](tests/fixtures/revision/README.md#turn-a-line-and-resize-a-circle).
+
+## External DXF references
+
+`core/xref_files.py` confines lookups to an indexed directory or ZIP. Never resolve a drawing-supplied name against the process working directory. `core/xref_graph.py` caches sources separately from the active insertion ancestry. Apply native INSERT scales once, use the child's insertion base, and retain repeated placements. A cycle affects only its active path. `models/xrefs.py` defines the report and layout-specific gaps.
+
+The CLI takes an explicit root or archive. `core/xref_package.py` stages the reachable native members with a v1 manifest. `core/xref_delivery.py` rebuilds the reviewed working revision. `web/backend/drawing_sets.py` uses the existing user-scoped store. A set record stores ZIP bytes. Verify its digest and call `original_host` before using a single-DXF reader. The saved working bytes are a DXF. Keep original and saved progress separate. [Delivery replay](tests/fixtures/revision/README.md#reopen-a-portable-set)
+
+The authenticated `/api/xrefs` route accepts only a staged archive and runs the same resolver in a disposable worker. See `ReferenceCheck.jsx` for the review controls. Run `python -m pytest tests/unit/test_xrefs.py tests/web/test_xrefs.py` and replay [the seeded checks](tests/fixtures/revision/README.md#check-a-relocated-drawing-set). For placed paths, `core/xref_geometry.py` visits the graph during resolution. `core/xref_paths.py` measures native XYZ lengths independently of the sampled XY display in `ReferenceGeometry.jsx`. Keep source handles scoped to their drawing and placement. Use `cad-analyze xrefs` with `--geometry` or `--compare-archive` and replay the download with `--verify`. Single-file editing and takeoff remain separate.
+
+## Quantity ZIP integrity
+
+`core/packet_manifest.py` defines the v1 inventory. `cli/packet.py` checks the archive before replay and publishes with an exclusive link. Keep the browser PDF reader in `web/frontend/src/lib/pdfChangePacket.js` aligned with the canonical UTF-8 JSON, sorted keys and members, compact separators and one final LF. DXF receipts use the Python reader. Check `python -m pytest tests/unit/test_packet_manifest.py tests/unit/test_pdf_quantity_change.py -k manifest` and the seeded DXF recipient and PDF slab Playwright journeys. [Handoff commands](README.md#check-every-file-in-a-quantity-packet)
+
 ## Commands
 
 For image-enabled installs, follow [the Pillow build instructions](README.md#install-the-patched-image-dependency). Run `python scripts/verify_pillow.py` in the installed environment and `make security` in the developer environment. OSV can audit the pinned upstream version before it appears on PyPI. When replacing the temporary source pin with a patched release, update the installer, the provenance check and the version tests together and repeat the Linux, Windows, workstation and PDF trials.

@@ -4,25 +4,25 @@ import sys
 from argparse import Namespace
 from pathlib import Path
 
-from ..core.comparison.sheet_replay import resume_sheet_report
-from ..core.comparison.sheets import match_sheets
-from ..core.sheet_manifest import build_manifest, save_sidecar
+from ..core.review_drawings import SheetRequest, compare_sheets
+from ..core.sheet_manifest import save_sidecar
 from .formatters import model_json
 
 
 def cmd_match_sheets(args: Namespace) -> int:
     try:
-        if args.resume:
-            if args.before_label or args.after_label:
-                raise ValueError("Saved sheet reports supply their own reviewed labels.")
-            decisions = [] if args.clear_pairs else args.pair
-            report = resume_sheet_report(args.resume, args.before, args.after, decisions)
-        else:
-            if args.clear_pairs:
-                raise ValueError("--clear-pairs requires --resume")
-            old = build_manifest(args.before, label_files=tuple(args.before_label))
-            new = build_manifest(args.after, label_files=tuple(args.after_label))
-            report = match_sheets(old, new, args.pair or [])
+        if args.clear_pairs and not args.resume:
+            raise ValueError("--clear-pairs requires --resume")
+        report = compare_sheets(
+            SheetRequest(
+                before=args.before,
+                after=args.after,
+                resume=args.resume,
+                before_labels=tuple(args.before_label),
+                after_labels=tuple(args.after_label),
+                pairs=() if args.clear_pairs else args.pair,
+            )
+        )
         if args.output:
             save_sidecar(report, args.output)
     except (OSError, ValueError) as exc:

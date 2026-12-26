@@ -8,6 +8,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, computed_field, model_validator
 
 from .cad_schema import EntityType, Point2D, TextGeometry
+from .dimensions import DimensionUpdate
 
 # --- Filter profile schemas ---
 
@@ -562,6 +563,7 @@ class ApplyResult(BaseModel):
     """Result of applying a batch of revision ops to a master DXF."""
 
     run_id: str = Field(description="Unique run identifier")
+    dimension_updates: list[DimensionUpdate] = Field(default_factory=list)
     applied: list[AppliedRevisionOp] = Field(default_factory=list)
     skipped_count: int = 0
     rejected_count: int = 0

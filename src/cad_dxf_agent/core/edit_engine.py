@@ -4,14 +4,26 @@ from __future__ import annotations
 
 import logging
 import math
+from copy import deepcopy
 from pathlib import Path
 from typing import Any
 
 import ezdxf
 from ezdxf.math import Matrix44
 
+from ..models.config_schema import RuleConfig
+from ..models.dimensions import DimensionUpdate
 from ..models.ops_schema import AppliedChange, ChangeSet, EditOperation, OpType
 from ..otel import get_tracer
+from .dimension_regeneration import (
+    DimensionError,
+    affected,
+    edit_dependencies,
+    orphaned_drivers,
+    regenerate,
+    validate_drivers,
+    verify_dimensions,
+)
 from .dxf_writer import save_dxf_document
 from .transform_description import describe_transform
 
@@ -26,10 +38,13 @@ class EditEngine:
     Supports both model space and paper space layouts.
     """
 
-    def __init__(self, dxf_path: str | Path) -> None:
+    def __init__(self, dxf_path: str | Path, rules: RuleConfig | None = None) -> None:
         self.dxf_path = Path(dxf_path).resolve()
         self.doc = ezdxf.readfile(str(self.dxf_path))
         self.msp = self.doc.modelspace()
+        self.rules = rules or RuleConfig()
+        self.dimension_drivers: set[str] = set()
+        self.dimension_updates: list[DimensionUpdate] = []
         self._applied: list[AppliedChange] = []
 
     def _get_layout(self, space: str):
@@ -49,15 +64,59 @@ class EditEngine:
         """
         with tracer.start_as_current_span("cad.apply_changeset") as span:
             span.set_attribute("cad.ops.count", changeset.op_count)
-            results = [self.apply_operation(op) for op in changeset.operations]
+            report = edit_dependencies(self.doc, changeset, "")
+            rows = affected(report)
+            orphans = orphaned_drivers(self.doc, report)
+            if rows or orphans:
+                results = self._linked_batch(changeset, rows, orphans)
+            else:
+                results = [self._execute_geometry(op) for op in changeset.operations]
             span.set_attribute("cad.ops.success_count", sum(1 for r in results if r.success))
             return results
+
+    def _linked_batch(self, changeset, rows, orphans) -> list[AppliedChange]:
+        # Execute the entire selection on a candidate. If the last measurement
+        # fails, earlier moves and renders must not leak into a later save.
+        original = self.doc
+        count = len(self._applied)
+        try:
+            validate_drivers(original, rows, self.rules, orphans)
+            self.doc = deepcopy(original)
+            self.msp = self.doc.modelspace()
+            results = [self._execute_geometry(op) for op in changeset.operations]
+            for result in results:
+                if not result.success:
+                    raise DimensionError(result.description)
+            updates = regenerate(self.doc, rows)
+        except Exception as exc:
+            self.doc = original
+            self.msp = original.modelspace()
+            del self._applied[count:]
+            reason = (
+                str(exc)
+                if isinstance(exc, DimensionError)
+                else "Could not verify dimension dependencies."
+            )
+            failed = [
+                AppliedChange(operation=op, success=False, description=reason)
+                for op in changeset.operations
+            ]
+            self._applied.extend(failed)
+            return failed
+        self.dimension_drivers.update(h for row in rows for h in row.changed_sources)
+        combined = {u.handle: u for u in self.dimension_updates}
+        combined.update({u.handle: u for u in updates})
+        self.dimension_updates = list(combined.values())
+        return results
+
+    def verify_delivery(self, path: Path) -> None:
+        verify_dimensions(path, self.dimension_updates)
 
     def save(self, output_path: str | Path) -> Path:
         """Save the modified document to a new path."""
         with tracer.start_as_current_span("cad.save") as span:
             output_path = Path(output_path)
-            save_dxf_document(self.doc, self.dxf_path, output_path)
+            save_dxf_document(self.doc, self.dxf_path, output_path, verify=self.verify_delivery)
             span.set_attribute("cad.save.output_basename", output_path.name)
             logger.info("Saved edited DXF to: %s", output_path)
             return output_path
@@ -68,6 +127,10 @@ class EditEngine:
 
     def apply_operation(self, op: EditOperation) -> AppliedChange:
         """Apply and record one validated operation on this in-memory document."""
+        return self.apply_changeset(ChangeSet(operations=[op]))[0]
+
+    def _execute_geometry(self, op: EditOperation) -> AppliedChange:
+        """Execute one step within a batch or a disposable preview."""
         handlers = {
             OpType.MOVE_ENTITY: self._apply_move,
             OpType.EDIT_TEXT: self._apply_edit_text,

@@ -16,6 +16,7 @@ from .pdf_measure import (
     replay_trace,
     verified_measurement,
 )
+from .review import ReviewError
 
 
 class PdfQuantityChange(BaseModel):
@@ -32,7 +33,11 @@ class PdfQuantityChange(BaseModel):
 
 
 def _verified_value(
-    side: str, report: Measurement, source: Path, calibration: Path, unit: Unit
+    side: Literal["before", "after"],
+    report: Measurement,
+    source: Path,
+    calibration: Path,
+    unit: Unit,
 ) -> Decimal:
     try:
         with verified_measurement(report, source, calibration) as (actual, _page):
@@ -45,7 +50,7 @@ def _verified_value(
             )
             return Decimal(str(value))
     except (ValueError, OSError) as exc:
-        raise ValueError(f"{side}: {exc}") from exc
+        raise ReviewError(side, f"{side}: {exc}") from exc
 
 
 def compare_pdf_measurements(
@@ -62,7 +67,7 @@ def compare_pdf_measurements(
 ) -> PdfQuantityChange:
     area = isinstance(before, AreaMeasurement)
     if area != isinstance(after, AreaMeasurement):
-        raise ValueError("area and length cannot be compared")
+        raise ReviewError("mixed", "area and length cannot be compared")
     if not 0 <= decimals <= 6:
         raise ValueError("decimals must be between 0 and 6")
     first = _verified_value("before", before, before_source, before_calibration, unit)

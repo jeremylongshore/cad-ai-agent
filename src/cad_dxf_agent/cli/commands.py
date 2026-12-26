@@ -10,7 +10,7 @@ from pathlib import Path
 import ezdxf
 
 from ..core.comparison.alignment import align_sources
-from ..core.comparison.applier import RevisionApplier
+from ..core.comparison.applier import RevisionApplier, revision_dimensions
 from ..core.comparison.approval import approve_all_pending, build_initial_approvals
 from ..core.comparison.bundle import export_bundle
 from ..core.comparison.changelog import generate_changelog
@@ -129,10 +129,21 @@ def cmd_dry_run(args: Namespace) -> int:
     ops = comparison_result_to_ops(result)
     approval_set = build_initial_approvals(ops)
 
+    dimensions = None
+    if getattr(args, "dimensions", False):
+        hashes = source_hashes(master_path, revision_path, result.source_sha256)
+        doc = ezdxf.readfile(master_path)
+        report = revision_dimensions(doc, ops, hashes[0])
+        trial = approval_set.model_copy(deep=True)
+        approve_all_pending(trial)
+        rehearsal = RevisionApplier(doc).apply(ops, trial)
+        source_hashes(master_path, revision_path, hashes)
+        dimensions = (report, rehearsal)
+
     if getattr(args, "json", False):
-        print(formatters.format_dry_run_json(result, ops, approval_set))
+        print(formatters.format_dry_run_json(result, ops, approval_set, dimensions))
     else:
-        print(formatters.format_dry_run(result, ops, approval_set))
+        print(formatters.format_dry_run(result, ops, approval_set, dimensions))
 
     if getattr(args, "output_dir", None):
         ComparisonEngine().generate_outputs(master_path, revision_path, result, args.output_dir)
@@ -189,6 +200,13 @@ def cmd_apply(args: Namespace) -> int:
         source_hashes(master_path, revision_path, result.source_sha256)
 
     print(f"Applied {apply_result.success_count} ops, {apply_result.failure_count} failures.")
+    for update in apply_result.dimension_updates:
+        suffix = "°" if update.measurement_unit == "degrees" else ""
+        label = ", ".join(update.labels).replace("%%c", "Ø").replace("%%C", "Ø")
+        print(
+            f"Verified {update.layout} dimension {update.handle} "
+            f"({update.before:g}{suffix} → {update.after:g}{suffix}), label {label}"
+        )
     print(f"Output: {output_path}")
 
     return 1 if apply_result.success_count > 0 else 0

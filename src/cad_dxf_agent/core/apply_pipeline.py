@@ -105,7 +105,7 @@ class ApplyPipeline:
                 result.summary = "; ".join(b.message for b in validation.blockers)
                 result.total_ms = (time.perf_counter() - total_start) * 1000
                 return result
-            engine = EditEngine(dxf_path)
+            engine = EditEngine(dxf_path, self._rules)
             applied_changes = engine.apply_changeset(changeset)
         except Exception as e:
             logger.error("EditEngine failed: %s", e, exc_info=True)
@@ -172,7 +172,10 @@ class ApplyPipeline:
                                 annotated.replace(staged)
                         except Exception as exc:
                             result.warnings.append(f"Revision note failed: {exc}")
+                    engine.verify_delivery(staged)
                 result.output_path = str(output_path)
+                result.dimension_drivers = sorted(engine.dimension_drivers)
+                result.dimension_updates = engine.dimension_updates
             except Exception as exc:
                 logger.error("Save failed: %s", exc, exc_info=True)
                 result.status = ApplyStatus.FAILED

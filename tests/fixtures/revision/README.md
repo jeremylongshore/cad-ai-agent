@@ -5,6 +5,116 @@ Test corpus proving the deterministic revision workflow is correct and stable.
 Each fixture is a **master + revision DXF pair** that exercises the
 convert → align → diff → dry-run → apply → verify pipeline.
 
+## Issue a referenced sheet
+
+In an empty directory with a copy of `xrefs/combined.zip`, run the installed CLI.
+The package step verifies the saved report before including reachable drawings.
+
+```bash
+python -m zipfile -e combined.zip project
+cad-analyze xrefs host.dxf --root project --output links.json
+cad-analyze xrefs host.dxf --root project --verify links.json --package reviewed.zip
+cad-analyze revision-table project/host.dxf --drawing-set reviewed.zip \
+  --layout A-102 --target 5C --row REV_1 DATE_1 DESC_1 BY_1 \
+  --row REV_2 DATE_2 DESC_2 BY_2 --row REV_3 DATE_3 DESC_3 BY_3 \
+  --entry C 2026-12-25 "Coordination update" JD --output row.json
+cad-analyze revision-table project/host.dxf --drawing-set reviewed.zip --verify row.json
+```
+
+Check the nested frame, direct rail, survey overlay and excluded nested overlay.
+Confirm A and B survive and C goes into the blank third row. Set `approval` to
+the printed preview SHA-256 and `reviewer` to your name.
+
+```bash
+cad-analyze issue-revision project/host.dxf --drawing-set reviewed.zip \
+  --preview row.json --approve "$approval" --reviewer "$reviewer" --output issued
+cad-analyze issue-revision project/host.dxf --drawing-set reviewed.zip --verify issued
+cad-analyze xrefs --archive issued/issued-set.zip --geometry
+```
+
+For the browser edit path, run `revision-tables.spec.js` against the workstation.
+It scales line 84 before issuing. Check 75 → 150 mm on dimension 8B and a
+75 mm model length increase. The CLI example alone leaves the length unchanged.
+`tests/unit/test_issue_set.py` removes the rail and separately sends it back to
+the host. Each case should flag two affected instances, retain the unaffected
+survey and require a new review after repair.
+
+## Check coincident dimension sources
+
+In `dimensions/shop.dxf`, the editable line 31 and locked Survey line 32 occupy the
+same 120 mm segment. In the workstation request `move 31 by (3, -2)` and review
+the selection. Dimensions 33 and 6B depend on 31. The latter reads FIELD.
+Dimension 49 depends on 32. Detached 5B and paper detail 90 have no assigned source.
+Reopen the download with the [CLI checks](../../../README.md#check-dimensions-before-an-edit).
+Deleting 7D affects aligned 7E, which has a 50 mm span and three decimal places.
+
+The synthetic generator `dimensions/build_sheet.py` constructs native DIMASSOC objects
+with owner, target, snap and reactor records. Regenerating the DXF changes its digest.
+The separate MIT-licensed `nasty/uncommon_entities/master.dxf` supplies partial and
+angular association records for the unsupported cases.
+
+The issued graphics in `shop.dxf` use a 0.25 arrow scale and text height 1. The stored
+style specifies 2.5 for both. Review a move on 31 to see the lines, arrows and labels
+that a new render would change. Repeat on `dimensions/styled.dxf`, which materializes
+the same style settings before first rendering. Shop should block approval. On styled,
+approve `scale 31 by 1.5 about (0,0)`. Reopen the DXF and check that 33 and 68 both
+measure 180 mm. The first prints 180 with arrows at (0,15) and (180,15), while 68
+prints FIELD. The locked survey dimension 48 stays at 120 mm. Compare aligned 7E
+on shop (source 7D) with 7A on styled (source 79).
+
+## Turn a line and resize a circle
+
+Run `TARGET=workstation npx playwright test dimensions.spec.js` in `web/frontend`
+against the compiled workstation. The synthetic controls in `dimensions/angles-mm.dxf`
+and `dimensions/angles-in.dxf` use the same drawing coordinates in different units.
+The generator `dimensions/build_curved.py` uses the native association writer in
+`build_sheet.py`. Rebuilding either DXF changes its source hash.
+
+Use the [angle and circle edit](../../../README.md#check-dimensions-before-an-edit).
+Check the printed 60° on 35 and FIELD on 4C, both measuring π/3 radians in the DXF.
+Radius 5E and diameter 6B should print R30 and Ø60. Check the source masks 15, 7,
+2 and 2, the circle center at (90,0) and locked neighbor 34. Interrupt the first
+Apply response. Retry should preserve the edited geometry and four dimension blocks.
+Undo restores π/2 radians and a radius of 20. Reject the stale approval and Redo
+to verify both angular arrows and the two diameter endpoints in the active file.
+
+## Reopen a portable set
+
+The synthetic `xrefs/project.zip` adds an editable host line and two files that must stay out of the delivery. Check `site.dxf`, save the set, reopen the library and use **Review set** to download the original. Open the host card and approve `move 3E by (3, -2)`. Under **Info → Review set**, verify the saved revision and download it. Reopen each ZIP in a new folder.
+
+```bash
+cad-analyze xrefs --archive original-set.zip --geometry
+cad-analyze xrefs --archive working-set.zip --geometry
+cad-analyze xrefs --archive original-set.zip --compare-archive working-set.zip
+```
+
+Expect the host line to move from (1, 4)–(7, 4) to (4, 2)–(10, 2). Its length stays 6 mm. Only the host digest changes. Both deliveries contain the host, frame, two distinct rails and one manifest. The survey stays locked. Neither `office.txt` nor `unused.dxf` belongs in the output. Keep locally assembled sets with licensed real drawings separate from these synthetic controls.
+
+## Compare linked paths
+
+Open `repaired.zip` with host `site.dxf` and choose **View and measure paths**. Download the single set, then supply `extended.zip` as the revision. Compare the two modified rows in both views. Replace the revision with `circular.zip` and save the partial report.
+
+```bash
+cad-analyze xrefs site.dxf --archive repaired.zip --geometry --verify placed.json
+cad-analyze xrefs site.dxf --archive repaired.zip --compare-archive extended.zip --verify extended.json
+cad-analyze xrefs site.dxf --archive repaired.zip --compare-archive circular.zip --verify partial.json
+```
+
+Only `steel/rail.dxf` changes in the extension. The original four-millimeter line grows to six. Check the mirrored placement from (90, 206) to (90, 194) and the direct placement from (15, 18) to (21, 18). Layer 0 grows from 12 to 18 mm. Survey remains √800 mm. The circular comparison exits 1 and withholds the model length change.
+
+## Check a relocated drawing set
+
+The synthetic `xrefs` ZIPs contain native DXFs. From an empty output directory, run `PYTHONHASHSEED=4 python /path/to/xrefs/build_set.py` with CPython 3.12.3 and ezdxf 1.4.4 to reproduce the fixtures. A different hash seed can change DXF class ordering and invalidate saved reports. In **Documents → Check DXF references**, enter `site.dxf`. Save the circular review, map the old survey path and save again. Switch to the repaired set, save the complete report and mark Survey unloaded. Save each report under the name used below.
+
+```bash
+cad-analyze xrefs site.dxf --archive circular.zip --verify circular.json
+cad-analyze xrefs site.dxf --archive circular.zip --remap 'C:\Issued\survey.dxf' survey/rail.dxf --verify remapped.json
+cad-analyze xrefs site.dxf --archive repaired.zip --verify repaired.json
+cad-analyze xrefs site.dxf --archive repaired.zip --unload site.dxf Survey --verify unloaded.json
+```
+
+Expect exit codes 1, 1, 0 and 1 with five, four, zero and one unresolved placements respectively. Unpack the repaired set in a new folder and repeat with `--root` in place of `--archive`. The frame is rotated 90 degrees and doubled. Its mirrored steel line runs from (90, 206) to (90, 198), while the directly placed line runs from (15, 18) to (19, 18). The survey shares the filename `rail.dxf` but has a different path, digest and locked layer. The nested survey overlay stays excluded.
+
 ## Directory Layout
 
 ```
@@ -175,3 +285,7 @@ python -m scripts.score_revision_run --manifest /private/corpus/frozen.json \
 The report contains the complete `candidate` and `baseline` scores. Under `paired_timing`, each project and pair has a status for each workflow. Positive seconds saved mean the candidate was faster. Negative values mean it took longer. For example, a baseline review of 50 seconds and a candidate review of 30 seconds gives 20 seconds saved. Overhead savings are reported separately and are already part of elapsed savings.
 
 Read `both_correct` for the median and nearest-rank p90 of individual time differences on pairs where both reviews passed every task with no extra findings. Compare its count with `expected_pairs`. The `both_attempted` summary also includes incorrect or abandoned reviews with recorded times. A missing observation leaves that pair's savings empty. Exit 1 means at least one workflow had a scoring error. Exit 2 means the comparison inputs were invalid.
+
+## Title-block mapping
+
+[Preview a revision](../../../README.md#preview-a-title-block-revision) with `title_blocks/sheets.dxf`. The two paper layouts share ISSUE_BOX. The empty cells for A-101 row 2 have handles 50, 53, 56 and 59. On A-102 row 3 they are 60, 63, 66 and 69. The separate Grid layout has TEXT and MTEXT history in 7C–7F and empty cells in 80–83. Both seals stay locked. The synthetic `unsupported.dxf` contains an unresolved external block and a native ACAD_TABLE. Neither can supply a destination. The builder generates new DXF identities, so replay saved previews with the checked-in bytes.

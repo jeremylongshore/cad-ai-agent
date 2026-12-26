@@ -10,13 +10,13 @@ from typing import TextIO
 
 from ezdxf.lldxf.const import DXFError
 
+from ..core.review_drawings import TakeoffRequest, compare_quantities
 from ..core.sheet_manifest import new_text_output, save_sidecar
 from ..core.takeoff_comparison import (
     ConfirmedUnitSource,
     QuantitySource,
     SourceUnitConfirmation,
     TakeoffComparison,
-    compare_takeoff,
 )
 from ..core.takeoff_engine import DEFAULT_JOIN_MM, TAKEOFF_UNITS
 from .formatters import model_json, spreadsheet_text
@@ -107,13 +107,17 @@ def _compare(args: argparse.Namespace) -> int:
             if extension not in {"csv", "json"} or mode not in {"text", extension}:
                 raise ValueError("Use a .json or .csv output path matching the requested format")
             mode = extension
-        report = compare_takeoff(
-            args.before,
-            args.after,
-            unit=args.unit,
-            join_mm=args.join_mm,
-            before_confirmation=_confirmation(args.before_unit, args.before_unit_basis, "before"),
-            after_confirmation=_confirmation(args.after_unit, args.after_unit_basis, "after"),
+        report = compare_quantities(
+            TakeoffRequest(
+                before=args.before,
+                after=args.after,
+                unit=args.unit,
+                join_mm=args.join_mm,
+                before_confirmation=_confirmation(
+                    args.before_unit, args.before_unit_basis, "before"
+                ),
+                after_confirmation=_confirmation(args.after_unit, args.after_unit_basis, "after"),
+            )
         )
         if args.output:
             if mode == "json":

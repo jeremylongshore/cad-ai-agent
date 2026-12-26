@@ -11,7 +11,8 @@ from pydantic import BaseModel
 
 if TYPE_CHECKING:
     from ..core.comparison.alignment import AlignmentResult
-    from ..models.comparison_schema import ApprovalSet, ComparisonResult, RevisionOp
+    from ..models.comparison_schema import ApplyResult, ApprovalSet, ComparisonResult, RevisionOp
+    from ..models.dimensions import DimensionReport
 
 
 def model_json(report: BaseModel) -> str:
@@ -95,7 +96,10 @@ def format_alignment_json(alignment: AlignmentResult) -> str:
 
 
 def format_dry_run(
-    result: ComparisonResult, ops: list[RevisionOp], approval_set: ApprovalSet
+    result: ComparisonResult,
+    ops: list[RevisionOp],
+    approval_set: ApprovalSet,
+    dimensions: tuple[DimensionReport, ApplyResult] | None = None,
 ) -> str:
     """Format ops table with approval status."""
     lines = [format_summary(result), "", f"Operations: {len(ops)}", ""]
@@ -109,11 +113,41 @@ def format_dry_run(
                 f"{op.op_id:<10s} {op.op_type.value:<18s} "
                 f"{op.target_layer:<15s} {op.confidence:>5.2f} {status:<15s}"
             )
+    if dimensions:
+        report, rehearsal = dimensions
+        lines.append(f"\nDimension rehearsal for apply --approve-all · {report.units}")
+        updates = {u.handle: u for u in rehearsal.dimension_updates}
+        for row in report.dimensions:
+            if not row.changed_sources and not row.review:
+                continue
+            lines.append(
+                f"{row.layout} · {row.handle} {row.kind} · {row.relation}"
+                f" · sources {', '.join(row.sources) or 'none'}"
+            )
+            if update := updates.get(row.handle):
+                lines.append("  " + dimension_change(update))
+            for warning in row.review:
+                if not update or not warning.startswith("Source will change."):
+                    lines.append(f"  {warning}")
+        for handle in report.unassigned_associations:
+            lines.append(f"Unassigned association {handle}")
+        for attempt in rehearsal.applied:
+            if not attempt.success:
+                lines.append(f"Blocked {attempt.op_id} · {attempt.error}")
     return "\n".join(lines)
 
 
+def dimension_change(update) -> str:
+    suffix = "°" if update.measurement_unit == "degrees" else ""
+    label = ", ".join(update.labels).replace("%%c", "Ø").replace("%%C", "Ø")
+    return f"{update.before:g}{suffix} → {update.after:g}{suffix} · prints {label}"
+
+
 def format_dry_run_json(
-    result: ComparisonResult, ops: list[RevisionOp], approval_set: ApprovalSet
+    result: ComparisonResult,
+    ops: list[RevisionOp],
+    approval_set: ApprovalSet,
+    dimensions: tuple[DimensionReport, ApplyResult] | None = None,
 ) -> str:
     """Format dry-run result as JSON."""
     data = {
@@ -134,4 +168,12 @@ def format_dry_run_json(
             for op in ops
         ],
     }
+    if dimensions:
+        report, rehearsal = dimensions
+        data["dimension_rehearsal"] = {
+            "assumption": "apply --approve-all",
+            "report": report.model_dump(mode="json"),
+            "updates": [u.model_dump(mode="json") for u in rehearsal.dimension_updates],
+            "failures": [r.model_dump(mode="json") for r in rehearsal.applied if not r.success],
+        }
     return json.dumps(data, indent=2)

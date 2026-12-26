@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 
 import ezdxf
@@ -14,12 +15,16 @@ from .save_as import check_save_path, staged_save
 logger = logging.getLogger(__name__)
 
 
-def save_dxf_document(doc: Drawing, source: Path, output: Path) -> Path:
+def save_dxf_document(
+    doc: Drawing, source: Path, output: Path, *, verify: Callable[[Path], None] | None = None
+) -> Path:
     """Publish an edited document and keep its filename usable after a failed save."""
     previous_name = doc.filename
     try:
         with staged_save(output, ".dxf", source, overwrite=True) as staged:
             doc.saveas(str(staged))
+            if verify is not None:
+                verify(staged)
             if output.is_file():
                 shutil.copymode(output, staged)
     finally:

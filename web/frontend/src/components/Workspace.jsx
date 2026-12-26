@@ -8,6 +8,7 @@ import PreviewPanel from './PreviewPanel';
 import DocumentLibrary from './DocumentLibrary';
 import ActiveDrawingBadge from './ActiveDrawingBadge';
 import CompareFromLibrary from './CompareFromLibrary';
+import RevisionTable from './RevisionTable';
 
 export default function Workspace({ user, onSignOut }) {
   const session = useSession();
@@ -200,6 +201,7 @@ export default function Workspace({ user, onSignOut }) {
               documents={library.documents}
               listLoaded={library.listLoaded}
               onRetryList={library.retryList}
+              onSetSaved={library.refreshLibrary}
               activeDocumentId={session.documentId}
               storageUsage={library.storageUsage}
               loading={library.libraryLoading}
@@ -266,6 +268,7 @@ export default function Workspace({ user, onSignOut }) {
                 documents={library.documents}
                 listLoaded={library.listLoaded}
                 onRetryList={library.retryList}
+                onSetSaved={library.refreshLibrary}
                 activeDocumentId={session.documentId}
                 storageUsage={library.storageUsage}
                 loading={library.libraryLoading}
@@ -297,6 +300,9 @@ export default function Workspace({ user, onSignOut }) {
                     <span>Drawing units</span>
                     <span className="file-info__stat-value">{fileInfo.drawing_units.replaceAll('_', ' ')}</span>
                   </div>
+                )}
+                {sessionId && !fileInfo.pdf_import_scope && (
+                  <RevisionTable key={sessionId} sessionId={sessionId} result={session.revisionApplyResult} />
                 )}
                 {fileInfo.pdf_import_scope && (
                   <p>Whole-drawing takeoff requires a review of the source PDF.</p>

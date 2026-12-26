@@ -49,6 +49,7 @@ export default function QuantitySchedule({ serialized, onReview, requestReview, 
   const review = useMemo(() => JSON.parse(serialized), [serialized]);
   const latest = useMemo(() => new Map(review.actions.map(action => [action.row_id, action])), [review]);
   const [rowId, setRowId] = useState(null);
+  const [withManifest, setWithManifest] = useState(false);
   const [reviewer, setReviewer] = useState('');
   const { schedule } = review;
   const [filters, setFilters] = useState(EMPTY_FILTERS);
@@ -80,6 +81,7 @@ export default function QuantitySchedule({ serialized, onReview, requestReview, 
       const result = await requestReview(operation, {
         schedule_sha256: file ? JSON.parse(evidence).schedule_sha256 : review.schedule_sha256,
         review_json: evidence,
+        withManifest: operation === '/packet' && withManifest,
         ...(action && { action }),
       });
       if (operation === '/packet') {
@@ -176,6 +178,8 @@ export default function QuantitySchedule({ serialized, onReview, requestReview, 
       <p>Extract the review packet and open quantities.html to follow a row to its drawing evidence. The ZIP also includes both original DXFs, the CSV, PDF highlights and review JSON.</p>
       {error && <p role="alert">{error}</p>}
       {filtered && <p>CSV and packet downloads include all {schedule.rows.length} rows.</p>}
+      <label><input type="checkbox" disabled={busy} checked={withManifest}
+        onChange={event => setWithManifest(event.target.checked)} /> Include a file manifest for integrity checks</label>
       <footer>
         <button className="btn btn--primary btn--sm" disabled={busy} onClick={() => apply('/packet')}>Download review packet</button>
         <button className="btn btn--ghost btn--sm" disabled={busy} onClick={() => apply('/csv')}>Download verified CSV</button>
