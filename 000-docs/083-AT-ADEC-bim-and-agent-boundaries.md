@@ -74,3 +74,26 @@ node "$trial/verify_mcp_office.mjs" "$(command -v cad-mcp)" src/cad_dxf_agent/ex
 
 Expect PARTITIONS 20 ft on 43 and OUTLET 1 ea on 44. The client also checks
 the report digest, unchanged source bytes and rejection of an output argument.
+
+### Host confirmation trial
+
+Decision 7xr.3 adds [one optional host-selected destination](../README.md#save-one-reviewed-file-from-an-mcp-host).
+The default session retains its read-only contract. A tool argument cannot
+supply an approval. The trusted MCP client collects a fresh form response.
+An automated response is appropriate only in the fixture harness below.
+
+Use the Node environment from the local client trial, the installed MCP,
+convert and draw extras, and the project development test environment.
+
+```bash
+python -m pytest -k mcp --no-cov
+cp -f scripts/verify_mcp_exports.mjs "$trial/"
+node "$trial/verify_mcp_exports.mjs" "$(command -v cad-mcp)"
+```
+
+The Node harness pins four synthetic inputs by digest. It prints two receipts
+and a temporary directory. From that directory run
+`cad-analyze review-takeoff review.zip` and check the four pending rows.
+Reopen `review.dxf`. Handle 3E runs from (419, 1481) to (447, 1523).
+Survey 3F retains its original endpoints and locked layer. Both clients
+cancel a request and replay a completed save without a second write.

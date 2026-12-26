@@ -119,6 +119,13 @@ model credentials and writes out of client arguments. Run `python -m pytest -k m
 and compare the [two clients](000-docs/083-AT-ADEC-bim-and-agent-boundaries.md#local-client-trial)
 from an installed wheel. Disable the adapter and retain CLI review on disagreement.
 
+Only an explicit host `--save-as` adds the `save_as` tool. It takes a session
+report ID. Keep confirmation on the MCP form channel. The host must display
+the form for human review. `cli/mcp_output.py` checks the fixed destination,
+publishes the verified file without replacement and checks the receipt on
+retry. Reuse native redline replay and quantity packet readers in the worker.
+Keep row decisions pending. [Host confirmation trial](000-docs/083-AT-ADEC-bim-and-agent-boundaries.md#host-confirmation-trial)
+
 ## Reviewed DXF pricing
 
 [Price a schedule](README.md#price-reviewed-dxf-quantities) with `cli/price_takeoff.py`.

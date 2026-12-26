@@ -112,6 +112,12 @@ class Workspace:
             sources.append(self.sources[key])
         return sources
 
+    def recheck(self, sources: list[Source]) -> None:
+        for source in sources:
+            data = self._files[source.source_id].read()
+            if hashlib.sha256(data).hexdigest() != source.sha256:
+                raise AccessError("Source changed before save. Restart with the approved inputs.")
+
     def stage(self, keys: dict[str, str], root: Path) -> dict[str, str]:
         """Map roles to private copies. A caller never supplies a path."""
         paths = {}

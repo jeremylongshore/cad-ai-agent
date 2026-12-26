@@ -334,3 +334,269 @@ def test_missing_extra_exits_without_protocol_output(drawings, monkeypatch, caps
     output = capsys.readouterr()
     assert output.out == ""
     assert "cad-dxf-agent[mcp]" in output.err
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suffix", [".dxf", ".zip"])
+async def test_stdio_host_grant_and_verified_single_delivery(drawings, suffix):
+    import re
+
+    import ezdxf
+    from mcp.types import ElicitResult
+
+    from cad_dxf_agent.cli.takeoff_exports import open_quantity_packet
+    from cad_dxf_agent.core.takeoff_review import verified_source_drawings
+
+    for name in ("piping.pdf", "piping.dxf"):
+        shutil.copyfile(ROOT / "tests/fixtures/revision/footprint" / name, drawings / name)
+    original = {p.name: p.read_bytes() for p in drawings.iterdir()}
+    target = drawings / ("field copy" + suffix)
+    params = client_parameters(drawings, list(original))
+    params.args[:0] = ["--save-as", str(target)]
+    prompts = []
+
+    async def respond(ctx, request):
+        prompts.append(request.message)
+        if len(prompts) == 1:
+            return ElicitResult(action="decline")
+        code = re.search(r"enter ([A-F0-9]{6})", request.message)[1]
+        return ElicitResult(
+            action="accept", content={"confirmation": code if len(prompts) == 3 else "yes"}
+        )
+
+    async with (
+        stdio_client(params) as (reader, writer),
+        ClientSession(reader, writer, elicitation_callback=respond) as client,
+    ):
+        await client.initialize()
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+        assert not tools["save_as"].annotations.readOnlyHint
+        assert set(tools["save_as"].inputSchema["properties"]) == {"report_id"}
+        info = (await client.call_tool("capabilities", {})).structuredContent["value"]
+        assert info["save_as"] == suffix and not info["read_only"]
+        ids = {
+            s["filename"]: s["source_id"]
+            for s in (await client.call_tool("list_sources", {})).structuredContent["sources"]
+        }
+        comparison = await client.call_tool(
+            "compare_takeoff",
+            {"before": ids["issued.dxf"], "after": ids["addendum.dxf"], "unit": "ft"},
+        )
+        preview = {"pdf": ids["piping.pdf"], "drawing": ids["piping.dxf"], "page": 1, "slot": 1}
+        protected = await client.call_tool("review_redline", {**preview, "registered_handle": "3F"})
+        ready = await client.call_tool("review_redline", {**preview, "registered_handle": "3E"})
+        report, other = (ready, comparison) if suffix == ".dxf" else (comparison, ready)
+
+        def arguments(reply):
+            return {"report_id": reply.structuredContent["artifact"]["report_id"]}
+
+        args = arguments(report)
+        for invalid in (
+            arguments(protected),
+            arguments(other),
+            {**args, "approve": True},
+            {**args, "output": "other.dxf"},
+            {"report_id": "0" * 32},
+        ):
+            assert (await client.call_tool("save_as", invalid)).isError
+        assert not prompts
+        for _ in range(2):
+            assert (await client.call_tool("save_as", args)).isError
+            assert not target.exists()
+        reply = await client.call_tool("save_as", args)
+        assert not reply.isError, reply.structuredContent
+        receipt = reply.structuredContent["value"]
+        assert receipt["report_sha256"] == report.structuredContent["artifact"]["sha256"]
+        assert receipt["sha256"] == hashlib.sha256(target.read_bytes()).hexdigest()
+        assert receipt["byte_length"] == target.stat().st_size
+        assert str(drawings) not in reply.content[0].text
+        assert receipt["report_sha256"] in prompts[-1]
+        assert json.dumps(str(target)) in prompts[-1]
+        assert all(s["sha256"] in prompts[-1] for s in report.structuredContent["sources"])
+        if suffix == ".dxf":
+            assert receipt["affected_handle"] == "3E"
+            assert '"dx": 8.0' in prompts[-1] and '"dy": -3.0' in prompts[-1]
+            doc = ezdxf.readfile(target)
+            pipe = doc.entitydb["3E"].dxf
+            assert pipe.start == (419, 1481, 0) and pipe.end == (447, 1523, 0)
+            survey = doc.entitydb["3F"].dxf
+            assert survey.start == (454, 1490, 0) and survey.end == (400, 1526, 0)
+            assert doc.layers.get("Survey").is_locked()
+        else:
+            assert receipt["pending_rows"] == 4 and "pending" in prompts[-1]
+            with open_quantity_packet(target, require_manifest=True) as (review, before, after):
+                assert not review.actions
+                with verified_source_drawings(review, before, after):
+                    assert (
+                        review.schedule.model_dump(mode="json")
+                        == comparison.structuredContent["value"]
+                    )
+        stamp = target.stat().st_mtime_ns
+        assert (
+            await client.call_tool("save_as", args)
+        ).structuredContent == reply.structuredContent
+        assert (await client.call_tool("save_as", arguments(other))).isError
+        assert stamp == target.stat().st_mtime_ns
+        target.write_bytes(b"replaced")
+        assert (await client.call_tool("save_as", args)).isError
+        assert target.read_bytes() == b"replaced"
+        target.unlink()
+        assert (await client.call_tool("save_as", args)).isError
+        assert len(prompts) == 3
+    assert {p.name: p.read_bytes() for p in drawings.iterdir()} == original
+
+
+def test_fixed_destination_rejects_existing_files_and_changed_directory(drawings):
+    from cad_dxf_agent.cli.mcp_output import Destination
+
+    out = drawings / "out"
+    out.mkdir()
+    link = drawings / "alias"
+    link.symlink_to(out, target_is_directory=True)
+    (out / "busy.zip").symlink_to(drawings / "missing")
+    for path in (
+        Path("relative.zip"),
+        drawings / "issued.dxf",
+        out / "busy.zip",
+        link / "new.zip",
+        out / ".hidden.dxf",
+        out / "new.json",
+    ):
+        with pytest.raises(AccessError):
+            Destination(path)
+    fixed = Destination(out / "new.zip")
+    out.rename(drawings / "moved")
+    out.mkdir()
+    with pytest.raises(AccessError, match="directory changed"):
+        fixed.check_new()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["source", "occupied", "expiry", "corrupt", "cancel", "timeout"])
+async def test_save_revalidates_after_approval(drawings, monkeypatch, change):
+    from cad_dxf_agent.cli import mcp_output
+
+    target = drawings / "field.zip"
+    workspace = Workspace(drawings, ["issued.dxf", "addendum.dxf"])
+    session = mcp_server.Session(workspace, 10, mcp_output.Destination(target))
+    before, after = workspace.sources
+    clock = [1.0]
+    monkeypatch.setattr(mcp_output, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(mcp_server, "monotonic", lambda: clock[0])
+    if change == "timeout":
+        monkeypatch.setattr(mcp_server, "APPROVAL_SECONDS", 0.01)
+
+    async def simulate(root, timeout):
+        if not (root / "approved.json").exists():
+            return {"value": {"rows": [], "unit": "ft"}, "warnings": []}
+        assert (root / "approved.json").read_text() == '{"rows":[],"unit":"ft"}'
+        (root / "verified.zip").write_bytes(b"payload")
+        if change == "source":
+            (drawings / "issued.dxf").write_bytes(b"updated while replaying")
+        if change == "occupied":
+            target.write_bytes(b"other writer")
+        if change == "expiry":
+            clock[0] += 121
+        digest = hashlib.sha256(b"wrong" if change == "corrupt" else b"payload").hexdigest()
+        return {"value": {"sha256": digest}}
+
+    monkeypatch.setattr(mcp_server, "_run_worker", simulate)
+    report = await session.call("compare_takeoff", {"before": before, "after": after, "unit": "ft"})
+    args = {"report_id": report.artifact.report_id}
+
+    async def approve(message):
+        with pytest.raises(AccessError, match="active"):
+            await session.call("save_as", args, approve)
+        if change in {"timeout", "cancel"}:
+            await anyio.sleep_forever()
+        return True
+
+    if change == "cancel":
+        with anyio.move_on_after(0.05) as cancelled:
+            await session.call("save_as", args, approve)
+        assert cancelled.cancelled_caught
+    else:
+        reason = {
+            "source": "changed",
+            "occupied": "exists",
+            "expiry": "expired",
+            "corrupt": "verification",
+            "timeout": "timed out",
+        }[change]
+        with pytest.raises(AccessError, match=reason):
+            await session.call("save_as", args, approve)
+    assert session.destination.receipt is None and not session._busy
+    assert not list(drawings.glob(".cad-*"))
+    if change == "occupied":
+        assert target.read_bytes() == b"other writer"
+    else:
+        assert not target.exists()
+
+
+@pytest.mark.parametrize("change", ["swap", "alter", "occupied", "expired"])
+def test_final_publish_never_replaces_a_competing_entry(drawings, change):
+    from cad_dxf_agent.cli.mcp_contract import Result
+    from cad_dxf_agent.cli.mcp_output import Destination
+
+    staged = drawings / "issued.dxf"
+    output = drawings / "checked.dxf"
+    destination = Destination(output)
+    receipt = Result(
+        operation="save_as",
+        sources=[],
+        status="complete",
+        value={"sha256": hashlib.sha256(staged.read_bytes()).hexdigest()},
+    )
+
+    def last_check():
+        temp = next(drawings.glob(".cad-*"))
+        if change == "occupied":
+            output.write_bytes(b"concurrent edit")
+        elif change == "expired":
+            raise AccessError("expired")
+        elif change == "swap":
+            temp.unlink()
+            temp.symlink_to(staged)
+        else:
+            temp.write_bytes(b"altered")
+
+    with pytest.raises(AccessError):
+        destination.publish(staged, receipt, last_check)
+    assert destination.receipt is None and not list(drawings.glob(".cad-*"))
+    if change == "occupied":
+        assert output.read_bytes() == b"concurrent edit"
+    else:
+        assert not output.exists()
+
+
+@pytest.mark.asyncio
+async def test_additional_protected_layer_in_worker(drawings):
+    for name in ("piping.pdf", "piping.dxf"):
+        shutil.copyfile(ROOT / "tests/fixtures/revision/footprint" / name, drawings / name)
+    output = drawings / "blocked.dxf"
+    params = client_parameters(drawings, ["piping.pdf", "piping.dxf"])
+    params.args[:0] = ["--save-as", str(output)]
+    params.env = {"CAD_PROTECTED_LAYERS": "Pipes"}
+    async with (
+        stdio_client(params) as (reader, writer),
+        ClientSession(reader, writer) as client,
+    ):
+        await client.initialize()
+        pdf, drawing = (await client.call_tool("list_sources", {})).structuredContent["sources"]
+        reply = await client.call_tool(
+            "review_redline",
+            {
+                "pdf": pdf["source_id"],
+                "drawing": drawing["source_id"],
+                "page": 1,
+                "slot": 1,
+                "registered_handle": "3E",
+            },
+        )
+        assert reply.structuredContent["status"] == "review"
+        assert reply.structuredContent["value"]["operation"] is None
+        denied = await client.call_tool(
+            "save_as", {"report_id": reply.structuredContent["artifact"]["report_id"]}
+        )
+        assert denied.isError
+    assert not output.exists()

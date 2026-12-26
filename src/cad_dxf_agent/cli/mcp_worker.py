@@ -1,4 +1,4 @@
-"""One read-only CAD operation in private staging. Never speak on protocol streams."""
+"""One CAD operation in private staging. Never speak on protocol streams."""
 
 from __future__ import annotations
 
@@ -116,6 +116,49 @@ def execute(request: Request, files: dict[str, Path]) -> tuple[dict, list[str]]:
     raise ValueError("Unsupported operation.")
 
 
+def _export(request: Request, files: dict[str, Path]) -> dict:
+    """Reproduce a cached proposal on private copies. The worker never sees the destination."""
+    from ..core.plan_converter import drawing_digest
+
+    preview = Path("approved.json")
+    if isinstance(request, ReviewRedline):
+        import ezdxf
+
+        from ..core.review_jobs import RedlineRequest
+        from ..llm.review_redline import AppliedRedline, review_redline
+
+        drawing = Path("verified.dxf")
+        receipt = review_redline(
+            RedlineRequest(
+                pdf=files["pdf"], drawing=files["drawing"], approve=preview, output=drawing
+            )
+        )
+        if (
+            not isinstance(receipt, AppliedRedline)
+            or drawing_digest(drawing) != receipt.output_sha256
+        ):
+            raise ValueError("Edited DXF verification failed.")
+        if ezdxf.readfile(drawing).entitydb.get(receipt.affected_handle) is None:
+            raise ValueError("Edited handle missing from saved DXF.")
+        return {"sha256": receipt.output_sha256, "affected_handle": receipt.affected_handle}
+    if isinstance(request, CompareTakeoff):
+        from ..core.takeoff_comparison import TakeoffComparison
+        from ..core.takeoff_review import QuantityReview, verified_source_drawings
+        from .takeoff_exports import export_review_packet, open_quantity_packet
+
+        review = QuantityReview.from_schedule(
+            TakeoffComparison.model_validate_json(preview.read_bytes())
+        )
+        packet = Path("verified.zip")
+        export_review_packet(review, files["before"], files["after"], packet, with_manifest=True)
+        with open_quantity_packet(packet, require_manifest=True) as (reopened, before, after):
+            if reopened != review:
+                raise ValueError("Packet differs from the approved schedule.")
+            with verified_source_drawings(reopened, before, after):
+                return {"sha256": drawing_digest(packet), "pending_rows": len(review.schedule.rows)}
+    raise ValueError("This report cannot be exported.")
+
+
 def main() -> None:
     if sys.platform == "linux":
         import resource
@@ -129,9 +172,13 @@ def main() -> None:
         job = json.loads(Path("request.json").read_bytes())
         request = TOOLS[job["operation"]].model_validate(job["arguments"])
         files = {key: Path(name) for key, name in job["files"].items()}
-        value, warnings = execute(request, files)
+        warnings: list[str]
+        if job.get("export"):
+            value, warnings = _export(request, files), []
+        else:
+            value, warnings = execute(request, files)
         status = "partial" if warnings else "complete"
-        if isinstance(request, ReviewRedline):
+        if isinstance(request, ReviewRedline) and not job.get("export"):
             status = "review" if value["status"] == "needs_review" else "complete"
         output = json.dumps(
             {"value": value, "warnings": warnings, "status": status},
