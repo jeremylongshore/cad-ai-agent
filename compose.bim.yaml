@@ -1,0 +1,5 @@
+services:
+  api:
+    build:
+      args:
+        API_REQUIREMENTS: requirements-bim.txt

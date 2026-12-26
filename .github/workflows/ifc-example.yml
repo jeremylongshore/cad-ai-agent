@@ -7,6 +7,14 @@ on:
       - 'src/cad_dxf_agent/cli/analyze.py'
       - 'tests/fixtures/ifc/**'
       - 'tests/unit/test_ifc_*.py'
+      - 'tests/web/test_ifc_*.py'
+      - 'web/backend/ifc.py'
+      - 'web/backend/requirements-bim.txt'
+      - 'web/frontend/src/components/Ifc*'
+      - 'web/frontend/e2e/ifc-*'
+      - 'compose.bim.yaml'
+      - 'Dockerfile'
+      - 'web/frontend/Dockerfile'
       - 'scripts/verify_ifc_example.py'
       - '.github/workflows/ifc-example.yml'
       - 'pyproject.toml'
@@ -77,4 +85,43 @@ jobs:
           python -I -c "import OCP, ifcopenshell"
           python -m pip install --only-binary=:all: lxml
           export BCF_SCHEMA_DIR="$GITHUB_WORKSPACE/bcf-standard/Schemas"
-          python -I -m pytest "$GITHUB_WORKSPACE/tests/unit/test_ifc_solids.py" "$GITHUB_WORKSPACE/tests/unit/test_ifc_bcf.py" -q
+          python -I -m pytest "$GITHUB_WORKSPACE/tests/unit/test_ifc_solids.py" "$GITHUB_WORKSPACE/tests/unit/test_ifc_bcf.py" "$GITHUB_WORKSPACE/tests/unit/test_ifc_review.py" -q
+
+  ifc-workstation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      COMPOSE_FILE: compose.yaml:compose.bim.yaml
+      TARGET: workstation
+      CAD_TEST_BIM: '1'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
+      - name: Start the native BIM API and non-root browser
+        run: |
+          chmod 600 web/frontend/Caddyfile
+          docker compose up -d --build --wait
+      - name: Exercise the original models and review downloads
+        working-directory: web/frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npx playwright test ifc-coordination.spec.js --fail-on-flaky-tests
+      - name: Save services log and stop the workstation
+        if: always()
+        run: |
+          docker compose logs --no-color > workstation.log
+          docker compose down -v
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ifc-review-evidence
+          retention-days: 7
+          path: |
+            workstation.log
+            web/frontend/test-results/
+            web/frontend/playwright-report/

@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Review IFC4 models in the optional BIM workstation. Inspect source elements, confirm placement, check solids, record decisions and reopen the review with `cad-analyze ifc-review`. Export verified BCF viewpoints for unambiguous issues.
+
 - Set a USD ceiling for one Chat Completions edit across retries and validation corrections. The workstation shows the amount reserved or accounted for under the configured token rates. The endpoint must enforce the billable input limit.
 
 - Share confirmed IFC4 violations as BCF 2.1 topics. Open the selected pair in a viewer and replay the delivered viewpoints and measurements against the original models with `ifc-clashes --verify-bcf`.

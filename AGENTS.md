@@ -59,6 +59,14 @@ For a referenced issue, use [the combined set](tests/fixtures/revision/README.md
 
 ## Working on a module
 
+For [IFC coordination](README.md#review-ifc4-models-in-the-workstation), run
+`docker compose -f compose.yaml -f compose.bim.yaml up --build`. From `web/frontend`
+run `CAD_TEST_BIM=1 TARGET=workstation npx playwright test ifc-coordination.spec.js`.
+Reopen the review with the installed `ifc-review` command. Check both source
+jumps, 0.016 m³, retained exception, independent BCF selection and a changed
+note. Exercise both the repeated plant IDs and the incomplete sleeve scope.
+Record elapsed time and peak memory with the source hashes.
+
 For IFC4 inventory, run `python -m pytest -k "ifc or bcf" --no-cov` with the
 installed BIM extra. Compare both plant fixtures in `tests/fixtures/ifc` with
 an independent viewer. Check two elements, the source hash and GlobalIds,

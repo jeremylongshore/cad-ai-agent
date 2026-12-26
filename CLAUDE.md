@@ -285,6 +285,14 @@ the solids extra. Set `BCF_SCHEMA_DIR` to the buildingSMART `Schemas`
 directory and install `lxml` for XSD validation. The IFC workflow pins
 the 2.1 schema revision for Linux and Windows.
 
+The [IFC workstation](README.md#review-ifc4-models-in-the-workstation) uses
+`web/backend/ifc.py` and `bim/review.py`. Keep requests temporary and
+independent of DXF sessions. Preserve the exact JSON bytes on download.
+`cad-analyze ifc-review` reruns the recorded solid policy and alignment on both
+sources. Decision history travels separately from the BCF measurement record.
+Run `python -m pytest tests/unit/test_ifc_review.py tests/web/test_ifc_coordination.py --no-cov`
+in an environment with the development, web and BIM solids extras.
+
 ### Source Layout
 
 ```
