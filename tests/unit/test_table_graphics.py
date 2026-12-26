@@ -62,6 +62,7 @@ def test_block_graphics_disagree_with_unchanged_cells(change):
     assert (first.row, first.column, first.expected) == (3, 3, "Issued for review")
     if change == "stale":
         assert first.found == ["Withdrawn"] and first.sources == ["3C"]
+        assert "Block · 17 cells checked · 1 difference" in result.graphics.lines()
     elif change == "duplicate":
         assert first.found == ["Issued for review"] * 2
         assert len(set(first.sources)) == 2

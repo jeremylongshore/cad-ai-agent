@@ -24,7 +24,8 @@ function GraphicsCheck({ graphics, title }) {
     {[['Block', block], ['Proxy', proxy]].map(([name, check]) => check &&
       <div key={name}>
         <p>{name} · {check.checked
-          ? check.checked + ' cells checked · ' + check.mismatches.length + ' differences'
+          ? <>{check.checked} {check.checked === 1 ? 'cell' : 'cells'} checked · {' '}
+            {check.mismatches.length} {check.mismatches.length === 1 ? 'difference' : 'differences'}</>
           : 'text unchecked'}</p>
         {check.warnings.map(note => <p key={note}>{note}</p>)}
         {check.mismatches.length > 0 && <ul>{check.mismatches.map((item, i) =>

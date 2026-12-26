@@ -435,7 +435,7 @@ test('find stale block text when the native revision cells have not changed',
     await dialog.getByLabel('Sheet and revision source').selectOption({ label: 'A-301 · Native table · 34' });
     const current = dialog.getByRole('region', { name: 'Current drawing' });
     await expect(current.getByText('Layer Revisions · locked')).toBeVisible();
-    await expect(current.getByText(/17 cells checked/)).toBeVisible();
+    await expect(current.getByText('Block · 17 cells checked · 1 difference', { exact: true })).toBeVisible();
     await expect(current.getByText('R3C3')).toBeVisible();
     await expect(current.getByText(/Withdrawn.*3C/)).toBeVisible();
     await expect(dialog.getByRole('cell', { name: 'Issued for review' })).toBeVisible();

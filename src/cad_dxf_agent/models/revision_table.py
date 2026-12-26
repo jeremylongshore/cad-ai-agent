@@ -123,7 +123,9 @@ class NativeGraphics(Record):
                 continue
             if check.checked:
                 count = len(check.mismatches)
-                yield f"{label} · {check.checked} cells checked · {count} differences"
+                cells = "cell" if check.checked == 1 else "cells"
+                noun = "difference" if count == 1 else "differences"
+                yield f"{label} · {check.checked} {cells} checked · {count} {noun}"
             else:
                 yield f"{label} · text unchecked"
             yield from check.warnings
