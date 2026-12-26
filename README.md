@@ -74,7 +74,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
 | [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) · [Save a drawing set](#save-and-reissue-a-drawing-set) · [Issue a host revision with its references](#issue-a-referenced-sheet) | Editing externally owned entities through the host |
 | Compliance screening (ADA, IBC 2021, residential), [single-floor exit routes](#trace-a-route-to-a-designated-exit) and [reviewed PDF project limits](#check-a-measured-quantity-against-project-rules) | Regulatory sign-off |
-| [Preview title-block rows](#preview-a-title-block-revision) and [issue an approved ISSUE_BOX or ruled text grid row in the browser, desktop or CLI](#issue-an-approved-title-block-row) | Native writes to other templates and ACAD_TABLE entities |
+| [Preview title-block rows](#preview-a-title-block-revision), [compare native table cells](#compare-native-table-cells) and [issue an approved ISSUE_BOX or ruled text grid row in the browser, desktop or CLI](#issue-an-approved-title-block-row) | Native writes to other templates and ACAD_TABLE entities |
 | Health reports + quality metrics | |
 | Automated quantity takeoff and [selected DXF spans, routes and area ratios](#measure-dxf-spans-routes-and-area-ratios) | |
 | Plain-English drawing summaries | |
@@ -2265,7 +2265,7 @@ native handles and earlier entries. In the browser, **Save preview** exports JSO
 **Save template** exports a field mapping that you can load on another instance.
 The preview leaves the DXF unchanged. You can [issue a copy](#issue-an-approved-title-block-row)
 for the qualified ISSUE_BOX and ruled text grid templates. For other templates, keep the
-browser preview and enter the revision in CAD. Native ACAD_TABLE entities are inventory only.
+browser preview and enter the revision in CAD. For ACAD_TABLE, [inspect the embedded values](#compare-native-table-cells).
 
 Try the two sheets in this checkout with the installed CLI. Use a fresh output directory.
 
@@ -2291,9 +2291,42 @@ Use `--verify` with the original bytes of the reviewed DXF, including any workin
 It recomputes the supplied proposal and checks the saved result. It cannot establish authorship or approval.
 
 Full tables, gaps, partial rows, duplicate revisions, ambiguous fields, locked or protected
-layers and external blocks block the proposal. Native ACAD_TABLE records are inventory only.
+layers and external blocks block the proposal. Native ACAD_TABLE records are read-only.
 The CLI exits 0 for an inventory or usable preview, 1 for a blocked proposal and 2 for
 invalid input or a failed replay. Add `--json` to print the complete report.
+
+### Compare native table cells
+
+Open **Revision table** and select the native table by layout and handle. The desktop
+and browser show the embedded values in row order. In the browser, choose **Save table
+snapshot** on the earlier drawing. Open the revised drawing, select the same table and
+use **Compare earlier snapshot** to load that JSON. Choose **Save cell comparison**.
+Verify the comparison against both original DXFs before relying on the earlier values.
+Someone could have changed the uploaded snapshot.
+
+Try the [sample pair](tests/fixtures/revision/title_blocks) from the repository root.
+The first two commands create the reports. You can also run the last two commands
+on the browser downloads.
+
+```bash
+samples=tests/fixtures/revision/title_blocks
+cad-analyze revision-table "$samples/native-issued.dxf" --native --layout A-301 --target 34 --output native-table.json
+cad-analyze revision-table "$samples/native-revised.dxf" --native --layout A-301 --target 34 --original "$samples/native-issued.dxf" --output native-comparison.json
+cad-analyze revision-table "$samples/native-issued.dxf" --verify native-table.json
+cad-analyze revision-table "$samples/native-revised.dxf" --original "$samples/native-issued.dxf" --verify native-comparison.json
+```
+
+Rows and columns start at 1. R3C3 changes from “Issued for review” to “Issued for bid”,
+R4C4 loses its initials and row 5 gains four values. Three merged positions need
+manual review. The comparison matches by address and requires the same layout, handle
+and table size. Check row reordering yourself. Each table can have up to 4,096 cells,
+524,288 characters total and 65,536 characters per cell.
+
+Fields, block references, merged positions, conflicting values, display-only values
+and unknown records need review even if their stored labels match. Check linked data
+and displayed graphics in CAD. The reader never runs formulas, refreshes links or
+writes to the table. Verification checks the saved report against the source files.
+It does not certify the drawing or approve a revision.
 
 ### Issue an approved title-block row
 

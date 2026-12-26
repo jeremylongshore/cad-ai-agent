@@ -553,11 +553,11 @@ export async function reopenDrawingSet(id, original, preview) {
   return { file, report: JSON.parse(await file.text()), revision: response.headers.get('X-Drawing-Revision') };
 }
 
-export async function reviewRevisionTable(sessionId, selection, sourceSha256, run) {
+export async function reviewRevisionTable(sessionId, selection, sourceSha256, run, baseline) {
   const res = await request('/api/revision-table', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ session_id: sessionId, selection, source_sha256: sourceSha256, run }),
+    body: JSON.stringify({ session_id: sessionId, selection, source_sha256: sourceSha256, run, baseline }),
   });
   return res.json();
 }

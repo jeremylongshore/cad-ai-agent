@@ -7,13 +7,17 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from ..core.issue_revision import issue_revision, verify_issue
+from ..core.native_table import compare_native, select_native
 from ..core.pdf_measure import parse_evidence_json, read_evidence_json
-from ..core.review import check_files
+from ..core.review import check_files, same_review
 from ..core.revision_table import replay_table, review_table
 from ..core.sheet_manifest import save_sidecar
 from ..models.revision_table import (
     FIELDS,
     Inventory,
+    NativeComparison,
+    NativeTable,
+    Preview,
     RevisionEntry,
     RowApproval,
     Selection,
@@ -31,21 +35,89 @@ def _line(*parts) -> None:
     print(text.encode(encoding, errors="backslashreplace").decode(encoding))
 
 
+def _native(args, layout: str, target: str) -> NativeTable | NativeComparison:
+    def read(path) -> NativeTable:
+        inventory = review_table(path)
+        assert isinstance(inventory, Inventory)
+        return select_native(inventory, layout, target)
+
+    after = read(args.source)
+    if args.original:
+        return compare_native(read(args.original), after)
+    return after
+
+
+def _native_result(args, saved):
+    if args.drawing_set or args.save_template:
+        raise ValueError("Inspect the native table on its own DXF without a template or set.")
+    if saved.get("kind") == "native-table-comparison" and not args.original:
+        raise ValueError("Supply the original DXF with --original for comparison replay.")
+    if not isinstance(saved.get("layout"), str) or not isinstance(saved.get("target"), str):
+        raise ValueError("Missing native table identity.")
+    actual = _native(args, saved["layout"], saved["target"])
+    if not same_review(saved, actual.model_dump(mode="json")):
+        raise ValueError("Native table report differs from the supplied drawing evidence.")
+    return actual
+
+
+def _print_native(report, verified=False):
+    _line(
+        "Verified" if verified else "Read-only",
+        report.layout,
+        "· native table",
+        report.target,
+        f"· {report.shape[0]} rows × {report.shape[1]} columns",
+    )
+    _line("Embedded values only. Check linked data and rendered graphics in CAD.")
+    if isinstance(report, NativeComparison):
+        _line("Original SHA-256", report.original_sha256)
+        for item in report.changes:
+            _line(
+                f"  R{item.row}C{item.column}",
+                item.action,
+                repr(item.before.label),
+                "→",
+                repr(item.after.label),
+            )
+        if not report.changes:
+            _line("No embedded cell changes.")
+    else:
+        for number, row in enumerate(report.rows, 1):
+            _line(f"  Row {number}", " · ".join(repr(cell.label) for cell in row))
+    _line("DXF SHA-256", report.source_sha256)
+
+
 def _run(args):
     source = args.source
     check_files(args.template, args.verify)
+    if args.native:
+        if (
+            not args.layout
+            or not args.target
+            or any((args.verify, args.entry, args.drawing_set, args.save_template))
+        ):
+            raise ValueError("Use --native with --layout and --target for a read-only report.")
+        return _native(args, args.layout, args.target)
     if args.verify:
         if any((args.layout, args.target, args.entry, args.row, args.template, args.detect_grid)):
             raise ValueError(
                 "Verify the saved selection without supplying another mapping or entry."
             )
         saved = args.verify.read_bytes()
-        verified = replay_table(
-            source, parse_evidence_json(saved, args.verify.name), drawing_set=args.drawing_set
-        )
+        data = parse_evidence_json(saved, args.verify.name)
+        if isinstance(data, dict) and data.get("kind") in (
+            "native-table",
+            "native-table-comparison",
+        ):
+            return _native_result(args, data)
+        if args.original:
+            raise ValueError("Use --original only with a native table comparison.")
+        verified = replay_table(source, data, drawing_set=args.drawing_set)
         if not args.json and verified.destination:
             _line("Preview SHA-256", hashlib.sha256(saved).hexdigest())
         return verified
+    if args.original:
+        raise ValueError("Use --original with --native or --verify.")
     if not any((args.layout, args.target, args.entry, args.row, args.template, args.detect_grid)):
         if args.drawing_set:
             raise ValueError("Use --drawing-set with a row selection or --verify.")
@@ -97,7 +169,7 @@ def run_revision_table(args):
     try:
         report = _run(args)
         if args.save_template:
-            if isinstance(report, Inventory) or report.template is None:
+            if not isinstance(report, Preview) or report.template is None:
                 raise ValueError("Choose a valid mapping before saving a template.")
             if args.output and (
                 args.output.resolve() == args.save_template.resolve() or args.output.exists()
@@ -116,9 +188,22 @@ def run_revision_table(args):
         return 2
     if args.json:
         print(model_json(report))
+    elif isinstance(report, (NativeTable, NativeComparison)):
+        _print_native(report, bool(args.verify))
     elif isinstance(report, Inventory):
         _line(f"{len(report.tables)} sources · read-only · {report.source_sha256}")
         for t in report.tables:
+            if t.native:
+                height, width = t.native.shape
+                _line(
+                    t.layout,
+                    "·",
+                    t.target,
+                    "· native table",
+                    f"· {height} × {width}",
+                    "· read-only",
+                )
+                continue
             _line(f"{t.layout} · {t.target} · {t.block or t.kind} · {len(t.cells)} cells")
             for warning in t.problems:
                 _line(f"  {warning}")
@@ -155,7 +240,7 @@ def run_revision_table(args):
             )
         for problem in report.problems:
             _line(f"  Blocked · {problem}")
-    return 1 if not isinstance(report, Inventory) and report.problems else 0
+    return 1 if isinstance(report, Preview) and report.problems else 0
 
 
 def run_issue_revision(args):
@@ -239,6 +324,14 @@ def add_revision_table_command(sub):
     )
     fields = ("REVISION", "DATE", "DESCRIPTION", "INITIALS")
     group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--native",
+        action="store_true",
+        help="Inspect embedded ACAD_TABLE values by layout and handle.",
+    )
+    parser.add_argument(
+        "--original", type=Path, help="Earlier DXF for a native table comparison or its replay."
+    )
     group.add_argument(
         "--row",
         nargs=4,

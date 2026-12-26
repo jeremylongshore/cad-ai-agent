@@ -98,6 +98,12 @@ inventory and solid installations. Check both SDK clients against the CLI,
 including the mixed-unit plant, missing body, raised duct and BCF selection.
 Changing the matrix must invalidate the operator's alignment.
 
+For native revision tables, inspect A-301 handle 34 in both native DXFs under
+`tests/fixtures/revision/title_blocks`. Check the read-only desktop grid and save the
+browser snapshot and comparison. Verify both reports with the installed CLI and the
+original DXFs. Expect one changed cell, one cleared cell, four filled cells and three
+merged positions for review. Reject a changed report, stale source and resized table.
+
 ## Working on a module
 
 For [IFC coordination](README.md#review-ifc4-models-in-the-workstation), run

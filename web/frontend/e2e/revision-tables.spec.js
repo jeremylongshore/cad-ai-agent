@@ -361,3 +361,61 @@ test('issue a referenced set after editing a dimension and reopen the recipient 
       expect((await page.request.delete('/api/documents/' + doc.doc_id, { headers })).ok()).toBe(true);
     }
   });
+
+test('compare native table snapshots on a narrow screen without issuing a row',
+  { tag: '@seeded-workstation' }, async ({ page }, info) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    const open = async state => {
+      const source = path.join(path.dirname(sheet), 'native-' + state + '.dxf');
+      const { dialog, session_id } = await openTable(page, source);
+      await dialog.getByLabel('Sheet and revision source').selectOption({ label: 'A-301 · Native table · 34' });
+      await expect(dialog.getByText('Read-only · 5 rows × 4 columns')).toBeVisible();
+      await expect(dialog.getByText(/Issue one row/)).toHaveCount(0);
+      const grid = dialog.getByRole('region', { name: 'Embedded cell values' });
+      const row = grid.getByRole('rowheader', { name: 'R3' });
+      const left = (await row.boundingBox()).x;
+      await grid.evaluate(el => { el.scrollLeft = el.scrollWidth; });
+      expect(Math.abs((await row.boundingBox()).x - left)).toBeLessThan(1);
+      await grid.evaluate(el => { el.scrollLeft = 0; });
+      await expect(dialog.getByRole('button', { name: 'Preview row' })).toHaveCount(0);
+      await expect(dialog.getByRole('button', { name: 'Approve and issue copy' })).toHaveCount(0);
+      const bytes = await readFile(source);
+      const working = await page.request.get('/api/dxf', { params: { session_id, type: 'original' } });
+      expect((await working.body()).equals(bytes)).toBe(true);
+      return { dialog, digest: createHash('sha256').update(bytes).digest('hex') };
+    };
+    const before = await open('issued');
+    await expect(before.dialog.getByRole('cell', { name: 'merged' })).toHaveCount(3);
+    await expect(before.dialog.getByRole('cell', { name: 'blank' })).toHaveCount(4);
+    const snapshot = await download(page, before.dialog, 'Save table snapshot', 'native-issued.json', info);
+    const prior = JSON.parse(await readFile(snapshot, 'utf8'));
+    expect(prior.source_sha256).toBe(before.digest);
+    await page.goto('about:blank');
+    const { dialog, digest } = await open('revised');
+    const input = dialog.getByLabel('Compare earlier snapshot');
+    await input.setInputFiles({ name: 'foreign.json', mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify({ ...prior, target: 'AB' })) });
+    await expect(dialog.getByRole('alert')).toContainText('same layout');
+    await input.setInputFiles(snapshot);
+    const changes = dialog.getByRole('region', { name: 'Cell comparison' });
+    await expect(changes.getByText('R3C3 · changed')).toBeVisible();
+    await expect(changes.getByText('R4C4 · cleared')).toBeVisible();
+    await expect(changes.getByText('R5C3 · filled')).toBeVisible();
+    await expect(changes.getByText('Valve relocated')).toBeVisible();
+    expect(await dialog.evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
+    await changes.scrollIntoViewIfNeeded();
+    await info.attach('Native table comparison', { body: await page.screenshot(), contentType: 'image/png' });
+    const file = await download(page, dialog, 'Save cell comparison', 'native-comparison.json', info);
+    const report = JSON.parse(await readFile(file, 'utf8'));
+    expect(report.source_sha256).toBe(digest);
+    expect(report.original_sha256).toBe(before.digest);
+    expect(report.changes.map(c => c.action)).toEqual([
+      'review', 'review', 'review', 'changed', 'cleared', 'filled', 'filled', 'filled', 'filled',
+    ]);
+    await input.setInputFiles({ name: 'broken.json', mimeType: 'application/json', buffer: Buffer.from('{}') });
+    await expect(dialog.getByRole('alert')).toBeVisible();
+    await expect(changes).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });

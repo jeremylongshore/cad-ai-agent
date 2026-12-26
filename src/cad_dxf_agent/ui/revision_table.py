@@ -8,6 +8,7 @@ from pathlib import Path
 from pydantic import ValidationError
 from PySide6.QtCore import Qt, QThread
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QComboBox,
     QDialog,
     QFileDialog,
@@ -85,6 +86,15 @@ class RevisionTableDialog(QDialog):
         self.choose_set = QPushButton("Choose verified ZIP…")
         self.choose_set.clicked.connect(self._choose_set)
         form.addRow("Drawing set", self.choose_set)
+        self.native_grid = QTableWidget()
+        self.native_grid.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.native_grid.setMinimumHeight(280)
+        self.native_grid.hide()
+        form.addRow(self.native_grid)
+        self.editor = QWidget()
+        form.addRow(self.editor)
+        form = QFormLayout(self.editor)
+        form.setContentsMargins(0, 0, 0, 0)
         self.available = QPlainTextEdit()
         self.available.setReadOnly(True)
         self.available.setMaximumHeight(100)
@@ -241,6 +251,26 @@ class RevisionTableDialog(QDialog):
         enabled = bool(table and not table.problems)
         for control in (self.review, self.rows, self.add, self.remove):
             control.setEnabled(enabled)
+        native = table.native if table else None
+        self.editor.setVisible(native is None)
+        self.native_grid.setVisible(native is not None)
+        if native:
+            height, width = native.shape
+            grid = self.native_grid
+            grid.clear()
+            grid.setColumnCount(width)
+            grid.setRowCount(height)
+            for i, row in enumerate(native.rows):
+                for j, cell in enumerate(row):
+                    item = QTableWidgetItem(cell.label)
+                    item.setToolTip(f"R{i + 1}C{j + 1} · {cell.kind}")
+                    grid.setItem(i, j, item)
+            grid.resizeColumnsToContents()
+            self.status.setText(
+                f"Read-only · {height} rows × {width} columns · {native.graphics_block}\n"
+                "Embedded values only. Check linked data and rendered graphics in CAD."
+            )
+            return
         if table is None:
             return
         self.available.setPlainText(

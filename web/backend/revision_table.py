@@ -11,13 +11,23 @@ from pydantic import Field, model_validator
 
 from cad_dxf_agent.core.document_store import DocumentStore
 from cad_dxf_agent.core.issue_packet import issue_packet
+from cad_dxf_agent.core.native_table import compare_native, select_native
+from cad_dxf_agent.core.pdf_measure import parse_evidence_json
 from cad_dxf_agent.core.plan_converter import drawing_digest
 from cad_dxf_agent.core.review import MAX_EVIDENCE, ReviewError, ReviewRequest
 from cad_dxf_agent.core.review_jobs import ReviewJob, SetRowRequest
 from cad_dxf_agent.core.revision_table import review_table
 from cad_dxf_agent.models.comparison_schema import ApplyResult
 from cad_dxf_agent.models.document_schema import UserDocument
-from cad_dxf_agent.models.revision_table import Digest, Inventory, Preview, RowApproval, Selection
+from cad_dxf_agent.models.revision_table import (
+    Digest,
+    Inventory,
+    Name,
+    NativeTable,
+    Preview,
+    RowApproval,
+    Selection,
+)
 
 from .drawing_sets import original_host
 from .review_worker import run_review
@@ -37,12 +47,21 @@ class TableSource(ReviewRequest):
     run: PublishedRun | None = None
 
 
+class NativeBaseline(ReviewRequest):
+    layout: Name
+    target: Name
+    snapshot: str = Field(min_length=1, max_length=MAX_EVIDENCE)
+
+
 class TableRequest(TableSource):
+    baseline: NativeBaseline | None = None
     source_sha256: Digest | None = None
     selection: Selection | None = None
 
     @model_validator(mode="after")
     def bound_selection(self):
+        if self.baseline and (self.selection or not self.source_sha256):
+            raise ValueError("Choose one native table from the current inventory.")
         if self.selection and not self.source_sha256:
             raise ValueError("Open the sheet inventory before selecting a revision row.")
         return self
@@ -158,6 +177,19 @@ def process_table(
                     return _set_row(Path(temp), session, store, doc, source, body, packet, record)
             if isinstance(body, TableRequest):
                 report = review_table(source, body.selection, body.source_sha256)
+                if isinstance(report, Inventory) and body.baseline:
+                    baseline = body.baseline
+                    try:
+                        earlier = NativeTable.model_validate(
+                            parse_evidence_json(baseline.snapshot, "native table"), strict=True
+                        )
+                        current = select_native(report, baseline.layout, baseline.target)
+                        return compare_native(earlier, current).model_dump(mode="json")
+                    except (ValueError, RecursionError) as exc:
+                        raise HTTPException(
+                            422,
+                            "Choose a native snapshot with the same layout, handle and table size.",
+                        ) from exc
                 if isinstance(report, Inventory) and record:
                     return {**report.model_dump(), "run": record}
                 return report

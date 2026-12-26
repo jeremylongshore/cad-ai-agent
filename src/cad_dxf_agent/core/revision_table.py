@@ -23,6 +23,7 @@ from ..models.revision_table import (
     Template,
 )
 from ..settings import settings
+from .native_table import read_native_table
 from .plan_converter import drawing_digest
 from .review import MAX_SOURCE, ReviewError, check_files, operation, same_review
 from .revision_grid import cell_text, suggest_grid
@@ -113,7 +114,7 @@ def _insert(doc, layout, ref) -> Table | None:
     )
 
 
-def _tables(doc):
+def _tables(doc, digest: str | None = None):
     for layout in doc.layouts:
         text = []
         for entity in layout:
@@ -123,13 +124,21 @@ def _tables(doc):
                 if table:
                     yield table
             elif kind in {"ACAD_TABLE", "TABLE"}:
+                problems = ["Native TABLE entity is read-only"]
+                native = None
+                if digest and kind == "ACAD_TABLE":
+                    try:
+                        native = read_native_table(entity, layout.name, digest)
+                    except ValueError:
+                        problems.append("Could not safely decode the native cells.")
                 yield Table(
+                    native=native,
                     layout=layout.name,
                     target=entity.dxf.handle,
                     kind="native",
                     cells=[],
                     suggested_rows=[],
-                    problems=["Native TABLE entity is read-only"],
+                    problems=problems,
                 )
             elif kind in {"TEXT", "MTEXT"}:
                 text.append(_cell(doc, entity, layout.block_record_handle))
@@ -270,7 +279,7 @@ def review_table(
     if drawing_digest(source) != digest:
         raise ReviewError("changed", "Drawing changed during review.")
     if selection is None:
-        return Inventory(source_sha256=digest, tables=list(_tables(doc)))
+        return Inventory(source_sha256=digest, tables=list(_tables(doc, digest)))
     for table in _tables(doc):
         if table.layout == selection.layout and table.target == selection.target:
             preview = _resolve(doc, table, selection, digest)
