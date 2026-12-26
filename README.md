@@ -1989,7 +1989,9 @@ cad-dxf-agent/
 
 ## Documentation
 
-All docs live in [`000-docs/`](000-docs/000-INDEX.md) using flat chronological filing.
+The [documentation index](000-docs/000-INDEX.md) covers root documents and
+[after-action reports](000-docs/000-aars/) in one chronological sequence.
+Use the [report template](000-docs/000-AA-TMPL-after-action-report.md) at milestone close.
 
 Key references:
 - [V1 Blueprint](000-docs/007-AT-ARCH-v1-blueprint.md) — architecture, module map, scope

@@ -1,8 +1,31 @@
 # Agent Instructions
 
-Run `make lint format-check` from the repository root to check first-party Python, including the web backend, proxy and scripts. The vendored audit harness has its own integrity check, `bash scripts/audit-harness verify`.
+## Start here
 
-This project uses **bd** (beads) for issue tracking. Run `bd prime` to load the current workflow and `bd ready` to see available work.
+[Plan](CLAUDE.md#coordination-plan) · [Module workflow](#working-on-a-module) · [AAR and milestone handoff](#after-action-reports-and-public-milestones) · [Run locally](#running-the-tool) · [Session handoff](#session-handoff)
+
+We are building a local-first CAD review tool. An estimator should be able to trace a changed quantity to both drawings. A reviewer should be able to reopen an approved edit, verify the affected handles and recover the originals. Use [Scope](README.md#scope) for supported behavior, [the engineering guide](CLAUDE.md#engineering-map) for code and tests, and [the documentation index](000-docs/000-INDEX.md) for past decisions.
+
+Work from the primary checkout for the shared Beads tracker. In a linked worktree, use [the primary tracker](.beads/README.md). Check for pending local work and confirm the configured remote before pulling.
+
+```bash
+git status -sb
+bd prime
+bd dolt remote list
+bd dolt pull
+bd show cad-dxf-agent-bnf
+bd ready --label cad-plan-26 --type task --limit 0
+bd list --status in_progress --limit 0
+bd memories cad-plan-26
+```
+
+The [coordination plan](CLAUDE.md#coordination-plan) covers seven proposed outcomes. Start with the planning documents and contracts. The first new capability to prove is optional, read-only IFC4 coordination. Dependency fixes, router evaluation and CI measurement can proceed independently. Check `bd ready` for work outside the program too. Use `bd show` and `bd dep list` on the selected ID before claiming it.
+
+The three 2D gaps already have dedicated epics. Reuse the xref (`cad-dxf-agent-6lb`), dimension (`cad-dxf-agent-loo`) and title-block revision (`cad-dxf-agent-502`) epics. Qualify the complete drawing set under `cad-dxf-agent-1kw.12`. A circular drawing reference must terminate with an explicit incomplete result. Two valid placements of one file must both count.
+
+## Verification by change
+
+Run `make lint format-check` from the repository root to check first-party Python, including the web backend, proxy and scripts. The vendored audit harness has its own integrity check, `bash scripts/audit-harness verify`. Choose the [checks for the affected workflow](CLAUDE.md#engineering-map). Use the relevant seeded scenarios below and record any skipped checks and why.
 
 For dimension dependencies, use the [coincident source control](tests/fixtures/revision/README.md#check-coincident-dimension-sources). Compare the workstation export with `cad-analyze dimensions` against the original file and selected handle. Check the locked neighbor, manual text, detached detail, aligned deletion, bad mapping and mismatched report. Verify that a move on shop.dxf blocks approval on style drift. On styled.dxf, scale 31 by 1.5 about the origin, approve and reopen the download in the independent workstation parser. Check 180 mm, FIELD, the two arrows and the locked 120 mm survey control. Run `python -m pytest tests/unit/test_dimension_regeneration.py --no-cov` for the rotated aligned dimension, inch and metric controls and rollback during a second render.
 
@@ -75,6 +98,10 @@ For client approval, run `python -m pytest tests/gui/test_revision_table.py test
 For revision tables, use [the two-sheet fixture](README.md#preview-a-title-block-revision). Save a template on A-101 and load it on A-102. Check rows 2 and 3, duplicate B, locked cells, manual Grid handles and the native table and xref refusals. Replay both workstation previews with the installed CLI. Check changed input and altered results, then compare both original and working DXF bytes.
 
 For [approved title-block rows](README.md#issue-an-approved-title-block-row), issue the A-101 and A-102 previews separately with the installed CLI. Reopen each directory with `issue-revision --verify` and run `node web/frontend/e2e/verify-issued-row.js DIRECTORY` from the checkout. Compare histories, repeated delivery hashes, linked dimensions and the four changed value lines. Verify refusal of a modified receipt and an incomplete write. Issue the Grid preview from the browser with the installed CLI. Check TEXT handles 80, 81 and 83 and MTEXT 82 in both DXF readers. Verify unchanged history 7C–7F and both ISSUE_BOX instances. Reject a missing rule, duplicate cell, split MTEXT and a protected header.
+
+Use `bd dep add WAITING_ID PREREQUISITE_ID` for a real gate. For a review that feeds findings back to an earlier step, use `bd dep relate FIRST_ID SECOND_ID` and describe the replay condition on both records. Record a concrete defect with `discovered-from`. Check `bd dep cycles` and the ready queue after wiring dependencies. Keep one native parent per task.
+
+Keep sanitized commands, fixture IDs, expected and observed results, failures, fixes and retests on the Bead. Store raw logs, traces, screenshots, customer files and mail receipts in private storage. Reopen exported artifacts independently before claiming a workflow works. A passing classifier test alone cannot verify an edit.
 
 For revision benchmark changes, run the scorer on seeded DXF and PDF observations. Compare two runs in different pair orders, then introduce a wrong unit and a missing observation. Verify the correct-job timing count and both individual error reports. [Benchmark comparison](tests/fixtures/revision/README.md#compare-two-workflows-on-the-same-drawing-pairs)
 
@@ -166,6 +193,16 @@ For quantity PDF exports, check the page references in the change index against 
 For symbol takeoff changes, compare the drawing summary, browser estimate and signed schedule
 on a DXF block array. Check one handle for the whole array, then select an area that
 contains only the far column. Verify both quantities against native insertion positions.
+
+## After-action reports and public milestones
+
+At planning, epic or phase close, or after an incident, write an after-action report (AAR). Record what changed for the operator, evidence at the tested revision, failures and remediation, remaining limitations and rollback. Use the next available global document number across `000-docs/` and `000-docs/000-aars/`. File new reports as `000-docs/000-aars/NNN-AA-AACR-short-name.md`, update both sections of the [index](000-docs/000-INDEX.md), and link the PR and Bead. Preserve historical filenames. Mark a submitted report as awaiting review until the actual outcome is recorded.
+
+Use the [CAD report template](000-docs/000-AA-TMPL-after-action-report.md). Run `python scripts/check_docs_index.py` before choosing a number and after adding the report. Check open PRs for competing numbers.
+
+For each submitted AAR or newsworthy CAD result, use the operator service to email the configured Grok Bot one public evidence link and a request for an X draft. The private operator service checks public report submissions, releases and qualifying merges. Follow the [handoff commands](CLAUDE.md#milestone-handoff) after submission and flag other significant results there. Examples include an independently reproduced geometry fix, a measured benchmark improvement or a failed experiment that changed our design. Skip routine maintenance.
+
+Keep the recipient, credentials and delivery records outside Git and shared Beads. Never forward raw reports, private drawings, customer identifiers or internal logs. Request a draft only. Publication on X requires a separate decision. If the operator service is unavailable, record the public event and pending handoff on the Bead. Do not send a second copy from another account.
 
 ## Running the tool
 
@@ -352,6 +389,7 @@ For packaging changes, build the wheel from its source archive and run `python s
 3. Open or update the pull request. Explain the user-visible change, rationale, reproducible checks and any remaining limitations.
 4. Close completed issues. Run `bd dolt commit -m "Describe the completed work"` for pending changes, then `bd dolt pull` and `bd dolt push` from the configured tracker.
 5. Fetch and verify the remote branch contains the intended commit, check the PR status, and report any remaining work. Preserve other contributors' worktrees, branches and stashes.
+6. For a [submitted AAR or public milestone](#after-action-reports-and-public-milestones), check handoff status. Record the public URL and outcome on the Bead. Keep the private receipt with the operator.
 
 For linked worktrees, use the configured tracker in the primary checkout. [Beads setup](.beads/README.md)
 

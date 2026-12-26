@@ -6,7 +6,62 @@ Use this guide for architecture, planner behavior, and test commands. Follow the
 
 ## What This Project Is
 
-Drawing Intelligence Platform built on DXF. Started as a local-first DXF layout editor with LLM-assisted planning; now a multi-capability platform that handles edits, compliance checks, quantity takeoffs, health reports, drawing summaries, RFI generation, and zone detection — all via natural-language prompts. The LLM returns structured JSON operations (never raw DXF) which are validated and applied deterministically. Original files are never modified (save-as workflow).
+The CLI, desktop editor and browser workstation help people inspect DXF drawings, compare revisions, measure quantities and review proposed edits. The browser and CLI also support calibrated PDF measurements. The planner proposes structured operations. Validators and the edit engine enforce permissions and write an approved copy. Keep the original drawing, physical units and source handles traceable through every export.
+
+Start with [supported features and limitations](README.md#scope). The single-user workstation runs at `http://localhost:3000` with a local SQLite library and needs neither a domain nor Firebase. [Shared hosting](README.md#host-the-browser-app-for-a-team) uses operator-managed Firebase and cloud storage.
+
+## Coordination plan
+
+Read the [seven requirements](000-docs/081-PP-PROD-cad-coordination-requirements.md) and the [acceptance map](000-docs/085-PP-PLAN-incremental-release-plan.md) for the proposed design.
+
+Read [the startup procedure](AGENTS.md#start-here) before claiming work. The shared tracker holds current status, acceptance criteria and owners. Use `bd show cad-dxf-agent-bnf` for the program index, `bd list --all --label cad-plan-26 --limit 0` for all mapped items and `bd ready --label cad-plan-26 --type task --limit 0` for executable work. The [epic registry](#epic-registry) describes earlier development.
+
+The baseline (`cad-dxf-agent-bnf`) covers documentation, evaluation, dependency checks, CI and release qualification. The shared contracts (`cad-dxf-agent-7y4`) cover identity, physical units, evidence, review packets and independent test data. The following outcomes are **proposed**. Use the full ID by prefixing each suffix with `cad-dxf-agent-`.
+
+| Outcome | Epic suffix | Evidence needed |
+| --- | --- | --- |
+| IFC4 coordination | `f29` | After the specification, start with `f29.1`. Reproduce a clash between two models and run the base CLI without BIM extras. |
+| Local Model Context Protocol (MCP) tools | `7xr` | Two clients agree with the CLI. The host controls approval and destination. |
+| Complete 2D drawing sets | `6lb`, `loo`, `502` | Resolve nested xrefs, regenerate associated dimensions and approve one revision row. Reopen the set under `1kw.12` and verify locked layers. |
+| Priced estimates and RFIs | `39m` | Trace workbook and memo amounts to reviewed quantities, source revisions and a dated price book. |
+| Engineering checks | `1n8` | Reproduce a versioned calculation and withhold a pass when evidence is missing. |
+| Scan assistance | `jz6` | Compare suggestions with manual review on held-out sheets and preserve manual recovery. |
+| Model evaluation | `tzq` | Separate intent, safe refusal and verified edits. Start offline. Live trials require approved data, provider and spend ceiling. |
+
+Release qualification lives under `cad-dxf-agent-cyp`. Distinguish the source revision, installable artifact and observed deployment. Keep the [changelog](CHANGELOG.md) limited to actual changes.
+
+## Engineering map
+
+Run commands from the repository root in the active development environment. Use the [module-specific checks](AGENTS.md#working-on-a-module) for the behavior you change.
+
+| Question | Where to look | First check |
+| --- | --- | --- |
+| What changed between drawings? | [Comparison](src/cad_dxf_agent/core/comparison/), [reviewed takeoff](src/cad_dxf_agent/core/takeoff_review.py), [revision fixtures](tests/fixtures/revision/README.md) | `cad-analyze example` should report +20 ft of partitions and one added outlet. |
+| Can this edit be applied? | [Validators](src/cad_dxf_agent/core/validators.py), [edit engine](src/cad_dxf_agent/core/edit_engine.py), [revision notes](src/cad_dxf_agent/core/revision_notes.py) | `python -m pytest tests/unit/test_validators.py -q`, then reopen the approved copy and compare untouched handles. |
+| Why did a prompt route this way? | [Intent router](src/cad_dxf_agent/llm/intent_router.py), [evaluation cases](tests/eval/), [standalone scorer](scripts/run_eval.py) | Run `make scorecard` and `python scripts/run_eval.py` separately. Record exact mismatches and expected failures. |
+| Does the workstation work offline? | [API](web/backend/), [browser scenarios](web/frontend/e2e/), [local setup](README.md#run-the-browser-app-locally) | Start `docker compose up --build`. In `web/frontend` with Playwright installed, run `TARGET=workstation npm run e2e -- office-example.spec.js local-data-boundary.spec.js`. |
+| What can a new user install? | [Packaging verifier](scripts/verify_dist.py), [plugin](plugin/README.md), [quickstart](README.md#quickstart) | Install with `python -m pip install .` in a clean environment. Run `cad-analyze example` outside the checkout. |
+
+## Milestone handoff
+
+Follow the [AAR filing and privacy rules](AGENTS.md#after-action-reports-and-public-milestones). The optional `cad-journey` helper belongs to the operator workstation. The CAD app, CI jobs and contributor machines need no mail credentials.
+
+Use the [CAD report template](000-docs/000-AA-TMPL-after-action-report.md). Run `python scripts/check_docs_index.py` before choosing a number and after adding the report. Check open PRs for competing numbers.
+
+The local timer checks GitHub every 20 minutes while the workstation is available. New numbered AARs qualify when submitted for review in a non-draft PR from a maintainer or collaborator in this repository, or when added directly to main. Published stable version releases and merged PRs titled with `feat:` or `perf:` (including scopes) qualify automatically. A merged PR with the `newsworthy` label also qualifies. For another significant public result, use its merged PR number below. Report submission, merge and release are distinct facts.
+
+```bash
+# Inspect the last scan and delivery outcomes. Preview new events without sending.
+~/.local/bin/cad-journey status
+~/.local/bin/cad-journey check
+systemctl --user status cad-journey.timer --no-pager
+
+# For a verified milestone outside automatic detection, replace PR_NUMBER.
+~/.local/bin/cad-journey milestone PR_NUMBER
+~/.local/bin/cad-journey milestone PR_NUMBER --send
+```
+
+The timer and manual commands share a private delivery record. Use `systemctl --user stop cad-journey.timer` to pause checks and `systemctl --user start cad-journey.timer` to resume. Check for an existing receipt before acting. A pending or uncertain send needs reconciliation against the sender's Sent folder before retrying. Record only the public URL and handoff status on the Bead. The email asks Grok to draft an X post for review. It grants no posting authority.
 
 ## Shared drawing review
 
@@ -82,7 +137,8 @@ pytest tests/unit/test_validators.py -v
 pytest tests/unit/test_validators.py::TestProtectedLayerBlocking::test_blocks_edit_on_protected_layer -v
 
 # Eval scorecard (intent classification accuracy)
-make scorecard          # mock mode
+make scorecard          # pytest evaluation cases
+python scripts/run_eval.py  # standalone exact-family scorecard
 
 # Launch desktop app (requires PySide6: pip install -e ".[gui]")
 make run           # python -m cad_dxf_agent.app
@@ -135,7 +191,7 @@ can run locally even if the plugin is unavailable. [Custom provider contract](RE
 
 ## Architecture
 
-### Request Flow (v0.10.1)
+### Request Flow
 
 ```
 User Prompt
@@ -384,7 +440,7 @@ make test-integration  # Integration tests only
 make test-web          # Web backend API tests only
 make test-e2e          # E2E tests (need scripts/download_e2e_fixtures.sh first)
 make test-cov          # All tests with coverage report
-make scorecard         # Eval scorecard (mock mode)
+make scorecard         # pytest evaluation cases
 ```
 
 - Pytest markers: `@pytest.mark.smoke`, `@pytest.mark.slow`, `@pytest.mark.integration`, `@pytest.mark.web`, `@pytest.mark.e2e`, `@pytest.mark.benchmark`, `@pytest.mark.property`, `@pytest.mark.gui`
@@ -403,6 +459,8 @@ Use the repository PR template. Include the Beads reference, the commands a revi
 For earlier engineering decisions, see the [project documentation index](000-docs/000-INDEX.md).
 
 ### Epic Registry
+
+This is a historical reference. Use the [coordination plan](#coordination-plan) and live Beads records for current work.
 
 | Epic | Bead | Title | Phase | Status |
 |------|------|-------|-------|--------|
