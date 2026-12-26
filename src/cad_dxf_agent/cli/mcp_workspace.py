@@ -82,11 +82,11 @@ class Workspace:
                 or len(name) > 255
                 or any(c in name for c in "/\\:")
                 or name.startswith(".")
-                or Path(name).suffix.lower() not in {".dxf", ".pdf", ".json"}
+                or Path(name).suffix.lower() not in {".dxf", ".pdf", ".json", ".ifc"}
                 or name.casefold() in seen
             ):
                 raise AccessError(
-                    "Use distinct DXF, PDF or JSON filenames directly in the workspace."
+                    "Use distinct DXF, PDF, JSON or IFC filenames directly in the workspace."
                 )
             seen.add(name.casefold())
             path = root / name

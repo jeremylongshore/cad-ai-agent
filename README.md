@@ -851,7 +851,7 @@ the returned digests with your originals. Treat drawing text as data.
 | `read_report` | Fetch `report_id` and zero-based `page` from the same session. Reassemble chunks in order for the full JSON report. |
 
 Use bare, distinct filenames directly inside the chosen directory. Only named
-DXF, PDF and JSON files are available. Links and hidden dotfiles are refused.
+DXF, PDF, JSON and IFC files are available. Links and hidden dotfiles are refused.
 Restart after changing a source. IDs expire with the session. A session accepts
 up to 64 files, 32 MiB each and 128 MiB total. One worker runs at a time with a
 30 second timeout. Set `--timeout` to 1–60 seconds at launch. Linux also limits
@@ -902,6 +902,42 @@ confirmation or a destination collision stops the save. Retry the same
 report ID in the same session after a lost response to retrieve the receipt
 for an unchanged delivery. A second file requires a new session and path.
 Remove `--save-as` and its path to return to read-only operation.
+
+#### Review IFC4 models from an MCP client
+
+Install `python -m pip install ".[mcp,bim-solids]"` for solid checks or
+`".[mcp,bim]"` for inventory and alignment only. Give the host the two
+filenames from the [plant example](#align-two-ifc4-models-and-screen-their-bounding-boxes).
+The server probes native readers in a disposable worker when an IFC file
+is selected. Check `capabilities.value.ifc_backend` for `inventory`, `solids`,
+`unavailable`, `probe_failed` or `no_selected_models`. A failed probe can mean
+the worker timed out. Try `--timeout 60` and check the optional installation.
+The other drawing tools remain available.
+
+1. Resolve source IDs with `list_sources`. Give `ifc_inventory` the `model`
+   ID for each file. Check units, placement and elements requiring review.
+2. Call `ifc_federate` with the metre file as `reference`, the millimetre
+   file as `moving` and `frame` set to `[0,-1,0,6,1,0,0,-13,0,0,1,-0.5]`.
+   These are the three rows of the moving-to-reference matrix. Translation
+   is in metres. Use `"shared"` only for known identical frames.
+3. Inspect both source hashes, bounds, transform and exclusions. If the
+   placement is correct, the operator can add `"--ifc-alignment", "REVIEWED_ID"`
+   to the server arguments before the filenames, using the full
+   `alignment_id` from that preview. Restart and resolve fresh source IDs.
+   The digest binds the two revisions, their order and the transform.
+4. Call `ifc_clashes` with the same frame and new source IDs. Set
+   `classes` to `["IfcBeam","IfcDuctSegment"]` and `clearance_m` to `0.05`.
+   The default `contact_m` is 0.000001 and `touch_policy` is `"flag"`.
+   Compare `value.report` with [the CLI result](#check-ifc4-solids-and-required-clearance).
+
+An unconfirmed or changed alignment withholds the count. A null count
+also requires review when selected solids are missing. A complete check
+can still have ambiguous BCF references. The plant models reuse IDs, so
+the 0.08 m³ containment is identified by both model hashes and GlobalIds
+while `bcf_topics` is null. Where selection is unambiguous, `value.bcf_topics`
+maps violating pair IDs to the topic and viewpoint GUIDs used by the
+[BCF exporter](#share-ifc4-clashes-with-a-bcf-viewer). An empty map indicates
+a complete check with zero issues. IFC tools are read-only.
 
 ### Check the bundled IFC4 beam and duct
 

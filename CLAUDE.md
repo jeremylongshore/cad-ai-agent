@@ -126,6 +126,12 @@ publishes the verified file without replacement and checks the receipt on
 retry. Reuse native redline replay and quantity packet readers in the worker.
 Keep row decisions pending. [Host confirmation trial](000-docs/083-AT-ADEC-bim-and-agent-boundaries.md#host-confirmation-trial)
 
+For [IFC sources](README.md#review-ifc4-models-from-an-mcp-client), keep native
+imports in the worker. `cli/mcp_ifc.py` probes readers and uses the existing
+inventory, federation, solid and BCF services. Only the operator can configure
+a reviewed alignment ID. Use `tests/unit/test_ifc_mcp.py` for the installation
+matrix and compare the topic map with the BCF manifest.
+
 ## Reviewed DXF pricing
 
 [Price a schedule](README.md#price-reviewed-dxf-quantities) with `cli/price_takeoff.py`.

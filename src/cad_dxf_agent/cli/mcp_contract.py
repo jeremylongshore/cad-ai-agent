@@ -124,6 +124,45 @@ class ReviewRedline(Operation):
         return files
 
 
+class IfcInventory(Operation):
+    """Read one approved IFC4 model. Review the source, units and excluded elements."""
+
+    model: Identifier
+
+    def inputs(self) -> dict[str, str]:
+        return {"model": self.model}
+
+
+class IfcFederate(Operation):
+    """Preview moving-to-reference bounds. Only the host can confirm the alignment ID."""
+
+    reference: Identifier
+    moving: Identifier
+    frame: Literal["shared"] | Annotated[list[float], Field(min_length=12, max_length=12)]
+
+    def inputs(self) -> dict[str, str]:
+        return {"reference": self.reference, "moving": self.moving}
+
+
+IfcClass = Annotated[str, Field(pattern=r"^Ifc[A-Za-z0-9]+$", max_length=128)]
+
+
+class IfcClashes(IfcFederate):
+    """Check IFC4 solids after host alignment. Distances in metres. Null totals require review."""
+
+    clearance_m: float = Field(default=0, ge=0)
+    contact_m: float = Field(default=1e-6, ge=1e-7)
+    touch_policy: Literal["allow", "flag"] = "flag"
+    classes: list[IfcClass] | None = Field(default=None, min_length=2, max_length=2)
+
+
+IFC_TOOLS: dict[str, type[Operation]] = {
+    "ifc_inventory": IfcInventory,
+    "ifc_federate": IfcFederate,
+    "ifc_clashes": IfcClashes,
+}
+
+
 TOOLS: dict[str, type[Request]] = {
     "capabilities": Capabilities,
     "list_sources": ListSources,

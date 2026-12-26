@@ -75,6 +75,12 @@ Reopen the new DXF and ZIP. Verify the pipe endpoints, unchanged locked survey,
 four pending rows and the same receipt on retry. Exercise expiry, cancellation,
 a changed source, a replaced directory and a competing file.
 
+For [IFC tools in MCP](README.md#review-ifc4-models-from-an-mcp-client), run
+`python -m pytest tests/unit/test_ifc_mcp.py --no-cov` with the base MCP,
+inventory and solid installations. Check both SDK clients against the CLI,
+including the mixed-unit plant, missing body, raised duct and BCF selection.
+Changing the matrix must invalidate the operator's alignment.
+
 ## Working on a module
 
 For [IFC coordination](README.md#review-ifc4-models-in-the-workstation), run
