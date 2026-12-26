@@ -12,6 +12,13 @@ from ..core.pdf_measure_highlights import export_review, quantity_label
 
 def cmd_review_pdf(args: Namespace) -> int:
     try:
+        if args.packet:
+            from .engineering_packet import export_packet
+
+            export_packet(
+                args.packet, args.source, args.report, args.rules, calibration=args.calibration
+            )
+            return 0
         if args.rules or args.export_evidence or args.check_evidence:
             from ..core.coordination import pdf_result, verify_pdf_result
             from ..core.sheet_manifest import save_sidecar

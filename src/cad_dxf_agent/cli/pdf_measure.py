@@ -224,6 +224,7 @@ def add_pdf_measure_commands(sub):
         "--rules", type=Path, help="Apply a versioned project ruleset to the replayed trace"
     )
     output = review.add_mutually_exclusive_group()
+    output.add_argument("--packet", type=Path, help="Save a project review ZIP with --rules")
     output.add_argument("--pdf", type=Path, help="Save a new marked sheet and trace detail")
     output.add_argument(
         "--export-evidence",

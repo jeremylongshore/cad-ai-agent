@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Share a DXF or calibrated PDF project check as a ZIP with the source and an offline overlay. Use `review-engineering` to replay it and compare a second calculation while preserving the original findings.
 - Trace a route through selected DXF rooms and opening midpoints to a designated exit. Reopen each segment and obstacle detour with `measure-dxf --verify`. The proximity screen now requires review even when a door or window block is nearby.
 
 - Measure selected DXF clear spans, projected and 3D route lengths, and net-area ratios with `cad-analyze measure-dxf`. Replay the trace and optional project limits against the original drawing. Unresolved geometry returns a review reason and no value.

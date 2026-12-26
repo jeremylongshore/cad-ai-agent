@@ -13,7 +13,7 @@ from ..models.coordination import Artifact
 
 MANIFEST = "manifest.json"
 MAX_MANIFEST = 64 * 1024
-PacketKind = Literal["dxf-review", "pdf-change", "estimate"]
+PacketKind = Literal["dxf-review", "pdf-change", "estimate", "engineering"]
 
 
 class Member(NamedTuple):
@@ -36,6 +36,22 @@ def _inventory(kind: PacketKind, names: list[str]) -> dict[str, Member]:
         items["quantities.csv"] = Member("spreadsheet", "text/csv", sources)
         items["quantities.html"] = Member("table", "text/html", sources)
         items["changes.pdf"] = Member("highlights", "application/pdf", sources)
+    elif kind == "engineering":
+        inputs = ["rules.json"]
+        items["rules.json"] = Member("project rules", "application/json")
+        if "source.dxf" in names:
+            items["source.dxf"] = Member("drawing", "image/vnd.dxf")
+            items["selection.json"] = Member("selection", "application/json", ("source.dxf",))
+            inputs.extend(["source.dxf", "selection.json"])
+        else:
+            items["source.pdf"] = Member("drawing", "application/pdf")
+            items["calibration.json"] = Member("calibration", "application/json", ("source.pdf",))
+            items["trace.json"] = Member(
+                "trace", "application/json", ("source.pdf", "calibration.json")
+            )
+            inputs.extend(["source.pdf", "calibration.json", "trace.json"])
+        items["findings.json"] = Member("findings", "application/json", tuple(inputs))
+        items["overlay.html"] = Member("overlay", "text/html", (*inputs, "findings.json"))
     elif kind == "estimate":
         items["before.dxf"] = Member("before", "image/vnd.dxf")
         items["after.dxf"] = Member("after", "image/vnd.dxf")
