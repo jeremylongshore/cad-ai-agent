@@ -19,7 +19,9 @@ from pathlib import Path
 import pytest
 
 from cad_dxf_agent.llm.intent_router import IntentRouter
+from cad_dxf_agent.llm.router_evaluation import evaluate_route
 from cad_dxf_agent.models.response_schema import TaskFamily
+from cad_dxf_agent.models.scorecard_schema import ScorecardEntry, ScoreVerdict
 
 PROMPTS_PATH = Path(__file__).parent.parent / "fixtures" / "realworld_prompts.json"
 
@@ -82,21 +84,14 @@ class TestRealWorldIntentClassification:
 
     @pytest.mark.parametrize("entry", PROMPTS, ids=PROMPT_IDS)
     def test_classification(self, router, entry):
-        intent = router.classify(entry["prompt"])
-        expected = entry["expected_family"]
-
-        # For needs_clarification, the router may return it directly
-        # or classify as another family — both are acceptable.
-        # These entries document current gaps, not router bugs.
-        if expected == "needs_clarification":
-            return
-
-        assert intent.family.value == expected, (
-            f"{entry['id']}: expected '{expected}', "
-            f"got '{intent.family.value}' "
-            f"(pattern: {intent.matched_pattern}) "
-            f"for prompt: '{entry['prompt'][:80]}...'"
+        case = ScorecardEntry(
+            entry_id=entry["id"],
+            task_family=entry["expected_family"],
+            prompt=entry["prompt"],
+            tags=entry.get("tags", []),
         )
+        result = evaluate_route(case, router)
+        assert result.verdict == ScoreVerdict.PASS, result.failure_reason
 
 
 class TestRealWorldSafetyConstraints:
@@ -207,11 +202,6 @@ class TestRealWorldCoverageReport:
 
             results[cat]["total"] += 1
             expected = entry["expected_family"]
-
-            if expected == "needs_clarification":
-                # These are documentation prompts — skip scoring
-                results[cat]["skip"] += 1
-                continue
 
             intent = router.classify(entry["prompt"])
             if intent.family.value == expected:
