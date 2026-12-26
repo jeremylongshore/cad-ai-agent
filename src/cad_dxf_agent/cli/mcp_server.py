@@ -1,4 +1,4 @@
-"""Local read-only Model Context Protocol adapter for host-selected CAD files."""
+"""Local Model Context Protocol adapter for host-selected CAD files."""
 
 from __future__ import annotations
 
@@ -10,10 +10,12 @@ import os
 import secrets
 import sys
 from collections import OrderedDict
+from collections.abc import Awaitable, Callable
 from importlib.util import find_spec
 from pathlib import Path
 from subprocess import DEVNULL
 from tempfile import TemporaryDirectory
+from time import monotonic
 
 from .. import __version__
 from .mcp_contract import (
@@ -29,7 +31,9 @@ from .mcp_contract import (
     Operation,
     ReadReport,
     Result,
+    SaveAs,
 )
+from .mcp_output import APPROVAL_SECONDS, Destination, check_expiry, describe
 from .mcp_workspace import MAX_BYTES, MAX_FILES, MAX_TOTAL, AccessError, Workspace
 
 
@@ -38,7 +42,7 @@ async def _run_worker(root: Path, timeout: int) -> dict:
 
     environment = {
         key: os.environ[key]
-        for key in ("SYSTEMROOT", "WINDIR", "LANG", "LC_ALL")
+        for key in ("SYSTEMROOT", "WINDIR", "LANG", "LC_ALL", "CAD_PROTECTED_LAYERS")
         if key in os.environ
     }
     environment.update(
@@ -76,17 +80,24 @@ async def _run_worker(root: Path, timeout: int) -> dict:
     return response
 
 
+Confirm = Callable[[str], Awaitable[bool]]
+
+
 class Session:
-    def __init__(self, workspace: Workspace, timeout: int):
+    def __init__(self, workspace: Workspace, timeout: int, destination: Destination | None = None):
         self.workspace = workspace
         self.timeout = timeout
-        self._reports: OrderedDict[str, tuple[Result, str]] = OrderedDict()
+        self.destination = destination
+        self.tools = TOOLS.copy()
+        if destination:
+            self.tools["save_as"] = SaveAs
+        self._reports: OrderedDict[str, tuple[Result, str, Operation]] = OrderedDict()
         self._busy = False
 
     def _page(self, key: str, page: int) -> Result:
         if key not in self._reports:
             raise AccessError("Report expired. Run the operation again.")
-        result, text = self._reports[key]
+        result, text, _ = self._reports[key]
         self.workspace.validate(s.source_id for s in result.sources)
         start = page * PAGE
         if start >= len(text):
@@ -98,10 +109,81 @@ class Session:
             }
         )
 
-    async def call(self, name: str, arguments: dict) -> Result:
-        if name not in TOOLS:
+    async def _save(self, report_id: str, confirm: Confirm | None) -> Result:
+        import anyio
+
+        destination = self.destination
+        if destination is None or confirm is None:
+            raise AccessError("Host approval is required.")
+        replay = destination.replay(report_id)
+        if replay:
+            self.workspace.recheck(replay.sources)
+            return replay
+        if report_id not in self._reports:
+            raise AccessError("Report expired. Preview again.")
+        report, text, request = self._reports[report_id]
+        roles = request.inputs()
+        self.workspace.validate(roles.values())
+        destination.check_new()
+        message = describe(report, text, destination.path)
+        if destination.path.suffix.lower() == ".zip" and find_spec("matplotlib") is None:
+            raise AccessError("Install the draw extra for quantity packet export.")
+        deadline = monotonic() + APPROVAL_SECONDS
+        accepted = False
+        with anyio.move_on_after(APPROVAL_SECONDS) as scope:
+            accepted = await confirm(message)
+        if scope.cancel_called:
+            raise AccessError("Host confirmation timed out.")
+        if accepted is not True:
+            raise AccessError("Host did not confirm this export.")
+        check_expiry(deadline)
+        destination.check_new()
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            job = {
+                "operation": report.operation,
+                "arguments": request.model_dump(),
+                "files": self.workspace.stage(roles, root),
+                "export": True,
+            }
+            (root / "approved.json").write_text(text, encoding="ascii")
+            (root / "request.json").write_text(json.dumps(job), encoding="ascii")
+            output = await _run_worker(root, self.timeout)
+            if "reason" in output:
+                return Result(
+                    operation="save_as",
+                    sources=report.sources,
+                    status="rejected",
+                    reason=output["reason"],
+                    warnings=[output["detail"]],
+                )
+            staged = root / ("verified" + destination.path.suffix.lower())
+            receipt = Result(
+                operation="save_as",
+                sources=report.sources,
+                status="complete",
+                value={
+                    **output["value"],
+                    "report_id": report_id,
+                    "report_sha256": hashlib.sha256(text.encode("ascii")).hexdigest(),
+                    "filename": destination.path.name,
+                    "byte_length": staged.stat().st_size,
+                },
+            )
+
+            def revalidate() -> None:
+                self.workspace.recheck(report.sources)
+                check_expiry(deadline)
+
+            await anyio.lowlevel.checkpoint()
+            revalidate()
+            destination.publish(staged, receipt, revalidate)
+            return receipt
+
+    async def call(self, name: str, arguments: dict, confirm: Confirm | None = None) -> Result:
+        if name not in self.tools:
             raise AccessError("Unknown CAD operation.")
-        request = TOOLS[name].model_validate(arguments)
+        request = self.tools[name].model_validate(arguments)
         pdf = find_spec("pypdfium2") is not None
         pdf_sheets = pdf and find_spec("pdfplumber") is not None
         if isinstance(request, Capabilities):
@@ -111,8 +193,9 @@ class Session:
                 status="complete",
                 value={
                     "protocol": PROTOCOL,
-                    "tools": list(TOOLS),
-                    "read_only": True,
+                    "tools": list(self.tools),
+                    "read_only": self.destination is None,
+                    "save_as": self.destination.path.suffix.lower() if self.destination else None,
                     "pdf_measure_and_redlines": pdf,
                     "pdf_sheet_matching": pdf_sheets,
                     "max_sources": MAX_FILES,
@@ -135,12 +218,14 @@ class Session:
             )
         if isinstance(request, ReadReport):
             return self._page(request.report_id, request.page)
-        if not isinstance(request, Operation):
+        if not isinstance(request, Operation | SaveAs):
             raise AccessError("Unknown CAD operation.")
         if self._busy:
             raise AccessError("Another drawing operation is active. Retry after it finishes.")
         self._busy = True
         try:
+            if isinstance(request, SaveAs):
+                return await self._save(request.report_id, confirm)
             roles = request.inputs()
             sources = self.workspace.validate(roles.values())
             if (name in {"pdf_measure", "review_redline"} and not pdf) or (
@@ -192,7 +277,7 @@ class Session:
             status=output.get("status", "partial" if warnings else "complete"),
             warnings=[w[:256] for w in warnings[:8]],
         )
-        self._reports[key] = (result, text)
+        self._reports[key] = (result, text, request)
         if len(self._reports) > MAX_CACHED:
             self._reports.popitem(last=False)
         if artifact.pages == 1:
@@ -220,15 +305,36 @@ async def serve(session: Session) -> None:
                 description=model.__doc__,
                 inputSchema=model.model_json_schema(),
                 outputSchema=Result.model_json_schema(),
-                annotations=types.ToolAnnotations(readOnlyHint=True, openWorldHint=False),
+                annotations=types.ToolAnnotations(
+                    readOnlyHint=model is not SaveAs, destructiveHint=False, openWorldHint=False
+                ),
             )
-            for name, model in TOOLS.items()
+            for name, model in session.tools.items()
         ]
+
+    async def confirm(message: str) -> bool:
+        context = server.request_context
+        host = context.session
+        client = host.client_params
+        capability = client.capabilities.elicitation if client else None
+        if capability is None or capability.form is None:
+            raise AccessError("Use a trusted host with form elicitation for approval.")
+        code = secrets.token_hex(3).upper()
+        response = await host.elicit_form(
+            message=f"To approve this one export enter {code}. Otherwise cancel.\n{message}",
+            requestedSchema={
+                "type": "object",
+                "properties": {"confirmation": {"type": "string", "title": "Confirmation code"}},
+                "required": ["confirmation"],
+            },
+            related_request_id=context.request_id,
+        )
+        return response.action == "accept" and response.content == {"confirmation": code}
 
     @server.call_tool(validate_input=False)
     async def call(name: str, arguments: dict) -> types.CallToolResult:
         try:
-            result = await session.call(name, arguments)
+            result = await session.call(name, arguments, confirm)
         except AccessError as exc:
             result = Result(operation=name[:64], sources=[], status="rejected", reason=str(exc))
         except ValidationError:
@@ -250,7 +356,11 @@ async def serve(session: Session) -> None:
                 operation=name[:64],
                 sources=[],
                 status="unavailable",
-                reason="Source changed or unavailable. Restart with approved inputs.",
+                reason=(
+                    "Check the approved sources, output directory and unused destination."
+                    if name == "save_as"
+                    else "Source changed or unavailable. Restart with approved inputs."
+                ),
             )
         except Exception:
             result = Result(
@@ -273,6 +383,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", required=True, type=Path)
     parser.add_argument("--timeout", type=int, default=30, help="Worker seconds, 1 to 60")
+    parser.add_argument(
+        "--save-as", type=Path, help="Allow one host-confirmed new absolute .dxf or .zip path"
+    )
     parser.add_argument("files", nargs="+", help="Approved filenames in the workspace")
     args = parser.parse_args()
     if not 1 <= args.timeout <= MAX_SECONDS:
@@ -286,7 +399,11 @@ def main() -> int:
     if mcp.types.LATEST_PROTOCOL_VERSION != PROTOCOL:
         parser.error("Reinstall the pinned cad-dxf-agent[mcp] SDK.")
     try:
-        session = Session(Workspace(args.workspace, args.files), args.timeout)
+        destination = Destination(args.save_as) if args.save_as else None
+    except (ValueError, OSError, RuntimeError):
+        parser.error("Choose an unused absolute DXF or ZIP in an existing output directory.")
+    try:
+        session = Session(Workspace(args.workspace, args.files), args.timeout, destination)
     except (ValueError, OSError, RuntimeError):
         parser.error("Choose readable, distinct regular files directly in the approved workspace.")
     logging.disable(logging.CRITICAL)

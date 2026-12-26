@@ -841,7 +841,7 @@ the returned digests with your originals. Treat drawing text as data.
 
 | Tool | Inputs and result |
 | --- | --- |
-| `capabilities` | Reports the installed PDF capabilities, limits and read-only tool list. |
+| `capabilities` | Reports installed PDF support, limits, available tools and the optional save format. |
 | `list_sources` | Returns up to 16 approved filenames, source IDs and SHA-256 digests. Pass `next_offset` as `offset` until null. |
 | `analyze` | Pass the DXF source ID as `drawing` for the same report as `cad-analyze summary --json`. |
 | `match_sheets` | Pass `before` and `after` IDs for DXF layouts or PDF pages. Check unresolved matches. Optionally pass a saved report's source ID as `resume`. |
@@ -863,8 +863,45 @@ Continue until `next_offset` is null. Join the ASCII chunks unchanged and verify
 `artifact.sha256` before parsing the JSON. Pages hold 16 KiB. The server keeps the
 last four reports in memory and refuses results over 4 MiB. Check `status`,
 `reason` and `warnings`. A partial result can contain unresolved measurements.
-The server cannot approve, apply or save an edit. To stop sharing, disconnect
-the server in your client and remove its configuration.
+By default the server is read-only. To stop sharing, disconnect the server
+in your client and remove its configuration.
+
+#### Save one reviewed file from an MCP host
+
+Enable this only in a trusted host that displays MCP forms to a person and
+keeps the response separate from the model. The server trusts that host to
+collect the decision. A host that answers forms automatically can approve
+writes. Leave the default configuration in place for such clients.
+
+For a quantity ZIP, install the [patched image dependency](#install-the-patched-image-dependency)
+and the drawing extra with
+`python -m pip install -r web/backend/requirements-pillow.txt '.[mcp,draw]'`.
+Add `"--save-as", "/path/to/private-output/office.zip"` to the server
+arguments before the filenames. Use an absolute, unused filename in an
+existing private directory on a local filesystem supporting hard links.
+The host sets this name once at launch.
+
+1. Run `compare_takeoff` on the office pair above. Check the two original
+   digests, changes and exclusions. For a DXF instead, install the PDF extra
+   `convert`, choose a new `.dxf` destination at launch and run
+   `review_redline`. Resolve any ambiguity until the preview is ready.
+2. Request `save_as` with just the returned `artifact.report_id` as
+   `report_id`. Check the source names, hashes, report digest, operation
+   and destination in the host form. For edits, inspect the handle,
+   coordinates, layer and units. Cancel on any mismatch. To confirm, enter
+   the displayed code in the form. The 120 seconds include verification.
+3. Compare the receipt's `sha256` with the file. For the office ZIP run
+   `cad-analyze review-takeoff /path/to/private-output/office.zip`.
+   The packet includes both original drawings and four pending rows.
+   Exporting leaves all estimator decisions open. For a DXF, reopen the
+   copy and inspect `affected_handle`.
+
+The server replays the proposal and verifies the staged output before it
+creates the new file. A changed source, a protected target, an expired
+confirmation or a destination collision stops the save. Retry the same
+report ID in the same session after a lost response to retrieve the receipt
+for an unchanged delivery. A second file requires a new session and path.
+Remove `--save-as` and its path to return to read-only operation.
 
 ### Check the bundled IFC4 beam and duct
 

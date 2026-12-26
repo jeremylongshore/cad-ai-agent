@@ -21,7 +21,7 @@ class Request(BaseModel):
 
 
 class Capabilities(Request):
-    """Show qualified protocol, read-only operations and limits."""
+    """Show qualified protocol, available operations and limits."""
 
 
 class ListSources(Request):
@@ -36,6 +36,12 @@ class ReadReport(Request):
 
     report_id: Identifier
     page: int = Field(ge=0, lt=MAX_REPORT // PAGE)
+
+
+class SaveAs(Request):
+    """Ask the host to save a ready redline DXF or pending takeoff ZIP to its fixed destination."""
+
+    report_id: Identifier
 
 
 class Operation(Request):
