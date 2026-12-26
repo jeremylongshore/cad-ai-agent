@@ -10,6 +10,71 @@ function download(data, name) {
   saveBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), name);
 }
 
+function CellValue({ cell }) {
+  if (cell.kind === 'text') return <span>{cell.value}</span>;
+  return <span className="native-table__kind">{cell.kind}{cell.value && ' · ' + cell.value}</span>;
+}
+
+function NativeTable({ snapshot, sessionId, run }) {
+  const [comparison, setComparison] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const { rows, layout, target, graphics_block, source_sha256 } = snapshot;
+  async function compare(file) {
+    if (!file || busy) return;
+    setBusy(true);
+    setComparison(null);
+    setError('');
+    try {
+      if (file.size > 25 * 1024 * 1024) throw new Error('Choose a snapshot under 25 MB.');
+      const baseline = { layout, target, snapshot: await file.text() };
+      setComparison(await reviewRevisionTable(sessionId, null, source_sha256, run, baseline));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <section className="native-table" aria-label="Native table values">
+    <h3>Read-only · {rows.length} rows × {rows[0].length} columns</h3>
+    <p>Embedded values from {layout} · {target}. Check linked data and rendered graphics in CAD.</p>
+    <details>
+      <summary>Drawing evidence</summary>
+      <p>Graphics block {graphics_block || 'unknown'} · Proxy graphics {snapshot.proxy_graphics ? 'present' : 'absent'} · Extension data {snapshot.extension_data ? 'present' : 'absent'}</p>
+      <code>{source_sha256}</code>
+    </details>
+    <div className="native-table__scroll" tabIndex={0} role="region" aria-label="Embedded cell values">
+      <table>
+        <thead><tr><th scope="col">Row</th>{rows[0].map((_, j) => <th key={j} scope="col">C{j + 1}</th>)}</tr></thead>
+        <tbody>{rows.map((row, i) => <tr key={i}>
+          <th scope="row">R{i + 1}</th>
+          {row.map((cell, j) => <td key={j}><CellValue cell={cell} /></td>)}
+        </tr>)}</tbody>
+      </table>
+    </div>
+    <button type="button" className="btn btn--secondary" onClick={() => download(snapshot, 'native-table.json')}>Save table snapshot</button>
+    <label>Compare earlier snapshot
+      <input type="file" accept=".json,application/json" disabled={busy} onChange={event => {
+        compare(event.target.files?.[0]);
+        event.target.value = '';
+      }} />
+    </label>
+    {busy && <p role="status">Checking table…</p>}
+    {error && <p role="alert">{error}</p>}
+    {comparison && <section aria-label="Cell comparison">
+      <h3>Cell comparison</h3>
+      <p>Verify the saved comparison with both original DXFs before relying on the earlier values.</p>
+      {comparison.changes.length === 0 ? <p>No embedded cell changes.</p> :
+        <ul>{comparison.changes.map(item => <li key={item.row + '-' + item.column}>
+          <strong>R{item.row}C{item.column} · {item.action}</strong>
+          <span><CellValue cell={item.before} /> → <CellValue cell={item.after} /></span>
+        </li>)}</ul>}
+      <button type="button" className="btn btn--secondary"
+        onClick={() => download(comparison, 'native-comparison.json')}>Save cell comparison</button>
+    </section>}
+  </section>;
+}
+
 function Approval({ preview, sessionId, run, issuing, setIssuing, onIssued }) {
   const [reviewer, setReviewer] = useState('');
   const [error, setError] = useState('');
@@ -262,7 +327,9 @@ function TableDialog({ sessionId, close, result, delivery, onIssued }) {
       <header><h2 id={title}>Revision table</h2>
         <button className="btn btn--ghost" disabled={issuing} onClick={close}>Close</button>
       </header>
-      <p>Issue one row in a new DXF. The open drawing and its edit history stay unchanged.</p>
+      {table?.kind === 'native'
+        ? <p>Inspect a native table without changing the drawing.</p>
+        : <p>Issue one row in a new DXF. The open drawing and its edit history stay unchanged.</p>}
       {result?.bundle_sha256 && result.success_count > 0 && <label>Drawing to issue
         <select disabled={issuing} value={published ? 'run' : 'working'} onChange={event => {
           setSelected(''); setError(''); setInventory(null); setPublished(event.target.value === 'run');
@@ -282,7 +349,8 @@ function TableDialog({ sessionId, close, result, delivery, onIssued }) {
               </option>)}
             </select>
           </label>}
-      {table && <Mapping key={selected} table={table} sessionId={sessionId} digest={inventory.source_sha256}
+      {table?.native ? <NativeTable key={selected} snapshot={table.native} sessionId={sessionId} run={run} />
+        : table && <Mapping key={selected} table={table} sessionId={sessionId} digest={inventory.source_sha256}
         run={run} issuing={issuing} setIssuing={setIssuing}
         onIssued={files => onIssued({ ...files, run: inventory.run })} />}
       {delivery && <Delivery delivery={delivery} />}

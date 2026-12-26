@@ -78,7 +78,9 @@ Run `python -m pytest tests/unit/test_review_operations.py tests/web/test_{revie
 
 ## Title-block revision review
 
-`core/revision_table.py` inventories top-level INSERT attributes, sheet text and unsupported tables. Keep the reusable template identity separate from the exact source hash of a preview. Both `cli/revision_table.py` and the authenticated `/api/revision-table` route use the same resolver. The workstation reads the current working DXF under the session lock. The preview endpoint never writes. Automatic AI notes remain independent.
+`core/revision_table.py` inventories top-level INSERT attributes, sheet text and native tables. Keep the reusable template identity separate from the exact source hash of a preview. Both `cli/revision_table.py` and the authenticated `/api/revision-table` route use the same resolver. The workstation reads the current working DXF under the session lock. The preview endpoint never writes. Automatic AI notes remain independent.
+
+For ACAD_TABLE, `core/native_table.py` reads counts before the first cell because groups 91 and 92 recur inside cells. Keep the embedded cell grid separate from writable handles. Compare only matching layout, handle and size. Treat imported snapshots as unverified until the CLI replays both drawings. Exercise `python -m pytest tests/unit/test_native_table.py tests/gui/test_revision_table.py tests/web/test_revision_table.py` and the workstation `revision-tables.spec.js` against the [sample pair](README.md#compare-native-table-cells).
 
 The Qt dialog in `ui/revision_table.py` and the authenticated `POST /api/revision-table/issue` route call `core/issue_packet.py`. Require a named approval bound to the exact preview bytes. Package the active snapshot with its replayable delivery without changing session history. Resolve a browser run only from the owner’s verified archive, including partial results. Preserve the previous ZIP if another attempt fails. Exercise the desktop and browser checks in AGENTS.md and compare the extracted receipt with the installed CLI.
 

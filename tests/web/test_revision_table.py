@@ -268,3 +268,49 @@ def test_issue_rechecks_drawing_set_owner_and_saved_bytes(client, monkeypatch, a
     assert client.post(route, json=request).status_code == 409
     store._file_data[key] = original
     assert client.post(route, json=request).status_code == 200
+
+
+def test_native_comparison_binds_active_source_and_table(client):
+    from cad_dxf_agent.core.native_table import select_native
+    from cad_dxf_agent.core.revision_table import review_table
+
+    before = SHEET.with_name("native-issued.dxf")
+    data = SHEET.with_name("native-revised.dxf").read_bytes()
+    upload = client.post(
+        "/api/upload",
+        files={"file": ("native-revised.dxf", data, "application/octet-stream")},
+    )
+    session = {"session_id": upload.json()["session_id"]}
+    report = client.post(URL, json=session).json()
+    current = next(t for t in report["tables"] if t["kind"] == "native")
+    assert current["native"]["rows"][4][2]["value"] == "Valve relocated"
+    prior = select_native(review_table(before), "A-301", "34")
+    baseline = {"target": "34", "layout": "A-301", "snapshot": prior.model_dump_json()}
+    body = {**session, "baseline": baseline}
+    assert client.post(URL, json=body).status_code == 422
+    body["source_sha256"] = prior.source_sha256
+    assert client.post(URL, json=body).status_code == 409
+    body["source_sha256"] = report["source_sha256"]
+    comparison = client.post(URL, json=body).json()
+    assert comparison["source_sha256"] == sha256(data).hexdigest()
+    assert comparison["original_sha256"] == prior.source_sha256
+    assert [(c["row"], c["column"], c["action"]) for c in comparison["changes"]] == [
+        (1, 2, "review"),
+        (1, 3, "review"),
+        (1, 4, "review"),
+        (3, 3, "changed"),
+        (4, 4, "cleared"),
+        (5, 1, "filled"),
+        (5, 2, "filled"),
+        (5, 3, "filled"),
+        (5, 4, "filled"),
+    ]
+    for invalid in (
+        {"layout": "Model"},
+        {"target": "42"},
+        {"snapshot": '{"target":"34",' + baseline["snapshot"][1:]},
+        {"snapshot": prior.model_copy(update={"rows": prior.rows[:-1]}).model_dump_json()},
+    ):
+        payload = {**body, "baseline": {**baseline, **invalid}}
+        assert client.post(URL, json=payload).status_code == 422
+    assert client.post(URL, json=session).json() == report

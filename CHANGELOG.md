@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Inspect native ACAD_TABLE cells in the desktop, browser and CLI. Compare
+  two revisions by cell address in the browser or CLI, then verify the saved
+  comparison against both DXFs. Native tables remain read-only.
+
 - Reviewers can now detect a complete ruled revision grid in the browser,
   desktop and CLI (`revision-table --detect-grid`). Issue a reviewed row
   in schedules with 1–100 data rows and wider columns. The writer checks
