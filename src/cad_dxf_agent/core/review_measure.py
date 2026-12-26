@@ -22,15 +22,22 @@ MAX_OPENINGS = 1024
 
 
 @operation
-def document_calibration(raw: str | Path, frame: PageFrame, page) -> CalibrationSet:
-    if isinstance(raw, Path):
-        check_files(raw)
-        data = raw.read_bytes()
-    else:
-        data = raw.encode("utf-8")
+def document_calibration(path: Path, frame: PageFrame, page) -> CalibrationSet:
+    """Read a local CLI file or an MCP worker's staged file."""
+    check_files(path)
+    return _validate_calibration(path.read_bytes(), frame, page)
+
+
+@operation
+def document_calibration_json(raw: str, frame: PageFrame, page) -> CalibrationSet:
+    """Treat workstation input exclusively as JSON content."""
+    return _validate_calibration(raw.encode("utf-8"), frame, page)
+
+
+def _validate_calibration(data: bytes, frame: PageFrame, page) -> CalibrationSet:
     if len(data) > MAX_EVIDENCE:
         raise ReviewError("limit", "Calibration exceeds the evidence limit.")
-    calibration = CalibrationSet.read(data, frame)
+    calibration = CalibrationSet.from_json(data, frame)
     dimensions = {frame.page: (frame.width, frame.height)}
     for record in calibration.viewports:
         number = record.frame.page

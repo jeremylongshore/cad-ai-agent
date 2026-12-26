@@ -17,7 +17,7 @@ from cad_dxf_agent.core.pdf_measure import (
     parse_measurement,
     verify_saved_trace,
 )
-from cad_dxf_agent.core.review_measure import area, document_calibration, length, path_length
+from cad_dxf_agent.core.review_measure import area, document_calibration_json, length, path_length
 from cad_dxf_agent.models.pdf_page import (
     LabelRegion,
     PageFrame,
@@ -82,7 +82,7 @@ def review_calibration(source: Path, request: PdfCalibrationRequest) -> Calibrat
     with open_pdf_page(source, request.frame.page) as (frame, page):
         if frame != request.frame:
             raise ValueError("The selected PDF revision or page dimensions have changed.")
-        return document_calibration(request.calibration_json, frame, page)
+        return document_calibration_json(request.calibration_json, frame, page)
 
 
 class PdfReviewRequest(BaseModel):
@@ -99,7 +99,7 @@ def reviewed_source_measurement(source: Path, request: PdfReviewRequest):
             raise ValueError(
                 "The original PDF revision or page dimensions differ from the saved measurement."
             )
-        calibration = document_calibration(request.calibration_json, frame, page)
+        calibration = document_calibration_json(request.calibration_json, frame, page)
         yield verify_saved_trace(saved, calibration.viewports), page
 
 

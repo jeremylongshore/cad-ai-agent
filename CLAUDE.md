@@ -208,6 +208,12 @@ cad-analyze health tests/fixtures/revision/clean/master.dxf --json
 For a drawing review, use `cad-analyze manifest` to identify the source sheet.
 Pair the original and revised pages or layouts with `cad-analyze match-sheets` before comparing them. [Sheet matching](README.md#match-sheets-across-drawing-revisions)
 
+In `core/review_measure.py`, the workstation passes JSON text to `document_calibration_json`.
+The CLI and MCP worker pass local files to `document_calibration`. Both check the encoded
+size, source hash and every page through the same validator. Keep file access out of the
+JSON parser. In the sidebar, `pdf_import_scope` records conversion limits. A fully
+converted PDF can have no scope warning.
+
 The browser's **Source PDF** view uses PDFium to show the selected original page. Calibrate a viewport and export straight lengths, multi-leg routes and areas with openings. Reopen saved quantities with **Open measurement** and the full calibration, or use `review-pdf-measurement` in the CLI. Both can export a verified sheet and detail. **Compare PDF quantities** in the library replays both original drawings and full calibrations, and exports the same change JSON, CSV and portable review ZIP as the CLI. The ZIP includes both original drawings, full calibrations and marked sheets. **Imported geometry**
 shows the working DXF. Check `cad-analyze inspect-import` for omitted paths. Check model
 units before exporting a DXF takeoff. Use `cad-analyze compare-takeoff` to review signed quantity changes in a common physical unit. Use `cad-analyze review-takeoff` to record a decision or export a row as before/after PDF highlights with the original DXFs. For PDF lengths, use a reviewer-confirmed viewport

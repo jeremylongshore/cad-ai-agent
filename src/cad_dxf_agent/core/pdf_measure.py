@@ -169,12 +169,17 @@ class CalibrationSet(BaseModel):
 
     @classmethod
     def read(cls, path: Path | bytes, frame: PageFrame) -> CalibrationSet:
-        data = (
-            parse_evidence_json(path, "calibration")
-            if isinstance(path, bytes)
-            else read_evidence_json(path)
-        )
-        result = cls.model_validate(data)
+        """Read a local evidence file or a snapshot retained for replay."""
+        if isinstance(path, bytes):
+            return cls.from_json(path, frame)
+        return cls.from_json(path.read_bytes(), frame, name=path.name)
+
+    @classmethod
+    def from_json(
+        cls, data: bytes, frame: PageFrame, *, name: str = "calibration"
+    ) -> CalibrationSet:
+        """Decode supplied evidence without resolving a filename."""
+        result = cls.model_validate(parse_evidence_json(data, name))
         if any(v.frame.source_sha256 != frame.source_sha256 for v in result.viewports):
             raise ValueError("calibration belongs to a different source revision")
         return result
