@@ -150,7 +150,7 @@ def read_evidence_json(path: Path):
     return parse_evidence_json(path.read_bytes(), path.name)
 
 
-def parse_evidence_json(data: str | bytes, name: str):
+def parse_evidence_json(data: str | bytes, name: str, *, parse_float=float):
     def unique_fields(pairs):
         fields = {}
         for key, value in pairs:
@@ -159,7 +159,7 @@ def parse_evidence_json(data: str | bytes, name: str):
             fields[key] = value
         return fields
 
-    return json.loads(data, object_pairs_hook=unique_fields)
+    return json.loads(data, object_pairs_hook=unique_fields, parse_float=parse_float)
 
 
 class CalibrationSet(BaseModel):

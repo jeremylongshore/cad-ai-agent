@@ -73,7 +73,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | [Regenerate linked linear, aligned, angular, radius and diameter dimensions](#check-dimensions-before-an-edit) | Ordinate, nested and cross-layout dimension updates |
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
 | [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) · [Save a drawing set](#save-and-reissue-a-drawing-set) · [Issue a host revision with its references](#issue-a-referenced-sheet) | Editing externally owned entities through the host |
-| Compliance screening (ADA, IBC 2021, residential) | |
+| Compliance screening (ADA, IBC 2021, residential) and [reviewed PDF project limits](#check-a-measured-quantity-against-project-rules) | Regulatory sign-off |
 | [Preview title-block rows](#preview-a-title-block-revision) and [issue an approved ISSUE_BOX or text grid row in the browser, desktop or CLI](#issue-an-approved-title-block-row) | Native writes to other templates and ACAD_TABLE entities |
 | Health reports + quality metrics | |
 | Automated quantity takeoff | |
@@ -579,6 +579,44 @@ Version 1 records SHA-256 hashes of the original PDF, full calibration and saved
 measurement. Even reformatting either input JSON file changes its hash. A mismatch
 returns exit code 2. This check establishes consistency with the supplied files.
 It cannot authenticate their author or confirm the accuracy of the chosen scale.
+
+### Check a measured quantity against project rules
+
+A reviewer can compare a verified PDF length, routed length or net area with a
+project limit. Try the [example rules](tests/fixtures/pdf_review/project-rules.json)
+from the repository root. They use a fictional specification and assign the
+exact [issued trace](tests/fixtures/pdf_review/issued-area.json) to the ground
+floor. The slab has 40 × 30 − 6 × 10 − 4 × 5 = **1,120 ft²** remaining.
+It meets the example minimum exactly.
+
+```bash
+cad-analyze review-pdf-measurement tests/fixtures/pdf_review/issued-area.json \
+  --source src/cad_dxf_agent/examples/slab/slab.pdf \
+  --calibration tests/fixtures/pdf_review/issued-calibration.json \
+  --rules tests/fixtures/pdf_review/project-rules.json --export-evidence findings.json
+```
+
+Repeat with `--check-evidence findings.json` in place of `--export-evidence findings.json`.
+The CLI recalculates the measurement and every finding from the supplied files.
+Exit code 0 means the calculation or replay succeeded. Read each finding for
+the outcome. Invalid files, changed findings and a changed rules file during
+replay return 2. Keep the original rule file with each review.
+
+To check your own trace, copy the example rules. Set `measurement_sha256` to
+the SHA-256 of your saved measurement JSON and confirm its `level`. Use one
+entry per rule ID. Record the specification, section, version, reviewer,
+applicable levels and absolute tolerance. Set the operation to `pdf.length`,
+`pdf.path_length` or `pdf.net_area` and use the measurement’s exact unit.
+Set `review_status` to `reviewed` only after review. The CLI cannot authenticate
+a reviewer or infer the level from the sheet.
+
+- `pass` and `fail` compare the measured value to the minimum minus tolerance
+  or the maximum plus tolerance. Equality passes.
+- `not_applicable` means the identified level falls outside the rule’s scope.
+- `needs_review` flags missing review details, a different trace, incompatible
+  units, incomplete coverage or a regulatory provision. Rules with
+  `basis` set to `regulatory` can record a jurisdiction and section but always
+  require qualified review. This workflow provides no regulatory sign-off.
 
 ### Review a saved PDF measurement
 
