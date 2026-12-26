@@ -89,7 +89,10 @@ run `TARGET=workstation npx playwright test -c playwright.bim.config.js`.
 Reopen the review with the installed `ifc-review` command. Check both source
 jumps, 0.016 m³, retained exception, independent BCF selection and a changed
 note. Exercise both the repeated plant IDs and the incomplete sleeve scope.
-Record elapsed time and peak memory with the source hashes.
+Record elapsed time and peak memory with the source hashes. Run
+`ifc-review --resume ifc-review.json --verify-bcf coordination.bcf` with
+both originals in the recorded order. Compare the verified JSON with the
+download. Change a viewpoint and confirm no output file appears.
 
 For IFC4 inventory, run `python -m pytest -k "ifc or bcf" --no-cov` with the
 installed BIM extra. Compare both plant fixtures in `tests/fixtures/ifc` with

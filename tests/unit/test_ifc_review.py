@@ -6,11 +6,12 @@ from pathlib import Path
 import pytest
 
 from cad_dxf_agent.bim import inventory_worker
-from cad_dxf_agent.bim.bcf import verify_bcf
+from cad_dxf_agent.bim.bcf import bcf_members, verify_bcf
 from cad_dxf_agent.bim.federation import IDENTITY, federate
 from cad_dxf_agent.bim.review import Decision, Review, replay
-from cad_dxf_agent.bim.solids import check_solids
+from cad_dxf_agent.bim.solids import Policy, check_solids
 from cad_dxf_agent.cli.analyze import main
+from cad_dxf_agent.cli.packet import publish_packet
 
 SAMPLES = Path(inventory_worker.__file__).parent / "examples"
 BEAM, DUCT = SAMPLES / "beam.ifc", SAMPLES / "duct.ifc"
@@ -21,7 +22,15 @@ def report():
     pytest.importorskip("ifcopenshell")
     pytest.importorskip("OCP")
     frame = federate(BEAM, DUCT, transform=IDENTITY)
-    return check_solids(BEAM, DUCT, transform=IDENTITY, confirmation=frame.alignment_id)
+    return check_solids(
+        BEAM,
+        DUCT,
+        transform=IDENTITY,
+        confirmation=frame.alignment_id,
+        policy=Policy(
+            clearance_m=0.025, touch_policy="allow", classes=("IfcBeam", "IfcDuctSegment")
+        ),
+    )
 
 
 def test_ifc_review_shared_frame_cli_history_replay_and_bcf(tmp_path, report):
@@ -40,8 +49,41 @@ def test_ifc_review_shared_frame_cli_history_replay_and_bcf(tmp_path, report):
     bcf = tmp_path / "issues.bcf"
     assert main([*args, str(second), "--output", str(bcf)]) == 0
     verify_bcf(bcf, report)
+    checked = tmp_path / "verified.json"
+    assert main([*args, str(second), "--verify-bcf", str(bcf), "--output", str(checked)]) == 0
+    assert checked.read_bytes() == second.read_bytes()
     assert main([*args, str(second), "--output", str(first)]) == 2
     assert first.read_bytes() == original
+
+
+def test_ifc_review_no_publication_on_bcf_mismatch(tmp_path, report, monkeypatch, capsys):
+    # Hold the native result fixed to isolate the recipient's archive checks.
+    monkeypatch.setattr("cad_dxf_agent.bim.review.check_solids", lambda *a, **kw: report)
+    saved = tmp_path / "saved.json"
+    saved.write_text(Review.create(report).model_dump_json(), encoding="utf-8")
+    args = ["ifc-review", str(BEAM), str(DUCT), "--resume", str(saved), "--verify-bcf"]
+    destination = tmp_path / "verified.json"
+    wrong_policy = report.model_copy(update={"policy": Policy()})
+    changed = bcf_members(report)
+    view = next(name for name in changed if name.endswith(".bcfv"))
+    changed[view] += b" "
+    for name, payload in (("policy.bcf", bcf_members(wrong_policy)), ("view.bcfzip", changed)):
+        issued = tmp_path / name
+        publish_packet(issued, payload)
+        original = issued.read_bytes()
+        assert main([*args, str(issued), "--output", str(destination)]) == 2
+        assert not destination.exists()
+        assert issued.read_bytes() == original
+        captured = capsys.readouterr()
+        assert captured.out == "" and "BCF" in captured.err
+
+
+def test_ifc_review_cannot_verify_and_export_bcf_together(tmp_path, capsys):
+    target = tmp_path / "new.bcfzip"
+    args = ["ifc-review", "a.ifc", "b.ifc", "--resume", "saved.json", "--verify-bcf", "in.bcf"]
+    assert main([*args, "--output", str(target)]) == 2
+    assert "BCF verification or BCF export" in capsys.readouterr().err
+    assert not target.exists()
 
 
 def test_ifc_review_recomputes_measurements_and_rejects_replaced_model(tmp_path, report):

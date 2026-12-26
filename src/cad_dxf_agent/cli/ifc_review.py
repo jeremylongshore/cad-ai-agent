@@ -12,6 +12,9 @@ def add_review_command(sub):
     cmd.add_argument("reference", type=Path)
     cmd.add_argument("moving", type=Path)
     cmd.add_argument("--resume", type=Path, required=True, help="Confirmed check or review JSON")
+    cmd.add_argument(
+        "--verify-bcf", type=Path, help="Check the issued BCF against the replayed review"
+    )
     cmd.add_argument("--pair", help="Full measured violation pair_id")
     cmd.add_argument("--decision", choices=("follow_up", "accept", "reopen"))
     cmd.add_argument("--reviewer")
@@ -21,8 +24,8 @@ def add_review_command(sub):
 
 
 def run_review(args: Namespace) -> int:
-    from ..bim.bcf import bcf_members
-    from ..bim.review import Decision, replay
+    from ..bim.bcf import bcf_members, verify_bcf
+    from ..bim.review import Decision, Review, replay
     from .packet import publish_packet
 
     try:
@@ -34,14 +37,21 @@ def run_review(args: Namespace) -> int:
                 pair_id=args.pair, action=args.decision, reviewer=args.reviewer, note=args.note
             )
         if args.output and args.output.suffix.lower() in {".bcf", ".bcfzip"}:
+            if args.verify_bcf:
+                raise ValueError("Choose BCF verification or BCF export, not both")
             if decision:
                 raise ValueError("Save decisions as review JSON before exporting BCF")
             review = replay(args.reference, args.moving, args.resume)
             publish_packet(args.output, bcf_members(review.report), directories=True)
             return 0
-        return publish_ifc(
-            args.output, lambda: replay(args.reference, args.moving, args.resume, decision)
-        )
+
+        def checked_review() -> Review:
+            result = replay(args.reference, args.moving, args.resume, decision)
+            if args.verify_bcf:
+                verify_bcf(args.verify_bcf, result.report)
+            return result
+
+        return publish_ifc(args.output, checked_review)
     except (ValueError, OSError) as exc:
         print(f"cad-analyze: {exc}", file=sys.stderr)
         return 2
