@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "currency": "USD",
+  "region": "Fictional office example",
+  "prices": [
+    {"code": "FIN", "scope": "Floor finish", "unit": "sq_ft", "currency": "USD", "rate": "2.00", "effective": "2026-01-01", "source": "Synthetic finish allowance"},
+    {"code": "EXT", "scope": "Existing perimeter included", "unit": "ft", "currency": "USD", "rate": "0.00", "effective": "2026-01-01", "source": "Synthetic inclusion"},
+    {"code": "PART", "scope": "Interior partitions", "unit": "m", "currency": "USD", "rate": "52.50", "effective": "2026-01-01", "expires": "2026-06-30", "source": "Synthetic first-half quote"},
+    {"code": "PART", "scope": "Interior partitions", "unit": "m", "currency": "USD", "rate": "55.00", "effective": "2026-07-01", "expires": "2026-12-31", "source": "Synthetic second-half quote"},
+    {"code": "SOCKET", "scope": "Outlet assembly", "unit": "ea", "currency": "USD", "rate": "40.00", "effective": "2026-01-01", "source": "Synthetic outlet quote"}
+  ]
+}

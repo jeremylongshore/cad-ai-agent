@@ -108,6 +108,17 @@ The CLI takes an explicit root or archive. `core/xref_package.py` stages the rea
 
 The authenticated `/api/xrefs` route accepts only a staged archive and runs the same resolver in a disposable worker. See `ReferenceCheck.jsx` for the review controls. Run `python -m pytest tests/unit/test_xrefs.py tests/web/test_xrefs.py` and replay [the seeded checks](tests/fixtures/revision/README.md#check-a-relocated-drawing-set). For placed paths, `core/xref_geometry.py` visits the graph during resolution. `core/xref_paths.py` measures native XYZ lengths independently of the sampled XY display in `ReferenceGeometry.jsx`. Keep source handles scoped to their drawing and placement. Use `cad-analyze xrefs` with `--geometry` or `--compare-archive` and replay the download with `--verify`. Single-file editing and takeoff remain separate.
 
+## Reviewed DXF pricing
+
+[Price a schedule](README.md#price-reviewed-dxf-quantities) with `cli/price_takeoff.py`.
+The CLI verifies both DXFs with `verified_source_drawings` before passing the review
+to `core/priced_takeoff.py`. The v1 book, explicit mapping and date lookup live in
+`core/price_book.py`. Preserve separate measurements, reviewer corrections, monetary
+allowances and unpriced rows. Use the same rate date and percentages on replay.
+Run `python -m pytest -k "takeoff or price or workbook or rfi" --no-cov`.
+Use [the fictional office prices](tests/fixtures/revision/pricing/office-book.json)
+for tests. Keep real quotes out of the repository.
+
 ## Quantity ZIP integrity
 
 `core/packet_manifest.py` defines the v1 inventory. `cli/packet.py` checks the archive before replay and publishes with an exclusive link. Keep the browser PDF reader in `web/frontend/src/lib/pdfChangePacket.js` aligned with the canonical UTF-8 JSON, sorted keys and members, compact separators and one final LF. DXF receipts use the Python reader. Check `python -m pytest tests/unit/test_packet_manifest.py tests/unit/test_pdf_quantity_change.py -k manifest` and the seeded DXF recipient and PDF slab Playwright journeys. [Handoff commands](README.md#check-every-file-in-a-quantity-packet)

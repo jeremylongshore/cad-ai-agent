@@ -184,6 +184,13 @@ For floor-area changes, verify offsetting gains and losses on separate elevation
 
 For quantity source views, check a real highlighted handle on each original and an added symbol with no before-side evidence. Exercise zoom and a render retry while a draft correction is open.
 
+For [DXF pricing](README.md#price-reviewed-dxf-quantities), replay the office example
+with the installed CLI from both the JSON and a verified quantity ZIP. Compare all
+four row IDs, the 6.096 m conversion, the explicit zero and the USD 360.04 increase.
+Check the June and July rate boundary, expired rates and an open RFI. A changed
+spreadsheet or one-cent edit must fail verification. Confirm both source hashes
+and the original estimate after an attempted overwrite.
+
 For schedule lookup and CSV changes, use the 32-circuit pair in tests/fixtures/revision/review_queue. Find Circuit 32 using its PDF row-ID prefix while a review filter is active. Open, reopen and correct the row. Check its history and six recorded minutes, then reconcile the complete 32-row library CSV against the returned packet, recipient CSV and installed CLI.
 
 For a DXF packet recipient, open the seeded sender-v13.zip from Documents on a fresh workstation. Reject a changed spreadsheet, inspect both originals, append a four-minute RFI to the sender’s two-minute correction, and verify the downloaded CSV and ZIP with the installed CLI. Reopen the returned ZIP on a phone with the office drawing active.

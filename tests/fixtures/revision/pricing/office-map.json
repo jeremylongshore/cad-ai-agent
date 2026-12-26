@@ -1,0 +1,30 @@
+{
+  "version": 1,
+  "schedule_sha256": "3110f154987937aa2b480ae0f8e5b606a91dbb064bb4b1e61dfdad6c306ce333",
+  "rows": [
+    {
+      "row_id": "9c3d1279d665a52b1f4425b785d50277e9791e60e7eb775b0a5431ba5ef74215",
+      "scope": "Enclosed area at elevation 0 ft",
+      "unit": "sq_ft",
+      "code": "FIN"
+    },
+    {
+      "row_id": "883d50af15e94aa397b0984f4e14d62ce78d1a037a3e1adaf923470ccb2387d6",
+      "scope": "EXTERIOR",
+      "unit": "ft",
+      "code": "EXT"
+    },
+    {
+      "row_id": "9581978c280f6b70bafb2e5c293671c1c23887f8245aca01304e9a58fddd9d63",
+      "scope": "PARTITIONS",
+      "unit": "ft",
+      "code": "PART"
+    },
+    {
+      "row_id": "f46d1776ccd426910860cf4daf65e1fab2c5d33d3129ed881ac1e2c757ba9241",
+      "scope": "OUTLET",
+      "unit": "ea",
+      "code": "SOCKET"
+    }
+  ]
+}

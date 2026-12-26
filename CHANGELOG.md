@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Price reviewed DXF quantities offline with `cad-analyze price-takeoff`. Use a dated local price book and a schedule-specific map, inspect unpriced rows and replay the JSON estimate against the original drawings or a quantity ZIP.
+
 - Review IFC4 models in the optional BIM workstation. Inspect source elements, confirm placement, check solids, record decisions and reopen the review with `cad-analyze ifc-review`. Export verified BCF viewpoints for unambiguous issues.
 
 - Set a USD ceiling for one Chat Completions edit across retries and validation corrections. The workstation shows the amount reserved or accounted for under the configured token rates. The endpoint must enforce the billable input limit.
