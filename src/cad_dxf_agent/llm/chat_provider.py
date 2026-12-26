@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from ..models.ops_schema import ChangeSet, OpType
 from ..models.trace_schema import PlannerTokenUsage, PlannerTrace
 from ..settings import settings
+from .cost import EditBudget, dollars, job_cost
 from .errors import PlannerOutputBudgetError, PlannerTimeoutError
 from .prompt_templates import SYSTEM_PROMPT, format_planner_prompt
 from .providers import PlannerProvider
@@ -155,6 +156,11 @@ class ChatCompletionsProvider(PlannerProvider):
             if limit == 0:
                 raise PlannerOutputBudgetError()
             max_tokens = min(max_tokens, limit)
+        budget = job_cost.get()
+        if budget is None and settings.llm_cost_policy:
+            budget = EditBudget(settings.llm_cost_policy)
+        if budget:
+            max_tokens = budget.reserve(max_tokens)
         payload = {
             "model": settings.llm_model,
             "messages": messages,
@@ -193,6 +199,8 @@ class ChatCompletionsProvider(PlannerProvider):
             try:
                 body = response.json()
                 if isinstance(body, dict):
+                    if budget:
+                        budget.settle(body.get("usage"), max_tokens)
                     usage.record(body.get("usage"))
                 reply = _Reply.model_validate(body)
                 choice = reply.choices[0]
@@ -205,6 +213,9 @@ class ChatCompletionsProvider(PlannerProvider):
                 "Chat endpoint unreachable. Check CAD_LLM_BASE_URL and the model server."
             ) from None
         finally:
+            if budget:
+                usage.cost_limit_usd = dollars(budget.policy.limit)
+                usage.cost_upper_bound_usd = dollars(budget.charged)
             logger.info("Chat planner token usage %s", usage.model_dump_json())
         if remaining is not None and isinstance(reply.usage, dict):
             spent = reply.usage.get("completion_tokens")
@@ -212,6 +223,8 @@ class ChatCompletionsProvider(PlannerProvider):
                 remaining_job_tokens.set(max(0, remaining - spent))
         if choice.finish_reason == "length" and remaining_job_tokens.get() == 0:
             raise PlannerOutputBudgetError()
+        if choice.finish_reason == "length" and budget:
+            budget.affordable_output()
         if choice.finish_reason != "stop" or choice.message.refusal or not choice.message.content:
             raise ValueError(
                 "Chat endpoint returned no complete proposal. Check the request and token limit."

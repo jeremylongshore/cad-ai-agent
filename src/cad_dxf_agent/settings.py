@@ -8,6 +8,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from .llm.cost import CostPolicy
+
 load_dotenv()
 
 logger = logging.getLogger(__name__)
@@ -68,6 +70,7 @@ class Settings:
         self.llm_top_k: int | None = int(v) if (v := os.getenv("CAD_LLM_TOP_K")) else None
         self.llm_max_output_tokens: int = int(os.getenv("CAD_LLM_MAX_OUTPUT_TOKENS", "4096"))
 
+        self.llm_cost_policy = CostPolicy.from_env()
         limit = os.getenv("CAD_LLM_JOB_OUTPUT_TOKENS")
         self.llm_job_output_tokens: int | None = int(limit) if limit else None
         if self.llm_job_output_tokens is not None and self.llm_job_output_tokens < 0:

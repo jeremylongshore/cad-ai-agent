@@ -324,3 +324,62 @@ def test_refusal_invalidates_previous_proposal_without_calling_planner(
         assert body["validation"]["is_valid"] is False
     assert session.changeset is None and session.edit_plan is None
     assert session.edited_path is None and session.original_path.read_bytes() == before
+
+
+@pytest.mark.web
+@pytest.mark.parametrize("route", ["/api/plan", "/api/v2/prompt"])
+@pytest.mark.parametrize("failure", ["zero", "insufficient", "breach"])
+def test_cost_limit_blocks_and_recovers_without_pending_edit(
+    client, upload_dxf, monkeypatch, route, failure
+):
+    import httpx
+
+    from cad_dxf_agent.llm.cost import CostPolicy
+    from cad_dxf_agent.settings import settings
+
+    sid = {"session_id": upload_dxf[0]}
+    request = {**sid, "prompt": "Move the first line east"}
+    client.post(route, json=request).raise_for_status()
+    monkeypatch.setattr(settings, "llm_provider", "chat-completions")
+    monkeypatch.setattr(settings, "llm_base_url", "http://127.0.0.1:11434/v1")
+    monkeypatch.setattr(settings, "llm_model", "fixture")
+    monkeypatch.setattr(settings, "llm_api_key", "private-test-key")
+    monkeypatch.setenv("CAD_LLM_JOB_MAX_USD", "0")
+    zero = CostPolicy.from_env()
+    monkeypatch.setenv("CAD_LLM_JOB_MAX_USD", "0.000110")
+    monkeypatch.setenv("CAD_LLM_ENDPOINT_MAX_INPUT_TOKENS", "100")
+    monkeypatch.setenv("CAD_LLM_INPUT_USD_PER_MILLION", "1")
+    monkeypatch.setenv("CAD_LLM_OUTPUT_USD_PER_MILLION", "2")
+    policy = CostPolicy.from_env()
+    monkeypatch.setenv("CAD_LLM_JOB_MAX_USD", "0.000101")
+    insufficient = CostPolicy.from_env()
+    policies = {"zero": zero, "insufficient": insufficient, "breach": policy}
+    monkeypatch.setattr(settings, "llm_cost_policy", policies[failure])
+    calls = []
+
+    def completion(*args, **kwargs):
+        calls.append(kwargs["json"]["max_tokens"])
+        tokens = 101 if failure == "breach" and len(calls) == 1 else 30
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"finish_reason": "stop", "message": {"content": '{"operations":[]}'}}],
+                "usage": {"prompt_tokens": tokens, "completion_tokens": 4},
+            },
+        )
+
+    monkeypatch.setattr(httpx, "post", completion)
+    failed = client.post(route, json=request)
+    assert failed.status_code == (502 if failure == "breach" else 422)
+    assert "private-test-key" not in failed.text
+    assert calls == ([5] if failure == "breach" else [])
+    assert client.post("/api/apply", json=sid).status_code == 400
+    monkeypatch.setattr(settings, "llm_cost_policy", policy)
+    fresh = client.post(route, json=request)
+    fresh.raise_for_status()
+    assert "private-test-key" not in fresh.text
+    result = fresh.json()
+    usage = result.get("audit", result)["token_usage"]
+    assert usage["cost_upper_bound_usd"] == "0.000038"
+    assert usage["cost_limit_usd"] == "0.00011"
+    assert calls == ([5, 5] if failure == "breach" else [5])

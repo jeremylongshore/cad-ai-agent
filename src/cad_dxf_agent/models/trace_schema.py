@@ -36,6 +36,8 @@ class PlannerTokenUsage(BaseModel):
     input_reports: int = 0
     output_tokens: int | None = None
     output_reports: int = 0
+    cost_upper_bound_usd: str | None = None
+    cost_limit_usd: str | None = None
 
     def record(self, usage: object) -> None:
         if not isinstance(usage, dict):

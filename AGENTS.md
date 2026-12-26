@@ -228,6 +228,8 @@ For named label edits, replay a proposal that accurately describes the wrong nat
 
 For model usage receipts, compare each counter to the provider replies across retries and validation corrections. Exercise partial counts and an explicitly reported zero, then open a fresh edit and verify its counters start over. Reopen an approved browser download and verify the changed handle. [Planner settings](README.md#plan-edits-with-a-local-model)
 
+For chat cost limits, use the synthetic rates in [planner settings](README.md#plan-edits-with-a-local-model). Check the first output allowance, missing counts, a retry, a correction, and a provider exceeding its ceiling. Compare the upper bound and limit on both routes and in the workstation. Use a loopback fixture and confirm a zero limit still permits a direct handle edit.
+
 For chat budget changes, inspect the requested output limit on a retry and validation correction. Check both browser planning routes report exhaustion, clear the pending edit, and accept another edit. [Model settings](README.md#plan-edits-with-a-local-model)
 
 For revision overlay changes, reopen the exported DXF and inspect the change layers. Verify both endpoints of a sloped line, a moved entity’s displacement in world coordinates, and block references with same-name definitions in the two drawings.

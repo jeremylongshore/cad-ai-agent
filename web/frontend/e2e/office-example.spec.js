@@ -92,12 +92,13 @@ test('an edit receipt keeps partial and missing token counts on its own chat mes
     expect(proposal.response_type).toBe('plan_only');
     proposal.audit.token_usage = {
       requests: 2, input_tokens: 0, input_reports: 1, output_tokens: null, output_reports: 0,
+      cost_upper_bound_usd: '0.012345678901', cost_limit_usd: '0.05',
     };
     await route.fulfill({response, json: proposal});
   }, { times: 1 });
   await input.fill(prompt);
   await input.press('Enter');
-  const receipt = '2 model requests · 0 input tokens (1 of 2 requests reported) · output tokens unreported';
+  const receipt = '2 model requests · 0 input tokens (1 of 2 requests reported) · output tokens unreported · At most $0.012345678901 of $0.05 USD';
   await expect(page.getByText(receipt)).toBeVisible();
   const next = page.waitForResponse(r => r.url().endsWith('/api/v2/prompt'));
   await input.fill(prompt);
