@@ -103,6 +103,9 @@ For native revision tables, inspect A-301 handle 34 in both native DXFs under
 browser snapshot and comparison. Verify both reports with the installed CLI and the
 original DXFs. Expect one changed cell, one cleared cell, four filled cells and three
 merged positions for review. Reject a changed report, stale source and resized table.
+Check the actual locked Revisions layer, 17 checked cells and a stale MTEXT 3C at
+R3C3 with unchanged embedded values. Replay both archived v1 reports. Check one
+cached text mismatch and an unsupported nested transform separately.
 
 ## Working on a module
 

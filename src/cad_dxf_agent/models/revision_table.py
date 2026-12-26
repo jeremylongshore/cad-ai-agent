@@ -80,9 +80,61 @@ class NativeCell(Record):
         return f"[{self.kind}]" + (f" {self.value}" if self.value else "")
 
 
+class TextMismatch(Record):
+    row: int = Field(ge=1, le=MAX_NATIVE_CELLS)
+    column: int = Field(ge=1, le=MAX_NATIVE_CELLS)
+    expected: str = Field(max_length=65536)
+    found: list[str] = Field(max_length=MAX_NATIVE_CELLS)
+    sources: list[str] = Field(max_length=MAX_NATIVE_CELLS)
+
+    @model_validator(mode="after")
+    def paired(self):
+        if len(self.found) != len(self.sources):
+            raise ValueError("Each observed label requires a source.")
+        return self
+
+    @property
+    def label(self) -> str:
+        observed = ", ".join(
+            f"{value!r} ({source})" for value, source in zip(self.found, self.sources, strict=True)
+        )
+        location = f"R{self.row}C{self.column}"
+        return f"{location} · expected {self.expected!r} · found {observed or 'no text'}"
+
+
+class TextCheck(Record):
+    checked: int = Field(ge=0, le=MAX_NATIVE_CELLS)
+    mismatches: list[TextMismatch] = Field(max_length=MAX_NATIVE_CELLS)
+    warnings: list[str] = Field(max_length=32)
+
+
+class NativeGraphics(Record):
+    layer: str
+    locked: bool | None
+    warnings: list[str] = Field(max_length=32)
+    block: TextCheck
+    proxy: TextCheck | None
+
+    def lines(self):
+        yield f"Layer {self.layer or '(unknown)'}" + (" · locked" if self.locked else "")
+        yield from self.warnings
+        for label, check in (("Block", self.block), ("Proxy", self.proxy)):
+            if check is None:
+                continue
+            if check.checked:
+                count = len(check.mismatches)
+                cells = "cell" if check.checked == 1 else "cells"
+                noun = "difference" if count == 1 else "differences"
+                yield f"{label} · {check.checked} {cells} checked · {count} {noun}"
+            else:
+                yield f"{label} · text unchecked"
+            yield from check.warnings
+            for diff in check.mismatches:
+                yield diff.label
+
+
 class NativeTable(Record):
     kind: Literal["native-table"] = "native-table"
-    version: Literal[1] = 1
     source_sha256: Digest
     layout: Name
     target: Name
@@ -108,6 +160,15 @@ class NativeTable(Record):
         return len(self.rows), len(self.rows[0])
 
 
+class NativeTableV1(NativeTable):
+    version: Literal[1] = 1
+
+
+class NativeTableV2(NativeTable):
+    version: Literal[2] = 2
+    graphics: NativeGraphics
+
+
 NativeAction = Literal["filled", "cleared", "changed", "review"]
 
 
@@ -121,7 +182,6 @@ class NativeChange(Record):
 
 class NativeComparison(Record):
     kind: Literal["native-table-comparison"] = "native-table-comparison"
-    version: Literal[1] = 1
     layout: Name
     target: Name
     original_sha256: Digest
@@ -130,8 +190,18 @@ class NativeComparison(Record):
     changes: list[NativeChange]
 
 
+class NativeComparisonV1(NativeComparison):
+    version: Literal[1] = 1
+
+
+class NativeComparisonV2(NativeComparison):
+    version: Literal[2] = 2
+    original_graphics: NativeGraphics
+    graphics: NativeGraphics
+
+
 class Table(Record):
-    native: NativeTable | None = None
+    native: NativeTableV2 | None = None
     layout: str
     target: str
     kind: Kind

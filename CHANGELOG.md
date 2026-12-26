@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Native revision table review now checks the actual table layer, drawing
+  block labels and supported cached text. Find missing, duplicated and
+  conflicting labels by cell address in the desktop, browser and CLI.
+  Version 2 reports include the checks. Version 1 reports still replay.
+
 - Inspect native ACAD_TABLE cells in the desktop, browser and CLI. Compare
   two revisions by cell address in the browser or CLI, then verify the saved
   comparison against both DXFs. Native tables remain read-only.

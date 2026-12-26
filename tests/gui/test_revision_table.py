@@ -165,6 +165,9 @@ def test_native_grid_is_read_only_and_separate_from_issue_controls(qapp):
         dialog.tables.setCurrentIndex(index)
         grid = dialog.native_grid
         assert grid.isVisible() and not dialog.editor.isVisible()
+        assert dialog.graphics.isVisible()
+        assert "Layer Revisions · locked" in dialog.graphics.toPlainText()
+        assert "17 cells checked" in dialog.graphics.toPlainText()
         assert grid.editTriggers() == QAbstractItemView.EditTrigger.NoEditTriggers
         assert (grid.rowCount(), grid.columnCount()) == (5, 4)
         assert grid.item(0, 1).text() == "[merged]"
@@ -173,6 +176,7 @@ def test_native_grid_is_read_only_and_separate_from_issue_controls(qapp):
         assert not dialog.review.isEnabled() and not dialog.issue.isEnabled()
         dialog.tables.setCurrentIndex(0)
         assert not grid.isVisible() and dialog.editor.isVisible()
+        assert not dialog.graphics.isVisible() and not dialog.graphics.toPlainText()
         assert not dialog.issue.isEnabled()
     finally:
         dialog.close()

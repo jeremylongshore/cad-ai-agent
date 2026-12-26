@@ -1,0 +1,131 @@
+{
+  "kind": "native-table-comparison",
+  "version": 1,
+  "layout": "A-301",
+  "target": "34",
+  "original_sha256": "409e5789f69fe291967f67a5a2500b5994866329064d756df0d0de8de68b6b99",
+  "source_sha256": "0aa5f84865f6b96c20deb56dde9781a2a47d7461ab62df2aadf5f49175a26e16",
+  "shape": [
+    5,
+    4
+  ],
+  "changes": [
+    {
+      "row": 1,
+      "column": 2,
+      "action": "review",
+      "before": {
+        "kind": "merged",
+        "value": ""
+      },
+      "after": {
+        "kind": "merged",
+        "value": ""
+      }
+    },
+    {
+      "row": 1,
+      "column": 3,
+      "action": "review",
+      "before": {
+        "kind": "merged",
+        "value": ""
+      },
+      "after": {
+        "kind": "merged",
+        "value": ""
+      }
+    },
+    {
+      "row": 1,
+      "column": 4,
+      "action": "review",
+      "before": {
+        "kind": "merged",
+        "value": ""
+      },
+      "after": {
+        "kind": "merged",
+        "value": ""
+      }
+    },
+    {
+      "row": 3,
+      "column": 3,
+      "action": "changed",
+      "before": {
+        "kind": "text",
+        "value": "Issued for review"
+      },
+      "after": {
+        "kind": "text",
+        "value": "Issued for bid"
+      }
+    },
+    {
+      "row": 4,
+      "column": 4,
+      "action": "cleared",
+      "before": {
+        "kind": "text",
+        "value": "KP"
+      },
+      "after": {
+        "kind": "blank",
+        "value": ""
+      }
+    },
+    {
+      "row": 5,
+      "column": 1,
+      "action": "filled",
+      "before": {
+        "kind": "blank",
+        "value": ""
+      },
+      "after": {
+        "kind": "text",
+        "value": "C"
+      }
+    },
+    {
+      "row": 5,
+      "column": 2,
+      "action": "filled",
+      "before": {
+        "kind": "blank",
+        "value": ""
+      },
+      "after": {
+        "kind": "text",
+        "value": "2026-12-26"
+      }
+    },
+    {
+      "row": 5,
+      "column": 3,
+      "action": "filled",
+      "before": {
+        "kind": "blank",
+        "value": ""
+      },
+      "after": {
+        "kind": "text",
+        "value": "Valve relocated"
+      }
+    },
+    {
+      "row": 5,
+      "column": 4,
+      "action": "filled",
+      "before": {
+        "kind": "blank",
+        "value": ""
+      },
+      "after": {
+        "kind": "text",
+        "value": "TH"
+      }
+    }
+  ]
+}

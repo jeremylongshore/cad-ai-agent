@@ -294,6 +294,14 @@ def test_native_comparison_binds_active_source_and_table(client):
     comparison = client.post(URL, json=body).json()
     assert comparison["source_sha256"] == sha256(data).hexdigest()
     assert comparison["original_sha256"] == prior.source_sha256
+    assert comparison["version"] == 2
+    assert comparison["graphics"] == current["native"]["graphics"]
+    assert comparison["original_graphics"]["locked"]
+    assert comparison["original_graphics"]["block"]["checked"] == 17
+    previous = before.with_name("native-v1.json").read_text()
+    legacy = {**body, "baseline": {**baseline, "snapshot": previous}}
+    replay = client.post(URL, json=legacy).json()
+    assert replay["version"] == 1 and "graphics" not in replay
     assert [(c["row"], c["column"], c["action"]) for c in comparison["changes"]] == [
         (1, 2, "review"),
         (1, 3, "review"),

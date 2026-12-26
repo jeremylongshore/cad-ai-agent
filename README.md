@@ -2316,6 +2316,25 @@ cad-analyze revision-table "$samples/native-issued.dxf" --verify native-table.js
 cad-analyze revision-table "$samples/native-revised.dxf" --original "$samples/native-issued.dxf" --verify native-comparison.json
 ```
 
+**Check the graphics before relying on the history.** A DXF can store different text in
+the cell, the drawing block and a cached display called a proxy. The current drawing
+report gives the table layer and its lock state. For each supported representation,
+it compares the stored text at each cell position with the embedded value. A difference
+identifies the row, column, expected value and observed text. Block labels include
+their MTEXT handles. Cached labels include their byte offsets in the proxy.
+
+On A-301, look for locked layer `Revisions` and 17 cells checked in the block.
+Changing just MTEXT handle `3C` to “Withdrawn” leaves the cell history unchanged,
+but the graphics check identifies R3C3. Resolve differences in the authoring CAD
+application before issuing a revision. A matching text anchor cannot establish font
+appearance, clipping, viewport visibility, plotted output or linked data freshness.
+Rotated tables, nested proxy transforms and incomplete records can leave a check
+unavailable. Review any warnings even when the difference count is zero.
+
+Version 2 snapshots and comparisons include these checks. Version 1 reports still
+verify against the original drawings. Loading an older snapshot compares embedded
+values only. Save a new snapshot from the earlier drawing to include its graphics.
+
 Rows and columns start at 1. R3C3 changes from “Issued for review” to “Issued for bid”,
 R4C4 loses its initials and row 5 gains four values. Three merged positions need
 manual review. The comparison matches by address and requires the same layout, handle
