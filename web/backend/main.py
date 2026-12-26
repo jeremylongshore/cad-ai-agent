@@ -96,6 +96,8 @@ from .auth import (  # noqa: E402
     is_dev_mode,
 )
 from .drawing_sets import original_host, review_saved_set, save_set  # noqa: E402
+from .ifc import Action as IfcAction  # noqa: E402
+from .ifc import coordinate  # noqa: E402
 from .pdf_changes import PdfChangeFiles, compare_uploaded_quantities  # noqa: E402
 from .pdf_workstation import (  # noqa: E402
     PdfAreaRequest,
@@ -505,6 +507,19 @@ async def issue_revision_table(body: IssueRequest, user: dict = Depends(get_user
     except BaseException:
         directory.cleanup()
         raise
+
+
+@app.post("/api/ifc/{action}")
+def ifc_review(
+    action: IfcAction,
+    reference: UploadFile = File(...),
+    moving: UploadFile | None = File(None),
+    saved: UploadFile | None = File(None),
+    options: str | None = Form(None, max_length=16384),
+    user: dict = Depends(get_user),
+) -> Response:
+    """Inspect an IFC model, review two files or replay a saved coordination report."""
+    return coordinate(action, reference, moving, saved, options)
 
 
 @app.post("/api/xrefs", response_model=ReferenceReport | GeometryReport)

@@ -21,7 +21,7 @@ export default [
   },
   js.configs.recommended,
   {
-    files: ['src/**/*.{js,jsx,ts,tsx}', 'e2e/**/*.{js,jsx,ts,tsx}'],
+    files: ['src/**/*.{js,jsx,ts,tsx}', '{e2e,bim-e2e}/**/*.{js,jsx,ts,tsx}'],
     languageOptions: {
       ecmaVersion: 2024,
       sourceType: 'module',
@@ -61,7 +61,7 @@ export default [
     },
   },
   {
-    files: ['playwright.config.js'],
+    files: ['playwright.config.js', 'playwright.bim.config.js'],
     languageOptions: { globals: globals.node },
   },
 ];

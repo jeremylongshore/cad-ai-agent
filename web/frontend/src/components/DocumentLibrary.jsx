@@ -1,3 +1,4 @@
+import IfcCoordination from './IfcCoordination';
 import ReferenceCheck, { SavedSet } from './ReferenceCheck';
 import DxfReviewPacket from './DxfReviewPacket';
 import PdfChanges from './PdfChanges';
@@ -172,6 +173,7 @@ export default function DocumentLibrary({
       </div>
 
       <ReferenceCheck onSetSaved={onSetSaved} />
+      <IfcCoordination />
       <SheetMatches />
       <PdfChanges />
       <DxfReviewPacket />

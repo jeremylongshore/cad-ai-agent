@@ -23,6 +23,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && apt-get purge -y --auto-remove build-essential libjpeg-dev zlib1g-dev libfreetype6-dev \
     && rm -rf /var/lib/apt/lists/*
 
+# Even the no-VTK Open CASCADE wheel links against libGL.
+RUN if [ "$API_REQUIREMENTS" = requirements-bim.txt ]; then \
+        apt-get update && apt-get install -y --no-install-recommends libgl1 \
+        && rm -rf /var/lib/apt/lists/*; \
+    fi
+
 COPY web/backend/ ./web/backend/
 COPY scripts/verify_pillow.py ./scripts/verify_pillow.py
 
@@ -33,6 +39,9 @@ RUN groupadd --system app && useradd --system --gid app --create-home --home-dir
     && chmod -R g+rX,go-w src web scripts
 USER app
 RUN python scripts/verify_pillow.py
+RUN if [ "$API_REQUIREMENTS" = requirements-bim.txt ]; then \
+        python -c "from cad_dxf_agent.bim import solid_worker"; \
+    fi
 
 ENV PORT=8080
 EXPOSE 8080

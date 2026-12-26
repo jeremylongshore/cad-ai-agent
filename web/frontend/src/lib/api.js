@@ -51,7 +51,7 @@ async function request(path, options = {}) {
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
-    const libraryRequest = path.startsWith('/api/quantity-packets/') || path === '/api/pdf/changes' || path.startsWith('/api/xrefs') || path.endsWith('/drawing-set') || path === '/api/sheet-matches' || path.startsWith('/api/documents/quantities') || path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
+    const libraryRequest = path.startsWith('/api/ifc/') || path.startsWith('/api/quantity-packets/') || path === '/api/pdf/changes' || path.startsWith('/api/xrefs') || path.endsWith('/drawing-set') || path === '/api/sheet-matches' || path.startsWith('/api/documents/quantities') || path.split('?')[0] === '/api/documents/compare' || path === '/api/session/reconnect' || /^\/api\/documents\/[^/]+\/load$/.test(path);
     const bundleUnavailable = path.startsWith('/api/revision/download?') && typeof body.detail === 'string' && body.detail.startsWith('No bundle available');
     const missingSession = !bundleUnavailable && !libraryRequest && (res.status === 404 || /not found/i.test(body.detail || ''));
     const detail = Array.isArray(body.detail) ? body.detail.map(item => item.msg).join(' · ') : body.detail?.message || body.detail;
@@ -561,4 +561,18 @@ export async function issueRevisionTable(sessionId, preview, reviewer, run) {
   });
   const { readIssue } = await import('./issuePacket');
   return readIssue(await response.blob(), preview, approval, run);
+}
+
+// Preserve the exact response bytes for replay, including numeric precision.
+export async function coordinateIfc(action, { reference, moving, saved, options }) {
+  const data = new FormData();
+  data.append('reference', reference);
+  if (moving) data.append('moving', moving);
+  if (saved) data.append('saved', saved, 'review.json');
+  if (options !== undefined) data.append('options', JSON.stringify(options));
+  const response = await request('/api/ifc/' + action, {
+    method: 'POST', body: data, _timeout: UPLOAD_TIMEOUT_MS,
+  });
+  const file = new Blob([await response.arrayBuffer()], { type: response.headers.get('content-type') });
+  return { file, data: action === 'bcf' ? null : JSON.parse(await file.text()) };
 }

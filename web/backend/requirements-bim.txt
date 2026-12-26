@@ -1,0 +1,4 @@
+# Optional workstation API with read-only IFC4 inventory and native solid checks.
+-r requirements-pillow.txt
+--only-binary=ifcopenshell,cadquery-ocp-novtk
+.[convert,draw,web,bim-solids]

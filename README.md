@@ -963,28 +963,91 @@ limit withholds the violation count. A failed worker stops publication.
 Each run permits 2,000 selected elements, 2,000 solid candidates and 90 seconds
 for the solid worker in addition to the inventory limits.
 
-### Share IFC4 clashes with a BCF viewer
+### Review IFC4 models in the workstation
 
-After reviewing the alignment, choose a fresh `.bcf` or `.bcfzip` path for a
-BCF XML 2.1 delivery. For the plant pair above, use the same reviewed ID and
-matrix. Run the second command with the unopened delivery and both originals.
+From the checkout, build the optional workstation with the read-only IFC backend.
+The ordinary workstation and base CLI keep their existing dependencies.
 
 ```bash
-cad-analyze ifc-clashes tests/fixtures/ifc/plant-m.ifc tests/fixtures/ifc/plant-mm.ifc \
-  --matrix 0 -1 0 6  1 0 0 -13  0 0 1 -0.5 \
-  --classes IfcBeam IfcDuctSegment --clearance-m 0.05 \
-  --confirm-alignment REVIEWED_ID --output plant.bcf
-cad-analyze ifc-clashes tests/fixtures/ifc/plant-m.ifc tests/fixtures/ifc/plant-mm.ifc \
-  --matrix 0 -1 0 6  1 0 0 -13  0 0 1 -0.5 \
-  --classes IfcBeam IfcDuctSegment --clearance-m 0.05 \
-  --confirm-alignment REVIEWED_ID --verify-bcf plant.bcf
+docker compose -f compose.yaml -f compose.bim.yaml up --build
+```
+
+Open [the workstation](http://localhost:3000) and choose **Documents → Review IFC models**.
+If a drawing is open, select **Info** to reveal Documents.
+A source installation needs `.[bim-solids]` on the API server. Each IFC4 STEP file
+can be up to 32 MiB. The API works on temporary copies. On a shared server the
+models go to that server. Use an authorized host. No model request goes to an LLM.
+The active DXF and library remain unchanged.
+
+1. Choose `src/cad_dxf_agent/bim/examples/beam.ifc` as reference and
+   `duct.ifc` as moving. **Inspect reference inventory** also works with just
+   one model. Search by class, name or GlobalId, check the STEP number, storey
+   and local origin, and download the inventory if needed.
+2. These two examples share local coordinates. Choose **Preview alignment**.
+   For other models, verify their axes and origins or enter the
+   [moving-to-reference matrix](#align-two-ifc4-models-and-screen-their-bounding-boxes).
+   Check the bounds in plan and elevation. They show mesh extents. Only the
+   solid calculation can establish a violation.
+3. Optionally choose both classes to narrow the check. Confirm the placement
+   and choose **Check solids**. The example reports one penetration and
+   0.016 m³ common volume. Inspect the two witnesses and use **Locate moving
+   element** to find D1 in its original inventory.
+4. Choose **Follow up**, **Accept exception** or **Reopen**. Enter a reviewer
+   and reason, then choose **Record decision**. Each decision appends to the
+   selected pair. Measurements and issue counts stay intact. Choose
+   **Download IFC review** before closing or starting another check.
+5. To reopen the JSON, choose both original models in the same order, then
+   **Reopen a check or review → Verify and reopen**. This also imports a
+   confirmed `ifc-clashes` JSON. The API reconstructs the recorded placement,
+   policy, coverage, exclusions and results before accepting a decision or
+   generating BCF. A checksum detects accidental edits to the review. It does
+   not establish who made a decision.
+
+An incomplete check has no violation total. Inspect excluded elements and
+save the JSON. For example, checking `tests/fixtures/ifc/sleeved-beam.ifc`
+with the duct and all classes includes a subtraction feature. Scope the
+check to IfcBeam and IfcDuctSegment to evaluate the open sleeve.
+
+### Replay a coordinator's review from the CLI
+
+Install the [solid backend](#check-ifc4-solids-and-required-clearance).
+Run these commands from the checkout after downloading `ifc-review.json`.
+Use the full pair ID printed by the review in place of `PAIR_ID`.
+
+```bash
+models=src/cad_dxf_agent/bim/examples
+cad-analyze ifc-review "$models/beam.ifc" "$models/duct.ifc" --resume ifc-review.json
+cad-analyze ifc-review "$models/beam.ifc" "$models/duct.ifc" --resume ifc-review.json \
+  --pair PAIR_ID --decision follow_up --reviewer MEP --note "Check duct route" --output returned.json
+```
+
+The decision choices are `follow_up`, `accept` and `reopen`. Use a new output
+path. A review can hold 4,000 decisions within 32 MiB. Share the JSON to
+retain review history and only the original IFCs with authorized recipients.
+
+### Share IFC4 clashes with a BCF viewer
+
+Choose **Download BCF issues** in the workstation or export BCF XML 2.1
+from the same review. The following example uses the bundled beam and duct
+in the shared frame with the default policy. Replace `REVIEWED_ID` with
+`report.alignment_id` from the review.
+
+```bash
+models=src/cad_dxf_agent/bim/examples
+cad-analyze ifc-review "$models/beam.ifc" "$models/duct.ifc" \
+  --resume ifc-review.json --output coordination.bcf
+cad-analyze ifc-clashes "$models/beam.ifc" "$models/duct.ifc" --shared-frame \
+  --confirm-alignment REVIEWED_ID --verify-bcf coordination.bcf
 ```
 
 Load both original IFCs in your viewer and apply the reviewed placement to
 the moving model before opening the topic. The delivery contains no model
 geometry. A BCF viewpoint records a camera and selection in the reference
-frame. It cannot move a model into that frame. Expect one containment
-topic on this pair. Select its viewpoint to locate the beam and duct.
+frame. It cannot move a model into that frame. Expect one beam and duct topic.
+
+The two plant fixtures above deliberately reuse element GlobalIds. Their
+0.08 m³ containment can be reviewed in JSON using both source hashes. BCF
+selection uses GlobalIds alone, so this ambiguous pair cannot be exported.
 
 Each violation produces one topic. Its ID follows the pair across input
 order changes. A changed source hash produces a new ID. The camera looks
