@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef } from 'react';
 import {
-  uploadFile, openOfficeExample, v2Prompt, applyChanges, downloadFile, getRenderBlob, getDxfBlob,
+  uploadFile, openOfficeExample, v2Prompt, cancelPlanning, applyChanges, downloadFile, getRenderBlob, getDxfBlob,
   clearHistory, getEditHistory, restoreEdit, compareFiles, revisionUpload, revisionAlign, revisionDiff,
   revisionApprove, revisionApply, revisionDownloadBlob,
   v2Preview, v2Approve, v2Apply,
@@ -34,6 +34,8 @@ export function useSession() {
   const applyReview = useRef(null);
   const [revisionOps, setRevisionOps] = useState(null);
   const [revisionApplyResult, setRevisionApplyResult] = useState(null);
+  const activePrompt = useRef(null);
+  const [promptPhase, setPromptPhase] = useState(null);
   const [loading, setLoading] = useState(false);
   const [loadingStartTime, setLoadingStartTime] = useState(null);
   const [error, setError] = useState(null);
@@ -76,7 +78,17 @@ export function useSession() {
     }
   }, []);
 
+  const detachPrompt = useCallback(() => {
+    const job = activePrompt.current;
+    if (!job) return;
+    activePrompt.current = null;
+    setPromptPhase(null);
+    // Switching drawings must never display a late proposal in the new drawing.
+    cancelPlanning(job.sessionId, job.id).catch(() => {});
+  }, []);
+
   const loadDrawing = useCallback(async (data) => {
+    detachPrompt();
     const [render, dxf] = await Promise.allSettled([
       getRenderBlob(data.session_id, 'original'),
       getDxfBlob(data.session_id, 'original'),
@@ -102,7 +114,7 @@ export function useSession() {
     if (data.has_edited) await refreshEdited(data.session_id);
     setSessionId(data.session_id);
     setFileInfo({ ...data.file_info, page_classifications: data.page_classifications || data.file_info.page_classifications || null });
-  }, [refreshEdited]);
+  }, [refreshEdited, detachPrompt]);
 
   const openTemporaryDrawing = useCallback(async (startSession, hint = '') => {
     setLoading(true);
@@ -132,8 +144,49 @@ export function useSession() {
     openOfficeExample, '. Try “Summarize this drawing” to see what the plan contains.',
   ), [openTemporaryDrawing]);
 
+  // The cancellation acknowledgement and original response can arrive in either order.
+  const finishPrompt = useCallback((job, stopped = false) => {
+    if (activePrompt.current !== job) return;
+    activePrompt.current = null;
+    setPromptPhase(null);
+    setLoading(false);
+    setLoadingStartTime(null);
+    if (stopped) {
+      setMessages(prev => [...prev, msg('system', 'Planning stopped. No edit was made.')]);
+    }
+  }, []);
+
+  const stopPlanning = useCallback(async () => {
+    const job = activePrompt.current;
+    if (!job || job.stopping) return;
+    job.stopping = true;
+    setPromptPhase('stopping');
+    try {
+      const result = await cancelPlanning(job.sessionId, job.id);
+      if (result.cancelled) {
+        finishPrompt(job, true);
+        return;
+      }
+      if (activePrompt.current === job) {
+        setMessages(prev => [...prev, msg('system', 'No active edit plan to stop. Waiting for the response.')]);
+      }
+    } catch {
+      if (activePrompt.current === job) {
+        setMessages(prev => [...prev, msg('warning', 'Could not confirm the stop. Try again or wait for the response.')]);
+      }
+    }
+    if (activePrompt.current === job) {
+      job.stopping = false;
+      setPromptPhase('waiting');
+    }
+  }, [finishPrompt]);
+
   const sendPrompt = useCallback(async (prompt, selectedRegions = null) => {
-    if (!sessionId) return;
+    if (!sessionId || activePrompt.current) return;
+    const job = { id: crypto.randomUUID(), sessionId, stopping: false };
+    activePrompt.current = job;
+    setPromptPhase('waiting');
+    setValidation(null);
     const startTime = Date.now();
     setLoading(true);
     setLoadingStartTime(startTime);
@@ -151,7 +204,8 @@ export function useSession() {
       const clientMetadata = precisionControls ? precisionControls : null;
 
       // Route through v2 endpoint first for intent classification
-      const v2Data = await v2Prompt(sessionId, prompt, selectedRegions, clientMetadata);
+      const v2Data = await v2Prompt(sessionId, prompt, selectedRegions, clientMetadata, job.id);
+      if (activePrompt.current !== job) return;
       const elapsed = ((Date.now() - startTime) / 1000).toFixed(1);
 
       // Extract precision-specific response data (EPIC-CAD-14)
@@ -231,13 +285,17 @@ export function useSession() {
         setPreviewUrls((prev) => ({ ...prev, edited: data.preview_url }));
       }
     } catch (err) {
+      if (activePrompt.current !== job) return;
+      if (err.code === 'planning_cancelled') {
+        finishPrompt(job, true);
+        return;
+      }
       setError(err.message);
       setMessages((prev) => [...prev, msg('error', `Error: ${err.message}`)]);
     } finally {
-      setLoading(false);
-      setLoadingStartTime(null);
+      finishPrompt(job);
     }
-  }, [sessionId, precisionControls]);
+  }, [sessionId, precisionControls, finishPrompt]);
 
   const retryLastAi = useCallback((messageId) => {
     const index = messages.findIndex(message => message.id === messageId);
@@ -739,6 +797,8 @@ export function useSession() {
   }, [loadDrawing]);
 
   const reset = useCallback(() => {
+    detachPrompt();
+    setLoading(false);
     // Revoke blob URLs to free memory
     Object.values(previewUrls).forEach((url) => {
       if (url) URL.revokeObjectURL(url);
@@ -774,7 +834,7 @@ export function useSession() {
     setPrecisionControls(null);
     setAmbiguityCandidates([]);
     setPrecisionActions([]);
-  }, [previewUrls, dxfUrls]);
+  }, [previewUrls, dxfUrls, detachPrompt]);
 
   return {
     sessionId,
@@ -796,6 +856,8 @@ export function useSession() {
     upload,
     openExample,
     sendPrompt,
+    promptPhase,
+    stopPlanning,
     retryLastAi,
     toggleOp,
     history,

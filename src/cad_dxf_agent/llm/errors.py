@@ -3,6 +3,10 @@
 from __future__ import annotations
 
 
+class PlannerCancelledError(Exception):
+    """The reviewer withdrew this request before it produced an edit plan."""
+
+
 class PlannerTimeoutError(Exception):
     """Raised when the planner exceeds its wall-clock timeout."""
 

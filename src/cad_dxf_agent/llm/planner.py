@@ -8,7 +8,7 @@ from asyncio import CancelledError
 from collections.abc import Callable
 from contextvars import copy_context
 from pathlib import Path
-from threading import BoundedSemaphore, Thread
+from threading import BoundedSemaphore, Event, Thread
 
 from ..core.validators import validate_changeset
 from ..models.cad_schema import DrawingContext
@@ -21,6 +21,7 @@ from .attempts import begin_job, mark_rejected
 from .chat_provider import ChatCompletionsProvider, job_token_usage, remaining_job_tokens
 from .cost import EditBudget, job_cost
 from .errors import (
+    PlannerCancelledError,
     PlannerCostBudgetError,
     PlannerOutputBudgetError,
     PlannerRetryExhaustedError,
@@ -149,28 +150,35 @@ def get_provider(
     return MockProvider()
 
 
-def _remaining_seconds(deadline: float, timeout: int) -> float:
+def _remaining_seconds(deadline: float, timeout: int, cancelled: Event | None) -> float:
+    if cancelled is not None and cancelled.is_set():
+        raise PlannerCancelledError()
     remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise PlannerTimeoutError(timeout)
     return remaining
 
 
-def _run_with_timeout(run: Callable[[float], ChangeSet], timeout: int) -> ChangeSet:
+def _run_with_timeout(
+    run: Callable[[float], ChangeSet], timeout: int, cancelled: Event | None
+) -> ChangeSet:
     """Bound admission and the entire provider job, including retries and validation."""
     deadline = time.monotonic() + timeout
     slots = _provider_slots
-    if not slots.acquire(timeout=max(timeout, 0)):
-        raise PlannerTimeoutError(timeout)
+    # A stopped waiter must not take a slot when an unrelated job finishes.
+    while True:
+        remaining = _remaining_seconds(deadline, timeout, cancelled)
+        if slots.acquire(timeout=min(remaining, 0.1) if cancelled is not None else remaining):
+            break
 
     outcome: ChangeSet | Exception | None = None
 
     def call_provider() -> None:
         nonlocal outcome
         try:
-            _remaining_seconds(deadline, timeout)
+            _remaining_seconds(deadline, timeout, cancelled)
             changeset = run(deadline)
-            _remaining_seconds(deadline, timeout)
+            _remaining_seconds(deadline, timeout, cancelled)
         except (SystemExit, KeyboardInterrupt, GeneratorExit, CancelledError):
             # A plugin may stop its worker. The caller owns a separate thread or event loop.
             return
@@ -190,9 +198,13 @@ def _run_with_timeout(run: Callable[[float], ChangeSet], timeout: int) -> Change
         slots.release()
         raise
 
-    worker.join(timeout=max(0.0, deadline - time.monotonic()))
-    if worker.is_alive():
-        raise PlannerTimeoutError(timeout)
+    # A synchronous provider may outlive its caller. Only the worker releases
+    # its slot, including when the reviewer has already started another edit.
+    while worker.is_alive():
+        remaining = _remaining_seconds(deadline, timeout, cancelled)
+        worker.join(timeout=min(remaining, 0.1) if cancelled is not None else remaining)
+    if cancelled is not None and cancelled.is_set():
+        raise PlannerCancelledError()
     if outcome is None:
         raise PlannerWorkerStoppedError("The model provider stopped before returning a plan.")
     if isinstance(outcome, Exception):
@@ -227,6 +239,7 @@ def run_planner(
     rule_config: RuleConfig | None = None,
     conversation_history: list[dict] | None = None,
     request_class: str = "modify",
+    cancelled: Event | None = None,
 ) -> ChangeSet:
     """Run the planner to generate a changeset from a user prompt.
 
@@ -245,15 +258,19 @@ def run_planner(
         image_path: Optional path to a rendered PNG for vision-augmented planning.
         context: Optional DrawingContext for in-loop validation.
         rule_config: Optional RuleConfig for in-loop validation.
+        cancelled: Optional signal to stop waiting and prevent further model turns.
 
     Returns:
         Validated ChangeSet with structured operations.
 
     Raises:
+        PlannerCancelledError: If the caller withdraws the request.
         PlannerTimeoutError: If the planner exceeds wall-clock timeout.
         PlannerWorkerStoppedError: If the provider exits or cancels its worker.
         PlannerRetryExhaustedError: If all retry attempts fail.
     """
+    if cancelled is not None and cancelled.is_set():
+        raise PlannerCancelledError()
     with tracer.start_as_current_span("cad.run_planner") as span:
         from .deterministic_planner import deterministic_plan, named_label_request
 
@@ -301,7 +318,7 @@ def run_planner(
                 if isinstance(active_provider, ChatCompletionsProvider)
                 else None
             )
-            _remaining_seconds(deadline, timeout)
+            _remaining_seconds(deadline, timeout, cancelled)
             span.set_attribute("cad.mode", active_provider.name)
             logger.info("Running planner")
             max_retries = settings.planner_max_retries
@@ -310,9 +327,9 @@ def run_planner(
 
             for attempt in range(1, max_retries + 1):
                 try:
-                    _remaining_seconds(deadline, timeout)
+                    _remaining_seconds(deadline, timeout, cancelled)
                     changeset = active_provider.plan(prompt, drawing_context, conversation_history)
-                    _remaining_seconds(deadline, timeout)
+                    _remaining_seconds(deadline, timeout, cancelled)
                     span.set_attribute("cad.planner.attempt", attempt)
                     logger.info(
                         "Planner returned %d operation(s) on attempt %d",
@@ -341,11 +358,11 @@ def run_planner(
                                 )
                                 break
                             corrective = _format_validation_feedback(prompt, result.blockers)
-                            _remaining_seconds(deadline, timeout)
+                            _remaining_seconds(deadline, timeout, cancelled)
                             changeset = active_provider.plan(
                                 corrective, drawing_context, conversation_history
                             )
-                            _remaining_seconds(deadline, timeout)
+                            _remaining_seconds(deadline, timeout, cancelled)
 
                     # Always use the original request, even after a corrective model turn.
                     if rename and changeset.operations:
@@ -368,6 +385,7 @@ def run_planner(
                     span.set_attribute("cad.ops.count", changeset.op_count)
                     return changeset
                 except (
+                    PlannerCancelledError,
                     PlannerTimeoutError,
                     PlannerOutputBudgetError,
                     PlannerCostBudgetError,
@@ -375,7 +393,7 @@ def run_planner(
                 ):
                     raise
                 except Exception as exc:
-                    _remaining_seconds(deadline, timeout)
+                    _remaining_seconds(deadline, timeout, cancelled)
                     last_error = exc
                     logger.warning("Planner attempt %d/%d failed: %s", attempt, max_retries, exc)
                     if attempt < max_retries:
@@ -385,7 +403,11 @@ def run_planner(
                             budget.affordable_output()
                         delay = retry_delay * (2 ** (attempt - 1))
                         logger.info("Retrying in %.1fs...", delay)
-                        time.sleep(min(delay, _remaining_seconds(deadline, timeout)))
+                        wait = min(delay, _remaining_seconds(deadline, timeout, cancelled))
+                        if cancelled is None:
+                            time.sleep(wait)
+                        elif cancelled.wait(wait):
+                            raise PlannerCancelledError() from exc
                 finally:
                     usage = job_token_usage.get()
                     if usage is not None:
@@ -394,4 +416,4 @@ def run_planner(
 
             raise PlannerRetryExhaustedError(max_retries, last_error)
 
-        return _run_with_timeout(run_attempts, timeout)
+        return _run_with_timeout(run_attempts, timeout, cancelled)

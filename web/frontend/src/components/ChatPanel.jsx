@@ -118,6 +118,8 @@ function CopyButton({ text }) {
 export default function ChatPanel({
   messages,
   onSend,
+  promptPhase,
+  onStopPlanning,
   onClear,
   onRetry,
   loading,
@@ -404,15 +406,27 @@ export default function ChatPanel({
             rows={1}
             aria-label="Edit description"
           />
-          <button
-            type="submit"
-            className="btn btn--primary"
-            data-testid="chat-send"
-            disabled={!input.trim() || loading || disabled}
-            aria-label="Send"
-          >
-            Send
-          </button>
+          {promptPhase ? (
+            <button
+              type="button"
+              className="btn btn--secondary"
+              onClick={onStopPlanning}
+              disabled={promptPhase === 'stopping'}
+              aria-label="Stop planning"
+            >
+              {promptPhase === 'stopping' ? 'Stopping…' : 'Stop'}
+            </button>
+          ) : (
+            <button
+              type="submit"
+              className="btn btn--primary"
+              data-testid="chat-send"
+              disabled={!input.trim() || loading || disabled}
+              aria-label="Send"
+            >
+              Send
+            </button>
+          )}
         </div>
       </form>
     </div>

@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- [Stop a pending edit](README.md#stop-a-pending-edit) in the workstation and submit another request on the same drawing. A late model reply cannot replace the new proposal.
 - [Replay manual scan reviews](tests/fixtures/revision/README.md#measure-manual-scan-review) against independent model corners. Catch a consistent fit on the wrong detail and report retries, clicks and elapsed time by project.
 - Capture individual chat attempts privately during evaluation. Replay estimated charges using dated model rates, cache discounts and retries, then check whether a full round of corrections fits a trial budget.
 - Score offline edit trials against independently prepared DXFs. Check exact handles, recorded approvals and untouched geometry, then reproduce the result from a private receipt.
