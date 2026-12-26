@@ -73,7 +73,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | [Regenerate linked linear, aligned, angular, radius and diameter dimensions](#check-dimensions-before-an-edit) | Ordinate, nested and cross-layout dimension updates |
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
 | [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) · [Save a drawing set](#save-and-reissue-a-drawing-set) · [Issue a host revision with its references](#issue-a-referenced-sheet) | Editing externally owned entities through the host |
-| Compliance screening (ADA, IBC 2021, residential) and [reviewed PDF project limits](#check-a-measured-quantity-against-project-rules) | Regulatory sign-off |
+| Compliance screening (ADA, IBC 2021, residential), [single-floor exit routes](#trace-a-route-to-a-designated-exit) and [reviewed PDF project limits](#check-a-measured-quantity-against-project-rules) | Regulatory sign-off |
 | [Preview title-block rows](#preview-a-title-block-revision) and [issue an approved ISSUE_BOX or text grid row in the browser, desktop or CLI](#issue-an-approved-title-block-row) | Native writes to other templates and ACAD_TABLE entities |
 | Health reports + quality metrics | |
 | Automated quantity takeoff and [selected DXF spans, routes and area ratios](#measure-dxf-spans-routes-and-area-ratios) | |
@@ -1415,8 +1415,58 @@ require manual width and path review. The same applies when the precision of the
 stored coordinates cannot resolve the corridor outline. Check furnishings and other obstructions
 on the source plan to establish the clear width.
 
-The egress screen looks for nearby door or window insertion points on the same floor. A passing screen still requires project-specific
-review of clear openings, travel paths and applicable code requirements.
+The egress screen looks for door and window insertions near a room on the
+same floor. It reports a warning even when it finds one. The room still needs
+a connected route review. A nearby block cannot establish an exit.
+
+### Trace a route to a designated exit
+
+Use `measure-dxf` to check one starting point on a single floor. Select the
+room outlines, openings and obstacles. The tool builds the connections and
+searches for the shortest path in that graph. You can inspect each turn,
+the room it belongs to and the openings used.
+
+Try the [example floor](tests/fixtures/revision/egress) from the repository root.
+
+```bash
+floor=tests/fixtures/revision/egress
+cad-analyze measure-dxf "$floor/floor-ft.dxf" --selection "$floor/route.json" \
+  --rules "$floor/limits.json" --output path-review.json
+cad-analyze measure-dxf "$floor/floor-ft.dxf" --selection "$floor/route.json" \
+  --rules "$floor/limits.json" --verify path-review.json
+cad-analyze measure-dxf "$floor/floor-mm.dxf" --selection "$floor/route.json"
+```
+
+The route starts at POINT 35. It travels 10 ft across room 33 to door 36,
+then goes around obstacle 38 in room 34 to exit 37. A one-foot obstacle
+margin gives two 3–4–5 triangles and a 12 ft middle leg. Both drawings
+measure **10 + 5 + 12 + 5 = 32 ft**. The fictional project maximum of 32 ft
+applies only to the reviewed feet drawing. Check `trace.calculation.legs`,
+`via` and `openings` in the JSON. With rules, inspect `result.findings`.
+
+For your drawing, copy the [selection](tests/fixtures/revision/egress/route.json)
+and use model-space handles on a single native Z elevation.
+
+- Place the origin strictly inside one closed, straight polyline. Include all
+  traversable rooms and corridors as separate closed polylines without overlap.
+- Mark openings with straight segments. A `door` must lie entirely on both
+  room boundaries. An `exit` must lie on the exterior of the selected floor.
+  Only openings explicitly marked `open` can carry a path. Identify stairs
+  with `role` set to `stairs`. Leave an uncertain role or state as `unknown`.
+- List blocking LINEs and straight polylines in `obstructions`. Closed outlines
+  are solid. Use an empty list only after checking the floor. Set a positive
+  `obstacle_margin` in the requested length unit. The graph routes through
+  opening midpoints and can follow the edge of the expanded obstacle.
+- First run without rules. Check the trace and level before binding the
+  [project limit](#check-a-measured-quantity-against-project-rules) to its digest.
+  Keep the source, selection, rules and report together for replay.
+
+An unconnected route has no length. Inspect the opening checks and review
+reason for detached openings, blocked doors, stairs, missing exits or
+disconnected geometry. This is a centerline measurement on the selected
+geometry. A reviewer must still confirm the level, exit designation,
+obstacles, clear widths, door swings and any applicable requirements.
+The graph cannot establish a safe evacuation route or regulatory compliance.
 
 ### Compare quantities across two DXF revisions
 

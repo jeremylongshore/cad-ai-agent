@@ -183,6 +183,9 @@ def check_compliance(
             if any(f.rule_id == "CORRIDOR-SHAPE-REVIEW" for f in findings):
                 reasons.append("Review clear widths and travel paths on the flagged corridors.")
             review_reason = " ".join(reasons) or None
+    if any(f.rule_id == "EGRESS-001" for f in findings):
+        screening = "Egress proximity screening requires review of a connected route to an exit."
+        review_reason = f"{review_reason} {screening}" if review_reason else screening
     return ComplianceReport(
         profile_name=prof.name,
         review_reason=review_reason,
@@ -478,7 +481,7 @@ def _check_egress(
     scale: float | None,
     thresholds: ComplianceThresholds,
 ) -> list[ComplianceFinding]:
-    """Check that habitable rooms have egress (door or window nearby).
+    """Screen for nearby insertions without asserting a route.
 
     For each habitable zone, searches for door/window blocks within
     a radius proportional to the zone's perimeter.
@@ -530,14 +533,13 @@ def _check_egress(
                     rule_id="EGRESS-001",
                     category=ComplianceCategory.EGRESS,
                     severity=ComplianceSeverity.WARNING,
-                    title="Room may lack egress",
+                    title="Proximity screening found no nearby opening",
                     description=(
                         f"Zone {zone.zone_id[:8]} "
                         f"({zone.inferred_type}) has no door or window "
                         f"detected within {radius:.1f} {radius_unit} of "
-                        f"its centroid"
+                        f"its centroid. Exit connectivity is unknown."
                     ),
-                    code_reference="IBC 1030.1 / IRC R310.1",
                     zone_id=zone.zone_id,
                     entity_handles=zone.source_handles,
                 )
@@ -547,12 +549,12 @@ def _check_egress(
                 ComplianceFinding(
                     rule_id="EGRESS-001",
                     category=ComplianceCategory.EGRESS,
-                    severity=ComplianceSeverity.PASS,
-                    title="Door or window detected near room",
+                    severity=ComplianceSeverity.WARNING,
+                    title="Proximity screening found a nearby opening",
                     description=(
                         f"Zone {zone.zone_id[:8]} "
                         f"({zone.inferred_type}) has door/window "
-                        f"within {radius:.1f} {radius_unit}"
+                        f"within {radius:.1f} {radius_unit}. Exit connectivity is unknown."
                     ),
                     zone_id=zone.zone_id,
                     entity_handles=[*zone.source_handles, opening_handle],

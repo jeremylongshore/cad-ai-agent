@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Trace a route through selected DXF rooms and opening midpoints to a designated exit. Reopen each segment and obstacle detour with `measure-dxf --verify`. The proximity screen now requires review even when a door or window block is nearby.
+
 - Measure selected DXF clear spans, projected and 3D route lengths, and net-area ratios with `cad-analyze measure-dxf`. Replay the trace and optional project limits against the original drawing. Unresolved geometry returns a review reason and no value.
 
 - Compare a recalculated PDF quantity with versioned project limits using `review-pdf-measurement --rules`. Replay each finding with the original sheet, calibration, trace and rule file. Missing review evidence and regulatory provisions require review.

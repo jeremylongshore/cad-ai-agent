@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .coordination import CoordinationResult, Digest, Handle, Index, LengthUnit, Number, Text
 from .engineering_rules import RuleReport
@@ -45,12 +45,36 @@ class AreaRatio(_Record):
     denominator: Region
 
 
+class Opening(_Record):
+    handle: Handle
+    role: Literal["door", "exit", "stairs", "unknown"] = "unknown"
+    state: Literal["open", "blocked", "unknown"] = "unknown"
+
+
+class EgressRoute(_Record):
+    kind: Literal["egress_route"]
+    origin: Handle
+    rooms: Annotated[tuple[Handle, ...], Field(min_length=1)]
+    openings: tuple[Opening, ...]
+    obstructions: tuple[Handle, ...]
+    obstacle_margin: Annotated[Number, Field(gt=0)]
+
+    def handles(self) -> tuple[str, ...]:
+        return (self.origin, *self.rooms, *(o.handle for o in self.openings), *self.obstructions)
+
+    @model_validator(mode="after")
+    def distinct_roles(self) -> Self:
+        if len(set(self.handles())) != len(self.handles()):
+            raise ValueError("each route handle must have a single role")
+        return self
+
+
 class Selection(_Record):
     schema_version: Annotated[int, Field(strict=True, ge=1, le=1)]
     level: Text | None = None
     elevation: Number | None = None
     unit: LengthUnit
-    measure: Annotated[ClearSpan | Route | AreaRatio, Field(discriminator="kind")]
+    measure: Annotated[ClearSpan | Route | AreaRatio | EgressRoute, Field(discriminator="kind")]
 
 
 class Leg(_Record):
@@ -86,12 +110,41 @@ class Areas(_Record):
     ratio: Number
 
 
+OpeningStatus = Literal[
+    "door", "exit", "inaccessible_opening", "blocked_door", "stairs", "unknown_exit"
+]
+
+
+class OpeningCheck(_Record):
+    handle: Handle
+    rooms: tuple[Handle, ...]
+    midpoint: Point
+    status: OpeningStatus
+    blockers: tuple[Handle, ...] = ()
+
+
+class EgressPath(_Record):
+    status: Literal[
+        "connected",
+        "inaccessible_opening",
+        "blocked_door",
+        "blocked_origin",
+        "stairs",
+        "unknown_exit",
+        "disconnected",
+    ]
+    openings: tuple[OpeningCheck, ...]
+    via: tuple[Handle, ...] = ()
+    legs: tuple[Leg, ...] = ()
+    length: Number | None = None
+
+
 class Trace(_Record):
     source_sha256: Digest
     selection: Selection
     drawing_unit: Text
     scale: Number | None
-    calculation: Witness | PathLengths | Areas | None
+    calculation: Witness | PathLengths | Areas | EgressPath | None
 
 
 class MeasurementReport(_Record):

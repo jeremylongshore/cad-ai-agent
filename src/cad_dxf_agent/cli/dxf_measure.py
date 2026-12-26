@@ -24,7 +24,9 @@ def run_measure(args):
 
 
 def add_measure_dxf_command(sub):
-    parser = sub.add_parser("measure-dxf", help="Measure selected DXF faces, paths and area ratios")
+    parser = sub.add_parser(
+        "measure-dxf", help="Measure DXF spans, paths, exit routes and area ratios"
+    )
     parser.add_argument("source", type=Path, help="Original DXF drawing")
     parser.add_argument("--selection", required=True, type=Path, help="Model-space selection JSON")
     parser.add_argument("--rules", type=Path, help="Reviewed project rules for this trace")
