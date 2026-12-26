@@ -9,6 +9,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..models.pdf_page import PageFrame, Point, Rectangle
+from .image_setup import image_setup
 from .pdf_measure import AreaMeasurement, LengthMeasurement, Measurement, PathMeasurement
 
 
@@ -89,7 +90,7 @@ def export_review(page, report: Measurement, source_name: str, output: Path) -> 
         from matplotlib import rc_context
         from matplotlib.backends.backend_pdf import PdfPages
     except ImportError as exc:
-        raise ValueError("PDF highlights require the draw extra") from exc
+        raise ValueError("PDF highlights require the draw extra. " + image_setup("draw")) from exc
     if output.suffix.lower() != ".pdf":
         raise ValueError("choose a .pdf destination for the marked sheet")
     if output.exists():
