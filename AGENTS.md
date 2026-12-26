@@ -51,6 +51,8 @@ For PDF-to-model registration, use both comments in `tests/fixtures/revision/reg
 
 For selection under a registered PDF comment, use `tests/fixtures/revision/footprint`. Verify the four candidate handles, the protected survey response, and the approved pipe endpoints. Replay the browser preview with the installed CLI and reopen both DXF copies.
 
+For [manual scan scoring](tests/fixtures/revision/README.md#measure-manual-scan-review), run `python -m pytest tests/eval/test_scan_scoring.py --no-cov`. Replay the workstation's picked and corrected locations against both originals. Check a consistent fit on the wrong detail, a retry, an unreadable sheet, an inherited paper size, a changed receipt and a missing observation. Keep synthetic effort separate from blind results.
+
 For manual registration, use `piping-scan.pdf` in `tests/fixtures/revision/footprint`. Check automatic abstention, place corresponding sheet/model points, test reuse across comments, and replay the downloaded manual preview with the installed CLI. Verify the original DXF, the moved pipe endpoints and the locked survey.
 
 When testing a saved manual registration, reopen the location in a new session on another comment. Verify the original PDF frame and native DXF hash, rejected mismatches, recalculated targets and independent approval of the new edit.

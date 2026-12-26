@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- [Replay manual scan reviews](tests/fixtures/revision/README.md#measure-manual-scan-review) against independent model corners. Catch a consistent fit on the wrong detail and report retries, clicks and elapsed time by project.
 - Capture individual chat attempts privately during evaluation. Replay estimated charges using dated model rates, cache discounts and retries, then check whether a full round of corrections fits a trial budget.
 - Score offline edit trials against independently prepared DXFs. Check exact handles, recorded approvals and untouched geometry, then reproduce the result from a private receipt.
 - Share a DXF or calibrated PDF project check as a ZIP with the source and an offline overlay. Use `review-engineering` to replay it and compare a second calculation while preserving the original findings.
