@@ -35,7 +35,7 @@ def _run(args):
     source = args.source
     check_files(args.template, args.verify)
     if args.verify:
-        if any((args.layout, args.target, args.entry, args.row, args.template)):
+        if any((args.layout, args.target, args.entry, args.row, args.template, args.detect_grid)):
             raise ValueError(
                 "Verify the saved selection without supplying another mapping or entry."
             )
@@ -46,21 +46,48 @@ def _run(args):
         if not args.json and verified.destination:
             _line("Preview SHA-256", hashlib.sha256(saved).hexdigest())
         return verified
-    if not any((args.layout, args.target, args.entry, args.row, args.template)):
+    if not any((args.layout, args.target, args.entry, args.row, args.template, args.detect_grid)):
         if args.drawing_set:
             raise ValueError("Use --drawing-set with a row selection or --verify.")
         return review_table(source)
-    if not (args.layout and args.target and args.entry and (args.template or args.row)):
-        raise ValueError("Provide --layout, --target, --entry and either --row or --template.")
+    if not (
+        args.layout
+        and args.target
+        and args.entry
+        and (args.template or args.row or args.detect_grid)
+    ):
+        raise ValueError(
+            "Provide --layout, --target, --entry and --row, --template or --detect-grid."
+        )
+    digest = None
+    rows = args.row
+    if args.detect_grid:
+        if args.target != "text":
+            raise ValueError("Use --detect-grid with --target text.")
+        inventory = review_table(source)
+        assert isinstance(inventory, Inventory)
+        digest = inventory.source_sha256
+        rows = next(
+            (
+                t.suggested_rows
+                for t in inventory.tables
+                if t.layout == args.layout and t.kind == "text"
+            ),
+            None,
+        )
+        if not rows:
+            raise ValueError(
+                "No unique ruled grid detected. Check the sheet and map handles with --row."
+            )
     template = Template.model_validate(read_evidence_json(args.template)) if args.template else None
     selection = Selection(
         layout=args.layout,
         target=args.target,
-        rows=template.rows if template else args.row,
+        rows=template.rows if template else rows,
         template_identity=template.identity if template else None,
         entry=RevisionEntry.model_validate(dict(zip(FIELDS, args.entry, strict=True))),
     )
-    report = review_table(source, selection, drawing_set=args.drawing_set)
+    report = review_table(source, selection, expected=digest, drawing_set=args.drawing_set)
     if template and (isinstance(report, Inventory) or template.kind != report.kind):
         raise ValueError("Template kind does not match the selected table.")
     return report
@@ -218,6 +245,11 @@ def add_revision_table_command(sub):
         action="append",
         metavar=fields,
         help="Four ATTRIB tags or four text handles. Repeat in issue order.",
+    )
+    group.add_argument(
+        "--detect-grid",
+        action="store_true",
+        help="Preview the ruled revision grid on the paper sheet. Use --target text.",
     )
     group.add_argument(
         "--template", type=Path, help="Reuse a saved template on the selected instance"

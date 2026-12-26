@@ -147,6 +147,12 @@ For linked path measurements, compare repaired.zip with extended.zip in Document
 
 For client approval, run `python -m pytest tests/gui/test_revision_table.py tests/web/test_revision_table.py tests/unit/test_revision_issue_packet.py` with PySide6 and `QT_QPA_PLATFORM=offscreen`. Check clean process exit. Run `TARGET=workstation npx playwright test revision-tables.spec.js` in the frontend. Compare both ZIPs from each client with `cad-analyze issue-revision source.dxf --verify issue` after extraction and `node web/frontend/e2e/verify-issued-row.js DIRECTORY/issue DIRECTORY/source.dxf` from the checkout. Check the partial run ID, applied line, failed reference, unchanged open drawing and the previous download after a failed retry.
 
+For longer [revision schedules](README.md#detect-a-longer-revision-schedule), run `python -m pytest tests/unit/test_revision_register.py --no-cov`.
+Open `title_blocks/register.dxf` in the desktop and browser. Verify the five suggested rows
+on Register. Reject reversed history, then issue D into A1, A0, 9F and 9E. Replay each ZIP
+with the installed CLI and the independent reader. Check the next row is blank, A–C and
+the locked seal survive, and two distinct schedules require an explicit selection.
+
 For revision tables, use [the two-sheet fixture](README.md#preview-a-title-block-revision). Save a template on A-101 and load it on A-102. Check rows 2 and 3, duplicate B, locked cells, manual Grid handles and the native table and xref refusals. Replay both workstation previews with the installed CLI. Check changed input and altered results, then compare both original and working DXF bytes.
 
 For [approved title-block rows](README.md#issue-an-approved-title-block-row), issue the A-101 and A-102 previews separately with the installed CLI. Reopen each directory with `issue-revision --verify` and run `node web/frontend/e2e/verify-issued-row.js DIRECTORY` from the checkout. Compare histories, repeated delivery hashes, linked dimensions and the four changed value lines. Verify refusal of a modified receipt and an incomplete write. Issue the Grid preview from the browser with the installed CLI. Check TEXT handles 80, 81 and 83 and MTEXT 82 in both DXF readers. Verify unchanged history 7C–7F and both ISSUE_BOX instances. Reject a missing rule, duplicate cell, split MTEXT and a protected header.

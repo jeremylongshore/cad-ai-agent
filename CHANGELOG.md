@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Reviewers can now detect a complete ruled revision grid in the browser,
+  desktop and CLI (`revision-table --detect-grid`). Issue a reviewed row
+  in schedules with 1–100 data rows and wider columns. The writer checks
+  all existing and blank rows before updating four native text values.
+
 - Linear, aligned and ordinate dimensions can follow indexed edges of classic
   2D POLYLINEs. Review the picked vertex before approval and verify both
   edge handles in the delivered drawing. Same-count revisions preserve

@@ -8,12 +8,12 @@ import DxfParser from 'dxf-viewer/src/parser/DxfParser.js';
 
 const sheet = path.resolve(import.meta.dirname, '../../../tests/fixtures/revision/title_blocks/sheets.dxf');
 
-async function openTable(page) {
+async function openTable(page, source = sheet) {
   await page.goto('/');
   await expect(page.getByTestId('file-upload-input')).toBeAttached();
   await expect(page.getByRole('button', { name: 'Revision table' })).toHaveCount(0);
   const upload = page.waitForResponse(r => r.url().endsWith('/api/upload'));
-  await page.getByTestId('file-upload-input').setInputFiles(sheet);
+  await page.getByTestId('file-upload-input').setInputFiles(source);
   const { session_id } = await (await upload).json();
   await page.getByRole('button', { name: 'Info', exact: true }).click();
   await page.getByRole('button', { name: 'Revision table', exact: true }).click();
@@ -38,11 +38,11 @@ async function download(page, dialog, title, filename, info) {
   return file;
 }
 
-async function checkSource(page, session_id, report) {
+async function checkSource(page, session_id, report, source = sheet) {
   const response = await page.request.get('/api/dxf', { params: { session_id, type: 'original' } });
   expect(response.ok()).toBe(true);
   const bytes = await response.body();
-  expect(bytes.equals(await readFile(sheet))).toBe(true);
+  expect(bytes.equals(await readFile(source))).toBe(true);
   expect(createHash('sha256').update(bytes).digest('hex')).toBe(report.source_sha256);
   const doc = new DxfParser().parseSync(bytes.toString());
   const entities = [...doc.entities, ...Object.values(doc.blocks).flatMap(block => block.entities || [])];
@@ -122,6 +122,8 @@ test('map sheet-local TEXT and MTEXT revision rows on a narrow workstation',
     await page.setViewportSize({ width: 360, height: 780 });
     const { dialog, session_id } = await openTable(page);
     await dialog.getByLabel('Sheet and revision source').selectOption({ label: 'Grid · Sheet text · text' });
+    await expect(dialog.getByText(/Grid detected/)).toBeVisible();
+    await dialog.getByRole('button', { name: 'Remove last row' }).click();
     await dialog.getByRole('button', { name: 'Add row' }).click();
     const fields = ['Revision', 'Issue date', 'Description', 'Initials'];
     for (let i = 0; i < 8; i++) {
@@ -137,6 +139,34 @@ test('map sheet-local TEXT and MTEXT revision rows on a narrow workstation',
     expect(report.current[1].map(c => c.entity)).toEqual(['TEXT', 'TEXT', 'MTEXT', 'TEXT']);
     await checkSource(page, session_id, report);
     await approve(page, dialog, report, file, info);
+  });
+
+test('detect five revision rows and issue only the fourth row on the selected sheet',
+  { tag: '@seeded-workstation' }, async ({ page }, info) => {
+    const source = path.join(path.dirname(sheet), 'register.dxf');
+    const { dialog, session_id } = await openTable(page, source);
+    await dialog.getByLabel('Sheet and revision source').selectOption({ label: 'Register · Sheet text · text' });
+    await expect(dialog.getByText(/Grid detected/)).toBeVisible();
+    await expect(dialog.getByLabel('Row 1 Revision')).toHaveValue('AD');
+    await expect(dialog.getByLabel('Row 5 Initials')).toHaveValue('9A');
+    await dialog.getByRole('button', { name: 'Reverse order' }).click();
+    await entry(dialog, 'D');
+    await expect(dialog.getByText(/Map every grid row/)).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Approve and issue copy' })).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Reverse order' }).click();
+    await entry(dialog, 'D');
+    await expect(dialog.getByRole('status')).toHaveText('Register · Row 4');
+    await expect(dialog.getByText('Blank cells A1, A0, 9F, 9E')).toBeVisible();
+    const file = await download(page, dialog, 'Save preview', 'register.json', info);
+    const report = JSON.parse(await readFile(file, 'utf8'));
+    expect(report.current.map(row => row[0].text)).toEqual(['A', 'B', 'C', '', '']);
+    await checkSource(page, session_id, report, source);
+    const member = await approve(page, dialog, report, file, info);
+    const doc = new DxfParser().parseSync(member('issue/issued.dxf').toString());
+    const register = doc.blocks['*Paper_Space2'].entities;
+    expect(['AD', 'A9', 'A5', 'A1', '9D'].map(h => register.find(e => e.handle === h).text))
+      .toEqual(['A', 'B', 'C', 'D', '']);
+    await checkSource(page, session_id, report, source);
   });
 
 async function approve(page, dialog, report, file, info) {

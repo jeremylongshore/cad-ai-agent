@@ -258,7 +258,12 @@ class RevisionTableDialog(QDialog):
             for j, value in enumerate(row):
                 self.rows.setItem(i, j, QTableWidgetItem(value))
         if table.kind == "text":
-            self.status.setText("Enter all text handles in row order, including the blank row.")
+            if table.suggested_rows:
+                self.status.setText(
+                    "Grid detected. Check the handles and issue order before previewing."
+                )
+            else:
+                self.status.setText("Enter all text handles in row order, including the blank row.")
 
     def _choose_set(self):
         if self.drawing_set:

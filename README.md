@@ -74,7 +74,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
 | [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) · [Save a drawing set](#save-and-reissue-a-drawing-set) · [Issue a host revision with its references](#issue-a-referenced-sheet) | Editing externally owned entities through the host |
 | Compliance screening (ADA, IBC 2021, residential), [single-floor exit routes](#trace-a-route-to-a-designated-exit) and [reviewed PDF project limits](#check-a-measured-quantity-against-project-rules) | Regulatory sign-off |
-| [Preview title-block rows](#preview-a-title-block-revision) and [issue an approved ISSUE_BOX or text grid row in the browser, desktop or CLI](#issue-an-approved-title-block-row) | Native writes to other templates and ACAD_TABLE entities |
+| [Preview title-block rows](#preview-a-title-block-revision) and [issue an approved ISSUE_BOX or ruled text grid row in the browser, desktop or CLI](#issue-an-approved-title-block-row) | Native writes to other templates and ACAD_TABLE entities |
 | Health reports + quality metrics | |
 | Automated quantity takeoff and [selected DXF spans, routes and area ratios](#measure-dxf-spans-routes-and-area-ratios) | |
 | Plain-English drawing summaries | |
@@ -2253,16 +2253,18 @@ Protected layers (TITLE, TITLEBLOCK, SEAL, REVISION) are **never** modified. AI 
 In the browser, open a DXF and choose **Info → Revision table**. On the desktop, use
 **Revision table** on the toolbar. Both start with the current working drawing.
 Select the exact sheet and block instance.
-Check the suggested numbered tags against **Available cells**. For a loose text grid, select
-**Sheet text** and enter the TEXT or MTEXT handles. Include every history row and each blank
-row in issue order. Each row needs four existing cells for revision, issue date, description
+Check the suggested numbered tags against **Available cells**. For a text grid, select
+**Sheet text**. When the tool detects one complete ruled schedule on the sheet, it fills in
+the handles from top to bottom. Check the previous revisions and the empty slots. If there
+are multiple grids, enter the TEXT and MTEXT handles for the one you intend to issue.
+Include every history row and each blank row in issue order. Each row needs four existing cells for revision, issue date, description
 and initials. A ruled space with no text entities cannot be mapped.
 
 Enter the proposed issue details and choose **Preview row**. Check the first blank row,
 native handles and earlier entries. In the browser, **Save preview** exports JSON for this drawing.
 **Save template** exports a field mapping that you can load on another instance.
 The preview leaves the DXF unchanged. You can [issue a copy](#issue-an-approved-title-block-row)
-for the qualified ISSUE_BOX and two-row text grid templates. For other templates, keep the
+for the qualified ISSUE_BOX and ruled text grid templates. For other templates, keep the
 browser preview and enter the revision in CAD. Native ACAD_TABLE entities are inventory only.
 
 Try the two sheets in this checkout with the installed CLI. Use a fresh output directory.
@@ -2384,11 +2386,39 @@ cad-analyze issue-revision "$sheet" --preview grid.json \
 cad-analyze issue-revision "$sheet" --verify grid-B
 ```
 
-The grid can move on the sheet. It must retain its nine straight ruling lines, 170 × 30 mm
-outline, REV, DATE, DESC and BY headers, and two complete rows of existing 2 mm Standard
-text fields. Each description is a single unformatted MTEXT value. The other cells are TEXT.
-Map both rows in order, including the empty one. The same paper-space and DXF version
-requirements apply. The writer stops on ambiguous overlaps and on sheet entities it cannot
+#### Detect a longer revision schedule
+
+Try the five-row **Register** sheet. The previous issues are A, B and C. Check that the
+proposal selects row 4 with handles A1, A0, 9F and 9E. Row 5 should remain blank.
+
+```bash
+sheet=tests/fixtures/revision/title_blocks/register.dxf
+cad-analyze revision-table "$sheet" --layout Register --target text --detect-grid \
+  --entry D 2026-12-25 "Coordination update" JD --output register.json
+cad-analyze revision-table "$sheet" --verify register.json
+```
+
+After checking the preview, supply the printed SHA-256 in the approval command.
+
+```bash
+cad-analyze issue-revision "$sheet" --preview register.json \
+  --approve "<reviewed register SHA-256>" --reviewer "JD" --output register-D
+cad-analyze issue-revision "$sheet" --verify register-D
+```
+
+The tool checks the entire rectangle again before issuing. For a sheet with multiple grids,
+use repeated `--row` arguments for one complete schedule. A missing or overlapping rule
+blocks issuance even with a manual mapping.
+
+- Use an R2007 or newer millimetre text DXF and a paper layout at zero elevation.
+- Draw five full-height vertical LINEs and one full-width horizontal LINE at each boundary.
+  Allow one header and 1–100 data rows, each 10 mm high.
+- Use REV, DATE, DESC and BY columns at least 22, 33, 95 and 20 mm wide respectively.
+  Place each insertion point 2 mm from its left boundary at the row midpoint.
+- Use 2 mm Standard text in all cells, including empty ones. Use plain MTEXT for the
+  description column including its header, and TEXT for the other columns.
+
+The writer stops on ambiguous overlaps and on sheet entities it cannot
 safely rule out, including block references. The receipt records `target` as `text`,
 `block` as `null` and each column name alongside the original entity handle.
 
