@@ -126,6 +126,7 @@ entries keep their distinct names. The template is outside the numbered sequence
 | # | Type | File |
 |---|------|------|
 | 086 | AACR | [CAD coordination planning review](000-aars/086-AA-AACR-planning-baseline.md) |
+| 087 | AACR | [Issuing a revised DXF with its external drawings](000-aars/087-AA-AACR-issued-xref-drawing-set.md) |
 
 ## Chronological Listing
 
@@ -209,6 +210,7 @@ entries keep their distinct names. The template is outside the numbered sequence
 | 084 | TQ | TEST | Evidence and model evaluation |
 | 085 | PP | PLAN | Incremental release plan |
 | 086 | AA | AACR | CAD coordination planning review |
+| 087 | AA | AACR | Issuing a revised DXF with its external drawings |
 
 ## Quick Reference
 
