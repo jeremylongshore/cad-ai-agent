@@ -61,6 +61,11 @@ allowed tools, tolerances and retry rules. Record model snapshot, request identi
 attempts, input, cached and output usage, latency, reviewer time and failure severity.
 Apply dated rates once per billable category. Treat missing counters as unknown.
 
+Use the [offline attempt ledger](../tests/fixtures/revision/README.md#estimate-the-cost-of-an-edit-run)
+to reconcile reported tokens against the dated rate table. Keep estimates
+distinct from invoiced charges. Test the exact budget boundary and an
+unpriced request before using the result in a comparison.
+
 Only run live trials after approval of the data, provider and spend ceiling. Reserve
 the worst permitted next call including retries against the remaining budget and
 stop if it cannot be bounded. Randomize provider order with three trials per eligible

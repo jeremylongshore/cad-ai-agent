@@ -1,0 +1,53 @@
+{
+  "version": 1,
+  "provider": "synthetic",
+  "attempts": [
+    {
+      "job": "seeded-edit",
+      "request": "a",
+      "kind": "initial",
+      "parent": null,
+      "requested_model": "alias",
+      "actual_model": "snapshot-A",
+      "provider_request": "provider-a",
+      "started_utc": "2026-12-26T12:00:00Z",
+      "max_output_tokens": 100,
+      "latency_us": 32000,
+      "status": 503,
+      "outcome": "http_error",
+      "tokens": {"input": 0, "output": 0}
+    },
+    {
+      "job": "seeded-edit",
+      "request": "b",
+      "kind": "retry",
+      "parent": "a",
+      "requested_model": "alias",
+      "actual_model": "snapshot-A",
+      "provider_request": "provider-b",
+      "completion_id": "reply-b",
+      "started_utc": "2026-12-26T12:00:01Z",
+      "max_output_tokens": 100,
+      "latency_us": 44000,
+      "status": 200,
+      "outcome": "validation_rejected",
+      "tokens": {"input": 100, "cached": 60, "output": 10, "reasoning": 4, "total": 110}
+    },
+    {
+      "job": "seeded-edit",
+      "request": "c",
+      "kind": "correction",
+      "parent": "b",
+      "requested_model": "alias",
+      "actual_model": "snapshot-A",
+      "provider_request": "provider-c",
+      "completion_id": "reply-c",
+      "started_utc": "2026-12-26T12:00:02Z",
+      "max_output_tokens": 100,
+      "latency_us": 48000,
+      "status": 200,
+      "outcome": "success",
+      "tokens": {"input": 100, "cached": 60, "output": 10, "reasoning": 4, "total": 110}
+    }
+  ]
+}

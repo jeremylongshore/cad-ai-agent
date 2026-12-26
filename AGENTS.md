@@ -284,6 +284,8 @@ For direct handle edits, use a quoted label that contains a delete command. Chec
 
 For named label edits, replay a proposal that accurately describes the wrong native label. Verify both planning routes leave it unapplied, duplicate labels require a selection, and the approved download changes only the requested handle.
 
+For [attempt pricing](tests/fixtures/revision/README.md#estimate-the-cost-of-an-edit-run), run `python -m pytest tests/unit/test_chat_attempts.py tests/eval/test_edit_costs.py --no-cov`. Check the HTTP failure, retry and corrected request against the ledger, then reproduce $0.000414 and the four-call reservation. Lower the cap and withhold a counter. Neither case may permit the next reservation. Use only synthetic or approved offline responses.
+
 For model usage receipts, compare each counter to the provider replies across retries and validation corrections. Exercise partial counts and an explicitly reported zero, then open a fresh edit and verify its counters start over. Reopen an approved browser download and verify the changed handle. [Planner settings](README.md#plan-edits-with-a-local-model)
 
 For chat cost limits, use the synthetic rates in [planner settings](README.md#plan-edits-with-a-local-model). Check the first output allowance, missing counts, a retry, a correction, and a provider exceeding its ceiling. Compare the upper bound and limit on both routes and in the workstation. Use a loopback fixture and confirm a zero limit still permits a direct handle edit.

@@ -2075,6 +2075,11 @@ the upper bound and limit in USD as decimal strings in `cost_upper_bound_usd`
 and `cost_limit_usd` alongside reported tokens. Reconcile actual charges with
 the provider.
 
+For an offline trial, [estimate the cost of an edit run](tests/fixtures/revision/README.md#estimate-the-cost-of-an-edit-run)
+from individual attempts and a dated rate card. Replay failed requests,
+cache discounts and validation corrections. Check whether the next edit
+fits the remaining trial budget before sending any requests.
+
 `CAD_PLANNER_TIMEOUT` gives the whole model planning job one time budget in seconds (default 60). Waiting for a provider slot, loading the configured provider, retry delays, and validation corrections all use that budget. An explicit handle-based command such as `move A1 by (10, 5)` uses the local planner when the drawing contains that handle, even if the configured model plugin is unavailable. If planning times out, your existing drawing stays available and you can submit another request. If the model plugin exits during an edit, the browser reports a provider error (HTTP 502). You can retry in the same session or move a known handle directly. On CPU-only machines,
 a cold model may need a longer timeout. The browser waits for the API to finish planning. If you run a reverse proxy in front of the API, allow enough time for planning in its upstream read timeout. The desktop reports why an endpoint call failed.
 [Ollama API compatibility](https://docs.ollama.com/api/openai-compatibility)

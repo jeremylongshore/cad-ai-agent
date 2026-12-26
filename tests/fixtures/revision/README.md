@@ -426,6 +426,98 @@ coverage. Keep the receipt private. It binds the recorded run and manifest
 to the results. It cannot authenticate approval, detect unreported actions
 or establish reviewer independence. No model is called.
 
+## Estimate the cost of an edit run
+
+From a development checkout, try the [fictional rate card](../eval/meter/rates.json).
+The [request ledger](../eval/meter/attempts.json) contains an HTTP failure
+with explicitly reported zero usage, a retry rejected by validation and a
+successful correction. Neither command contacts a provider.
+
+```sh
+meter=tests/fixtures/eval/meter
+trial=$(mktemp -d)
+pin=d216a59ad8d1188429253bf01b503a49f361fd31712339946bc9a2fc04a06a4d
+python -m scripts.price_edit_run --ledger "$meter/attempts.json" \
+  --rates "$meter/rates.json" --expect-rates-sha256 "$pin" \
+  --reserve "$meter/reservation.json" --receipt "$trial/estimate.json"
+python -m scripts.price_edit_run --ledger "$meter/attempts.json" \
+  --rates "$meter/rates.json" --expect-rates-sha256 "$pin" \
+  --reserve "$meter/reservation.json" --verify "$trial/estimate.json"
+```
+
+Each billed reply reports 100 input tokens including 60 cached, and 10 output
+tokens including four reasoning tokens. Charge each token once. Before a
+10% discount, one reply costs (40 × 2 + 60 × 0.5 + 6 × 10 + 4 × 15) / 1,000,000
+USD. The two replies cost **$0.000414** together.
+
+The [dry run](../eval/meter/reservation.json) reserves up to two attempts
+of two turns each. Both counts include the initial call. Use the endpoint's
+hard input ceiling and the maximum output request per call. With 1,000 input
+and 100 output tokens at the highest applicable rates, four calls reserve
+$0.0126 after the fixed discount. The $0.013014 trial cap fits exactly.
+Lower it to $0.013013 in a copy and the scorer refuses the reservation.
+A zero cap always stops it. For the first reservation supply a version 1
+ledger with the provider ID and an empty `attempts` array.
+
+### Capture private request evidence
+
+In a local evaluation harness, wrap the existing Chat Completions planner
+call. Keep capture off during ordinary use. The example assumes the harness
+already has an approved offline fixture, its request and context, and a
+new private destination path.
+
+```python
+from cad_dxf_agent.llm.attempts import capture_attempts
+from cad_dxf_agent.llm.planner import run_planner
+from scripts.check_revision_corpus import freeze
+
+with capture_attempts("synthetic") as capture:
+    try:
+        proposal = run_planner(prompt, drawing, context=context, rule_config=rules)
+    finally:
+        freeze(capture.ledger(), destination)
+```
+
+Use one journal for all requests charged against the same trial ceiling.
+Keep the full history for the next reservation. A snapshot taken during
+an outstanding request includes that attempt as unpriced. Take another
+snapshot to a new destination after the worker finishes. Keep the ledger,
+receipt and provider rate records private. The recorder assigns local job
+and request IDs, links retries and corrections, and retains available
+provider IDs, requested and returned model names, UTC start, latency in
+microseconds, HTTP status, outcome and token counts. It excludes prompts,
+drawing geometry, credentials, response text and exception messages.
+The public score follows ledger order and omits IDs and hashes.
+
+### Supply reviewed rates
+
+Use the recorded UTC start date, the exact returned model snapshot and the
+provider ID. Record the source of each rate, an inclusive `effective` date and
+an exclusive `until` date. Keep the reviewed rate file's SHA-256 separately.
+Use decimal strings in USD per million tokens with at most six decimal places.
+Use `discount_bps` only for a guaranteed fixed discount. Rates may be zero
+when explicitly free. Both `input` and `output` are required for a price.
+Unlisted detail categories inherit their parent price.
+
+Separately priced subsets must be disjoint within each parent. Supported
+input details are `cached`, `cache_write` and `input_audio`. Output details
+are `reasoning`, `output_audio`, `accepted_prediction` and `rejected_prediction`.
+Use this estimator only for tariffs where the two parent totals include
+all charges. Tiered rates, overlapping discounts, per-request fees and other
+billing arrangements need separate reconciliation.
+
+The estimate includes failed attempts with valid usage. Missing totals,
+missing required breakdowns, ambiguous usage, an unknown model or an
+unmatched rate leave the full estimate unknown and block the next reservation.
+Keep the known subtotal separate. Verify the receipt against the original
+files even when the score was incomplete. Exit 0 indicates complete pricing
+and any requested reservation fits. Exit 1 indicates unknown cost or a
+denied reservation. Exit 2 indicates invalid evidence or receipt failure.
+
+This is an offline calculation. It neither authorizes paid use nor enforces
+a shared live spending limit. Keep the [per-edit limits](../../../README.md#plan-edits-with-a-local-model)
+in place and reconcile actual charges against the provider statement.
+
 ## Score a reviewed revision run
 
 From the checkout root, score a named analyst workflow or baseline against one frozen project split. Use the same manifest, split, task definitions and timing convention for each workflow.
