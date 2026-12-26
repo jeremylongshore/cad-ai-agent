@@ -13,6 +13,7 @@ import RevisionTable from './RevisionTable';
 export default function Workspace({ user, onSignOut }) {
   const session = useSession();
   const { fileInfo, sessionId, messages, operations, selectedOps, previewUrls, dxfUrls, comparisonResult, loading, loadingStartTime, error } = session;
+  const isPdf = fileInfo?.filename?.toLowerCase().endsWith('.pdf');
   const replaceInputRef = useRef(null);
   const entityClickTimerRef = useRef(null);
   const pickSequence = useRef(0);
@@ -301,7 +302,7 @@ export default function Workspace({ user, onSignOut }) {
                     <span className="file-info__stat-value">{fileInfo.drawing_units.replaceAll('_', ' ')}</span>
                   </div>
                 )}
-                {sessionId && !fileInfo.pdf_import_scope && (
+                {!isPdf && !fileInfo.pdf_import_scope && (
                   <RevisionTable key={sessionId} sessionId={sessionId} result={session.revisionApplyResult} />
                 )}
                 {fileInfo.pdf_import_scope && (
@@ -341,7 +342,7 @@ export default function Workspace({ user, onSignOut }) {
               key={sessionId}
               sessionId={sessionId}
               fileInfo={fileInfo}
-              isPdf={fileInfo?.filename?.toLowerCase().endsWith('.pdf')}
+              isPdf={isPdf}
               previewUrls={previewUrls}
               dxfUrls={dxfUrls}
               operations={operations}

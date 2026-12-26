@@ -10,6 +10,8 @@ const sheet = path.resolve(import.meta.dirname, '../../../tests/fixtures/revisio
 
 async function openTable(page) {
   await page.goto('/');
+  await expect(page.getByTestId('file-upload-input')).toBeAttached();
+  await expect(page.getByRole('button', { name: 'Revision table' })).toHaveCount(0);
   const upload = page.waitForResponse(r => r.url().endsWith('/api/upload'));
   await page.getByTestId('file-upload-input').setInputFiles(sheet);
   const { session_id } = await (await upload).json();
@@ -80,7 +82,39 @@ test('reuse a revision template across two sheets without changing either title 
     await dialog.getByLabel('Revision', { exact: true }).fill('D');
     await expect(dialog.getByRole('button', { name: 'Save preview' })).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Close' }).click();
-    await expect(page.getByRole('button', { name: 'Revision table' })).toBeFocused();
+    const table = page.getByRole('button', { name: 'Revision table' });
+    await expect(table).toBeFocused();
+    await table.click();
+    const issued = dialog.getByText('Issued A-102 · Row 3');
+    await expect(issued).toBeVisible();
+    await dialog.getByRole('button', { name: 'Close' }).click();
+
+    // A new DXF session must not inherit the previous session's delivery.
+    async function replace(file) {
+      const chooser = page.waitForEvent('filechooser');
+      await page.getByRole('button', { name: 'Replace file' }).click();
+      const upload = page.waitForResponse(r => r.url().endsWith('/api/upload'));
+      await (await chooser).setFiles(file);
+      const response = await upload;
+      expect(response.ok()).toBeTruthy();
+      expect((await response.json()).session_id).not.toBe(session_id);
+      await page.getByRole('button', { name: 'Info', exact: true }).click();
+    }
+    await replace({ name: 'next.dxf', mimeType: 'application/dxf', buffer: await readFile(sheet) });
+    await table.click();
+    await expect(source).toBeVisible();
+    await expect(issued).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+
+    await replace(path.resolve(import.meta.dirname, '../../../src/cad_dxf_agent/examples/slab/addendum.pdf'));
+    const warning = page.getByText('Whole-drawing takeoff requires a review of the source PDF.');
+    await expect(page.locator('.file-info__name')).toHaveText('addendum.pdf');
+    await expect(warning).toHaveCount(0);
+    await expect(table).toHaveCount(0);
+
+    await replace(path.resolve(import.meta.dirname, '../../../tests/fixtures/revision/footprint/piping-scan.pdf'));
+    await expect(warning).toBeVisible();
+    await expect(table).toHaveCount(0);
   });
 
 test('map sheet-local TEXT and MTEXT revision rows on a narrow workstation',

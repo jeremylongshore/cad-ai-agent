@@ -432,3 +432,72 @@ def test_measurement_checks_other_calibrated_pages_in_both_clients(
         == 2
     )
     assert result.json()["detail"] in capsys.readouterr().err
+
+
+def test_calibration_text_never_opens_a_local_file(client, drawing, tmp_path, monkeypatch):
+    """A valid calibration outside the session is data only when posted as JSON."""
+    body = request_for(client, drawing)
+    review = saved_review_body(drawing)
+    evidence = tmp_path / "private calibration.json"
+    evidence.write_text(review["calibration_json"], encoding="utf-8")
+    alias = tmp_path / "scale.json"
+    alias.symlink_to(evidence)
+    monkeypatch.chdir(tmp_path)
+    opened = []
+    original = Path.open
+
+    def record_open(self, *args, **kwargs):
+        if self.name in (alias.name, evidence.name):
+            opened.append(self)
+        return original(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", record_open)
+    line = [[100, 120], [100, 280]]
+    requests = {
+        "calibration": body,
+        "length": dict(body, line=line, unit="ft"),
+        "path": dict(body, vertices=line, unit="ft"),
+        "area": dict(body, vertices=[*line, [180, 120]], unit="ft"),
+        "review": review,
+    }
+    for route, payload in requests.items():
+        url = f"/api/pdf/{route}"
+        for filename in (str(evidence), evidence.name, str(alias), json.dumps(str(evidence))):
+            result = client.post(url, json=dict(payload, calibration_json=filename))
+            assert result.status_code == 422
+            assert evidence.name not in result.text and str(tmp_path) not in result.text
+        assert client.post(url, json=payload).status_code == 200
+    assert opened == []
+
+    # Control for the witness and the deliberate local replay path.
+    saved = LengthMeasurement.model_validate_json(review["measurement_json"])
+    with verified_measurement(saved, SLAB, evidence) as (actual, _):
+        assert actual == saved
+    assert opened == [evidence]
+
+
+def test_calibration_limit_counts_utf8_bytes_for_both_inputs(
+    client, drawing, tmp_path, monkeypatch
+):
+    from cad_dxf_agent.core import review_measure
+    from cad_dxf_agent.core.pdf_measure import open_pdf_page
+    from cad_dxf_agent.core.review import ReviewError
+
+    body = request_for(client, drawing)
+    raw = body["calibration_json"]
+    monkeypatch.setattr(review_measure, "MAX_EVIDENCE", len(raw.encode()))
+    assert client.post("/api/pdf/calibration", json=body).status_code == 200
+    local = tmp_path / "scale.json"
+    with open_pdf_page(SLAB, 2) as (frame, page):
+        local.write_bytes(raw.encode())
+        valid = review_measure.document_calibration(local, frame, page)
+        assert valid == review_measure.document_calibration_json(raw, frame, page)
+        for invalid in (raw + " ", raw[:-1] + "é"):
+            local.write_bytes(invalid.encode())
+            with pytest.raises(ReviewError, match="exceeds the evidence limit"):
+                review_measure.document_calibration(local, frame, page)
+            result = client.post("/api/pdf/calibration", json=dict(body, calibration_json=invalid))
+            assert (
+                result.status_code == 422
+                and "exceeds the evidence limit" in result.json()["detail"]
+            )
