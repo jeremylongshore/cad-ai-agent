@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- [Review linked polyline edges](README.md#check-dimensions-before-an-edit) and regenerate linear, aligned and ordinate dimensions after editing a lightweight polyline. Fixed extension points stay in place. The saved drawing is checked against the selected edges.
+
 - [X and Y ordinate dimensions](README.md#check-dimensions-before-an-edit) follow approved edits to linked hole centers and LINE endpoints. The review shows the new reading and printed label, including fixed text.
 
 - [Stop a pending edit](README.md#stop-a-pending-edit) in the workstation and submit another request on the same drawing. A late model reply cannot replace the new proposal.

@@ -14,7 +14,7 @@ def describe_review(preview: EditPreview) -> str:
     checks = len(others) + len(report.unassigned_associations)
     lines.append(f"Dimensions · {len(affected)} affected · {checks} other checks")
     for row in affected + others:
-        sources = ", ".join(row.sources) or "none"
+        sources = row.source_summary
         lines.append(
             f"\n{row.layout} · {row.kind} {row.handle} · {row.relation} · sources {sources}"
         )

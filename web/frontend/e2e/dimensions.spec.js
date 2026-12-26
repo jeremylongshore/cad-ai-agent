@@ -258,11 +258,40 @@ function checkOrdinates(bytes, changed) {
   }
 }
 
+async function approveAndReplay(page, info, sheet, drivers, reviewName, outputName, check) {
+  const button = name => page.getByRole('button', { name, exact: true });
+  const response = route => page.waitForResponse(r => r.url().endsWith('/api/' + route));
+  const review = page.waitForEvent('download');
+  await button('Save dimension review').click();
+  await (await review).saveAs(info.outputPath(reviewName));
+  const applied = response('v2/apply');
+  await button('Approve & Apply').click();
+  const reply = await applied;
+  expect(reply.ok()).toBeTruthy();
+  const result = await reply.json();
+  const session = reply.request().postDataJSON().session_id;
+  const download = page.waitForEvent('download');
+  await button('Download Edited DXF').click();
+  const dest = info.outputPath(outputName);
+  await (await download).saveAs(dest);
+  await checkReceipt(page, info, sheet, dest, result, drivers);
+  check(await readFile(dest), true);
+  for (const action of ['Undo', 'Redo']) {
+    const restored = response(action.toLowerCase());
+    await button(action).click();
+    expect((await restored).ok()).toBeTruthy();
+    const active = await page.request.get('/api/dxf', { params: { session_id: session, type: 'edited' } });
+    expect(active.ok()).toBeTruthy();
+    const bytes = await active.body();
+    await info.attach(action + '.dxf', { body: bytes, contentType: 'application/dxf' });
+    check(bytes, action === 'Redo');
+  }
+}
+
 test('move an ordinate hole and its datum with a fixed Y origin',
   { tag: '@seeded-workstation' }, async ({ page }, info) => {
     const sheet = path.resolve(import.meta.dirname, '../../../tests/fixtures/revision/dimensions/ordinate.dxf');
     const button = name => page.getByRole('button', { name, exact: true });
-    const response = route => page.waitForResponse(r => r.url().endsWith('/api/' + route));
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto('/');
@@ -279,30 +308,53 @@ test('move an ordinate hole and its datum with a fixed Y origin',
       await expect(panel.getByText(label)).toBeVisible();
     }
     await info.attach('Ordinate review', { body: await page.screenshot(), contentType: 'image/png' });
-    const review = page.waitForEvent('download');
-    await button('Save dimension review').click();
-    await (await review).saveAs(info.outputPath('dimension-review.json'));
-    const applied = response('v2/apply');
-    await button('Approve & Apply').click();
-    const reply = await applied;
-    expect(reply.ok()).toBeTruthy();
-    const result = await reply.json();
-    const session = reply.request().postDataJSON().session_id;
-    const download = page.waitForEvent('download');
-    await button('Download Edited DXF').click();
-    const dest = info.outputPath('edited.dxf');
-    await (await download).saveAs(dest);
-    await checkReceipt(page, info, sheet, dest, result, ['31', '32']);
-    checkOrdinates(await readFile(dest), true);
-    for (const action of ['Undo', 'Redo']) {
-      const restored = response(action.toLowerCase());
-      await button(action).click();
-      expect((await restored).ok()).toBeTruthy();
-      const active = await page.request.get('/api/dxf', { params: { session_id: session, type: 'edited' } });
-      expect(active.ok()).toBeTruthy();
-      const bytes = await active.body();
-      await info.attach(action + '.dxf', { body: bytes, contentType: 'application/dxf' });
-      checkOrdinates(bytes, action === 'Redo');
+    await approveAndReplay(page, info, sheet, ['31', '32'], 'dimension-review.json', 'edited.dxf', checkOrdinates);
+    expect(errors).toEqual([]);
+  });
+
+function checkPlate(bytes, changed) {
+  const doc = new DxfParser().parseSync(bytes.toString('utf8'));
+  const entity = handle => doc.entities.find(e => e.handle === handle);
+  const [x, y] = changed ? [100, 75] : [80, 60];
+  expect(entity('31')).toMatchObject({ shape: true, vertices: [
+    { x: 0, y: 0 }, { x, y: 0, startWidth: x / 80, endWidth: x / 40, bulge: 0.25 },
+    { x, y }, { x: 0, y },
+  ] });
+  expect(entity('32')).toMatchObject({ layer: 'Survey', shape: true, vertices: [
+    { x: 0, y: 0 }, { x: 80, y: 0, startWidth: 1, endWidth: 2, bulge: 0.25 },
+    { x: 80, y: 60 }, { x: 0, y: 60 },
+  ] });
+  expect(entity('33').vertices[1]).toMatchObject({ x: 120, y: 60 });
+  expect(entity('5A').linearOrAngularPoint1).toMatchObject({ x: 0, y: 0 });
+  expect(entity('5A').linearOrAngularPoint2).toMatchObject({ x, y });
+  expect(entity('6B').linearOrAngularPoint2).toMatchObject({ x: x + 8, y: -36 });
+  for (const [handle, value] of [['34', x], ['49', 120 - x], ['5A', Math.hypot(x, y)], ['6B', 10 + x]]) {
+    const dim = entity(handle);
+    const graphics = doc.blocks[dim.block].entities;
+    expect(dim.actualMeasurement).toBeCloseTo(Number(value), 8);
+    expect(graphics.find(e => e.type === 'MTEXT').text).toBe(String(value));
+    if (handle !== '6B') expect(graphics.filter(e => e.type === 'INSERT')).toHaveLength(2);
+  }
+}
+
+test('scale a plate and keep the closing edge, fixed datum and survey distinct',
+  { tag: '@seeded-workstation' }, async ({ page }, info) => {
+    const sheet = path.resolve(import.meta.dirname, '../../../tests/fixtures/revision/dimensions/plate.dxf');
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto('/');
+    await page.getByTestId('file-upload-input').setInputFiles(sheet);
+    await expect(page.locator('.message--system').filter({ hasText: 'Loaded' })).toBeVisible({ timeout: 30000 });
+    await page.getByTestId('chat-textarea').fill('scale 31 by 1.25 about (0,0)');
+    await page.getByTestId('chat-send').click();
+    await page.getByRole('button', { name: 'Review Selected' }).click();
+    const panel = page.getByRole('region', { name: 'Dimension dependencies' });
+    for (const label of ['31 edge 4 end', '31 edge 3 start', '80 → 100 Millimeters · Prints “100”',
+      '40 → 20 Millimeters · Prints “20”', '100 → 125 Millimeters · Prints “125”',
+      '90 → 110 Millimeters · Prints “110”']) {
+      await expect(panel.getByText(label, { exact: true })).toBeVisible();
     }
+    await info.attach('Plate review', { body: await page.screenshot(), contentType: 'image/png' });
+    await approveAndReplay(page, info, sheet, ['31'], 'plate-review.json', 'plate-approved.dxf', checkPlate);
     expect(errors).toEqual([]);
   });

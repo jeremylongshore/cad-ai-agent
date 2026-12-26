@@ -25,6 +25,11 @@ function DimensionGroup({ label, group, units }) {
             <div className="text-secondary">
               {row.sources.length ? 'Sources ' + row.sources.join(', ') : 'No linked source'} · {row.style} · precision {row.precision ?? 'unknown'}
             </div>
+            {row.associations?.flatMap(link => link.endpoints).filter(pick => pick.edge).map(pick => (
+              <div key={pick.handle + '-' + pick.edge + '-' + pick.endpoint}>
+                {pick.handle} edge {pick.edge} {pick.endpoint}
+              </div>
+            ))}
           </div>
           <div>
             {row.update && <Measurement update={row.update} units={units} />}

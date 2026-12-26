@@ -8,24 +8,26 @@ from pathlib import Path
 
 import ezdxf
 from ezdxf.blkrefs import BlockReferenceCounter
-from ezdxf.entities import Circle, Dimension, Line
+from ezdxf.entities import Circle, Dimension, Line, LWPolyline
 from ezdxf.lldxf.const import DIM_ORDINATE
 from ezdxf.lldxf.types import DXFVertex
 from ezdxf.math import Vec3
 
 from ..models.config_schema import RuleConfig
-from ..models.dimensions import DimensionReport, DimensionRow, DimensionUpdate
+from ..models.dimensions import DimensionReport, DimensionRow, DimensionUpdate, PolylineEndpoint
 from ..models.ops_schema import ChangeSet, OpType
 from .dimension_forms import (
     ANGULAR,
     CIRCULAR,
     dimension_angle,
+    linked_fields,
     native_measurement,
     update_angle,
     update_circle,
     update_ordinate,
 )
 from .dimension_graphics import check_graphics, dimension_renderer
+from .dimension_links import association_tags, polyline_point
 from .dimensions import definition_points, inspect_dimensions
 
 
@@ -97,7 +99,7 @@ def _problem(doc, row, counter, protected):
     for handle in row.changed_sources:
         line = doc.entitydb.get(handle)
         if (
-            not isinstance(line, (Line, Circle))
+            not isinstance(line, (Line, Circle, LWPolyline))
             or line.dxf.layer.upper() in protected
             or line.dxf.layer not in doc.layers
             or doc.layers.get(line.dxf.layer).is_locked()
@@ -138,6 +140,13 @@ def validate_drivers(doc, rows: list[DimensionRow], rules: RuleConfig, orphans: 
 
 def _point(doc, dim, pick) -> Vec3:
     line = doc.entitydb.get(pick.handle)
+    if isinstance(pick, PolylineEndpoint):
+        if not isinstance(line, LWPolyline) or line.dxf.owner != dim.dxf.owner:
+            raise DimensionError(f"Dimension {dim.dxf.handle} lost polyline {pick.handle}.")
+        try:
+            return polyline_point(line, pick)
+        except ValueError as exc:
+            raise DimensionError(f"Dimension {dim.dxf.handle}: {exc}.") from exc
     if not isinstance(line, (Line, Circle)) or not line.is_alive or line.dxf.owner != dim.dxf.owner:
         raise DimensionError(f"Dimension {dim.dxf.handle} lost source {pick.handle}.")
     return Vec3(line.dxf.get(pick.endpoint))
@@ -151,8 +160,10 @@ def _labels(dim):
     ]
 
 
-def _update_linear(dim, row, points):
-    start, end = points
+def _update_linear(dim, row, mask, points):
+    moved = dict(zip(linked_fields(dim.dimtype, mask), points, strict=True))
+    start = moved.get("defpoint2", dim.dxf.defpoint2)
+    end = moved.get("defpoint3", dim.dxf.defpoint3)
     old = dim.dxf.defpoint2
     if any(p.z != 0 for p in (*points, old, dim.dxf.defpoint3, dim.dxf.defpoint)):
         raise DimensionError(f"Dimension {row.handle} requires a zero-elevation XY plane.")
@@ -188,7 +199,7 @@ def _rebuild(doc, row: DimensionRow) -> DimensionUpdate:
         elif dim.dimtype in CIRCULAR:
             after = update_circle(dim, doc.entitydb[link.endpoints[0].handle])
         else:
-            after = _update_linear(dim, row, points)
+            after = _update_linear(dim, row, link.flags, points)
     except DimensionError:
         raise
     except ValueError as exc:
@@ -295,6 +306,14 @@ def verify_dimensions(path: Path, updates: list[DimensionUpdate]) -> None:
                 for key, value in update.definition_points.items()
             )
             or [tuple(_point(doc, dim, pick)) for pick in update.endpoints] != update.points
+            # Input files may use parameter-only snaps. Our saved output must
+            # contain each regenerated coordinate in the native record.
+            or [
+                tuple(point)
+                for code, point in association_tags(doc.entitydb[update.association])
+                if code == 10
+            ]
+            != update.points
             or row.layout != update.layout
             or row.kind != update.kind
             or row.layer != update.layer

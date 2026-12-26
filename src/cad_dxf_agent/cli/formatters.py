@@ -122,7 +122,7 @@ def format_dry_run(
                 continue
             lines.append(
                 f"{row.layout} · {row.handle} {row.kind} · {row.relation}"
-                f" · sources {', '.join(row.sources) or 'none'}"
+                f" · sources {row.source_summary}"
             )
             if update := updates.get(row.handle):
                 lines.append("  " + dimension_change(update))

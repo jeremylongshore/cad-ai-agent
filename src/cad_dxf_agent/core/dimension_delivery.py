@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import ezdxf
-from ezdxf.entities import Circle, Line
+from ezdxf.entities import Circle, Line, LWPolyline
 
 from ..models.config_schema import RuleConfig
 from ..models.dimensions import DimensionReceipt
@@ -53,9 +53,10 @@ def replay_delivery(
         # An approved transform may leave a point fixed, so retain those drivers too.
         report = inspect_dimensions(doc, original)
         changes = {}
+        paths = {}
         for handle in {h for row in report.dimensions for h in row.sources}:
             old = doc.entitydb.get(handle)
-            if not isinstance(old, (Line, Circle)):
+            if not isinstance(old, (Line, Circle, LWPolyline)):
                 continue
             new = delivered.entitydb.get(handle)
             if (
@@ -64,9 +65,22 @@ def replay_delivery(
                 or old.dxf.layer != new.dxf.layer
             ):
                 raise DimensionError(f"Missing or reassigned dimension source {handle}.")
-            attrs = ("start", "end") if isinstance(old, Line) else ("center", "radius", "extrusion")
+            vertices_changed = False
+            attrs: tuple[str, ...]
+            if isinstance(old, LWPolyline) and isinstance(new, LWPolyline):
+                attrs = ("flags", "elevation", "extrusion", "const_width")
+                paths[handle] = new.get_points()
+                vertices_changed = old.get_points() != paths[handle]
+            elif isinstance(old, Line):
+                attrs = ("start", "end")
+            else:
+                attrs = ("center", "radius", "extrusion")
             values = {key: getattr(new.dxf, key) for key in attrs}
-            if handle in requested or any(getattr(old.dxf, k) != v for k, v in values.items()):
+            if (
+                vertices_changed
+                or handle in requested
+                or any(getattr(old.dxf, k) != v for k, v in values.items())
+            ):
                 changes[handle] = values
         if not changes or (requested and requested != set(changes)):
             raise DimensionError("Check the complete set of edited dimension sources.")
@@ -74,7 +88,10 @@ def replay_delivery(
         rows = affected(report)
         validate_drivers(doc, rows, RuleConfig(), orphaned_drivers(doc, report))
         for handle, values in changes.items():
-            doc.entitydb[handle].update_dxf_attribs(values)
+            entity = doc.entitydb[handle]
+            entity.update_dxf_attribs(values)
+            if isinstance(entity, LWPolyline):
+                entity.set_points(paths[handle])
         updates = regenerate(doc, rows)
         verify_dimensions(after, updates)
         actual = DimensionReceipt(

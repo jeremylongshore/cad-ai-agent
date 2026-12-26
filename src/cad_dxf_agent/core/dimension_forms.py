@@ -25,10 +25,15 @@ def _planar(points):
         raise ValueError("requires finite zero-elevation XY points")
 
 
-def ordinate_fields(mask):
-    # AcDbDimAssoc slots 0 and 1 are the origin and defining point.
-    # Group 14 is the end of the leader, never an association slot.
-    return {1: ("defpoint",), 2: ("defpoint2",), 3: ("defpoint", "defpoint2")}.get(mask, ())
+def linked_fields(kind, mask):
+    """Select the actual DIMASSOC slots, keeping unlinked points stationary."""
+    # For ordinates group 14 is the leader end, never an association slot.
+    fields = ("defpoint", "defpoint2") if kind == DIM_ORDINATE else LINE_POINTS.get(kind, ())
+    if kind in (0, 1, DIM_ORDINATE):
+        if mask not in (1, 2, 3):
+            return ()
+        return tuple(key for i, key in enumerate(fields) if mask & (1 << i))
+    return fields
 
 
 def dimension_angle(dim) -> float:
@@ -57,7 +62,7 @@ def ordinate_measurement(dim) -> float:
 
 def update_ordinate(dim, mask, points):
     offset = dim.dxf.defpoint3 - dim.dxf.defpoint2
-    for key, point in zip(ordinate_fields(mask), points, strict=True):
+    for key, point in zip(linked_fields(dim.dimtype, mask), points, strict=True):
         dim.dxf.set(key, point)
     if mask & 2:
         dim.dxf.defpoint3 = dim.dxf.defpoint2 + offset

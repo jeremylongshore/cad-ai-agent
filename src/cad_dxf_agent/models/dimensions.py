@@ -18,6 +18,16 @@ class Endpoint(Evidence):
     endpoint: Literal["start", "end", "center"]
 
 
+class PolylineEndpoint(Evidence):
+    """The named DXF edge, including the closing edge on a closed polyline."""
+
+    handle: str = Field(pattern=r"^[A-F0-9]+$")
+    endpoint: Literal["start", "end"]
+    edge: int = Field(ge=1)
+    vertex_count: int = Field(ge=2)
+    closed: bool
+
+
 class MappingChoice(Evidence):
     layout: str
     dimension: str
@@ -35,7 +45,7 @@ class Association(Evidence):
     snaps: list[int]
     sources: list[str]
     issues: list[str]
-    endpoints: list[Endpoint]
+    endpoints: list[Endpoint | PolylineEndpoint]
 
 
 class DimensionRow(Evidence):
@@ -58,6 +68,17 @@ class DimensionRow(Evidence):
     impact: Impact
     review: list[str]
 
+    @property
+    def source_summary(self) -> str:
+        sources = ", ".join(self.sources) or "none"
+        edges = [
+            f"{pick.handle} edge {pick.edge} {pick.endpoint}"
+            for link in self.associations
+            for pick in link.endpoints
+            if isinstance(pick, PolylineEndpoint)
+        ]
+        return " · ".join([sources, *edges])
+
 
 class DimensionReport(Evidence):
     version: Literal[1] = 1
@@ -77,7 +98,7 @@ class DimensionUpdate(Evidence):
     kind: str
     layer: str
     association: str
-    endpoints: list[Endpoint]
+    endpoints: list[Endpoint | PolylineEndpoint]
     flags: int
     snaps: list[int]
     definition_points: dict[str, tuple[float, float, float]]

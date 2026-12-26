@@ -140,3 +140,19 @@ def test_ordinate_receipt_and_selection(editor, qapp, monkeypatch, tmp_path):
     result = replay_delivery(FIXTURES / "ordinate.dxf", output, [], json.loads(receipt.read_text()))
     assert result.drivers == ["32"]
     assert [u.after for u in result.dimension_updates] == [55, 20]
+
+
+def test_plate_edge_review_and_save(editor, qapp, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QFileDialog
+
+    window, errors = editor
+    output = tmp_path / "plate-scaled.dxf"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(output), ""))
+    text = review(qapp, window, "plate.dxf", "scale 31 by 1.25 about (0,0)")
+    assert "31 edge 4 end" in text and "31 edge 3 start" in text
+    assert "40 Millimeters → 20 Millimeters" in text
+    window.btn_apply.click()
+    idle(qapp, window)
+    assert not errors
+    result = replay_delivery(FIXTURES / "plate.dxf", output, [], None)
+    assert [u.after for u in result.dimension_updates] == pytest.approx([100, 20, 125, 110])
