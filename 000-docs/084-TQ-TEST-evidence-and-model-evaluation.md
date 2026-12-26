@@ -48,6 +48,13 @@ cases explicitly. Verify a clean wheel outside the tree and reopen an exported p
 in a fresh client. Use the [revision fixtures](../tests/fixtures/revision/README.md)
 for regression and the [CI contract](../tests/TESTING.md) for gate selection.
 
+## Review manual scan registrations
+
+Follow the [manual trial procedure](../tests/fixtures/revision/README.md#measure-manual-scan-review).
+Check every attempted fit, including retries and corrections. Compare native
+corners with independent answers even when held-out fit error is zero. Preserve
+the full project denominator. Only use reviewed blind observations for the baseline.
+
 ## Compare model-assisted edits
 
 Use the [native edit rubric](../tests/fixtures/revision/README.md#score-a-native-edit-run)

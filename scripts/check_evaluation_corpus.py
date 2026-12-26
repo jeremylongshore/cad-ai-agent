@@ -31,6 +31,7 @@ from scripts.check_revision_corpus import (
     unique_fields,
 )
 from scripts.edit_rubric import Rubric, check_reference, snapshot
+from scripts.scan_rubric import ScanRubric, inspect_page
 
 # This is a measurement contract, not a score. A change requires a new freeze.
 METRICS = {
@@ -75,6 +76,7 @@ class IfcCase(Case):
 class ScanCase(Case):
     kind: Literal["scan"]
     sheet: Drawing
+    model: Drawing | None = None
     page: int = Field(gt=0, strict=True)
 
 
@@ -114,6 +116,7 @@ class Labels(Record):
     locations: list[Text] = Field(min_length=1)
     expected: Text
     edit: Rubric | None = None
+    scan: ScanRubric | None = None
 
 
 def inspect_case(case: Case, files: EvidenceFiles, errors: list[str]) -> dict[str, str]:
@@ -123,6 +126,10 @@ def inspect_case(case: Case, files: EvidenceFiles, errors: list[str]) -> dict[st
         if case.sheet.format not in ("scanned-pdf", "mixed-pdf"):
             errors.append("scan requires a scanned or mixed PDF")
         records = {"sheet": case.sheet}
+        if case.model:
+            if case.model.format != "native-dxf":
+                errors.append("registration requires a native DXF")
+            records["model"] = case.model
     elif isinstance(case, EditCase):
         if case.drawing.format != "native-dxf":
             errors.append("edit requires a native DXF")
@@ -160,6 +167,7 @@ def check_labels(
     errors: list[str],
     drawing: Path | None,
     reference: Path | None,
+    sheet: Path | None,
 ) -> None:
     try:
         data = path.read_bytes()
@@ -179,6 +187,23 @@ def check_labels(
     ):
         errors.append("reconciled labels do not identify this case and its inputs")
         return
+    if labels.scan or (isinstance(case, ScanCase) and case.model):
+        if not (isinstance(case, ScanCase) and labels.scan and sheet and drawing):
+            errors.append("manual scan requires a scan rubric, sheet and model")
+            return
+        try:
+            inspect_page(labels.scan, sheet, case.page, drawing, inputs, labels.unit)
+        except (
+            OSError,
+            ValueError,
+            ezdxf.DXFError,
+            IndexError,
+            KeyError,
+            OverflowError,
+            TypeError,
+        ):
+            errors.append("invalid scan reference, source page, slot or native unit")
+            return
     if not labels.edit:
         if reference:
             errors.append("reference DXF requires an edit rubric")
@@ -280,15 +305,21 @@ def assess_cases(manifest: Evaluation, files: EvidenceFiles, index: RevisionInde
             problems = issues[key]
             problems.extend(shared)
             drawing = files.directory / case.drawing.path if isinstance(case, EditCase) else None
+            sheet = None
+            if isinstance(case, ScanCase) and case.model:
+                sheet = files.directory / case.sheet.path
+                drawing = files.directory / case.model.path
             inputs = inspect_case(case, files, problems)
             input_hashes.append(
                 {"project": project.id, "case": case.id, "kind": case.kind, "inputs": inputs}
             )
             for actual in inputs.values():
                 sources[actual].add(key)
-            if inputs:
-                page = case.page if isinstance(case, ScanCase) else None
-                tasks[case.kind, page, *sorted(inputs.values())].append(key)
+            if isinstance(case, ScanCase) and "sheet" in inputs:
+                # A second model or a legacy sheet-only record cannot multiply a page.
+                tasks[case.kind, case.page, inputs["sheet"]].append(key)
+            elif inputs:
+                tasks[case.kind, None, *sorted(inputs.values())].append(key)
             if receipt and files.hashes[receipt] in inputs.values():
                 problems.append("permission reused as input")
             label_path = files.directory / case.reconciled.path if case.reconciled else None
@@ -306,7 +337,7 @@ def assess_cases(manifest: Evaluation, files: EvidenceFiles, index: RevisionInde
                 if receipt and actual == files.hashes[receipt]:
                     problems.append("permission reused as evidence")
             if label_path and not problems:
-                check_labels(label_path, project, case, inputs, problems, drawing, reference)
+                check_labels(label_path, project, case, inputs, problems, drawing, reference, sheet)
 
     for keys in tasks.values():
         if len(keys) > 1:

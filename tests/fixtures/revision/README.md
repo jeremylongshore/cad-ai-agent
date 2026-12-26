@@ -319,6 +319,98 @@ the scope of the receipt separately from local use. This command never sends
 data, approves spending or runs a model. See the [evaluation protocol](../../../000-docs/084-TQ-TEST-evidence-and-model-evaluation.md)
 before scoring. Use the original v1 manifest and its own pin for revision scoring.
 
+## Measure manual scan review
+
+A reviewer can pair four landmarks perfectly on the wrong copy of a detail.
+Use the original PDF and DXF to reproduce each fit, then check where the
+comment landed against four independently surveyed model points. This
+offline checkout command measures manual registration of native PDF
+comments. It cannot establish scale accuracy or time saved by suggestions.
+
+### Freeze one task per sheet
+
+Use the [joint intake](#freeze-ifc-scan-and-edit-inputs). For a scan case,
+add `"model": {"path": "source.dxf", "format": "native-dxf"}` beside
+`sheet`. Give the two labelers both originals. Keep their reconciled
+answer outside the trial operator's workspace. For example, the following
+synthetic coordinates describe one detail. Replace the hashes and every
+measurement with independently reviewed values.
+
+```json
+{
+  "project": "plant", "case": "branch", "page": 1,
+  "inputs": {"sheet": "PDF_SHA256", "model": "DXF_SHA256"},
+  "unit": "millimeters", "tolerance": 0.5,
+  "locations": ["Detail 2, grid B4"], "expected": "Locate the upper branch",
+  "scan": {
+    "slot": 1, "decision": "locate",
+    "model_corners": [[290,430],[300,430],[300,410],[290,410]],
+    "title_region": [10,10,40,25], "skew_degrees": -1.5, "scale_count": 2,
+    "repeated_detail": true, "conflicting_inset": true, "unreadable": false
+  }
+}
+```
+
+Use the native unit name from the DXF and the slot from `cad-analyze pdf-markups`.
+Start at the displayed comment's top left and follow its corners clockwise.
+The tolerance is the maximum Euclidean distance per corner in native units.
+For an unreadable sheet or an unresolved viewport, use `"decision": "abstain"`
+and `"model_corners": null`. Count distinct known scales, using zero when
+none are known. A conflicting inset requires at least two. Record residual
+skew clockwise after the PDF rotation. Give the title region as left, top,
+right and bottom from the displayed crop's top left, or null if absent.
+The checker reads rotation and crop from the original page. Earlier sheet-only
+records remain readable and count as unlabeled for manual registration.
+
+### Record one operator and one split
+
+Start the clock when the task is shown. Use [manual registration](../../../README.md#locate-a-pdf-comment-in-model-coordinates)
+and **Save comment location** after every fit, including unsuccessful retries.
+Keep the exports in order. Count all clicks from opening the task through
+reopening the final export, including corrections. Stop after verification,
+explicit abstention or failure. Retain the trace with the private run to
+audit the recorded effort. Use a distinct operator who did not label the case.
+
+```json
+{
+  "version": 1, "manifest_sha256": "EVALUATION_SHA256", "split": "blind",
+  "reviewer": "operator-03",
+  "observations": [{
+    "project": "plant", "case": "branch", "page": 1, "slot": 1,
+    "sheet_sha256": "PDF_SHA256", "model_sha256": "DXF_SHA256",
+    "clicks": 19, "seconds": 74.5, "decision": "accept",
+    "attempts": [{"path": "location.json", "sha256": "LOCATION_SHA256"}]
+  }]
+}
+```
+
+Use `sha256sum` on the exact files. Resolve export paths relative to the
+run file. Only `accept` requires a located final fit. Use `abstain` for a
+deliberate refusal or `failed` for an unsuccessful task. Keep any exports
+and elapsed effort for both outcomes. Use an empty array if there was no fit.
+
+```sh
+python -m scripts.score_scan_run --manifest reviewed.json \
+  --expect-manifest-sha256 "$EVALUATION_SHA256" --run manual.json --receipt baseline.json
+python -m scripts.score_scan_run --manifest reviewed.json \
+  --expect-manifest-sha256 "$EVALUATION_SHA256" --run manual.json --verify baseline.json
+```
+
+Read projects and rows in frozen order. The report omits names and paths.
+Totals include failures and retries. Medians include only verified locations.
+`recoveries` counts verified sheets with at least one failed fit. Compare
+that count with `sheets_with_failed_fits`. Missing observations stay in the
+denominator. The clock and click counts are operator records. Check them
+against the trace before publishing aggregate results.
+
+Exit 2 indicates invalid evidence or a replay mismatch. Exit 1 reports a
+wrong accept, missed location, failure or incomplete coverage. Exit 0
+requires every task in the selected split accounted for, at least one verified
+location and coverage of repeated details, unreadable scans, rotated views,
+cropped sheets and conflicting insets. Check `split` and `intake_status`
+separately. A measured tuning run or a synthetic test cannot qualify a
+blind baseline. Keep the originals, exports, manifest, run and receipt private.
+
 ## Score a native edit run
 
 Use this offline check when a proposed edit looks right but you need to
