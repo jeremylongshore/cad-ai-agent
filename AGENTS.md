@@ -144,6 +144,8 @@ Verify a relocated freeze, copied observations, public fixtures, shared template
 stale source hashes and a changed metric definition. Keep actual independent
 counts separate from generated test results.
 
+For [native edit scoring](tests/fixtures/revision/README.md#score-a-native-edit-run), run `python scripts/run_eval.py` and `python -m pytest tests/eval --no-cov`. Check a duplicate label, a locked neighbor, stale approval, a changed block and both sides of the tolerance. Reverse the observations, reproduce the private receipt separately with the original run and confirm correct refusals earn no edit credit.
+
 For revision benchmark changes, run the scorer on seeded DXF and PDF observations. Compare two runs in different pair orders, then introduce a wrong unit and a missing observation. Verify the correct-job timing count and both individual error reports. [Benchmark comparison](tests/fixtures/revision/README.md#compare-two-workflows-on-the-same-drawing-pairs)
 
 For [engineering review packets](README.md#reconcile-a-second-calculation), run the installed CLI outside the checkout on the 32 ft floor and the 1,120 ft² slab. Check both overlays offline, a changed archive, a blocked route and a conflicting hand value. Verify the recorded comparison. Keep synthetic tests separate from evidence of a qualified second review.

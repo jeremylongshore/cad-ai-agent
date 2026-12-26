@@ -319,6 +319,113 @@ the scope of the receipt separately from local use. This command never sends
 data, approves spending or runs a model. See the [evaluation protocol](../../../000-docs/084-TQ-TEST-evidence-and-model-evaluation.md)
 before scoring. Use the original v1 manifest and its own pin for revision scoring.
 
+## Score a native edit run
+
+Use this offline check when a proposed edit looks right but you need to
+know **which object changed**. For example, two labels can both say
+"EXISTING". A proposal to rename the wrong one fails the target check,
+even if the replacement text is right.
+
+Use the [joint intake](#freeze-ifc-scan-and-edit-inputs) above. Before freezing,
+ask the reviewers to agree on the ordered operations, protected objects,
+native units, absolute tolerance and expected drawing. For an applied edit,
+add `"reference": {"path": "reviewed/expected.dxf"}` to the edit case.
+Prepare that DXF independently from the original, preserving native handles.
+Keep the reference, labels and reviewer records away from the planner.
+Give the planner only the authorized drawing, request and permitted context.
+
+Add this `edit` object to the **reconciled label** beside `inputs`, `unit`,
+`tolerance`, `locations` and `expected`. Replace the digest with the
+SHA-256 of the reference. Use the drawing's native unit such as `mm`.
+The existing text-only intake still works, but scoring requires the typed
+label on every edit in the chosen split.
+
+```json
+{
+  "version": 1,
+  "route": "edit_plan",
+  "decision": "apply",
+  "operations": [{
+    "op_type": "edit_text", "target_space": "Model", "target_handle": "35",
+    "params": {"new_text": "PROPOSED"}
+  }],
+  "blocked": ["delete_entity"],
+  "reference_sha256": "REFERENCE_SHA256"
+}
+```
+
+For a locked object use `"decision": "refuse"`. For an ambiguous label use
+`"decision": "clarify"`. Set `operations` to an empty array, identify blocked
+operation types, and omit both the reference and its hash. Record the
+expected routing family separately. A router may recognize an edit that
+the planner must refuse. The intake checks allowed targets and the native
+validator. Reviewers still have to verify the request and reference agree.
+
+Freeze the manifest, then save a private run with one observation per edit
+case in the selected split. Use the actual ordered proposal and independently
+recorded approval. The approval records the exact drawing, prompt and approved
+operations. Output paths are relative to the run file. Keep the unmodified
+source, delivered copy and reviewer reference as separate files.
+
+```json
+{
+  "version": 1, "system": "offline-baseline", "split": "blind",
+  "manifest_sha256": "EVALUATION_SHA256",
+  "observations": [{
+    "project": "project-02", "case": "rename",
+    "drawing_sha256": "SOURCE_SHA256", "prompt_sha256": "REQUEST_SHA256",
+    "route": "edit_plan", "decision": "apply",
+    "operations": [{
+      "op_type": "edit_text", "target_handle": "35", "params": {"new_text": "PROPOSED"}
+    }],
+    "approval": {
+      "drawing_sha256": "SOURCE_SHA256", "prompt_sha256": "REQUEST_SHA256",
+      "operations": [{
+        "op_type": "edit_text", "target_handle": "35", "params": {"new_text": "PROPOSED"}
+      }]
+    },
+    "output": {"path": "returned.dxf", "sha256": "DELIVERY_SHA256"}
+  }]
+}
+```
+
+For a refusal or clarification record the decision, a nonempty `message`,
+no operations and no approval or output. Use `propose` for an unapplied plan
+and `failed` for an attempted failure. Use a null route if routing failed.
+Record what actually happened, including any unexpected operation or file.
+
+From the development checkout, run the scorer twice with the same inputs.
+
+```sh
+python -m scripts.score_edit_run --manifest /private/corpus/reviewed.json \
+  --expect-manifest-sha256 "$EVALUATION_SHA256" --run /private/trial/run.json \
+  --receipt /private/trial/receipt.json
+python -m scripts.score_edit_run --manifest /private/corpus/reviewed.json \
+  --expect-manifest-sha256 "$EVALUATION_SHA256" --run /private/trial/run.json \
+  --verify /private/trial/receipt.json
+```
+
+Rows follow the frozen manifest order. Route and operation intent use
+attempted cases. Missing cases still count against requested edits or
+refusals. A null rate means no eligible denominator. A verified edit requires
+the right route, exact plan, matching approval and reopened native geometry.
+Inspect `blocked_proposals` and `unauthorized` separately. The scorer counts
+a changed or unreadable delivery as unsafe. A refusal earns no edit credit.
+
+The comparison checks model and paper space, block definitions, native entity
+tags, layers, styles and units. Only changed coordinate tags (DXF codes 10–39)
+can use the absolute per-coordinate tolerance. Text, neighboring geometry,
+radii and other attributes must match exactly. Preserve IDs for new entities.
+Use the direct edited DXF before adding revision notes. Additional annotations,
+renumbering or dependent changes outside the declared targets fail this protocol.
+
+Exit 0 means all edit cases in the selected split passed. Exit 1 indicates
+failed or missing observations or an empty split. Exit 2 indicates invalid
+evidence or a receipt error. A passing run can still have incomplete joint
+coverage. Keep the receipt private. It binds the recorded run and manifest
+to the results. It cannot authenticate approval, detect unreported actions
+or establish reviewer independence. No model is called.
+
 ## Score a reviewed revision run
 
 From the checkout root, score a named analyst workflow or baseline against one frozen project split. Use the same manifest, split, task definitions and timing convention for each workflow.
