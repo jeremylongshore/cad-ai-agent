@@ -10,7 +10,7 @@ import subprocess
 from collections import Counter, defaultdict
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Annotated, Literal
+from typing import Annotated, Literal, NamedTuple
 
 from ezdxf.lldxf.validator import is_binary_dxf_file, is_dxf_file
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
@@ -81,7 +81,7 @@ def unique_fields(fields: list[tuple[str, object]]) -> dict:
     return result
 
 
-def smoke_inventory() -> dict:
+def smoke_inventory(*, include_ifc: bool = False) -> dict:
     fixtures = ROOT / "tests/fixtures/revision"
     rows = []
     paired: set[Path] = set()
@@ -110,8 +110,11 @@ def smoke_inventory() -> dict:
         }
     )
     paired.update((demo / "issued.dxf", demo / "addendum.dxf"))
+    patterns = [":(icase)*.dxf", ":(icase)*.pdf"]
+    if include_ifc:
+        patterns.append(":(icase)*.ifc")
     tracked = subprocess.run(
-        ["git", "-C", str(ROOT), "ls-files", "-z", "--", ":(icase)*.dxf", ":(icase)*.pdf"],
+        ["git", "-C", str(ROOT), "ls-files", "-z", "--", *patterns],
         check=True,
         capture_output=True,
     ).stdout
@@ -124,40 +127,40 @@ def smoke_inventory() -> dict:
     return {"cases": rows, "standalone_drawings": standalone}
 
 
-def audit(manifest: Manifest, directory: Path, smoke: dict, freeze_to: Path | None = None) -> dict:
-    known_drawings = {
-        row[key] for row in smoke["cases"] for key in ("before_sha256", "after_sha256")
-    }
-    known_drawings.update(row["sha256"] for row in smoke["standalone_drawings"])
-    known_goldens = {row["golden_sha256"] for row in smoke["cases"] if "golden_sha256" in row}
-    issues: dict[tuple[str, str], list[str]] = defaultdict(list)
-    samples: dict[tuple[str, str], tuple[Project, Pair]] = {}
-    drawing_uses: dict[str, set[tuple[str, str]]] = defaultdict(set)
-    pair_uses: dict[tuple[str, ...], list[tuple[str, str]]] = defaultdict(list)
-    projects_seen: set[str] = set()
-    hashes: dict[Path, str] = {}
+class EvidenceFiles:
+    """Check actual bytes, including mismatched pins, before assessing split overlap."""
 
-    def verify(record: Artifact | None, role: str, errors: list[str]) -> Path | None:
+    def __init__(self, directory: Path, smoke: dict, freeze_to: Path | None = None):
+        self.directory = directory
+        self.freeze_to = freeze_to
+        self.hashes: dict[Path, str] = {}
+        self.drawings = {
+            row[key] for row in smoke["cases"] for key in ("before_sha256", "after_sha256")
+        }
+        self.drawings.update(row["sha256"] for row in smoke["standalone_drawings"])
+        self.goldens = {row["golden_sha256"] for row in smoke["cases"] if "golden_sha256" in row}
+
+    def verify(self, record: Artifact | None, role: str, errors: list[str]) -> Path | None:
         if record is None:
             errors.append(f"{role}: missing record")
             return None
         try:
-            path = (directory / record.path).resolve()
+            path = (self.directory / record.path).resolve()
             if not path.is_file() or not path.stat().st_size:
                 errors.append(f"{role}: missing or empty file")
                 return None
-            if path not in hashes:
-                hashes[path] = digest(path)
-            if freeze_to:
+            if path not in self.hashes:
+                self.hashes[path] = digest(path)
+            if self.freeze_to:
                 if record.sha256 is None:
-                    record.sha256 = hashes[path]
+                    record.sha256 = self.hashes[path]
                 try:
-                    record.path = os.path.relpath(path, freeze_to.parent.resolve())
+                    record.path = os.path.relpath(path, self.freeze_to.parent.resolve())
                 except ValueError:  # Windows paths on different drives
                     record.path = str(path)
             if record.sha256 is None:
                 errors.append(f"{role}: missing SHA-256")
-            elif hashes[path] != record.sha256:
+            elif self.hashes[path] != record.sha256:
                 errors.append(f"{role}: SHA-256 mismatch")
             if isinstance(record, Drawing):
                 if record.format == "native-dxf":
@@ -167,17 +170,64 @@ def audit(manifest: Manifest, directory: Path, smoke: dict, freeze_to: Path | No
                         matches = b"%PDF-" in stream.read(1024)
                 if not matches:
                     errors.append(f"{role}: file header differs from declared format")
-        except (OSError, RuntimeError):
+        except (OSError, RuntimeError, ValueError):
             errors.append(f"{role}: cannot read file")
             return None
         return path
+
+    def reviews(
+        self, reviews: list[Review], reconciled: Artifact | None, errors: list[str]
+    ) -> set[str]:
+        reviewers = {r.reviewer.casefold() for r in reviews}
+        if len(reviewers) < 2:
+            errors.append("two distinct reviewers required")
+        if len(reviewers) != len(reviews):
+            errors.append("duplicate reviewer ID")
+        observations = set()
+        for index, review in enumerate(reviews, start=1):
+            path = self.verify(review, f"review {index}", errors)
+            if path is not None:
+                actual = self.hashes[path]
+                if actual in observations:
+                    errors.append("reviewers reference the same observation file")
+                observations.add(actual)
+                if actual in self.goldens:
+                    errors.append("review matches a generated smoke golden")
+        labels = self.verify(reconciled, "reconciled labels", errors)
+        if labels is not None:
+            actual = self.hashes[labels]
+            if actual in self.goldens:
+                errors.append("reconciled labels match a generated smoke golden")
+            if actual in observations:
+                errors.append("reconciled labels repeat a reviewer observation")
+            observations.add(actual)
+        return observations
+
+
+Key = tuple[str, str]
+
+
+class RevisionIndex(NamedTuple):
+    samples: dict[Key, tuple[Project, Pair]]
+    issues: dict[Key, list[str]]
+    drawings: dict[str, set[Key]]
+    reviews: dict[Key, set[str]]
+
+
+def inspect_revisions(manifest: Manifest, files: EvidenceFiles) -> RevisionIndex:
+    issues: dict[Key, list[str]] = defaultdict(list)
+    samples: dict[Key, tuple[Project, Pair]] = {}
+    drawing_uses: dict[str, set[Key]] = defaultdict(set)
+    reviews: dict[Key, set[str]] = {}
+    pair_uses: dict[tuple[str, ...], list[Key]] = defaultdict(list)
+    projects_seen: set[str] = set()
 
     for project in manifest.projects:
         if project.id.casefold() in projects_seen:
             raise ValueError("duplicate project ID; assign the entire project to one split")
         projects_seen.add(project.id.casefold())
         permission_errors: list[str] = []
-        verify(project.permission, "permission", permission_errors)
+        files.verify(project.permission, "permission", permission_errors)
         pair_ids: set[str] = set()
         for pair in project.pairs:
             key = (project.id, pair.id)
@@ -189,33 +239,18 @@ def audit(manifest: Manifest, directory: Path, smoke: dict, freeze_to: Path | No
             errors.extend(permission_errors)
             inputs = []
             for role, drawing in (("before", pair.before), ("after", pair.after)):
-                path = verify(drawing, role, errors)
+                path = files.verify(drawing, role, errors)
                 if path is not None:
-                    actual = hashes[path]
+                    actual = files.hashes[path]
                     inputs.append(actual)
                     drawing_uses[actual].add(key)
-                    if actual in known_drawings:
+                    if actual in files.drawings:
                         errors.append(f"{role}: matches a public smoke drawing")
             if len(inputs) == 2:
                 pair_uses[tuple(sorted(inputs))].append(key)
                 if inputs[0] == inputs[1] and "unchanged-control" not in pair.features:
                     errors.append("identical input files require the unchanged-control label")
-            if len({r.reviewer.casefold() for r in pair.reviews}) < 2:
-                errors.append("two distinct reviewers required")
-            observations = set()
-            for index, review in enumerate(pair.reviews, start=1):
-                path = verify(review, f"review {index}", errors)
-                if path is not None:
-                    stat = path.stat()
-                    file_id = (stat.st_dev, stat.st_ino)
-                    if file_id in observations:
-                        errors.append("reviewers reference the same observation file")
-                    observations.add(file_id)
-                    if hashes[path] in known_goldens:
-                        errors.append("review matches a generated smoke golden")
-            labels = verify(pair.reconciled, "reconciled labels", errors)
-            if labels is not None and hashes[labels] in known_goldens:
-                errors.append("reconciled labels match a generated smoke golden")
+            reviews[key] = files.reviews(pair.reviews, pair.reconciled, errors)
 
     for keys in drawing_uses.values():
         if len({samples[key][0].split for key in keys}) > 1:
@@ -226,6 +261,15 @@ def audit(manifest: Manifest, directory: Path, smoke: dict, freeze_to: Path | No
             for key in pair_keys:
                 issues[key].append("duplicate drawing pair")
 
+    return RevisionIndex(samples, issues, drawing_uses, reviews)
+
+
+def audit(manifest: Manifest, directory: Path, smoke: dict, freeze_to: Path | None = None) -> dict:
+    index = inspect_revisions(manifest, EvidenceFiles(directory, smoke, freeze_to))
+    return revision_report(index.samples, index.issues)
+
+
+def revision_report(samples: dict[Key, tuple[Project, Pair]], issues: dict[Key, list[str]]) -> dict:
     eligible = [value for key, value in samples.items() if not issues[key]]
     splits = Counter(project.split for project, _ in eligible)
     project_count = len({project.id for project, _ in eligible})
@@ -253,7 +297,7 @@ def audit(manifest: Manifest, directory: Path, smoke: dict, freeze_to: Path | No
     }
 
 
-def freeze(manifest: Manifest, destination: Path) -> str:
+def freeze(manifest: Record, destination: Path) -> str:
     data = (manifest.model_dump_json(indent=2) + "\n").encode()
     destination.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=destination.parent) as staging:

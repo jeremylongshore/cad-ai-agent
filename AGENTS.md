@@ -138,6 +138,12 @@ Use `bd dep add WAITING_ID PREREQUISITE_ID` for a real gate. For a review that f
 
 Keep sanitized commands, fixture IDs, expected and observed results, failures, fixes and retests on the Bead. Store raw logs, traces, screenshots, customer files and mail receipts in private storage. Reopen exported artifacts independently before claiming a workflow works. A passing classifier test alone cannot verify an edit.
 
+For [evaluation intake](tests/fixtures/revision/README.md#freeze-ifc-scan-and-edit-inputs),
+run `python -m pytest tests/eval/test*corpus.py tests/eval/test_revision_scoring.py --no-cov`.
+Verify a relocated freeze, copied observations, public fixtures, shared templates,
+stale source hashes and a changed metric definition. Keep actual independent
+counts separate from generated test results.
+
 For revision benchmark changes, run the scorer on seeded DXF and PDF observations. Compare two runs in different pair orders, then introduce a wrong unit and a missing observation. Verify the correct-job timing count and both individual error reports. [Benchmark comparison](tests/fixtures/revision/README.md#compare-two-workflows-on-the-same-drawing-pairs)
 
 For compliance profile changes, run the same labeled rooms, corridor and door in feet, inches and millimeters through CLI and HTTP. Check a paper-only detail, unknown units, a PDF-derived drawing and an opening on another floor.

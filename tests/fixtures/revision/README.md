@@ -230,6 +230,95 @@ Keep the first command’s `frozen_sha256` separately and use it as `FROZEN_SHA2
 
 A clean but partial collection can be frozen. The command returns **1** and reports how many of the target 30 pairs, six projects and ten blind pairs remain, plus any missing coverage. Findings identify affected pairs by project and pair ID and prevent publication of the frozen file. Exit **0** on a private manifest means the recorded evidence and coverage passed these checks. Exit **2** indicates an invalid manifest, a changed manifest hash, or a file error. Accuracy, reviewer agreement and elapsed review time require separate measurement.
 
+## Freeze IFC, scan and edit inputs
+
+From a development checkout, keep the [revision manifest](#inventory-and-private-benchmarks)
+and its recorded digest. Create a separate, private JSON file for the extra
+cases. Include every revision project with the exact same ID and split.
+List any new projects too. Use neutral IDs. Put shared templates, related
+sheets and project aliases in `groups` using the same names across projects.
+Use an empty list only after checking for those links.
+
+The following example assumes the revision manifest contains one tuning
+project. Replace the digest and file references with the actual records.
+
+```json
+{
+  "version": 1,
+  "revisions": {"path": "frozen.json", "sha256": "REVISION_SHA256"},
+  "projects": [
+    {"id": "project-01", "split": "tuning", "groups": ["template-a"]},
+    {
+      "id": "project-02", "split": "blind", "groups": [],
+      "permission": {"path": "records/local-use.pdf"},
+      "local_evaluation": true, "permitted_providers": [],
+      "cases": [{
+        "id": "opening", "kind": "scan", "provenance": "Issued sheet, second issue",
+        "sheet": {"path": "issue.pdf", "format": "scanned-pdf"}, "page": 2,
+        "reviews": [
+          {"reviewer": "A", "path": "reviews/first.json"},
+          {"reviewer": "B", "path": "reviews/second.json"}
+        ],
+        "reconciled": {"path": "labels/opening.json"}
+      }]
+    }
+  ]
+}
+```
+
+Each case has its own provenance, observations from at least two distinct
+reviewers and a separate reconciliation. Supply these inputs for its kind.
+
+| Kind | Required inputs | Suggested source locations |
+| --- | --- | --- |
+| `ifc` | `reference` and `moving`, each with a path to a distinct IFC4 STEP file | Model role and GlobalId for each element |
+| `scan` | `sheet` with path and format `scanned-pdf` or `mixed-pdf`, and one-based `page` | Viewport and printed control marks |
+| `edit` | `drawing` with path and format `native-dxf`, plus `prompt` with a path to the exact request | Layout and target or protected handles |
+
+Record the reconciled answer separately. Include the SHA-256 of each input
+under its role name. Use `page` only for scans. The example below uses
+millimetres and an absolute tolerance. Include an explicit expected refusal
+when acting on the request would be wrong.
+
+```json
+{
+  "project": "project-02", "case": "opening",
+  "inputs": {"sheet": "SHEET_SHA256"}, "page": 2,
+  "unit": "mm", "tolerance": 1,
+  "locations": ["Detail 2, opening D1 at grid B4"],
+  "expected": "Confirm the 900 mm opening in the detail viewport"
+}
+```
+
+```sh
+python -m scripts.check_evaluation_corpus --manifest /private/corpus/extra.json \
+  --freeze-to /private/corpus/reviewed.json
+python -m scripts.check_evaluation_corpus --manifest /private/corpus/reviewed.json \
+  --expect-manifest-sha256 "$EVALUATION_SHA256"
+```
+
+Keep the first report's `frozen_sha256` separately as `EVALUATION_SHA256`.
+The checker records file digests and pins the metric definitions. It reads
+the original revision manifest in place. Keep that file and its evidence
+available. Private reports include IDs, actual input hashes, per-format
+revision counts and submitted, eligible and excluded cases by split.
+
+Exit 2 indicates an invalid manifest, changed manifest or protocol, or a
+publication error. Exit 1 means evidence or coverage is incomplete. An
+otherwise clean partial set can be frozen. Findings block publication,
+including split leakage, renamed public examples, reused reviewer evidence,
+missing permission, mismatched labels and duplicate tasks. Exit 0 requires
+the revision thresholds and at least one eligible blind case in each extra
+family. This checks coverage only. A single case cannot establish performance.
+
+The curator must verify rights, reviewer independence, template membership,
+file contents, expected outcomes and tolerances. The checker inspects headers
+and exact bytes. It cannot recognize every derivative or validate the meaning
+of a label. Keep demonstrations out of both splits. A provider list records
+the scope of the receipt separately from local use. This command never sends
+data, approves spending or runs a model. See the [evaluation protocol](../../../000-docs/084-TQ-TEST-evidence-and-model-evaluation.md)
+before scoring. Use the original v1 manifest and its own pin for revision scoring.
+
 ## Score a reviewed revision run
 
 From the checkout root, score a named analyst workflow or baseline against one frozen project split. Use the same manifest, split, task definitions and timing convention for each workflow.

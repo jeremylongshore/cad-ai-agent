@@ -20,6 +20,15 @@ objects and tolerances. Resolve disagreements with a second reviewer before scor
 Reject leakage, repeated reviewer evidence, ambiguous rights and unfrozen changes.
 Report actual eligible denominators and exclusions for each format.
 
+## Freeze measurement definitions
+
+Use the [joint intake procedure](../tests/fixtures/revision/README.md#freeze-ifc-scan-and-edit-inputs)
+to pin the revision manifest, IFC pairs, scan pages and edit tasks together.
+The checker reports coverage, exclusions and the measurement definitions
+bound to that freeze. Rerun it with the original digest before scoring.
+An empty denominator gives an undefined ratio. Keep failure counts,
+sample sizes and missing observations alongside timing results.
+
 ## Reproduce a result
 
 | Claim | Positive control | Failure control and evidence |
