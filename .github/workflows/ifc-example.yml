@@ -4,6 +4,7 @@ on:
     paths:
       - 'src/cad_dxf_agent/bim/**'
       - 'src/cad_dxf_agent/cli/ifc_*.py'
+      - 'src/cad_dxf_agent/cli/mcp_*.py'
       - 'src/cad_dxf_agent/cli/analyze.py'
       - 'tests/fixtures/ifc/**'
       - 'tests/unit/test_ifc_*.py'
@@ -62,7 +63,10 @@ jobs:
           if cad-analyze ifc-inventory "$GITHUB_WORKSPACE/tests/fixtures/ifc/plant-m.ifc" --output denied.json 2>inventory.log; then exit 1; else test "$?" = 2; fi
           grep -F 'cad-dxf-agent[bim]' inventory.log
           test ! -e denied.json
+          python -m pip install "$GITHUB_WORKSPACE/${wheels[0]}[mcp]" pytest pytest-asyncio
+          python -I -m pytest --noconftest "$GITHUB_WORKSPACE/tests/unit/test_ifc_mcp.py" -k backend -q
           python -m pip install --only-binary=ifcopenshell "$GITHUB_WORKSPACE/${wheels[0]}[bim]" ifcclash==0.9.0 pytest
+          python -I -m pytest --noconftest "$GITHUB_WORKSPACE/tests/unit/test_ifc_mcp.py" -k backend -q
           python -I "$GITHUB_WORKSPACE/scripts/verify_ifc_example.py"
           python -I -m pytest "$GITHUB_WORKSPACE/tests/unit/test_ifc_inventory.py" "$GITHUB_WORKSPACE/tests/unit/test_ifc_federation.py" -q
       - name: Load buildingSMART BCF XML 2.1 schemas
@@ -84,6 +88,7 @@ jobs:
           test ! -e denied.json
           python -m pip install --only-binary=:all: "$GITHUB_WORKSPACE/${wheels[0]}[bim-solids]"
           python -I -c "import OCP, ifcopenshell"
+          python -I -m pytest --noconftest "$GITHUB_WORKSPACE/tests/unit/test_ifc_mcp.py" -q
           python -m pip install --only-binary=:all: lxml
           export BCF_SCHEMA_DIR="$GITHUB_WORKSPACE/bcf-standard/Schemas"
           python -I -m pytest "$GITHUB_WORKSPACE/tests/unit/test_ifc_solids.py" "$GITHUB_WORKSPACE/tests/unit/test_ifc_bcf.py" "$GITHUB_WORKSPACE/tests/unit/test_ifc_review.py" -q

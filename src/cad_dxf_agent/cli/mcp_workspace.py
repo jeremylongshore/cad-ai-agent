@@ -34,7 +34,12 @@ def _identity(info: os.stat_result) -> tuple[int, ...]:
         raise AccessError("Select a regular file without links.")
     if info.st_size > MAX_BYTES:
         raise AccessError("Source exceeds 32 MiB.")
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    # On Windows 3.12 lstat can return creation time in ctime while fstat
+    # returns change time. Use the same clock on both sides of the open.
+    stamp = info.st_ctime_ns
+    if os.name == "nt":
+        stamp = getattr(info, "st_birthtime_ns", stamp)
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, stamp
 
 
 @dataclass(frozen=True)
@@ -53,12 +58,15 @@ class _File:
         self.check()
         flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         with os.fdopen(os.open(self.path, flags | getattr(os, "O_BINARY", 0)), "rb") as stream:
-            if _identity(os.fstat(stream.fileno())) != self.identity:
+            opened = os.fstat(stream.fileno())
+            if _identity(opened) != self.identity:
                 raise AccessError("Source changed during open.")
             data = stream.read(MAX_BYTES + 1)
+            after = os.fstat(stream.fileno())
             if (
                 len(data) != self.identity[2]
-                or _identity(os.fstat(stream.fileno())) != self.identity
+                or _identity(after) != self.identity
+                or after.st_ctime_ns != opened.st_ctime_ns
             ):
                 raise AccessError("Source changed during read.")
         self.check()
@@ -82,11 +90,11 @@ class Workspace:
                 or len(name) > 255
                 or any(c in name for c in "/\\:")
                 or name.startswith(".")
-                or Path(name).suffix.lower() not in {".dxf", ".pdf", ".json"}
+                or Path(name).suffix.lower() not in {".dxf", ".pdf", ".json", ".ifc"}
                 or name.casefold() in seen
             ):
                 raise AccessError(
-                    "Use distinct DXF, PDF or JSON filenames directly in the workspace."
+                    "Use distinct DXF, PDF, JSON or IFC filenames directly in the workspace."
                 )
             seen.add(name.casefold())
             path = root / name

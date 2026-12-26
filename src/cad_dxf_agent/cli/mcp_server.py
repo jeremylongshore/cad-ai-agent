@@ -8,6 +8,7 @@ import json
 import logging
 import os
 import secrets
+import signal
 import sys
 from collections import OrderedDict
 from collections.abc import Awaitable, Callable
@@ -19,6 +20,7 @@ from time import monotonic
 
 from .. import __version__
 from .mcp_contract import (
+    IFC_TOOLS,
     MAX_CACHED,
     MAX_REPORT,
     MAX_SECONDS,
@@ -46,7 +48,11 @@ async def _run_worker(root: Path, timeout: int) -> dict:
         if key in os.environ
     }
     environment.update(
+        # Windows expands ~ with USERPROFILE even when HOME is present.
         HOME=str(root),
+        USERPROFILE=str(root),
+        APPDATA=str(root),
+        LOCALAPPDATA=str(root),
         TMPDIR=str(root),
         TEMP=str(root),
         TMP=str(root),
@@ -58,6 +64,7 @@ async def _run_worker(root: Path, timeout: int) -> dict:
         process = await anyio.open_process(
             [sys.executable, "-I", "-m", "cad_dxf_agent.cli.mcp_worker"],
             cwd=root,
+            start_new_session=os.name == "posix",
             env=environment,
             stdin=DEVNULL,
             stdout=DEVNULL,
@@ -68,7 +75,14 @@ async def _run_worker(root: Path, timeout: int) -> dict:
                 code = await process.wait()
             finally:
                 if process.returncode is None:
-                    process.kill()
+                    if os.name == "posix":
+                        # Native IFC readers run as children of the disposable worker.
+                        try:
+                            os.killpg(process.pid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            process.kill()
+                    else:
+                        process.kill()
     output = root / "response.json"
     if code or not output.exists():
         raise AccessError("Drawing worker unavailable or resource limit reached.")
@@ -84,15 +98,43 @@ Confirm = Callable[[str], Awaitable[bool]]
 
 
 class Session:
-    def __init__(self, workspace: Workspace, timeout: int, destination: Destination | None = None):
+    def __init__(
+        self,
+        workspace: Workspace,
+        timeout: int,
+        destination: Destination | None = None,
+        ifc_alignment: str | None = None,
+    ):
         self.workspace = workspace
         self.timeout = timeout
         self.destination = destination
+        self.ifc_alignment = ifc_alignment
+        self.ifc_status = "no_selected_models"
         self.tools = TOOLS.copy()
         if destination:
             self.tools["save_as"] = SaveAs
         self._reports: OrderedDict[str, tuple[Result, str, Operation]] = OrderedDict()
         self._busy = False
+
+    async def detect_ifc(self) -> None:
+        if not any(s.filename.lower().endswith(".ifc") for s in self.workspace.sources.values()):
+            return
+        self.ifc_status = "unavailable"
+        try:
+            with TemporaryDirectory() as folder:
+                root = Path(folder)
+                (root / "request.json").write_bytes(b'{"probe_ifc":true}')
+                installed = await _run_worker(root, self.timeout)
+        except (AccessError, TimeoutError, OSError):
+            self.ifc_status = "probe_failed"
+            return
+        if installed.get("inventory"):
+            self.ifc_status = "inventory"
+            self.tools["ifc_inventory"] = IFC_TOOLS["ifc_inventory"]
+            self.tools["ifc_federate"] = IFC_TOOLS["ifc_federate"]
+            if installed.get("solids"):
+                self.ifc_status = "solids"
+                self.tools["ifc_clashes"] = IFC_TOOLS["ifc_clashes"]
 
     def _page(self, key: str, page: int) -> Result:
         if key not in self._reports:
@@ -181,6 +223,14 @@ class Session:
             return receipt
 
     async def call(self, name: str, arguments: dict, confirm: Confirm | None = None) -> Result:
+        if name not in self.tools and name in IFC_TOOLS:
+            extra = "bim-solids" if name == "ifc_clashes" else "bim"
+            return Result(
+                operation=name,
+                sources=[],
+                status="unavailable",
+                reason=f"Select IFC sources and check the {extra} extra and worker timeout.",
+            )
         if name not in self.tools:
             raise AccessError("Unknown CAD operation.")
         request = self.tools[name].model_validate(arguments)
@@ -193,6 +243,8 @@ class Session:
                 status="complete",
                 value={
                     "protocol": PROTOCOL,
+                    "ifc_backend": self.ifc_status,
+                    "ifc_alignment_configured": self.ifc_alignment is not None,
                     "tools": list(self.tools),
                     "read_only": self.destination is None,
                     "save_as": self.destination.path.suffix.lower() if self.destination else None,
@@ -244,6 +296,7 @@ class Session:
                 job = {
                     "operation": name,
                     "arguments": arguments,
+                    "ifc_alignment": self.ifc_alignment if name in IFC_TOOLS else None,
                     "files": self.workspace.stage(roles, root),
                 }
                 (root / "request.json").write_text(json.dumps(job), encoding="ascii")
@@ -291,6 +344,7 @@ async def serve(session: Session) -> None:
     from mcp.server.stdio import stdio_server
     from pydantic import ValidationError
 
+    await session.detect_ifc()
     server = Server(
         "cad-dxf-agent",
         version=__version__,
@@ -386,8 +440,14 @@ def main() -> int:
     parser.add_argument(
         "--save-as", type=Path, help="Allow one host-confirmed new absolute .dxf or .zip path"
     )
+    parser.add_argument("--ifc-alignment", help="Operator-reviewed alignment ID from ifc_federate")
     parser.add_argument("files", nargs="+", help="Approved filenames in the workspace")
     args = parser.parse_args()
+    if args.ifc_alignment is not None and (
+        len(args.ifc_alignment) != 64
+        or any(c not in "0123456789abcdef" for c in args.ifc_alignment)
+    ):
+        parser.error("Choose the exact reviewed IFC alignment ID.")
     if not 1 <= args.timeout <= MAX_SECONDS:
         parser.error("Choose a timeout between 1 and 60 seconds.")
     try:
@@ -403,7 +463,9 @@ def main() -> int:
     except (ValueError, OSError, RuntimeError):
         parser.error("Choose an unused absolute DXF or ZIP in an existing output directory.")
     try:
-        session = Session(Workspace(args.workspace, args.files), args.timeout, destination)
+        session = Session(
+            Workspace(args.workspace, args.files), args.timeout, destination, args.ifc_alignment
+        )
     except (ValueError, OSError, RuntimeError):
         parser.error("Choose readable, distinct regular files directly in the approved workspace.")
     logging.disable(logging.CRITICAL)

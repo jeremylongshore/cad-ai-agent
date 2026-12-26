@@ -7,10 +7,13 @@ import sys
 from pathlib import Path
 
 from .mcp_contract import (
+    IFC_TOOLS,
     MAX_REPORT,
     TOOLS,
     Analyze,
     CompareTakeoff,
+    IfcFederate,
+    IfcInventory,
     MatchSheets,
     PdfMeasure,
     Request,
@@ -170,16 +173,25 @@ def main() -> None:
 
     try:
         job = json.loads(Path("request.json").read_bytes())
-        request = TOOLS[job["operation"]].model_validate(job["arguments"])
+        if job.get("probe_ifc"):
+            from .mcp_ifc import probe
+
+            Path("response.json").write_bytes(json.dumps(probe()).encode("ascii"))
+            return
+        request = (TOOLS | IFC_TOOLS)[job["operation"]].model_validate(job["arguments"])
         files = {key: Path(name) for key, name in job["files"].items()}
         warnings: list[str]
         if job.get("export"):
-            value, warnings = _export(request, files), []
+            value, warnings, status = _export(request, files), [], "complete"
+        elif isinstance(request, IfcInventory | IfcFederate):
+            from .mcp_ifc import inspect_ifc
+
+            value, warnings, status = inspect_ifc(request, files, job.get("ifc_alignment"))
         else:
             value, warnings = execute(request, files)
-        status = "partial" if warnings else "complete"
-        if isinstance(request, ReviewRedline) and not job.get("export"):
-            status = "review" if value["status"] == "needs_review" else "complete"
+            status = "partial" if warnings else "complete"
+            if isinstance(request, ReviewRedline):
+                status = "review" if value["status"] == "needs_review" else "complete"
         output = json.dumps(
             {"value": value, "warnings": warnings, "status": status},
             allow_nan=False,
