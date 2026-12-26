@@ -120,3 +120,54 @@ def test_workbook_refuses_unrepresentable_numbers_and_stale_review(reviewed, tmp
     output = tmp_path / "denied.xlsx"
     assert export(tmp_path, reviewed, "--verify", src, "--workbook", output) == 2
     assert not output.exists()
+
+
+def test_rfi_memo_is_editable_and_preserves_the_latest_question(reviewed, tmp_path):
+    from docx import Document
+
+    row = reviewed.schedule.rows[3]
+    question = "=2+3 " + "Is the outlet in scope? " * 240 + "End of question"
+    review = reviewed.record(
+        ReviewAction(row_id=row.row_id, decision="rfi", reviewer="+QS", note=question)
+    )
+    path = tmp_path / "draft.docx"
+    assert export(tmp_path, review, "--memo", path) == 0
+    doc = Document(path)
+    text = "\n".join(p.text for p in doc.paragraphs)
+    assert "DRAFT" in doc.sections[0].header.paragraphs[0].text
+    assert "issued.dxf → addendum.dxf" in text and row.row_id in text
+    assert text.count(question) == 1 and "Reviewer    +QS" in text
+    assert "After handles    3C, 3E, 44" in text and "pages 8 and 9" in text
+    assert "Cost impact    Unpriced" in text and "Schedule total    Withheld" in text
+    assert "Responsible party    [Unassigned]" in text and "Reviewer disposition" in text
+    assert any(p.paragraph_format.page_break_before for p in doc.paragraphs)
+    reply = next(p for p in doc.paragraphs if p.text.startswith("Response"))
+    reply.runs[-1].text = "By tenant"
+    doc.save(path)
+    assert export(tmp_path, review, "--memo", path) == 2
+    assert "Response    By tenant" in [p.text for p in Document(path).paragraphs]
+
+
+def test_rfi_memo_does_not_invent_questions_after_resolution(reviewed, tmp_path):
+    from docx import Document
+
+    key = reviewed.schedule.rows[2].row_id
+    review = reviewed.record(
+        ReviewAction(row_id=key, decision="rfi", reviewer="QS", note="Check length?")
+    ).record(
+        ReviewAction(
+            row_id=key,
+            decision="corrected",
+            reviewer="Owner",
+            before=0,
+            after=22,
+            note="Site measurement",
+        )
+    )
+    path = tmp_path / "answered.docx"
+    assert export(tmp_path, review, "--memo", path) == 0
+    text = "\n".join(p.text for p in Document(path).paragraphs)
+    assert "Check length?" not in text and "Responsible party" not in text
+    assert "Site measurement" in text and "Reviewer    Owner" in text
+    assert "change +352.04" in text and "change +392.04" in text
+    assert all(row.row_id in text for row in reviewed.schedule.rows)

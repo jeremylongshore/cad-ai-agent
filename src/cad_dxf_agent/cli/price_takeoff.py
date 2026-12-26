@@ -78,6 +78,10 @@ def _run(args: argparse.Namespace) -> int:
                 from .estimate_workbook import render_workbook
 
                 publish_office(estimate, args.workbook, ".xlsx", render_workbook)
+            elif args.memo:
+                from .estimate_memo import render_memo
+
+                publish_office(estimate, args.memo, ".docx", render_memo)
             elif args.output:
                 save_sidecar(estimate, args.output)
             elif not args.verify:
@@ -91,7 +95,7 @@ def _run(args: argparse.Namespace) -> int:
                     f"{warnings} coverage warning{'s' if warnings != 1 else ''}.",
                     file=sys.stderr,
                 )
-            elif args.output or args.verify or args.workbook:
+            elif args.output or args.verify or args.workbook or args.memo:
                 totals = estimate.total
                 print(
                     f"{estimate.currency} baseline {totals.baseline:.2f}, "
@@ -121,6 +125,7 @@ def add_price_takeoff_command(sub) -> None:
     mode.add_argument("--template", type=Path, help="Save a blank schedule-specific price map")
     mode.add_argument("--output", type=Path, help="Save a new JSON estimate")
     mode.add_argument("--workbook", type=Path, help="Save a new XLSX cost workbook")
+    mode.add_argument("--memo", type=Path, help="Save an editable DOCX review draft")
     parser.add_argument(
         "--verify", type=Path, help="Reproduce a delivered estimate with these inputs"
     )
