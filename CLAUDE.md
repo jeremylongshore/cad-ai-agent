@@ -108,6 +108,17 @@ The CLI takes an explicit root or archive. `core/xref_package.py` stages the rea
 
 The authenticated `/api/xrefs` route accepts only a staged archive and runs the same resolver in a disposable worker. See `ReferenceCheck.jsx` for the review controls. Run `python -m pytest tests/unit/test_xrefs.py tests/web/test_xrefs.py` and replay [the seeded checks](tests/fixtures/revision/README.md#check-a-relocated-drawing-set). For placed paths, `core/xref_geometry.py` visits the graph during resolution. `core/xref_paths.py` measures native XYZ lengths independently of the sampled XY display in `ReferenceGeometry.jsx`. Keep source handles scoped to their drawing and placement. Use `cad-analyze xrefs` with `--geometry` or `--compare-archive` and replay the download with `--verify`. Single-file editing and takeoff remain separate.
 
+## Local MCP review
+
+[Run a local client](README.md#inspect-selected-drawings-from-an-mcp-client).
+The optional Python SDK runs in `cli/mcp_server.py`. Keep protocol output on stdout.
+`cli/mcp_contract.py` defines the exact tool list and strict argument models.
+`cli/mcp_workspace.py` pins the host's files. The disposable `cli/mcp_worker.py`
+calls the same review functions as the CLI on private copies. Keep paths, grants,
+model credentials and writes out of client arguments. Run `python -m pytest -k mcp --no-cov`
+and compare the [two clients](000-docs/083-AT-ADEC-bim-and-agent-boundaries.md#local-client-trial)
+from an installed wheel. Disable the adapter and retain CLI review on disagreement.
+
 ## Reviewed DXF pricing
 
 [Price a schedule](README.md#price-reviewed-dxf-quantities) with `cli/price_takeoff.py`.

@@ -52,11 +52,81 @@ class Analyze(Operation):
         return {"drawing": self.drawing}
 
 
+Unit = Literal["in", "ft", "yd", "mm", "cm", "m"]
+Point = Annotated[list[float], Field(min_length=2, max_length=2)]
+Ring = Annotated[list[Point], Field(min_length=3, max_length=256)]
+Handle = Annotated[str, Field(pattern=r"^[A-Fa-f0-9]{1,16}$")]
+
+
+class Pair(Operation):
+    before: Identifier
+    after: Identifier
+
+    def inputs(self) -> dict[str, str]:
+        return {"before": self.before, "after": self.after}
+
+
+class MatchSheets(Pair):
+    """Pair layouts or pages. To resume, give the saved JSON source ID."""
+
+    resume: Identifier | None = None
+
+    def inputs(self) -> dict[str, str]:
+        files = super().inputs()
+        if self.resume:
+            files["resume"] = self.resume
+        return files
+
+
+class CompareTakeoff(Pair):
+    """Compare model-space DXF quantities in the chosen unit. Inspect exclusions and nulls."""
+
+    unit: Unit
+    join_mm: float = Field(default=0.5, ge=0)
+
+
+class PdfMeasure(Operation):
+    """Measure displayed PDF points with approved calibration JSON. Page numbers start at 1."""
+
+    pdf: Identifier
+    calibration: Identifier
+    page: int = Field(ge=1)
+    unit: Unit
+    kind: Literal["length", "path", "area"]
+    vertices: list[Point] = Field(min_length=2, max_length=1024)
+    openings: list[Ring] = Field(default_factory=list, max_length=16)
+
+    def inputs(self) -> dict[str, str]:
+        return {"pdf": self.pdf, "calibration": self.calibration}
+
+
+class ReviewRedline(Operation):
+    """Preview one PDF comment against a native DXF. Use its page and annotation slot."""
+
+    pdf: Identifier
+    drawing: Identifier
+    page: int = Field(ge=1)
+    slot: int = Field(ge=1)
+    handle: Handle | None = None
+    registered_handle: Handle | None = None
+    registration: Identifier | None = None
+
+    def inputs(self) -> dict[str, str]:
+        files = {"pdf": self.pdf, "drawing": self.drawing}
+        if self.registration:
+            files["registration"] = self.registration
+        return files
+
+
 TOOLS: dict[str, type[Request]] = {
     "capabilities": Capabilities,
     "list_sources": ListSources,
     "read_report": ReadReport,
     "analyze": Analyze,
+    "match_sheets": MatchSheets,
+    "compare_takeoff": CompareTakeoff,
+    "pdf_measure": PdfMeasure,
+    "review_redline": ReviewRedline,
 }
 
 

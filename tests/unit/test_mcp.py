@@ -173,3 +173,155 @@ async def test_stdio_protocol_and_read_only_summary(drawings):
             stale = await client.call_tool("analyze", {"drawing": key})
             assert stale.isError and "changed" in stale.structuredContent["reason"]
     assert not (drawings / "stderr").read_text()
+
+
+@pytest.mark.asyncio
+async def test_pdf_capability_without_optional_reader(drawings, monkeypatch):
+    ws = Workspace(drawings, ["issued.dxf"])
+    session = mcp_server.Session(ws, 30)
+    key = next(iter(ws.sources))
+    monkeypatch.setattr(mcp_server, "find_spec", lambda _: None)
+    info = await session.call("capabilities", {})
+    assert info.value["pdf_measure_and_redlines"] is False
+    result = await session.call(
+        "review_redline", {"pdf": key, "drawing": key, "page": 1, "slot": 1}
+    )
+    assert result.status == "unavailable" and "convert" in result.reason
+
+
+@pytest.mark.asyncio
+async def test_stdio_matches_cli_for_signed_rows_pdf_and_locked_target(drawings, capsys):
+    from cad_dxf_agent.cli.analyze import main
+
+    def cli(*args, code=0):
+        assert main(list(map(str, args))) == code
+        log = capsys.readouterr()
+        if code == 2:
+            return log.err.strip().removeprefix("cad-analyze: ")
+        return json.loads(log.out)
+
+    for name in ("slab.pdf", "addendum.pdf"):
+        shutil.copyfile(OFFICE.parent / "slab" / name, drawings / name)
+    for name in ("piping.pdf", "piping.dxf"):
+        shutil.copyfile(ROOT / "tests/fixtures/revision/footprint" / name, drawings / name)
+    pdf = drawings / "slab.pdf"
+    scale = drawings / "scale.json"
+    assert (
+        main(
+            [
+                "calibrate-pdf",
+                str(pdf),
+                "--unit",
+                "ft",
+                "--distance",
+                "40",
+                "--output",
+                str(scale),
+                "--viewport",
+                "50",
+                "80",
+                "520",
+                "440",
+                "--reference",
+                "100",
+                "94",
+                "500",
+                "94",
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    before, after = drawings / "issued.dxf", drawings / "addendum.dxf"
+    original = {p.name: p.read_bytes() for p in drawings.iterdir()}
+    async with (
+        stdio_client(client_parameters(drawings, list(original))) as (reader, writer),
+        ClientSession(reader, writer) as client,
+    ):
+        await client.initialize()
+        ids = {
+            s["filename"]: s["source_id"]
+            for s in (await client.call_tool("list_sources", {})).structuredContent["sources"]
+        }
+
+        async def compare(name, params, expected):
+            reply = await client.call_tool(name, params)
+            data = reply.structuredContent
+            assert not reply.isError, data
+            assert data["value"] == expected and str(drawings) not in reply.content[0].text
+            for s in data["sources"]:
+                assert s["sha256"] == hashlib.sha256(original[s["filename"]]).hexdigest()
+            return data
+
+        pair = {"before": ids[before.name], "after": ids[after.name]}
+        await compare("match_sheets", pair, cli("match-sheets", before, after, "--json"))
+        change = await compare(
+            "compare_takeoff",
+            {**pair, "unit": "ft"},
+            cli("compare-takeoff", before, after, "--unit", "ft", "--json"),
+        )
+        deltas = {r["scope"]: r["delta"] for r in change["value"]["rows"]}
+        assert deltas["PARTITIONS"] == 20 and deltas["OUTLET"] == 1
+
+        params = {
+            "pdf": ids[pdf.name],
+            "calibration": ids[scale.name],
+            "kind": "path",
+            "page": 1,
+            "unit": "ft",
+            "vertices": [[100, 120], [500, 120], [500, 420]],
+        }
+        args = [
+            "--calibration",
+            scale,
+            "--unit",
+            "ft",
+            "--vertex",
+            100,
+            120,
+            "--vertex",
+            500,
+            120,
+            "--vertex",
+            500,
+            420,
+            "--json",
+        ]
+        run = await compare("pdf_measure", params, cli("measure-path-pdf", pdf, *args))
+        assert run["value"]["physical_length"] == 70
+        wrong = await client.call_tool("pdf_measure", {**params, "pdf": ids["addendum.pdf"]})
+        assert wrong.isError
+        assert wrong.structuredContent["warnings"] == [
+            cli("measure-path-pdf", drawings / "addendum.pdf", *args, code=2)
+        ]
+        for handle, status, code in (("3E", "complete", 0), ("3F", "review", 1)):
+            preview = {
+                "pdf": ids["piping.pdf"],
+                "drawing": ids["piping.dxf"],
+                "page": 1,
+                "slot": 1,
+                "registered_handle": handle,
+            }
+            response = await compare(
+                "review_redline",
+                preview,
+                cli(
+                    "review-redline",
+                    drawings / "piping.pdf",
+                    drawings / "piping.dxf",
+                    "--page",
+                    1,
+                    "--slot",
+                    1,
+                    "--registered-handle",
+                    handle,
+                    code=code,
+                ),
+            )
+            assert response["status"] == status
+            assert (response["value"]["operation"] is None) == (code == 1)
+        refused = await client.call_tool(
+            "review_redline", {**preview, "approve": True, "output": "out.dxf"}
+        )
+        assert refused.isError
+    assert {p.name: p.read_bytes() for p in drawings.iterdir()} == original

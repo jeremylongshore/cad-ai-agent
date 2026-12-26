@@ -10,6 +10,7 @@ import os
 import secrets
 import sys
 from collections import OrderedDict
+from importlib.util import find_spec
 from pathlib import Path
 from subprocess import DEVNULL
 from tempfile import TemporaryDirectory
@@ -101,6 +102,8 @@ class Session:
         if name not in TOOLS:
             raise AccessError("Unknown CAD operation.")
         request = TOOLS[name].model_validate(arguments)
+        pdf = find_spec("pypdfium2") is not None
+        pdf_sheets = pdf and find_spec("pdfplumber") is not None
         if isinstance(request, Capabilities):
             return Result(
                 operation=name,
@@ -110,6 +113,8 @@ class Session:
                     "protocol": PROTOCOL,
                     "tools": list(TOOLS),
                     "read_only": True,
+                    "pdf_measure_and_redlines": pdf,
+                    "pdf_sheet_matching": pdf_sheets,
                     "max_sources": MAX_FILES,
                     "max_source_bytes": MAX_BYTES,
                     "max_total_bytes": MAX_TOTAL,
@@ -137,6 +142,17 @@ class Session:
         try:
             roles = request.inputs()
             sources = self.workspace.validate(roles.values())
+            if (name in {"pdf_measure", "review_redline"} and not pdf) or (
+                name == "match_sheets"
+                and not pdf_sheets
+                and any(s.filename.lower().endswith(".pdf") for s in sources)
+            ):
+                return Result(
+                    operation=name,
+                    sources=sources,
+                    status="unavailable",
+                    reason="Install the convert extra for PDF review.",
+                )
             with TemporaryDirectory() as folder:
                 root = Path(folder)
                 job = {

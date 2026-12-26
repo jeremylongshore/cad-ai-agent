@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Inspect selected DXF and PDF files with the optional local `cad-mcp` server. Compare quantities and sheets, measure calibrated PDF geometry and preview a marked edit with source digests and read-only session IDs.
+
 - Export an editable review memo and linked cost workbook. Send both with the original drawings and highlighted PDF in an estimate ZIP, then check the sender’s digest, quantities and costs offline with `cad-analyze review-estimate`.
 
 - Price reviewed DXF quantities offline with `cad-analyze price-takeoff`. Use a dated local price book and a schedule-specific map, inspect unpriced rows and replay the JSON estimate against the original drawings or a quantity ZIP.

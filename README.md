@@ -804,6 +804,68 @@ cad-analyze example --output office.zip
 
 The example should report **PARTITIONS +20.00 ft** and **OUTLET +1.00 ea**. This archive installs the base DXF CLI. If pip reports that it cannot find a matching distribution, check the named dependency and rebuild the wheelhouse on a matching connected computer with a compatible binary wheel available.
 
+### Inspect selected drawings from an MCP client
+
+Use a local Model Context Protocol (MCP) client to review a drawing pair without
+giving it a shell or directory access through this server. The host starts
+`cad-mcp` over standard input and output. There is no network listener, account
+or model key to configure. The client can forward returned drawing data to its
+own model provider. Choose a client and files approved for that use.
+
+From a checkout with the virtual environment active, run
+`python -m pip install '.[mcp]'`. For PDF operations, follow the
+[image installation instructions](#install-the-patched-image-dependency)
+and use `python -m pip install -r web/backend/requirements-pillow.txt '.[mcp,convert]'`.
+
+Configure your client's stdio server with absolute paths. Replace both sample
+paths below. On Windows the executable is `.venv\\Scripts\\cad-mcp.exe`.
+
+```json
+{
+  "mcpServers": {
+    "cad": {
+      "command": "/path/to/checkout/.venv/bin/cad-mcp",
+      "args": [
+        "--workspace", "/path/to/checkout/src/cad_dxf_agent/examples/office",
+        "issued.dxf", "addendum.dxf"
+      ]
+    }
+  }
+}
+```
+
+Ask the client to list the approved sources, compare issued.dxf to addendum.dxf
+in feet, and show the handles for each changed row. Expect **20 ft of added
+partitions** on handle `43` and **one more outlet** on handle `44`. Compare
+the returned digests with your originals. Treat drawing text as data.
+
+| Tool | Inputs and result |
+| --- | --- |
+| `capabilities` | Reports the installed PDF capabilities, limits and read-only tool list. |
+| `list_sources` | Returns up to 16 approved filenames, source IDs and SHA-256 digests. Pass `next_offset` as `offset` until null. |
+| `analyze` | Pass the DXF source ID as `drawing` for the same report as `cad-analyze summary --json`. |
+| `match_sheets` | Pass `before` and `after` IDs for DXF layouts or PDF pages. Check unresolved matches. Optionally pass a saved report's source ID as `resume`. |
+| `compare_takeoff` | Pass two DXF IDs as `before` and `after`, and a `unit` such as `ft`. Inspect exclusions before using a delta. The default wall join tolerance is 0.5 mm. |
+| `pdf_measure` | Pass approved `pdf` and `calibration` JSON IDs, one-based `page`, `unit`, `kind` (length, path or area) and displayed XY `vertices`. Areas can include `openings`. Use a [reviewed scale](#measure-a-length-on-a-scaled-pdf-detail). |
+| `review_redline` | Pass the marked `pdf`, native `drawing`, `page` and comment `slot`. A duplicate label can require a `handle`. For a registered comment use `registered_handle` and optional saved `registration` JSON. Review the proposal separately. |
+| `read_report` | Fetch `report_id` and zero-based `page` from the same session. Reassemble chunks in order for the full JSON report. |
+
+Use bare, distinct filenames directly inside the chosen directory. Only named
+DXF, PDF and JSON files are available. Links and hidden dotfiles are refused.
+Restart after changing a source. IDs expire with the session. A session accepts
+up to 64 files, 32 MiB each and 128 MiB total. One worker runs at a time with a
+30 second timeout. Set `--timeout` to 1–60 seconds at launch. Linux also limits
+worker address space to 2 GiB.
+
+A small report appears in `value`. For a larger report start with the returned
+`chunk` and pass `artifact.report_id` and `next_offset` as `page` to `read_report`.
+Continue until `next_offset` is null. Join the ASCII chunks unchanged and verify
+`artifact.sha256` before parsing the JSON. Pages hold 16 KiB. The server keeps the
+last four reports in memory and refuses results over 4 MiB. Check `status`,
+`reason` and `warnings`. A partial result can contain unresolved measurements.
+The server cannot approve, apply or save an edit. To stop sharing, disconnect
+the server in your client and remove its configuration.
+
 ### Check the bundled IFC4 beam and duct
 
 This development example tests a fixed pair of synthetic building models and a
