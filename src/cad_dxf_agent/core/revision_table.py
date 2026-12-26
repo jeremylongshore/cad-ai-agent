@@ -114,7 +114,7 @@ def _insert(doc, layout, ref) -> Table | None:
     )
 
 
-def _tables(doc, digest: str | None = None):
+def _tables(doc, digest: str | None = None, *, typed: bool = True):
     for layout in doc.layouts:
         text = []
         for entity in layout:
@@ -128,7 +128,7 @@ def _tables(doc, digest: str | None = None):
                 native = None
                 if digest and kind == "ACAD_TABLE":
                     try:
-                        native = read_native_table(entity, layout.name, digest)
+                        native = read_native_table(entity, layout.name, digest, typed=typed)
                     except ValueError:
                         problems.append("Could not safely decode the native cells.")
                 yield Table(
@@ -270,6 +270,7 @@ def review_table(
     expected: str | None = None,
     *,
     drawing_set: Path | None = None,
+    typed_native: bool = True,
 ) -> Inventory | Preview:
     check_files(source, limit=MAX_SOURCE)
     digest = drawing_digest(source)
@@ -279,7 +280,9 @@ def review_table(
     if drawing_digest(source) != digest:
         raise ReviewError("changed", "Drawing changed during review.")
     if selection is None:
-        return Inventory(source_sha256=digest, tables=list(_tables(doc, digest)))
+        return Inventory(
+            source_sha256=digest, tables=list(_tables(doc, digest, typed=typed_native))
+        )
     for table in _tables(doc):
         if table.layout == selection.layout and table.target == selection.target:
             preview = _resolve(doc, table, selection, digest)

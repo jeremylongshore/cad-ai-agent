@@ -209,13 +209,18 @@ def _compare(table, grid, labels, warnings, failure):
                 observed[address].append((value, source))
     except (ValueError, TypeError, AttributeError, LookupError, struct.error, OverflowError):
         return _unavailable(failure)
+    includes_formats = any(c.kind == "formatted" for row in table.rows for c in row)
     checked = 0
     differences = []
     for r, row in enumerate(table.rows):
         for c, cell in enumerate(row):
-            if not cell.is_plain:
+            if not cell.is_plain and cell.kind != "formatted":
                 if cell.kind != "merged":
-                    warnings.add("Only plain text and blanks are checked.")
+                    warnings.add(
+                        "Only plain text and blanks are checked."
+                        if not includes_formats
+                        else "Only plain text, supported formatted text and blanks are checked."
+                    )
                 continue
             checked += 1
             records = observed.get((r, c), [])

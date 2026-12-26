@@ -459,12 +459,53 @@ test('find stale block text when the native revision cells have not changed',
     await expect(comparison.getByText(/Withdrawn.*3C/)).toBeVisible();
     const report = await download(page, next, 'Save cell comparison', 'reconciled.json', info);
     const diff = JSON.parse(await readFile(report, 'utf8'));
-    expect(diff.version).toBe(2);
+    expect(diff.version).toBe(3);
     expect(diff.original_graphics).toEqual(saved.graphics);
     expect(diff.graphics.block.mismatches).toEqual([]);
     expect(diff.changes.map(change => change.action)).toEqual(['review', 'review', 'review']);
     await earlier.setInputFiles(path.join(path.dirname(sheet), 'native-v1.json'));
     await expect(comparison.getByText(/Version 1 compares embedded values only/)).toBeVisible();
     await expect(comparison.getByText(/Withdrawn/)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+test('separate a verified uppercase display from conflicts and empty numeric cells',
+  { tag: '@seeded-workstation' }, async ({ page }, info) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const fixture = name => path.join(path.dirname(sheet), name);
+    const { dialog } = await openTable(page, fixture('native-format.dxf'));
+    await dialog.getByLabel('Sheet and revision source').selectOption({ label: 'A-301 · Native table · 34' });
+    const grid = dialog.getByRole('region', { name: 'Embedded cell values' });
+    const cell = (row, col) => grid.getByRole('row', { name: new RegExp('^R' + row + ' ') })
+      .getByRole('cell').nth(col - 1);
+    await expect(cell(3, 3)).toContainText('formatted · ISSUED FOR REVIEW');
+    await expect(cell(3, 3)).toContainText('Stored "Issued for review"');
+    await expect(cell(3, 3)).toContainText('Format %tc1');
+    await expect(cell(4, 3)).toContainText('conflict · WITHDRAWN');
+    await expect(cell(5, 1)).toContainText('Stored "0"');
+    await expect(cell(5, 2)).toContainText('Empty flag set');
+    await expect(cell(5, 3)).toContainText('unsupported · VERIFY');
+    await expect(cell(5, 4)).toContainText('Stored "%<Ref>%"');
+    await expect(dialog.getByRole('button', { name: 'Preview row' })).toHaveCount(0);
+    await cell(3, 3).scrollIntoViewIfNeeded();
+    await info.attach('Native value and format', { body: await page.screenshot(), contentType: 'image/png' });
+    const snapshot = await download(page, dialog, 'Save table snapshot', 'format.json', info);
+    const saved = JSON.parse(await readFile(snapshot, 'utf8'));
+    expect(saved.version).toBe(3);
+    expect(saved.rows[2][2].record.raw).toBe('Issued for review');
+    expect(saved.rows[4][0].record.empty).toBe(false);
+    expect(saved.rows[4][1].record.empty).toBe(true);
+    const earlier = dialog.getByLabel('Compare earlier snapshot');
+    await earlier.setInputFiles(fixture('native-v2.json'));
+    const comparison = dialog.getByRole('region', { name: 'Cell comparison' });
+    await expect(comparison.getByText(/Version 2 predates/)).toBeVisible();
+    const legacy = await download(page, dialog, 'Save cell comparison', 'comparison-v2.json', info);
+    expect(JSON.parse(await readFile(legacy, 'utf8'))).toEqual(
+      JSON.parse(await readFile(fixture('native-comparison-v2.json'), 'utf8')));
+    await earlier.setInputFiles(snapshot);
+    await expect(comparison.getByText(/Version 2 predates/)).toHaveCount(0);
+    await expect(comparison.getByText('R3C3 · review')).toBeVisible();
     expect(errors).toEqual([]);
   });

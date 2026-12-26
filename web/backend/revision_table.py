@@ -24,7 +24,7 @@ from cad_dxf_agent.models.revision_table import (
     Inventory,
     Name,
     NativeTableV1,
-    NativeTableV2,
+    NativeTableWithGraphics,
     Preview,
     RowApproval,
     Selection,
@@ -177,20 +177,29 @@ def process_table(
                 if doc and "drawing_set_sha256" in doc.metadata:
                     return _set_row(Path(temp), session, store, doc, source, body, packet, record)
             if isinstance(body, TableRequest):
-                report = review_table(source, body.selection, body.source_sha256)
-                if isinstance(report, Inventory) and body.baseline:
+                if body.baseline:
                     baseline = body.baseline
                     try:
-                        earlier = TypeAdapter(NativeTableV1 | NativeTableV2).validate_python(
+                        earlier = TypeAdapter(
+                            NativeTableV1 | NativeTableWithGraphics
+                        ).validate_python(
                             parse_evidence_json(baseline.snapshot, "native table"), strict=True
                         )
+                        report = review_table(
+                            source, expected=body.source_sha256, typed_native=earlier.version == 3
+                        )
+                        assert isinstance(report, Inventory)
                         current = select_native(report, baseline.layout, baseline.target)
                         return compare_native(earlier, current).model_dump(mode="json")
+                    except ReviewError:
+                        # Preserve the source-change conflict and review error mappings.
+                        raise
                     except (ValueError, RecursionError) as exc:
                         raise HTTPException(
                             422,
                             "Choose a native snapshot with the same layout, handle and table size.",
                         ) from exc
+                report = review_table(source, body.selection, body.source_sha256)
                 if isinstance(report, Inventory) and record:
                     return {**report.model_dump(), "run": record}
                 return report

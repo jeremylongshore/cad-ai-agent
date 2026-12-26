@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Inspect native table formatting and stored values in the desktop, browser
+  and CLI. Version 3 reports distinguish supported uppercase text from
+  conflicting labels and numeric zero from an empty numeric cell. Archived
+  versions 1 and 2 retain their original comparison rules.
+
 - Native revision table review now checks the actual table layer, drawing
   block labels and supported cached text. Find missing, duplicated and
   conflicting labels by cell address in the desktop, browser and CLI.

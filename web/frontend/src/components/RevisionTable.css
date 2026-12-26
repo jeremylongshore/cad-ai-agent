@@ -87,3 +87,11 @@
 .native-table__check :is(h4, p) { margin: var(--space-1) 0; }
 .native-table__check ul { max-height: 14rem; overflow: auto; }
 .native-table__check li { white-space: pre-wrap; }
+
+.native-table__record {
+  display: grid;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  font-size: var(--text-sm);
+  white-space: pre-wrap;
+}

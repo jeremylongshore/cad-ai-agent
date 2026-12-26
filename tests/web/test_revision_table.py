@@ -294,7 +294,7 @@ def test_native_comparison_binds_active_source_and_table(client):
     comparison = client.post(URL, json=body).json()
     assert comparison["source_sha256"] == sha256(data).hexdigest()
     assert comparison["original_sha256"] == prior.source_sha256
-    assert comparison["version"] == 2
+    assert comparison["version"] == 3
     assert comparison["graphics"] == current["native"]["graphics"]
     assert comparison["original_graphics"]["locked"]
     assert comparison["original_graphics"]["block"]["checked"] == 17

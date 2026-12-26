@@ -9,6 +9,7 @@ from pydantic import (
     Field,
     StringConstraints,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -59,9 +60,59 @@ MAX_NATIVE_CELLS = 4096
 MAX_NATIVE_TEXT = 512 * 1024
 
 
+class NativeValue(Record):
+    """Value payload from CELL_VALUE. Keep numeric text safe across JSON clients."""
+
+    storage: int | None
+    flags: int | None
+    empty: bool | None
+    units: int | None
+    format_code: str | None = Field(max_length=65536)
+    raw_group: int | None
+    raw: str | None = Field(max_length=65536)
+
+    @model_validator(mode="after")
+    def consistent(self):
+        if self.empty != (None if self.flags is None else bool(self.flags & 1)):
+            raise ValueError("The native empty flag differs from the cell flags.")
+        if (self.raw_group is None) != (self.raw is None):
+            raise ValueError("A stored value requires its DXF group.")
+        return self
+
+
+NativeCellKind = Literal[
+    "text",
+    "blank",
+    "field",
+    "merged",
+    "block",
+    "conflict",
+    "display",
+    "unknown",
+    "formatted",
+    "unsupported",
+    "empty",
+]
+
+
 class NativeCell(Record):
-    kind: Literal["text", "blank", "field", "merged", "block", "conflict", "display", "unknown"]
+    kind: NativeCellKind
     value: str = Field(default="", max_length=65536)
+    record: NativeValue | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        # Older reports and legacy cells have no typed record.
+        if self.record is None:
+            data.pop("record", None)
+        return data
+
+    @property
+    def stored_size(self) -> int:
+        if not self.record:
+            return 0
+        return len(self.record.raw or "") + len(self.record.format_code or "")
 
     @model_validator(mode="after")
     def consistent(self):
@@ -77,7 +128,15 @@ class NativeCell(Record):
     def label(self) -> str:
         if self.kind == "text":
             return self.value
-        return f"[{self.kind}]" + (f" {self.value}" if self.value else "")
+        label = f"[{self.kind}]" + (f" {self.value}" if self.value else "")
+        if self.record and not self.is_plain:
+            raw = self.record.raw
+            label += f" · stored {raw!r}" if raw is not None else " · no stored payload"
+            if self.record.format_code:
+                label += f" · format {self.record.format_code!r}"
+            if self.record.empty:
+                label += " · empty flag"
+        return label
 
 
 class TextMismatch(Record):
@@ -151,8 +210,15 @@ class NativeTable(Record):
             or width * height > MAX_NATIVE_CELLS
             or any(len(r) != width for r in self.rows)
             or sum(len(c.value) for row in self.rows for c in row) > MAX_NATIVE_TEXT
+            or sum(c.stored_size for row in self.rows for c in row) > MAX_NATIVE_TEXT
         ):
             raise ValueError("Invalid native table size.")
+        if getattr(self, "version", 3) < 3 and any(
+            c.record or c.kind in {"formatted", "unsupported", "empty"}
+            for row in self.rows
+            for c in row
+        ):
+            raise ValueError("Typed values require version 3.")
         return self
 
     @property
@@ -164,8 +230,8 @@ class NativeTableV1(NativeTable):
     version: Literal[1] = 1
 
 
-class NativeTableV2(NativeTable):
-    version: Literal[2] = 2
+class NativeTableWithGraphics(NativeTable):
+    version: Literal[2, 3]
     graphics: NativeGraphics
 
 
@@ -194,14 +260,14 @@ class NativeComparisonV1(NativeComparison):
     version: Literal[1] = 1
 
 
-class NativeComparisonV2(NativeComparison):
-    version: Literal[2] = 2
+class NativeComparisonWithGraphics(NativeComparison):
+    version: Literal[2, 3]
     original_graphics: NativeGraphics
     graphics: NativeGraphics
 
 
 class Table(Record):
-    native: NativeTableV2 | None = None
+    native: NativeTableWithGraphics | None = None
     layout: str
     target: str
     kind: Kind

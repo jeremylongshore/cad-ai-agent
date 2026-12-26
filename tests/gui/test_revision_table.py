@@ -145,13 +145,14 @@ def test_desktop_stale_source_and_native_table_are_read_only(qapp, tmp_path, mon
     dialog.close()
 
 
-def test_native_grid_is_read_only_and_separate_from_issue_controls(qapp):
+@pytest.mark.parametrize("formatted", [False, True])
+def test_native_grid_is_read_only_and_separate_from_issue_controls(qapp, formatted):
     from PySide6.QtWidgets import QAbstractItemView
 
     from cad_dxf_agent.models.config_schema import RuleConfig
     from cad_dxf_agent.ui.revision_table import RevisionTableDialog
 
-    source = FIXTURE.with_name("native-revised.dxf")
+    source = FIXTURE.with_name("native-format.dxf" if formatted else "native-revised.dxf")
     before = source.read_bytes()
     dialog = RevisionTableDialog(source, RuleConfig())
     dialog.show()
@@ -166,16 +167,26 @@ def test_native_grid_is_read_only_and_separate_from_issue_controls(qapp):
         grid = dialog.native_grid
         assert grid.isVisible() and not dialog.editor.isVisible()
         assert dialog.graphics.isVisible()
+        assert not dialog.issue_hint.isVisible() and not dialog.choose_set.isVisible()
         assert "Layer Revisions · locked" in dialog.graphics.toPlainText()
-        assert "17 cells checked" in dialog.graphics.toPlainText()
+        assert f"{12 if formatted else 17} cells checked" in dialog.graphics.toPlainText()
         assert grid.editTriggers() == QAbstractItemView.EditTrigger.NoEditTriggers
         assert (grid.rowCount(), grid.columnCount()) == (5, 4)
         assert grid.item(0, 1).text() == "[merged]"
-        assert grid.item(3, 3).text() == "[blank]"
-        assert grid.item(4, 2).text() == "Valve relocated"
+        if formatted:
+            assert grid.item(2, 2).text() == (
+                "[formatted] ISSUED FOR REVIEW · stored 'Issued for review' · format '%tc1'"
+            )
+            assert "[conflict] WITHDRAWN" in grid.item(3, 2).text()
+            assert "stored '0'" in grid.item(4, 0).text()
+            assert "empty flag" in grid.item(4, 1).text()
+        else:
+            assert grid.item(3, 3).text() == "[blank]"
+            assert grid.item(4, 2).text() == "Valve relocated"
         assert not dialog.review.isEnabled() and not dialog.issue.isEnabled()
         dialog.tables.setCurrentIndex(0)
         assert not grid.isVisible() and dialog.editor.isVisible()
+        assert dialog.issue_hint.isVisible() and dialog.choose_set.isVisible()
         assert not dialog.graphics.isVisible() and not dialog.graphics.toPlainText()
         assert not dialog.issue.isEnabled()
     finally:
