@@ -1,16 +1,17 @@
-"""Qualify a sheet-local, two-row revision grid without inferring new cells."""
+"""Qualify a sheet-local, ruled revision grid without inferring new cells."""
 
 from __future__ import annotations
 
+from math import isfinite
 from pathlib import Path
 
 from ezdxf import bbox
+from ezdxf.entities import MText, Text
 from ezdxf.lldxf.tagger import ascii_tags_loader
 from ezdxf.lldxf.tags import group_tags
 from ezdxf.math import BoundingBox2d, Vec3
 
-from ..models.revision_table import Preview
-from .revision_table import cell_text
+from ..models.revision_table import Cell, Preview, Row
 
 HEADERS = ("REV", "DATE", "DESC", "BY")
 _SUBCLASSES = {
@@ -18,8 +19,18 @@ _SUBCLASSES = {
     "TEXT": ["AcDbEntity", "AcDbText", "AcDbText"],
     "MTEXT": ["AcDbEntity", "AcDbMText"],
 }
-_X = (2, 24, 57, 152)
-_Y = (25, 15, 5)
+# Text limits in issue_revision assume at least these widths in millimetres.
+_MIN_WIDTHS = (22, 33, 95, 20)
+_PITCH = 10
+_INSET = 2
+
+
+def cell_text(entity: Text | MText) -> str:
+    """Read the native value, preserving MTEXT formatting for exact comparison."""
+    value = entity.text if isinstance(entity, MText) else entity.dxf.text
+    if not isinstance(value, str):
+        raise ValueError("Expected a native text value.")
+    return value
 
 
 def _plain(entity, column: int) -> bool:
@@ -88,17 +99,54 @@ def _raw_records(source: Path, entities: list) -> None:
         raise ValueError("Missing or repeated native grid record.")
 
 
-def grid_entities(layout, preview: Preview, source: Path) -> list:
-    """Resolve the complete ruled rectangle relative to the first mapped row."""
-    if not layout.is_any_paperspace or len(preview.current) != 2:
-        raise ValueError("Map both rows of the paper-space revision grid in order.")
-    origin = Vec3(preview.current[0][0].position) - (_X[0], _Y[1], 0)
-    if origin.z:
-        raise ValueError("The paper-space grid must have zero elevation.")
-    area = BoundingBox2d([origin, origin + (170, 30, 0)])
-    rules = {frozenset((origin + (x, 0, 0), origin + (x, 30, 0))) for x in (0, 22, 55, 150, 170)}
-    rules.update(frozenset((origin + (0, y, 0), origin + (170, y, 0))) for y in (0, 10, 20, 30))
-    slots = {origin + (x, y, 0): (i, j) for i, y in enumerate(_Y) for j, x in enumerate(_X)}
+def _boundaries(layout, header: Vec3):
+    """Start at the REV cell and derive the complete grid from its outer rules."""
+    if not layout.is_any_paperspace or header.z or not all(map(isfinite, header)):
+        raise ValueError("Use a zero-elevation paper-space revision grid.")
+    corner = header + (-_INSET, _PITCH / 2, 0)
+    verticals = []
+    right = []
+    for line in layout.query("LINE"):
+        start, end = line.dxf.start, line.dxf.end
+        if start.z or end.z:
+            continue
+        if start.x == end.x and max(start.y, end.y) == corner.y:
+            verticals.append((start.x, min(start.y, end.y)))
+        if start.y == end.y == corner.y and min(start.x, end.x) == corner.x:
+            right.append(max(start.x, end.x))
+    bottoms = [y for x, y in verticals if x == corner.x]
+    if len(bottoms) != 1 or len(right) != 1:
+        raise ValueError("Expected unique left and top revision grid rules.")
+    bottom = bottoms[0]
+    height = corner.y - bottom
+    if not 2 * _PITCH <= height <= 101 * _PITCH or height % _PITCH:
+        raise ValueError("Expected 1 to 100 revision rows at a 10 mm pitch.")
+    count = int(height / _PITCH) - 1
+    edges = sorted(x for x, y in verticals if y == bottom and corner.x <= x <= right[0])
+    if (
+        len(edges) != 5
+        or edges[-1] != right[0]
+        or any(edges[i + 1] - edges[i] < width for i, width in enumerate(_MIN_WIDTHS))
+    ):
+        raise ValueError("Check the five vertical grid rules and minimum column widths.")
+    area = BoundingBox2d([(corner.x, bottom), (right[0], corner.y)])
+    rules = {frozenset((Vec3(x, bottom, 0), Vec3(x, corner.y, 0))) for x in edges}
+    rules.update(
+        frozenset((Vec3(corner.x, y, 0), Vec3(right[0], y, 0)))
+        for y in (corner.y - i * _PITCH for i in range(count + 2))
+    )
+    slots = {
+        Vec3(x + _INSET, header.y - i * _PITCH, 0): (i, j)
+        for i in range(count + 1)
+        for j, x in enumerate(edges[:-1])
+    }
+    return area, rules, slots, count
+
+
+def _grid(layout, header: Vec3) -> tuple[list[Row], list]:
+    """Resolve native cells in sheet order and exclude overlaps, even on blank rows."""
+    area, rules, slots, count = _boundaries(layout, header)
+    handles = [[""] * 4 for _ in range(count)]
     entities = []
     for entity in layout:
         kind = entity.dxftype()
@@ -112,12 +160,25 @@ def grid_entities(layout, preview: Preview, source: Path) -> list:
             if row == 0:
                 if cell_text(entity) != HEADERS[column]:
                     raise ValueError("Check the four grid headers.")
-            elif dxf.handle != preview.current[row - 1][column].handle:
-                raise ValueError("Grid handles differ from the mapped row order.")
+            else:
+                handles[row - 1][column] = dxf.handle
         else:
             # Never expand a reference to decide if a sheet is safe to edit.
             if kind not in ("LINE", "TEXT", "MTEXT", "ARC", "CIRCLE", "LWPOLYLINE"):
                 raise ValueError(f"Cannot exclude overlap with {kind} on the grid sheet.")
+            # Empty labels have no rendered extents. Only a plain, unlinked
+            # blank outside the rectangle can belong to a separate schedule.
+            if (
+                kind in ("TEXT", "MTEXT")
+                and not cell_text(entity)
+                and _plain(entity, 2 if kind == "MTEXT" else 0)
+                and not entity.has_extension_dict
+                and not entity.xdata
+                and not entity.get_reactors()
+                and all(map(isfinite, dxf.insert))
+                and not area.inside(dxf.insert)
+            ):
+                continue
             bounds = bbox.extents([entity])
             if bounds.has_data and not area.has_overlap(BoundingBox2d(bounds)):
                 continue
@@ -136,6 +197,31 @@ def grid_entities(layout, preview: Preview, source: Path) -> list:
             raise ValueError(f"Check grid ownership and visibility at {dxf.handle}.")
         entities.append(entity)
     if rules or slots:
-        raise ValueError("Expected all nine ruling lines and twelve grid cells.")
+        raise ValueError("Expected a complete ruled grid with four native cells per row.")
+    return [(r[0], r[1], r[2], r[3]) for r in handles], entities
+
+
+def suggest_grid(layout, cells: list[Cell]) -> list[Row]:
+    """Only prefill an unambiguous mapping. Issuance separately verifies raw records."""
+    if not layout.is_any_paperspace or layout.doc.units != 4 or layout.doc.dxfversion < "AC1021":
+        return []
+    headers = [c for c in cells if c.entity == "TEXT" and c.text == HEADERS[0]]
+    if len(headers) != 1:
+        return []
+    try:
+        rows, entities = _grid(layout, Vec3(headers[0].position))
+    except ValueError:
+        return []
+    if any(layout.doc.layers.get(e.dxf.layer).is_locked() for e in entities):
+        return []
+    return rows
+
+
+def grid_entities(layout, preview: Preview, source: Path) -> list:
+    """Reconstruct the bounds independently of the supplied row count."""
+    header = Vec3(preview.current[0][0].position) + (0, _PITCH, 0)
+    rows, entities = _grid(layout, header)
+    if [list(row) for row in rows] != [[c.handle for c in row] for row in preview.current]:
+        raise ValueError("Grid handles differ from the complete mapped row order.")
     _raw_records(source, entities)
     return entities

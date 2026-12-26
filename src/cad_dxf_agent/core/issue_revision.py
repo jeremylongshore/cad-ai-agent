@@ -27,8 +27,8 @@ from .dimensions import inspect_dimensions
 from .pdf_measure import parse_evidence_json
 from .plan_converter import drawing_digest
 from .review import MAX_EVIDENCE, MAX_SOURCE, ReviewError, check_files, operation
-from .revision_grid import HEADERS, grid_entities
-from .revision_table import cell_text, replay_table
+from .revision_grid import HEADERS, cell_text, grid_entities
+from .revision_table import replay_table
 from .save_as import check_save_path
 from .xref_delivery import package_working_set
 from .xref_files import MAX_TOTAL

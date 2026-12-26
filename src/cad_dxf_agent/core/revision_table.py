@@ -9,7 +9,6 @@ from collections import defaultdict
 from pathlib import Path
 
 import ezdxf
-from ezdxf.entities import MText, Text
 
 from ..models.revision_table import (
     FIELDS,
@@ -26,6 +25,7 @@ from ..models.revision_table import (
 from ..settings import settings
 from .plan_converter import drawing_digest
 from .review import MAX_SOURCE, ReviewError, check_files, operation, same_review
+from .revision_grid import cell_text, suggest_grid
 from .xref_graph import XrefRequest, resolve_xrefs, standalone_gap
 
 _TAG = re.compile(
@@ -60,14 +60,6 @@ def _protection(doc, entity) -> list[str]:
     if layer.upper() in settings.protected_layers:
         return [f"Protected layer {layer}"]
     return []
-
-
-def cell_text(entity: Text | MText) -> str:
-    """Read the native value, preserving MTEXT formatting for exact comparison."""
-    value = entity.text if isinstance(entity, MText) else entity.dxf.text
-    if not isinstance(value, str):
-        raise ValueError("Expected a native text value.")
-    return value
 
 
 def _cell(doc, entity, owner) -> Cell:
@@ -147,7 +139,7 @@ def _tables(doc):
                 target="text",
                 kind="text",
                 cells=text,
-                suggested_rows=[],
+                suggested_rows=suggest_grid(layout, text),
                 problems=[],
             )
 
@@ -212,7 +204,14 @@ def _resolve(doc, table: Table, selection: Selection, digest: str) -> Preview:
         }
         if revision_tags and revision_tags != {row[0].casefold() for row in selection.rows}:
             problems.append("Include all numbered revision fields")
-    if table.suggested_rows:
+    if table.kind == "text" and table.suggested_rows:
+        mapped = [tuple(k.upper() for k in row) for row in selection.rows]
+        # A separate loose-text template can share a sheet with the ruled grid.
+        grid_handles = {h for row in table.suggested_rows for h in row}
+        if seen.intersection(grid_handles) and mapped != table.suggested_rows:
+            which = "both rows" if len(table.suggested_rows) == 2 else "every grid row"
+            problems.append(f"Map {which} from top to bottom in column order")
+    elif table.suggested_rows:
         expected = {tuple(k.casefold() for k in row) for row in table.suggested_rows}
         supplied = {tuple(k.casefold() for k in row) for row in selection.rows}
         if expected != supplied:

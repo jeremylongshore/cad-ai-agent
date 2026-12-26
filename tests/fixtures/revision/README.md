@@ -719,4 +719,11 @@ Read `both_correct` for the median and nearest-rank p90 of individual time diffe
 
 ## Title-block mapping
 
+Generate `title_blocks/register.dxf` from the checked-in `sheets.dxf` with
+`python tests/fixtures/revision/title_blocks/build_register.py`. This adds a wider,
+shifted five-row [Register](../../../README.md#detect-a-longer-revision-schedule) in
+reverse entity order. Check the three earlier revisions, row 4 at A1, A0, 9F and 9E,
+and the future row at 9D, 9C, 9B and 9A. The separate Grid and both ISSUE_BOX instances
+must stay unchanged. Use the checked-in files for saved previews.
+
 [Preview a revision](../../../README.md#preview-a-title-block-revision) with `title_blocks/sheets.dxf`. The two paper layouts share ISSUE_BOX. The empty cells for A-101 row 2 have handles 50, 53, 56 and 59. On A-102 row 3 they are 60, 63, 66 and 69. The separate Grid layout has TEXT and MTEXT history in 7C–7F and empty cells in 80–83. Both seals stay locked. The synthetic `unsupported.dxf` contains an unresolved external block and a native ACAD_TABLE. Neither can supply a destination. The builder generates new DXF identities, so replay saved previews with the checked-in bytes.

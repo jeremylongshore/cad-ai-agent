@@ -22,16 +22,22 @@ def idle(qapp, dialog):
         sleep(0.01)
 
 
-@pytest.mark.parametrize("target", ["5C", "text"])
-def test_toolbar_reviews_active_drawing_and_issues_copy(qapp, tmp_path, monkeypatch, target):
-    from PySide6.QtWidgets import QFileDialog, QTableWidgetItem
+@pytest.mark.parametrize(
+    ("target", "layout", "destination"),
+    [("5C", "A-102", 3), ("text", "Grid", 2), ("text", "Register", 4)],
+)
+def test_toolbar_reviews_active_drawing_and_issues_copy(
+    qapp, tmp_path, monkeypatch, target, layout, destination
+):
+    from PySide6.QtWidgets import QFileDialog
 
     from cad_dxf_agent.ui.main_window import MainWindow
     from cad_dxf_agent.ui.revision_table import RevisionTableDialog
 
     window = MainWindow()
     assert not window.btn_revision_table.isEnabled()
-    window.open_drawing(FIXTURE)
+    source = FIXTURE.with_name("register.dxf") if layout == "Register" else FIXTURE
+    window.open_drawing(source)
     active = window._dxf_path
     before = active.read_bytes()
     out = tmp_path / "Issue.zip"
@@ -49,17 +55,20 @@ def test_toolbar_reviews_active_drawing_and_issues_copy(qapp, tmp_path, monkeypa
     index = next(
         i
         for i, t in enumerate(dialog.inventory.tables, 1)
-        if t.target == target and (target != "text" or t.layout == "Grid")
+        if t.target == target and t.layout == layout
     )
     dialog.tables.setCurrentIndex(index)
     if target == "text":
-        assert dialog.rows.rowCount() == 2
-        for i in range(8):
-            dialog.rows.setItem(i // 4, i % 4, QTableWidgetItem(f"{124 + i:X}"))
+        assert "Grid detected" in dialog.status.text()
+        assert dialog.rows.rowCount() == (5 if layout == "Register" else 2)
+        assert dialog.rows.item(destination - 1, 0).text() == (
+            "A1" if layout == "Register" else "80"
+        )
     else:
         assert dialog.rows.item(2, 0).text() == "REV_3"
+    code = "D" if layout == "Register" else "B"
     for field, value in zip(
-        dialog.fields.values(), ("B", "2026-12-25", "Coordination update", "JD"), strict=True
+        dialog.fields.values(), (code, "2026-12-25", "Coordination update", "JD"), strict=True
     ):
         field.setText(value)
     dialog.review.click()
@@ -88,11 +97,12 @@ def test_toolbar_reviews_active_drawing_and_issues_copy(qapp, tmp_path, monkeypa
     assert not dialog.issue.isEnabled()
     assert "Blank → Coordination update" in dialog.report.toPlainText()
     with ZipFile(out) as archive:
-        assert archive.read("source.dxf") == before == FIXTURE.read_bytes()
+        assert archive.read("source.dxf") == before == source.read_bytes()
         archive.extractall(tmp_path)
     receipt = verify_issue(tmp_path / "source.dxf", tmp_path / "issue")
     assert receipt.output_sha256 in dialog.report.toPlainText()
     assert receipt.target == target
+    assert (receipt.layout, receipt.row) == (layout, destination)
     assert receipt.approval.reviewer == "Seeded operator"
     assert window._dxf_path == active and active.read_bytes() == before
     assert not window.btn_undo.isEnabled()

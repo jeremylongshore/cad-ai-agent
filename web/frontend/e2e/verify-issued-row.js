@@ -24,6 +24,7 @@ assert.equal(receipt.approval.preview_sha256, sha(previewBytes));
 const sheets = {
   'A-101': { target: '4D', row: 2, handles: ['50', '53', '56', '59'] },
   'A-102': { target: '5C', row: 3, handles: ['60', '63', '66', '69'], paper: '*Paper_Space0' },
+  Register: { target: 'text', row: 4, handles: ['A1', 'A0', '9F', '9E'], paper: '*Paper_Space2' },
   Grid: { target: 'text', row: 2, handles: ['80', '81', '82', '83'], paper: '*Paper_Space1' },
 };
 const { layout } = preview.selection;
@@ -54,7 +55,7 @@ for (const [index, tag] of ['REV', 'DATE', 'DESC', 'BY'].entries()) {
   const attr = sheet.find(e => e.handle === handles[index]);
   if (grid) {
     assert.equal(attr.type, tag === 'DESC' ? 'MTEXT' : 'TEXT');
-    assert.equal(attr.ownerHandle, '6B');
+    assert.equal(attr.ownerHandle, layout === 'Register' ? '8A' : '6B');
     assert.equal(attr.inPaperSpace, true);
   } else {
     assert.equal(attr.type, 'ATTRIB');

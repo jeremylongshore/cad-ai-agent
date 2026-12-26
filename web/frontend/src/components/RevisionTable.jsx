@@ -152,6 +152,7 @@ function Mapping({ table, sessionId, digest, run, issuing, setIssuing, onIssued 
       <fieldset disabled={busy || issuing}>
         <legend>Row mapping</legend>
         <p>{template ? 'Saved mapping loaded. Preview checks its identity against this drawing.'
+          : isGrid && table.suggested_rows.length ? 'Grid detected. Check the handles and issue order before previewing.'
           : table.suggested_rows.length ? 'Check the suggested fields and their issue order before previewing.'
             : isGrid ? 'Use the text handles on this sheet. List every row in issue order.'
               : 'No complete numbered rows detected. Map the attribute tags in issue order.'}</p>
