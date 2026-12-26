@@ -431,7 +431,7 @@ def test_other_rename_requests_use_the_regular_planner(post, prompt):
 
 @pytest.fixture
 def priced(monkeypatch, post):
-    from cad_dxf_agent.llm.cost import CostPolicy
+    from cad_dxf_agent.settings import CostPolicy
 
     # Reserve $0.000100 for 100 input tokens, then $0.000002 per output token.
     monkeypatch.setenv("CAD_LLM_JOB_MAX_USD", "0.000301")
@@ -536,7 +536,7 @@ def test_cost_concurrent_jobs_have_separate_reservations(priced):
 
 
 def test_exact_cost_in_subcent_units(priced, monkeypatch):
-    from cad_dxf_agent.llm.cost import CostPolicy
+    from cad_dxf_agent.settings import CostPolicy
 
     monkeypatch.setenv("CAD_LLM_JOB_MAX_USD", "0.000001")
     monkeypatch.setenv("CAD_LLM_INPUT_USD_PER_MILLION", "0.000001")
@@ -550,7 +550,7 @@ def test_exact_cost_in_subcent_units(priced, monkeypatch):
 
 @pytest.mark.parametrize("invalid", ["", "-1", "nan", "1e-6", "0.0000001", "1,000", "Inf"])
 def test_invalid_budget_cannot_disable_enforcement(priced, monkeypatch, invalid):
-    from cad_dxf_agent.llm.cost import CostPolicy
+    from cad_dxf_agent.settings import CostPolicy
 
     monkeypatch.setenv("CAD_LLM_JOB_MAX_USD", invalid)
     with pytest.raises(ValueError, match="CAD_LLM_JOB_MAX_USD"):
@@ -558,7 +558,7 @@ def test_invalid_budget_cannot_disable_enforcement(priced, monkeypatch, invalid)
 
 
 def test_missing_ceiling_or_zero_rate_rejected(priced, monkeypatch):
-    from cad_dxf_agent.llm.cost import CostPolicy
+    from cad_dxf_agent.settings import CostPolicy
 
     monkeypatch.setenv("CAD_LLM_OUTPUT_USD_PER_MILLION", "0")
     with pytest.raises(ValueError, match="positive"):
@@ -569,7 +569,7 @@ def test_missing_ceiling_or_zero_rate_rejected(priced, monkeypatch):
 
 
 def test_zero_cost_keeps_explicit_moves_offline(post, sample_dxf, monkeypatch):
-    from cad_dxf_agent.llm.cost import CostPolicy
+    from cad_dxf_agent.settings import CostPolicy
 
     monkeypatch.setenv("CAD_LLM_JOB_MAX_USD", "0")
     monkeypatch.setattr(settings, "llm_cost_policy", CostPolicy.from_env())

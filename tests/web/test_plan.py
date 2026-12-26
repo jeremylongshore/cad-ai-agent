@@ -334,8 +334,7 @@ def test_cost_limit_blocks_and_recovers_without_pending_edit(
 ):
     import httpx
 
-    from cad_dxf_agent.llm.cost import CostPolicy
-    from cad_dxf_agent.settings import settings
+    from cad_dxf_agent.settings import CostPolicy, settings
 
     sid = {"session_id": upload_dxf[0]}
     request = {**sid, "prompt": "Move the first line east"}
