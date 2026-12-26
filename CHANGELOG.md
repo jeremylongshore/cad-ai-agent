@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Builds from Git source archives now keep the project's own ignore files. Parent folders can no longer supply ignore rules that hide sample drawings or end up in the source package.
+
 - Reject stale Pillow imports and changed image modules even when the package metadata reports the patched build. Both API images now check the runtime installation during the build.
 
 - Verify the same Pillow source archive in pip and uv-created environments. If the installer omitted the source digest, the verifier now explains how to reinstall Pillow alone and check it again.

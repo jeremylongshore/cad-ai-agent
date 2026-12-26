@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check Python distributions for workstation state and generated frontend assets."""
+"""Check distribution contents against the checkout used for the build."""
 
 from __future__ import annotations
 
@@ -13,6 +13,15 @@ GENERATED_FRONTEND_PATHS = (
     "/web/frontend/dist/",
 )
 WORKSTATION_NAMES = {".beads", ".beads-credential-key", ".import_linter_cache", ".env", "uv.lock"}
+DRAWINGS = (
+    "examples/office/issued.dxf",
+    "examples/office/addendum.dxf",
+    "examples/slab/slab.pdf",
+    "examples/slab/addendum.pdf",
+    "bim/examples/beam.ifc",
+    "bim/examples/clear.ifc",
+    "bim/examples/duct.ifc",
+)
 
 
 def find_forbidden_members(names: list[str]) -> list[str]:
@@ -28,15 +37,35 @@ def find_forbidden_members(names: list[str]) -> list[str]:
     return forbidden
 
 
-def archive_members(path: Path) -> list[str]:
-    """Read member names from a wheel/zip or compressed source archive."""
-    if path.suffix == ".whl" or zipfile.is_zipfile(path):
+def verify_archive(path: Path, root: Path) -> list[str]:
+    """Require the shipped examples and the source build's own ignore rules."""
+    failures = []
+    package = root / "src" / "cad_dxf_agent"
+    if path.suffix == ".whl":
         with zipfile.ZipFile(path) as archive:
-            return archive.namelist()
-    if tarfile.is_tarfile(path):
-        with tarfile.open(path, "r:*") as archive:
-            return archive.getnames()
-    raise ValueError(f"unsupported distribution archive: {path}")
+            names = archive.namelist()
+            for drawing in DRAWINGS:
+                name = f"cad_dxf_agent/{drawing}"
+                if names.count(name) != 1 or archive.read(name) != (package / drawing).read_bytes():
+                    failures.append(f"missing, duplicate or changed drawing: {name}")
+    else:
+        prefix = path.name.removesuffix(".tar.gz")
+        required = [f"src/cad_dxf_agent/{drawing}" for drawing in DRAWINGS]
+        with tarfile.open(path, "r:gz") as source:
+            names = source.getnames()
+            for relative in [".gitignore", ".hgignore", *required]:
+                name = f"{prefix}/{relative}"
+                if names.count(name) != 1 or not source.getmember(name).isfile():
+                    failures.append(f"expected one regular file: {name}")
+                    continue
+                member = source.extractfile(name)
+                if member is None or member.read() != (root / relative).read_bytes():
+                    failures.append(f"differs from checkout: {name}")
+
+    forbidden = find_forbidden_members(names)
+    if forbidden:
+        failures.append(f"{len(forbidden)} excluded members ({', '.join(forbidden[:3])})")
+    return failures
 
 
 def main() -> int:
@@ -50,10 +79,8 @@ def main() -> int:
 
     failures: list[str] = []
     for archive in archives:
-        forbidden = find_forbidden_members(archive_members(archive))
-        if forbidden:
-            sample = ", ".join(forbidden[:3])
-            failures.append(f"{archive}: {len(forbidden)} excluded members ({sample})")
+        for failure in verify_archive(archive, Path(__file__).resolve().parents[1]):
+            failures.append(f"{archive}: {failure}")
 
     if failures:
         for failure in failures:
