@@ -220,7 +220,14 @@ def add_pdf_measure_commands(sub):
     review.add_argument("report", type=Path, help="JSON from a PDF measurement command")
     review.add_argument("--source", type=Path, required=True, help="Original PDF drawing")
     review.add_argument("--calibration", type=Path, required=True, help="Full calibration JSON")
-    review.add_argument("--pdf", type=Path, help="Save a new marked sheet and trace detail")
+    output = review.add_mutually_exclusive_group()
+    output.add_argument("--pdf", type=Path, help="Save a new marked sheet and trace detail")
+    output.add_argument(
+        "--export-evidence", type=Path, help="Save the verified coordination result as new JSON"
+    )
+    output.add_argument(
+        "--check-evidence", type=Path, help="Replay a coordination result against these inputs"
+    )
     review.set_defaults(handler=cmd_review_pdf)
     calibrate = sub.add_parser(
         "calibrate-pdf", help="Confirm a two-point scale inside a PDF viewport"

@@ -168,8 +168,13 @@ class CalibrationSet(BaseModel):
     viewports: Annotated[list[ViewportCalibration], Field(min_length=1)]
 
     @classmethod
-    def read(cls, path: Path, frame: PageFrame) -> CalibrationSet:
-        result = cls.model_validate(read_evidence_json(path))
+    def read(cls, path: Path | bytes, frame: PageFrame) -> CalibrationSet:
+        data = (
+            parse_evidence_json(path, "calibration")
+            if isinstance(path, bytes)
+            else read_evidence_json(path)
+        )
+        result = cls.model_validate(data)
         if any(v.frame.source_sha256 != frame.source_sha256 for v in result.viewports):
             raise ValueError("calibration belongs to a different source revision")
         return result
@@ -414,7 +419,7 @@ def verify_saved_trace(saved: Measurement, records: list[ViewportCalibration]) -
 
 
 @contextmanager
-def verified_measurement(saved: Measurement, source: Path, calibration: Path):
+def verified_measurement(saved: Measurement, source: Path, calibration: Path | bytes):
     """Recalculate the complete saved trace on a snapshot of its original drawing."""
     with open_pdf_page(source, saved.frame.page) as (frame, page):
         if frame != saved.frame:

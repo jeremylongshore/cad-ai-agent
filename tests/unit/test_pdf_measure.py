@@ -900,3 +900,83 @@ def test_trace_detail_fills_available_paper_near_sheet_edges(vertices, context_p
         assert bottom - top == pytest.approx(160 * 1.24)
     else:
         assert right - left == pytest.approx(200 * 1.24)
+
+
+@pytest.mark.parametrize("kind", ["length", "path_length", "net_area"])
+def test_coordination_pdf_replays_crop_calibration_and_trace(plans, tmp_path, capsys, kind):
+    source = tmp_path / "rotated sheet.pdf"
+    with pdfium.PdfDocument(plans) as doc:
+        page = doc[0]
+        page.set_cropbox(5, 95, 145, 195)
+        page.set_rotation(90)
+        page.close()
+        doc.save(source)
+    scale, saved, evidence = (tmp_path / f"{n}.json" for n in ("scale", "trace", "evidence"))
+    assert calibrate(source, scale, (0, 0, 100, 140), (75, 5, 75, 65)) == 0
+    capsys.readouterr()
+    if kind == "length":
+        assert measure(source, scale, (35, 5, 35, 95)) == 0
+        expected = 3.0
+    elif kind == "path_length":
+        assert route(source, scale, [(35, 5), (75, 5), (75, 95)], unit="in") == 0
+        expected = 13 / 3
+    else:
+        assert trace(source, scale, [(35, 5), (75, 5), (75, 95), (35, 95)], unit="in") == 0
+        expected = 4.0
+    saved.write_text(capsys.readouterr().out, encoding="utf-8")
+    args = [
+        "review-pdf-measurement",
+        str(saved),
+        "--source",
+        str(source),
+        "--calibration",
+        str(scale),
+    ]
+    export = [*args, "--export-evidence", str(evidence)]
+    check = [*args, "--check-evidence", str(evidence)]
+    assert main(export) == 0
+    original = evidence.read_bytes()
+    assert main(export) == 2
+    assert evidence.read_bytes() == original
+    assert main(check) == 0
+    result = json.loads(original)
+    assert result["operation"] == "pdf." + kind
+    assert result["value"] == pytest.approx(expected)
+    assert result["unit"] == ("in2" if kind == "net_area" else "in")
+    assert result["sources"] == [
+        {
+            "kind": "pdf",
+            "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+            "page": 1,
+            "rotation": 90,
+            "crop": [5, 95, 145, 195],
+            "calibration_sha256": hashlib.sha256(scale.read_bytes()).hexdigest(),
+        }
+    ]
+    placement = result["evidence"][0]["transform"]
+    assert placement["matrix"] == [[0, 1, 0, -95], [1, 0, 0, -5], [0, 0, 1, 0]]
+    assert placement["unit_scale"] == pytest.approx(1 / 30)
+    assert result["artifacts"][0]["sha256"] == hashlib.sha256(saved.read_bytes()).hexdigest()
+    assert str(tmp_path) not in original.decode()
+    for key, value in (("unit", "mm"), ("value", 42), ("schema_version", 2)):
+        evidence.write_text(json.dumps({**result, key: value}))
+        assert main(check) == 2
+    result["sources"][0]["rotation"] = 180
+    evidence.write_text(json.dumps(result))
+    assert main(check) == 2
+    evidence.write_bytes(b'{"value": 1,' + original[1:])
+    assert main(check) == 2
+    assert "duplicate field" in capsys.readouterr().err
+    evidence.write_bytes(original)
+    # Formatting-only changes still invalidate the exact input snapshots.
+    for input_path in (scale, saved):
+        old = input_path.read_bytes()
+        input_path.write_bytes(old + b"\n")
+        assert main(check) == 2
+        assert "differs" in capsys.readouterr().err
+        input_path.write_bytes(old)
+    assert main(check) == 0
+    saved.write_text(json.dumps({**json.loads(saved.read_bytes()), "frame": {}}))
+    denied = tmp_path / "denied.json"
+    assert main([*args, "--export-evidence", str(denied)]) == 2
+    assert not denied.exists()

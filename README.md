@@ -366,6 +366,25 @@ Trace each opening strictly inside the exterior, with space between openings. In
 edge recesses in the exterior trace. The entire gross footprint, including openings,
 must lie within a confirmed viewport and use one scale.
 
+### Verify a PDF quantity against its original files
+
+For a length, route or area, export a separate evidence file after measuring.
+The slab example above records 1,120 ft² net. A reviewer can recalculate that
+quantity and check the page, crop, rotation, scale and units in one command.
+
+```bash
+cad-analyze review-pdf-measurement slab-net.json --source slab.pdf \
+  --calibration slab-scale.json --export-evidence slab-evidence.json
+cad-analyze review-pdf-measurement slab-net.json --source slab.pdf \
+  --calibration slab-scale.json --check-evidence slab-evidence.json
+```
+
+Choose a new filename for the export. Give the reviewer all four files.
+Version 1 records SHA-256 hashes of the original PDF, full calibration and saved
+measurement. Even reformatting either input JSON file changes its hash. A mismatch
+returns exit code 2. This check establishes consistency with the supplied files.
+It cannot authenticate their author or confirm the accuracy of the chosen scale.
+
 ### Review a saved PDF measurement
 
 For a straight length, route or area, add `--output report.json` when measuring to save
