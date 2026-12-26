@@ -31,6 +31,11 @@ For dimension dependencies, use the [coincident source control](tests/fixtures/r
 
 For angular and circular dimensions, run `python -m pytest tests/unit/test_dimension_curves.py --no-cov` and the [inch and metric browser replay](tests/fixtures/revision/README.md#turn-a-line-and-resize-a-circle). Reopen each delivery and both history states. Verify the angle sector and arrows, R30, Ø60, FIELD, the unchanged survey and the stored radians. Include a revision with only a radius change and a circle whose association names another source.
 
+For lightweight polyline links, run `python -m pytest tests/unit/test_dimension_polylines.py --no-cov`.
+Replay the [plate edit](tests/fixtures/revision/README.md#scale-a-dimensioned-plate)
+in the workstation. Check the closing edge, fixed datum, locked survey and both
+history states. Use the installed CLI to verify the saved review and receipt.
+
 For ordinate dimensions, run `python -m pytest tests/unit/test_dimension_ordinates.py --no-cov`.
 Replay the [hole and datum moves](tests/fixtures/revision/README.md#move-a-hole-and-its-datum)
 in the workstation. Check the two origins, both leaders, the locked control and FIELD.

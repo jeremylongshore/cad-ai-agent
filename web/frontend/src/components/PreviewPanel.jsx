@@ -62,6 +62,7 @@ export default function PreviewPanel({
   comparisonResult,
   loading,
   revisionOps,
+  savingDecision,
   revisionFile,
   alignmentResult,
   diffSummary,
@@ -182,7 +183,7 @@ export default function PreviewPanel({
       setFocusedOpIndex(Math.max(index - 1, 0));
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      if (!loading && !e.repeat && onRevisionApproveOp) {
+      if (!loading && !savingDecision && !e.repeat && onRevisionApproveOp) {
         if (isOpApproved(op)) onRevisionApproveOp(op.op_id, 'reject');
         else if (!op.requires_force) onRevisionApproveOp(op.op_id, 'approve');
       }
@@ -585,18 +586,20 @@ export default function PreviewPanel({
                 <button
                   className="btn btn--sm btn--secondary"
                   onClick={() => onRevisionBulkApprove('approve')}
-                  disabled={loading || revisionOps.every(op => op.requires_force)}
+                  disabled={loading || savingDecision || revisionOps.every(op => op.requires_force)}
                 >
                   {revisionOps.some(op => op.requires_force) ? 'Approve eligible changes' : 'Approve All'}
                 </button>
                 <button
                   className="btn btn--sm btn--ghost"
                   onClick={() => onRevisionBulkApprove('reject')}
-                  disabled={loading}
+                  disabled={loading || savingDecision}
                 >
                   Reject All
                 </button>
               </div>
+
+              {savingDecision && <p role="status">Saving review decisions…</p>}
 
               {/* Status counts */}
               <div className="revision-apply__summary" aria-live="polite">
@@ -647,19 +650,22 @@ export default function PreviewPanel({
                       </div>
                       <p className="revision-op-item__desc">{op.description}</p>
                       {op.requires_force && <p className="text-xs">Low match confidence. Refine the alignment or reject this change.</p>}
+                      {/* Keep keyboard focus while saving. Native disabled would blur the active button. */}
                       <div className="revision-op-item__actions">
                         <button
                           className={`btn btn--sm ${isApproved ? 'btn--primary' : 'btn--secondary'}`}
-                          onClick={(e) => { e.stopPropagation(); onRevisionApproveOp(op.op_id, 'approve'); }}
+                          onClick={(e) => { e.stopPropagation(); if (!savingDecision) onRevisionApproveOp(op.op_id, 'approve'); }}
                           disabled={loading || op.requires_force}
+                          aria-disabled={savingDecision || undefined}
                           aria-pressed={isApproved}
                         >
                           {isApproved ? 'Approved' : 'Approve'}
                         </button>
                         <button
                           className={`btn btn--sm ${isRejected ? 'btn--danger' : 'btn--ghost'}`}
-                          onClick={(e) => { e.stopPropagation(); onRevisionApproveOp(op.op_id, 'reject'); }}
+                          onClick={(e) => { e.stopPropagation(); if (!savingDecision) onRevisionApproveOp(op.op_id, 'reject'); }}
                           disabled={loading}
+                          aria-disabled={savingDecision || undefined}
                           aria-pressed={isRejected}
                         >
                           {isRejected ? 'Rejected' : 'Reject'}
@@ -683,7 +689,7 @@ export default function PreviewPanel({
                     <button
                       className="btn btn--primary btn--full"
                       onClick={onRevisionApply}
-                      disabled={loading || !canApply}
+                      disabled={loading || savingDecision || !canApply}
                       title={!loading && !canApply ? disabledTitle : undefined}
                       style={{ marginTop: 'var(--space-2)' }}
                     >

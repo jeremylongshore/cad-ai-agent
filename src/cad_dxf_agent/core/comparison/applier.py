@@ -78,6 +78,8 @@ def _changes_geometry(op: RevisionOp) -> bool:
                 "extrusion",
                 "start_angle",
                 "end_angle",
+                "elevation",
+                "flags",
             }
         )
     return op.op_type in {RevisionOpType.MOVE, RevisionOpType.MODIFY_GEOMETRY}
@@ -143,6 +145,7 @@ class RevisionApplier:
         linked_ops = {op.op_id for op in selected if op.target_handle in drivers}
         blocked = None
         originals = {}
+        original_paths = {}
         if rows or orphans:
             try:
                 validate_drivers(
@@ -151,6 +154,8 @@ class RevisionApplier:
                 for h in drivers:
                     entity = self.doc.entitydb[h]
                     originals[h] = entity.dxf.copy(entity)
+                    if isinstance(entity, LWPolyline):
+                        original_paths[h] = (entity, deepcopy(entity.lwpoints))
             except DimensionError as exc:
                 blocked = str(exc)
 
@@ -196,6 +201,8 @@ class RevisionApplier:
                 # Partial bundles may retain independent edits. Revert the linked group together.
                 for h, attrs in originals.items():
                     self.doc.entitydb[h].dxf = attrs
+                for path, vertices in original_paths.values():
+                    path.lwpoints = vertices
                 for attempt in applied:
                     if attempt.op_id in linked_ops and attempt.success:
                         attempt.success = False

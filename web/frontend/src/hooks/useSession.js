@@ -32,6 +32,7 @@ export function useSession() {
   const [dxfUrls, setDxfUrls] = useState({ original: null, edited: null, comparison: null });
   const [comparisonResult, setComparisonResult] = useState(null);
   const applyReview = useRef(null);
+  const [savingComparison, setSavingComparison] = useState(null);
   const [revisionOps, setRevisionOps] = useState(null);
   const [revisionApplyResult, setRevisionApplyResult] = useState(null);
   const activePrompt = useRef(null);
@@ -536,7 +537,11 @@ export function useSession() {
 
   const submitRevisionDecisions = useCallback(async (approvals) => {
     const review = applyReview.current;
-    if (!approvals.length || !review || review.sessionId !== sessionId) return;
+    if (!approvals.length || !review || review.sessionId !== sessionId || review.saving) return;
+    // Auto-approved rows already allow Apply. Keep this review locked until
+    // the approval response replaces its token, even for an unchanged count.
+    review.saving = true;
+    setSavingComparison(review.comparison);
     setError(null);
     let data;
     try {
@@ -566,6 +571,9 @@ export function useSession() {
         return;
       }
       setError('The review changed. Current decisions are shown. Check them before continuing.');
+    } finally {
+      review.saving = false;
+      setSavingComparison(current => current === review.comparison ? null : current);
     }
     if (applyReview.current !== review) return;
     applyReview.current = { ...review, token: data.review_token, key: null };
@@ -588,7 +596,7 @@ export function useSession() {
 
   const handleRevisionApply = useCallback(async () => {
     const review = applyReview.current;
-    if (!review || review.sessionId !== sessionId) return;
+    if (!review || review.sessionId !== sessionId || review.saving) return;
     review.key ??= crypto.randomUUID();
     setLoading(true);
     setError(null);
@@ -867,6 +875,7 @@ export function useSession() {
     compareRevision,
     clearConversation,
     revisionOps,
+    savingDecision: savingComparison !== null && savingComparison === comparisonResult?.review_token,
     revisionFile,
     alignmentResult,
     diffSummary,

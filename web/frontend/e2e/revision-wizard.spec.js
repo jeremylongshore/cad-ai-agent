@@ -172,6 +172,7 @@ test.describe('Revision Wizard', () => {
     await expect(weak.getByRole('button', {name: 'Approve', exact: true})).toBeDisabled();
     await page.getByRole('button', {name: 'Approve eligible changes'}).click();
     await expect(page.getByText('1 pending', {exact: true})).toBeVisible();
+    await expect(page.getByRole('button', {name: 'Reject All'})).toBeEnabled();
 
     const decisions = [];
     page.on('request', req => {
@@ -185,7 +186,9 @@ test.describe('Revision Wizard', () => {
       expect(decision.request().postDataJSON().approvals).toEqual([item]);
       expect(decision.ok()).toBe(true);
       const pressed = action === 'approve' ? 'Approved' : 'Rejected';
-      await expect(rows.nth(index).getByRole('button', {name: pressed, exact: true})).toHaveAttribute('aria-pressed', 'true');
+      const button = rows.nth(index).getByRole('button', {name: pressed, exact: true});
+      await expect(button).toHaveAttribute('aria-pressed', 'true');
+      await expect(button).toBeEnabled();
     }
     await rows.nth(0).focus();
     if (weakIndex === 1) await page.keyboard.press('ArrowDown');
@@ -194,6 +197,7 @@ test.describe('Revision Wizard', () => {
     await page.keyboard.press('Tab');
     await expect(weak.getByRole('button', {name: 'Reject', exact: true})).toBeFocused();
     await decide('Enter', weakIndex, 'reject');
+    await expect(weak.getByRole('button', {name: 'Rejected', exact: true})).toBeFocused();
     await decide('Space', weakIndex, 'reject');
     await page.keyboard.press('Shift+Tab');
     await expect(weak).toBeFocused();

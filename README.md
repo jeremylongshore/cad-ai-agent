@@ -70,7 +70,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | DXF files (2D) | DWG native editing; DWG import/export requires the separately installed ODA File Converter |
 | Model space + paper space layouts | |
 | LINE, LWPOLYLINE, TEXT, MTEXT, INSERT, CIRCLE, ARC | |
-| [Regenerate linked linear, aligned, angular, radius, diameter and X/Y ordinate dimensions](#check-dimensions-before-an-edit) | Nested and cross-layout dimension updates |
+| [Regenerate linked linear, aligned, angular, radius, diameter and X/Y ordinate dimensions](#check-dimensions-before-an-edit) | Nested and cross-layout dimension updates, classic POLYLINE links |
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
 | [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) · [Save a drawing set](#save-and-reissue-a-drawing-set) · [Issue a host revision with its references](#issue-a-referenced-sheet) | Editing externally owned entities through the host |
 | Compliance screening (ADA, IBC 2021, residential), [single-floor exit routes](#trace-a-route-to-a-designated-exit) and [reviewed PDF project limits](#check-a-measured-quantity-against-project-rules) | Regulatory sign-off |
@@ -131,8 +131,16 @@ use `cad-analyze dimensions original.dxf --issued edited.dxf --output receipt.js
 to record a fresh check. Repeat `--edit HANDLE` for each affected source if a
 transform left its coordinates unchanged.
 
-For decimal linear and aligned dimensions in the XY plane at zero elevation, each extension
-point must have a verified native link to a LINE endpoint on the same layout.
+For decimal linear and aligned dimensions in the XY plane at zero elevation,
+one or both extension points can follow a LINE endpoint or an indexed
+LWPOLYLINE edge endpoint on the same layout. An unlinked point stays fixed.
+Open `tests/fixtures/revision/dimensions/plate.dxf` and request
+`scale 31 by 1.25 about (0,0)`. The width grows from 80 to 100 mm while
+the clearance to the stationary line shrinks from 40 to 20 mm. Check the
+edge numbers in the review. Edge 4 ends at the first vertex on this closed
+path. Keep the vertex order intact. A changed vertex count, changed closure,
+collapsed linked edge or conflicting snap stops the edit.
+
 The edit updates the snap points, native measurement, arrows and label in the
 existing dedicated graphics block. An aligned dimension turns with the span.
 A linear dimension keeps its projection angle. The app reopens the saved DXF
@@ -164,7 +172,8 @@ Request `move 32 by (15, -5) then move 31 by (5, 2)`. The hole moves to
 Y uses a fixed origin at (10, 20), so it changes from 25 to 20 mm.
 The third measurement changes from 85 to 80 mm and still prints FIELD.
 
-The origin, feature or both can link to LINE endpoints or CIRCLE centers on
+The origin, feature or both can link to LINE endpoints, indexed LWPOLYLINE
+edge endpoints or CIRCLE centers on
 the same zero-elevation XY layout. Unlinked points stay fixed. The leader
 follows the feature and keeps its offset. Readings are absolute distances
 along the dimension's local X or Y axis, including on rotated axes.

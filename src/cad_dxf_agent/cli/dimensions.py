@@ -68,7 +68,7 @@ def run_dimensions(args):
         prefix = "Verified " if args.verify else ""
         print(f"{prefix}{len(report.dimensions)} dimensions · {report.units} · read-only")
         for row in report.dimensions:
-            sources = ", ".join(row.sources) or "none"
+            sources = row.source_summary
             print(
                 f"{row.layout} · {row.handle} {row.kind} · {row.relation}"
                 f" · {row.impact} · sources {sources}"

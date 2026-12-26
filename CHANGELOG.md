@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- [Review linked polyline edges](README.md#check-dimensions-before-an-edit) and regenerate linear, aligned and ordinate dimensions after editing a lightweight polyline. Fixed extension points stay in place. The saved drawing is checked against the selected edges.
+
 - [X and Y ordinate dimensions](README.md#check-dimensions-before-an-edit) follow approved edits to linked hole centers and LINE endpoints. The review shows the new reading and printed label, including fixed text.
 
 - [Stop a pending edit](README.md#stop-a-pending-edit) in the workstation and submit another request on the same drawing. A late model reply cannot replace the new proposal.
@@ -159,6 +161,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Match a reviewed PDF sheet title to an explicit DXF `SHEET_TITLE` attribute, even when a sheet was renumbered. The sheet inventory displays native titles and the matcher flags duplicate or conflicting titles for review.
 
 ### Fixed
+
+- The revision workstation waits for saved decisions before enabling Apply. Clicking Approve All on already eligible rows could otherwise submit an outdated review and trigger a conflict.
 
 - The CLI now checks every calibrated page against the original PDF before measuring. A calibration that points to a missing page or a changed crop stops the measurement in either client.
 - Workstation sheet matching, PDF quantity changes and redline review now read structured results from isolated workers. Diagnostic messages can no longer be mistaken for a comparison or a refusal.

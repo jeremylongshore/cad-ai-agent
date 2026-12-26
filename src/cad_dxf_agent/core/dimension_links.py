@@ -1,24 +1,31 @@
 """Read AcDbDimAssoc objects, separately from owner and persistent reactor tags."""
 
 from collections import defaultdict
-from math import isclose
+from math import isclose, isfinite
+from typing import Literal
 
-from ezdxf.entities import Circle, Dimension, Line
+from ezdxf.entities import Circle, Dimension, Line, LWPolyline
 from ezdxf.entities.dxfentity import DXFTagStorage
 from ezdxf.lldxf.const import DIM_ORDINATE
 from ezdxf.lldxf.tags import Tags
 from ezdxf.math import Vec3
 
-from ..models.dimensions import Association, Endpoint
+from ..models.dimensions import Association, Endpoint, PolylineEndpoint
 from .dimension_forms import (
     ANGULAR,
     CIRCULAR,
     EPS,
     LINE_POINTS,
+    linked_fields,
     native_measurement,
-    ordinate_fields,
     spoke,
 )
+
+
+def association_tags(obj) -> Tags:
+    if isinstance(obj, DXFTagStorage) and obj.xtags.has_subclass("AcDbDimAssoc"):
+        return obj.xtags.get_subclass("AcDbDimAssoc")
+    return Tags()
 
 
 def index_links(doc):
@@ -27,9 +34,7 @@ def index_links(doc):
     for obj in doc.objects:
         if obj.dxftype() != "DIMASSOC":
             continue
-        tags = Tags()
-        if isinstance(obj, DXFTagStorage) and obj.xtags.has_subclass("AcDbDimAssoc"):
-            tags = obj.xtags.get_subclass("AcDbDimAssoc")
+        tags = association_tags(obj)
         records[obj.dxf.handle] = tags
         for target in {value for code, value in tags if code == 330}:
             owners[target].append(obj.dxf.handle)
@@ -68,6 +73,64 @@ def endpoint_matches(doc, dim, point, handle):
     ]
 
 
+def polyline_point(path: LWPolyline, pick: PolylineEndpoint) -> Vec3:
+    """Resolve a one-based edge marker in the current native vertex order."""
+    count = len(path)
+    if count != pick.vertex_count or path.closed != pick.closed:
+        raise ValueError("Polyline vertex count or closure changed")
+    if pick.edge > (count if path.closed else count - 1):
+        raise ValueError("Polyline edge is out of range")
+    if path.dxf.elevation != 0 or path.dxf.extrusion not in (Vec3(0, 0, 1), Vec3(0, 0, -1)):
+        raise ValueError("Expected a zero-elevation XY polyline")
+    ocs = path.ocs()
+    start, end = (ocs.to_wcs(Vec3(*path[i][:2])) for i in (pick.edge - 1, pick.edge % count))
+    if not all(map(isfinite, (*start, *end))) or start.distance(end) <= EPS:
+        raise ValueError("Invalid or collapsed polyline edge")
+    return start if pick.endpoint == "start" else end
+
+
+def _indexed_pick(dim, source, group, point, stored, snaps):
+    """Decode start/end parameters only with independently matching native geometry."""
+    markers = [v for c, v in group if c == 91]
+    params = [v for c, v in group if c == 40]
+    if (
+        source.dxf.owner != dim.dxf.owner
+        or [v for c, v in group if c == 73] != [2]
+        or len(markers) != 1
+        or params not in ([0.0], [1.0])
+        or snaps not in ([1], [13])
+        or (snaps == [13] and params != [0.0])
+    ):
+        raise ValueError("Expected one indexed endpoint on this layout")
+    side: Literal["start", "end"] = "end" if params[0] else "start"
+    if isinstance(source, Line):
+        line_pick = Endpoint(handle=source.dxf.handle, endpoint=side)
+        if (
+            markers != [0]
+            or point is None
+            or endpoint_matches(source.doc, dim, point, source.dxf.handle) != [line_pick]
+        ):
+            raise ValueError("LINE parameter disagrees with definition point")
+        return line_pick
+    if markers[0] < 1 or len(source) < 2:
+        raise ValueError("Invalid polyline edge")
+    pick = PolylineEndpoint(
+        handle=source.dxf.handle,
+        edge=markers[0],
+        endpoint=side,
+        vertex_count=len(source),
+        closed=source.closed,
+    )
+    vertex = polyline_point(source, pick)
+    if point is None or not isclose(vertex.distance(point), 0, abs_tol=EPS):
+        raise ValueError("Polyline edge disagrees with definition point")
+    # CW750 uses this exact placeholder for parameter-based snaps. Both the
+    # indexed endpoint and the dimension point above must still agree.
+    if stored != Vec3(0, 0, 2e50) and not isclose(vertex.distance(stored), 0, abs_tol=EPS):
+        raise ValueError("Stored snap disagrees with polyline edge")
+    return pick
+
+
 def _circle_pick(doc, dim, source, point):
     circle = doc.entitydb.get(source)
     if (
@@ -94,7 +157,7 @@ def inspect_link(doc, dim, handle, attached, tags) -> Association:
 
     flags = values(90)
     issues: list[str] = []
-    endpoints: list[Endpoint] = []
+    endpoints: list[Endpoint | PolylineEndpoint] = []
     sources = [v for c, v in tags if c in {331, 332} and v != "0"]
     if attached != handle or values(330) != [dim.dxf.handle]:
         issues.append("Broken association ownership")
@@ -121,10 +184,11 @@ def inspect_link(doc, dim, handle, attached, tags) -> Association:
         issues.append("Dimension is missing its association reactor")
     circular = dim.dimtype in CIRCULAR
     mask = flags[0] if len(flags) == 1 else None
-    fields = ordinate_fields(mask) if ordinate else LINE_POINTS.get(dim.dimtype, ())
+    fields = linked_fields(dim.dimtype, mask)
     size = 1 if circular else len(fields)
     expected_flags = 2 if circular else (1 << size) - 1
-    valid_mask = bool(fields) if ordinate else flags == [expected_flags]
+    partial = dim.dimtype in (0, 1, DIM_ORDINATE)
+    valid_mask = bool(fields) if partial else flags == [expected_flags]
     if not valid_mask:
         issues.append("Unexpected association point mask")
     if any(values(70)) or any(values(71)):
@@ -144,7 +208,7 @@ def inspect_link(doc, dim, handle, attached, tags) -> Association:
             group = tags[start : starts[index + 1] if index + 1 < size else None]
             handles = [v for c, v in group if c == 331]
             snaps = [v for c, v in group if c == 72]
-            if len(handles) != 1 or any(v for c, v in group if c == 91):
+            if len(handles) != 1:
                 issues.append("Unsupported nested source")
                 continue
             snaps_at = [Vec3(v) for c, v in group if c == 10]
@@ -152,10 +216,23 @@ def inspect_link(doc, dim, handle, attached, tags) -> Association:
                 issues.append("Missing or repeated snap location")
                 continue
             point = dim.dxf.get(fields[index]) if not circular else snaps_at[0]
-            if point is None or not isclose(snaps_at[0].distance(point), 0, abs_tol=EPS):
+            source = doc.entitydb.get(handles[0])
+            if partial and (
+                isinstance(source, LWPolyline)
+                or (isinstance(source, Line) and snaps_at[0] == Vec3(0, 0, 2e50))
+            ):
+                try:
+                    pick = _indexed_pick(dim, source, group, point, snaps_at[0], snaps)
+                except ValueError as exc:
+                    issues.append(str(exc))
+                    continue
+            elif any(v for c, v in group if c == 91):
+                issues.append("Unsupported nested source")
+                continue
+            elif point is None or not isclose(snaps_at[0].distance(point), 0, abs_tol=EPS):
                 issues.append("Stored snap disagrees with definition point")
                 continue
-            if circular or (ordinate and snaps == [3]):
+            elif circular or (ordinate and snaps == [3]):
                 if snaps != [3]:
                     issues.append("Expected circle center snap")
                     continue

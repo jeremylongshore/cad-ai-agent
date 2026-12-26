@@ -62,6 +62,29 @@ measure 180 mm. The first prints 180 with arrows at (0,15) and (180,15), while 6
 prints FIELD. The locked survey dimension 48 stays at 120 mm. Compare aligned 7E
 on shop (source 7D) with 7A on styled (source 79).
 
+## Scale a dimensioned plate
+
+Generate `dimensions/plate.dxf` with `python tests/fixtures/revision/dimensions/build_polyline.py`.
+In the workstation, open that file and request `scale 31 by 1.25 about (0,0)`.
+Save the dimension review, approve the edit, and download the edited drawing and receipt.
+
+| Dimension | Reference | Before and after |
+| --- | --- | --- |
+| 34 | End of closing edge 4 to end of edge 1 | 80 → 100 mm |
+| 49 | End of curved edge 2 to stationary LINE 33 | 40 → 20 mm |
+| 5A | Fixed origin to start of edge 3 | 100 → 125 mm |
+| 6B | X from (−10, 0) to end of edge 1 | 90 → 110 mm |
+
+Check the curved edge's bulge of 0.25 and new widths of 1.25 and 2.5 mm.
+The locked Survey copy 32 keeps its original widths of 1 and 2 mm.
+Undo and redo the edit. Replay the downloaded files with the installed CLI.
+
+```bash
+sheet=tests/fixtures/revision/dimensions/plate.dxf
+cad-analyze dimensions "$sheet" --edit 31 --verify dimension-review.json
+cad-analyze dimensions "$sheet" --issued edited.dxf --verify dimension-receipt.json
+```
+
 ## Move a hole and its datum
 
 Generate `dimensions/ordinate.dxf` with `python tests/fixtures/revision/dimensions/build_ordinate.py`.
