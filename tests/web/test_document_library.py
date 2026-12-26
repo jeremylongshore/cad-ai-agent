@@ -144,7 +144,8 @@ class TestDeleteDocument:
             files={"file": ("test.dxf", SAMPLE_DXF_CONTENT, "application/octet-stream")},
         )
         upload.raise_for_status()
-        route = "/api/documents/" + upload.json()["document"]["doc_id"]
+        doc_id = upload.json()["document"]["doc_id"]
+        route = "/api/documents/" + doc_id
 
         def unavailable(*args):
             raise OSError("storage unavailable")
@@ -154,7 +155,9 @@ class TestDeleteDocument:
             response = client.delete(route)
         assert response.status_code == 503 and "retry" in response.json()["detail"]
         assert client.get(route).status_code == 200
-        assert client.delete(route).status_code == 200
+        retry = client.delete(route)
+        assert retry.status_code == 200
+        assert retry.json() == {"status": "deleted", "doc_id": doc_id}
         assert client.get(route).status_code == 404
 
     def test_delete_idempotent(self, client):

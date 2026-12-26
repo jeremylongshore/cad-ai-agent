@@ -584,17 +584,11 @@ class _PlumberPageFrame:
 class TestPdfplumberFallback:
     """Tests for the pdfplumber extraction path."""
 
-    def test_pdfplumber_page_extraction(self, tmp_path, monkeypatch):
+    def test_pdfplumber_page_extraction(self):
         """pdfplumber path extracts lines, rects, and text."""
-        import sys
-        import types
-
         import ezdxf
 
-        # Build a minimal pdfplumber mock
-        class MockWord:
-            x0, top, bottom = 5.0, 10.0, 20.0
-            text = "Label"
+        from cad_dxf_agent.core.converter import _extract_pdf_page_plumber
 
         class MockPage(_PlumberPageFrame):
             lines = [{"pts": [(0.0, 0.0), (100.0, 10.0)]}]
@@ -603,30 +597,15 @@ class TestPdfplumberFallback:
             def extract_words(self):
                 return [{"x0": 5.0, "top": 10.0, "bottom": 20.0, "text": "Label"}]
 
-        class MockPdf:
-            pages = [MockPage()]
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *a):
-                pass
-
-        plumber_mod = types.ModuleType("pdfplumber")
-        plumber_mod.open = lambda path: MockPdf()
-
-        # Block fitz so pdfplumber branch is taken
-        monkeypatch.setitem(sys.modules, "fitz", None)
-        monkeypatch.setitem(sys.modules, "pdfplumber", plumber_mod)
-
-        # Re-import just the function to pick up the patched modules
-        from cad_dxf_agent.core.converter import _extract_pdf_page_plumber
-
         doc = ezdxf.new()
         msp = doc.modelspace()
         count = _extract_pdf_page_plumber(msp, MockPage(), 0)
-        # 1 line + 1 rect + 1 word = 3
         assert count == 3
+        assert len(msp.query("LINE")) == 1
+        assert msp.query("LWPOLYLINE").first.closed
+        (label,) = msp.query("TEXT")
+        assert label.dxf.text == "Label"
+        assert label.dxf.insert == (5, 782, 0)
 
     def test_pdfplumber_empty_page_no_entities(self, tmp_path):
         """A pdfplumber page with no lines/rects/words returns 0."""
