@@ -130,6 +130,7 @@ entries keep their distinct names. The template is outside the numbered sequence
 | 088 | AACR | [Reopening an IFC4 clash review in a second viewer](000-aars/088-AA-AACR-ifc4-coordination-review.md) |
 | 089 | AACR | [Verifying a priced DXF handoff offline](000-aars/089-AA-AACR-estimate-handoff.md) |
 | 090 | AACR | [Reviewing a local drawing from two agent clients](000-aars/090-AA-AACR-local-cad-clients.md) |
+| 091 | AACR | [Checking an IFC review and its BCF delivery together](000-aars/091-AA-AACR-bim-recipient-qualification.md) |
 
 ## Chronological Listing
 
@@ -217,6 +218,7 @@ entries keep their distinct names. The template is outside the numbered sequence
 | 088 | AA | AACR | Reopening an IFC4 clash review in a second viewer |
 | 089 | AA | AACR | Verifying a priced DXF handoff offline |
 | 090 | AA | AACR | Reviewing a local drawing from two agent clients |
+| 091 | AA | AACR | Checking an IFC review and its BCF delivery together |
 
 ## Quick Reference
 
