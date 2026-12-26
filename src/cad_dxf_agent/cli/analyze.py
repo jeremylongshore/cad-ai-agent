@@ -10,6 +10,7 @@ Subcommands:
   health      drawing quality / health report
   takeoff     automated quantity takeoff
   compare-takeoff  signed changes in model-space quantities
+  price-takeoff  priced changes from reviewed quantities and a dated price book
   summary     plain-English drawing summary
   rfi         RFIs generated from detected ambiguities
   manifest    inventory DXF layouts and PDF pages
@@ -292,6 +293,7 @@ def build_parser() -> argparse.ArgumentParser:
     from .ifc_review import add_review_command
     from .match_sheets import add_match_sheets_command
     from .pdf_measure import add_pdf_measure_commands
+    from .price_takeoff import add_price_takeoff_command
     from .review_redline import add_redline_command
     from .review_takeoff import add_review_takeoff_command
     from .revision_table import add_revision_table_command
@@ -345,6 +347,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_pdf_measure_commands(sub)
     add_redline_command(sub)
     add_review_takeoff_command(sub)
+    add_price_takeoff_command(sub)
     add_revision_table_command(sub)
     add_sheet_label_command(sub)
     add_dimensions_command(sub)

@@ -1351,6 +1351,81 @@ The workstation and CLI check `manifest.json` whenever present, then replay the 
 
 Older deliveries still open without a manifest. When you expect one, use `--require-manifest` to catch removal. Select the export option again for each new delivery. An inventory can detect corruption. Anyone can rebuild it, so confirm the sender and the expected drawing hashes separately.
 
+### Price reviewed DXF quantities
+
+Use `cad-analyze price-takeoff` offline with a [reviewed quantity packet](#send-a-quantity-review-to-another-estimator)
+or a review JSON and both original DXFs. The CLI remeasures the drawings before
+creating a map, calculating an estimate or verifying a delivery.
+
+1. Generate a blank map. For each row, replace `"code": null` with an item
+   code from your book or keep it null. Leave the schedule hash, full row IDs,
+   scopes and units intact. A change of drawings or measurement settings
+   requires a fresh map.
+2. Prepare a [version 1 price book](tests/fixtures/revision/pricing/office-book.json).
+   Use one region and one three-letter currency with two decimal places for
+   amounts. Enter each nonnegative unit rate as a decimal string with up to
+   eight fractional digits. Give each quote a source, an effective date and
+   an optional inclusive expiry date. One code can have multiple nonoverlapping
+   periods for the same scope and unit.
+3. Confirm the latest review action, date and rates. Save the JSON, then
+   reproduce it with the same inputs. The examples below assume a ZIP with
+   a file manifest. For a JSON review, replace `bid-files.zip --require-manifest`
+   with `review.json --before issued.dxf --after addendum.dxf`.
+
+```bash
+cad-analyze price-takeoff bid-files.zip --require-manifest --template map.json
+# Fill in the codes in map.json and supply your local book.json.
+cad-analyze price-takeoff bid-files.zip --require-manifest --mapping map.json --book book.json --as-of 2026-06-30 --output estimate.json
+cad-analyze price-takeoff bid-files.zip --require-manifest --mapping map.json --book book.json --as-of 2026-06-30 --verify estimate.json
+```
+
+A complete total requires every schedule row, including unchanged rows, to
+have an accepted or corrected quantity and a current rate. A zero rate is
+valid. Missing prices, open questions, pending decisions and coverage warnings
+withhold the total. Inspect `status`, `coverage_warnings`, `lines` and
+`priced_subtotal`. A successful verification can reproduce an incomplete
+estimate. Read its status before using a figure.
+
+Lengths use mm, cm, m, in, ft or yd. Areas take the corresponding `sq_`
+prefix. Counts use `ea`. The calculation converts each side into the rate
+unit, rounding converted quantities to 12 decimal places. It rounds the base
+amount, waste allowance and markup separately to cents using decimal half-up.
+Optional `--waste-percent 10 --markup-percent 15` adds 10% to each base amount
+and then 15% to the base plus that allowance. Both default to zero. Repeat
+the same options when verifying. The signed change subtracts the baseline
+from the revised amount. This is a cost comparison. It does not determine
+what to order.
+
+The file includes both source references, the full review history, mapped
+quotes and digests of the normalized book and map. Unselected quotes stay in
+the local book. Share the original inputs only with authorized recipients.
+Verify supplier identity separately.
+
+#### Reproduce the fictional office estimate
+
+Run from the checkout in a directory with fresh output filenames. The
+four acceptances below are specific to the [office drawings](src/cad_dxf_agent/examples/office/README.md).
+For a real job, review each row against both sources first.
+
+```bash
+office=src/cad_dxf_agent/examples/office
+rates=tests/fixtures/revision/pricing
+cad-analyze compare-takeoff "$office/issued.dxf" "$office/addendum.dxf" --unit ft --output measured.json
+cad-analyze review-takeoff measured.json --row 9c3d1279d665 --accept --reviewer Example --save floor.json
+cad-analyze review-takeoff floor.json --row 883d50af15e9 --accept --reviewer Example --save exterior.json
+cad-analyze review-takeoff exterior.json --row 9581978c280f --accept --reviewer Example --save partitions.json
+cad-analyze review-takeoff partitions.json --row f46d1776ccd4 --accept --reviewer Example --save office-review.json
+cad-analyze price-takeoff office-review.json --before "$office/issued.dxf" --after "$office/addendum.dxf" \
+  --mapping "$rates/office-map.json" --book "$rates/office-book.json" --as-of 2026-06-30 --output office-estimate.json
+```
+
+The 20 ft partition converts to 6.096 m at USD 52.50/m, adding USD 320.04.
+One new outlet adds USD 40.00. The floor stays at USD 1,200.00 and the
+existing perimeter is explicitly included at zero. Expect USD 1,280.00
+before and USD 1,640.04 after, a USD 360.04 increase. Change the date to
+2027-01-01 and use a new output path. The partition rate has expired, so
+only the USD 40.00 change in the priced subtotal remains.
+
 ### Run All Quality Checks
 
 ```bash

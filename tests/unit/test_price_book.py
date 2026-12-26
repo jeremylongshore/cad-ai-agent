@@ -103,3 +103,12 @@ def test_duplicate_rate_keys_are_not_silently_overwritten(tmp_path):
     path.write_text('{"prices":[{"rate":"10","rate":"0"}]}')
     with pytest.raises(ValueError, match="duplicate field"):
         read_json(path)
+
+
+@pytest.mark.parametrize("version", [True, 1.0, "1", 0, 2])
+def test_price_documents_require_integer_version_one(version):
+    for path, model in ((BOOK, PriceBook), (MAPPING, PriceMap)):
+        data = json.loads(read_json(path))
+        data["version"] = version
+        with pytest.raises(ValueError, match="version"):
+            model.model_validate_json(json.dumps(data))

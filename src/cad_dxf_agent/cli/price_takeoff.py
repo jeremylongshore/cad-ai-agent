@@ -1,0 +1,119 @@
+"""Price verified DXF review JSON or an unopened quantity packet offline."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from contextlib import ExitStack
+from datetime import date
+from decimal import DecimalException
+from pathlib import Path
+
+from ezdxf.lldxf.const import DXFError
+
+from ..core.price_book import PriceBook, PriceMap, read_json
+from ..core.priced_takeoff import PricingPolicy, price_takeoff
+from ..core.sheet_manifest import save_sidecar
+from ..core.takeoff_review import load_review, verified_source_drawings
+from .formatters import model_json
+from .takeoff_exports import open_quantity_packet
+
+
+def _run(args: argparse.Namespace) -> int:
+    try:
+        if args.template and any(
+            v is not None
+            for v in (args.book, args.mapping, args.as_of, args.waste_percent, args.markup_percent)
+        ):
+            raise ValueError("Omit prices and pricing policy when creating a blank mapping")
+        if not args.template and not (args.book and args.mapping and args.as_of):
+            raise ValueError("Supply --book, --mapping and --as-of, or choose --template")
+        with ExitStack() as stack:
+            if args.review.suffix.lower() == ".zip":
+                if args.before or args.after:
+                    raise ValueError("A quantity packet already supplies both DXFs")
+                review, first, second = stack.enter_context(
+                    open_quantity_packet(args.review, require_manifest=args.require_manifest)
+                )
+            else:
+                if args.require_manifest:
+                    raise ValueError("--require-manifest requires a quantity ZIP")
+                if not args.before or not args.after:
+                    raise ValueError("Supply --before and --after for a JSON schedule or review")
+                first, second = args.before, args.after
+                review = load_review(args.review)
+            stack.enter_context(verified_source_drawings(review, first, second))
+            if args.template:
+                save_sidecar(PriceMap.template(review), args.template)
+                return 0
+            day = date.fromisoformat(args.as_of)
+            if day.isoformat() != args.as_of:
+                raise ValueError("Use YYYY-MM-DD for --as-of")
+            book = PriceBook.model_validate_json(read_json(args.book))
+            mapping = PriceMap.model_validate_json(read_json(args.mapping))
+            policy = PricingPolicy(
+                as_of=day,
+                waste_percent=args.waste_percent if args.waste_percent is not None else "0",
+                markup_percent=args.markup_percent if args.markup_percent is not None else "0",
+            )
+            estimate = price_takeoff(review, book, mapping, policy)
+            if args.verify:
+                # Compare every field, including reviewer history, rate sources and nulls.
+                actual = json.dumps(
+                    json.loads(read_json(args.verify)), sort_keys=True, allow_nan=False
+                )
+                expected = json.dumps(
+                    estimate.model_dump(mode="json"), sort_keys=True, allow_nan=False
+                )
+                if actual != expected:
+                    raise ValueError(
+                        "Estimate differs from the reproduced quantities, rates or policy"
+                    )
+                print(f"Verified {estimate.status} estimate.")
+            elif args.output:
+                save_sidecar(estimate, args.output)
+            else:
+                print(model_json(estimate))
+            if estimate.total is None:
+                count = estimate.unpriced_rows
+                warnings = len(estimate.coverage_warnings)
+                print(
+                    "Incomplete estimate. Total withheld. "
+                    f"{count} unpriced row{'s' if count != 1 else ''}, "
+                    f"{warnings} coverage warning{'s' if warnings != 1 else ''}.",
+                    file=sys.stderr,
+                )
+            elif args.output or args.verify:
+                totals = estimate.total
+                print(
+                    f"{estimate.currency} baseline {totals.baseline:.2f}, "
+                    f"revised {totals.revised:.2f}, change {totals.delta:+.2f}",
+                    file=sys.stderr,
+                )
+        return 0
+    except (ValueError, OSError, DXFError, DecimalException, RecursionError) as exc:
+        print(f"cad-analyze: {exc}", file=sys.stderr)
+        return 2
+
+
+def add_price_takeoff_command(sub) -> None:
+    parser = sub.add_parser("price-takeoff", help="Map local unit rates to reviewed DXF quantities")
+    parser.add_argument("review", type=Path, help="Quantity review ZIP or JSON with both DXFs")
+    parser.add_argument("--before", type=Path)
+    parser.add_argument("--after", type=Path)
+    parser.add_argument(
+        "--require-manifest", action="store_true", help="Require a manifest in a quantity ZIP"
+    )
+    parser.add_argument("--book", type=Path, help="Version 1 local price book JSON")
+    parser.add_argument("--mapping", type=Path, help="Estimator-completed mapping JSON")
+    parser.add_argument("--as-of", metavar="YYYY-MM-DD", help="Select rates for this date")
+    parser.add_argument("--waste-percent", help="Cost allowance on the base extension (default 0)")
+    parser.add_argument("--markup-percent", help="Markup on base plus waste allowance (default 0)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--template", type=Path, help="Save a blank schedule-specific price map")
+    mode.add_argument("--output", type=Path, help="Save a new JSON estimate")
+    mode.add_argument(
+        "--verify", type=Path, help="Reproduce a delivered estimate with these inputs"
+    )
+    parser.set_defaults(handler=_run)

@@ -8,11 +8,12 @@ from datetime import date
 from pathlib import Path
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from .takeoff_engine import TAKEOFF_UNITS
 from .takeoff_review import QuantityReview
 
+Version = Annotated[int, Field(strict=True, ge=1, le=1)]
 Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
 Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
 Currency = Annotated[str, StringConstraints(pattern=r"^[A-Z]{3}$")]
@@ -69,7 +70,7 @@ class UnitPrice(Record):
 
 
 class PriceBook(Record):
-    version: Literal[1]
+    version: Version
     region: Label
     currency: Currency
     prices: tuple[UnitPrice, ...]
@@ -112,7 +113,7 @@ class ResolvedPrice(Record):
 
 
 class PriceMap(Record):
-    version: Literal[1]
+    version: Version
     schedule_sha256: Digest
     rows: tuple[Binding, ...]
 
