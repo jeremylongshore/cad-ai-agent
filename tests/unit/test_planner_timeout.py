@@ -263,3 +263,86 @@ def test_model_retry_reuses_configured_provider(monkeypatch, tmp_path):
     assert result.prompt == "done"
     factory.assert_called_once_with(image_path=image, request_class="add")
     assert provider.plan.call_count == 2
+
+
+@pytest.mark.parametrize("phase", ["admission", "startup", "backoff", "correction"])
+def test_stop_interrupts_waits_and_prevents_further_requests(monkeypatch, sample_context, phase):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from cad_dxf_agent.llm.errors import PlannerCancelledError
+    from cad_dxf_agent.models.config_schema import RuleConfig
+    from cad_dxf_agent.models.ops_schema import EditOperation, OpType
+
+    entered, release = Event(), Event()
+
+    class Stop(Event):
+        def wait(self, timeout=None):
+            if phase == "backoff":
+                entered.set()
+            return super().wait(timeout)
+
+    class Slots(BoundedSemaphore):
+        def acquire(self, *args, **kwargs):
+            if phase == "admission" and kwargs.get("timeout"):
+                entered.set()
+            return super().acquire(*args, **kwargs)
+
+    stop, slots = Stop(), Slots(1)
+    if phase == "admission":
+        slots.acquire()
+    monkeypatch.setattr(planner, "_provider_slots", slots)
+    monkeypatch.setattr(planner.settings, "planner_max_retries", 2)
+    monkeypatch.setattr(planner.settings, "planner_retry_delay", 30)
+    monkeypatch.setattr(planner.settings, "planner_timeout", 60)
+    monkeypatch.setattr(planner.settings, "planner_max_validation_retries", 2)
+
+    def respond(prompt, *_):
+        if phase == "backoff":
+            raise RuntimeError("synthetic upstream error")
+        missing = EditOperation(
+            op_type=OpType.MOVE_ENTITY, target_handle="FFFF", params={"dx": 1, "dy": 0}
+        )
+        return ChangeSet(prompt=prompt, operations=[missing])
+
+    provider = FastProvider()
+    requests = Mock(side_effect=respond)
+    monkeypatch.setattr(provider, "plan", requests)
+
+    def load(**_):
+        if phase == "startup":
+            entered.set()
+            assert release.wait(5)
+        return provider
+
+    validate = planner.validate_changeset
+
+    def check(*args):
+        if phase == "correction":
+            entered.set()
+            assert release.wait(5)
+        return validate(*args)
+
+    monkeypatch.setattr(planner, "get_provider", load)
+    monkeypatch.setattr(planner, "validate_changeset", check)
+    with ThreadPoolExecutor() as pool:
+        pending = pool.submit(
+            planner.run_planner,
+            "move the first line east",
+            {},
+            context=sample_context,
+            rule_config=RuleConfig(),
+            cancelled=stop,
+        )
+        try:
+            assert entered.wait(3)
+            stop.set()
+            with pytest.raises(PlannerCancelledError):
+                pending.result(timeout=2)
+        finally:
+            release.set()
+            if phase == "admission":
+                slots.release()
+    assert slots.acquire(timeout=2)
+    slots.release()
+    assert requests.call_count == (1 if phase in ("backoff", "correction") else 0)

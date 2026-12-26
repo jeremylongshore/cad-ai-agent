@@ -59,6 +59,7 @@ async function request(path, options = {}) {
       ? "Your session has expired. Please click 'New File' and re-upload your drawing."
       : (detail || `API error: ${res.status}`));
     error.status = res.status;
+    if (body.detail?.code) error.code = body.detail.code;
     if (body.detail && Object.hasOwn(body.detail, 'current_review')) error.currentReview = body.detail.current_review;
     throw error;
   }
@@ -106,10 +107,21 @@ export async function planEdit(sessionId, prompt) {
   return res.json();
 }
 
-export async function v2Prompt(sessionId, prompt, selectedRegions = null, clientMetadata = null) {
+export async function cancelPlanning(sessionId, planningId) {
+  const res = await request('/api/plan/cancel', {
+    _timeout: 10000,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ session_id: sessionId, planning_id: planningId }),
+  });
+  return res.json();
+}
+
+export async function v2Prompt(sessionId, prompt, selectedRegions = null, clientMetadata = null, planningId = null) {
   const body = { session_id: sessionId, prompt };
   if (selectedRegions) body.selected_regions = selectedRegions;
   if (clientMetadata) body.client_metadata = clientMetadata;
+  if (planningId) body.planning_id = planningId;
   const res = await request('/api/v2/prompt', {
     _timeout: 0, // The API enforces the configured planner deadline.
     method: 'POST',

@@ -6,6 +6,7 @@ Routes:
     POST /api/upload                  — Upload DXF/PDF, get session + file info
     POST /api/examples/office          — Open the packaged office plan in a temporary session
     POST /api/plan                    — Send prompt, get planned operations + preview
+    POST /api/plan/cancel             — Stop one pending edit proposal
     POST /api/apply                   — Apply selected operations
     POST /api/compare                 — Upload revision DXF, compare against master
     GET  /api/dxf                     — Get raw DXF file (original/edited/comparison)
@@ -50,8 +51,9 @@ from importlib.resources import files
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
+from threading import Event
 from typing import TYPE_CHECKING, Annotated, Any, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 if TYPE_CHECKING:
     from cad_dxf_agent.core.document_store import DocumentStore
@@ -289,16 +291,20 @@ async def log_requests(request: Request, call_next):
 # ---------------------------------------------------------------------------
 
 
-class PromptRequest(BaseModel):
+class CancelPlanRequest(BaseModel):
     session_id: str
-    prompt: str
-    selected_regions: list[dict] | None = None
-    client_metadata: dict | None = None
+    planning_id: UUID
 
 
 class PlanRequest(BaseModel):
     session_id: str
     prompt: str
+    planning_id: UUID | None = None
+
+
+class PromptRequest(PlanRequest):
+    selected_regions: list[dict] | None = None
+    client_metadata: dict | None = None
 
 
 class ApplyRequest(BaseModel):
@@ -1786,6 +1792,54 @@ def _planning_error(exc: Exception) -> HTTPException:
     return HTTPException(status_code=500, detail="Planning failed")
 
 
+@app.post("/api/plan/cancel")
+async def cancel_plan(body: CancelPlanRequest, user: dict = Depends(get_user)):
+    """Signal just this session's pending edit, without waiting on its mutation lock."""
+    try:
+        session = session_mgr.get(body.session_id, user["uid"])
+    except (KeyError, PermissionError):
+        raise HTTPException(404, "Session unavailable.") from None
+    job = session.planning_jobs.get(body.planning_id)
+    if job is None:
+        return {"cancelled": False}
+    task, stopped = job
+    stopped.set()
+    task.cancel()
+    return {"cancelled": True}
+
+
+@asynccontextmanager
+async def _planning_lock(session: Session, planning_id: UUID | None):
+    """Register before queuing. Never let an abandoned result reach session history."""
+    if planning_id is None:
+        async with session_mgr.session_lock(session.session_id):
+            yield None
+        return
+    if planning_id in session.planning_jobs:
+        raise HTTPException(409, "This planning request is already active.")
+    task = asyncio.current_task()
+    if task is None:
+        raise RuntimeError("Missing planning task")
+    stopped = Event()
+    session.planning_jobs[planning_id] = (task, stopped)
+    try:
+        async with session_mgr.session_lock(session.session_id):
+            yield stopped
+    except asyncio.CancelledError:
+        if not stopped.is_set():
+            stopped.set()
+            raise
+        raise HTTPException(
+            409,
+            detail={
+                "code": "planning_cancelled",
+                "message": "Planning stopped. No changes were applied.",
+            },
+        ) from None
+    finally:
+        session.planning_jobs.pop(planning_id, None)
+
+
 @app.post("/api/plan")
 async def plan(body: PlanRequest, user: dict = Depends(get_user)):
     """Run the planner on a user prompt for an uploaded file."""
@@ -1794,11 +1848,11 @@ async def plan(body: PlanRequest, user: dict = Depends(get_user)):
     except (KeyError, PermissionError) as e:
         raise HTTPException(status_code=404, detail=str(e)) from None
 
-    async with session_mgr.session_lock(body.session_id):
-        return await _plan_legacy_edit(session, body.prompt)
+    async with _planning_lock(session, body.planning_id) as stopped:
+        return await _plan_legacy_edit(session, body.prompt, stopped)
 
 
-async def _plan_legacy_edit(session: Session, prompt: str):
+async def _plan_legacy_edit(session: Session, prompt: str, stopped: Event | None):
     if session.context is None:
         raise HTTPException(status_code=400, detail="No file loaded in session")
 
@@ -1835,7 +1889,8 @@ async def _plan_legacy_edit(session: Session, prompt: str):
             image_path=image_path,
             context=session.context,
             rule_config=rule_config,
-            conversation_history=session.conversation_history or None,
+            conversation_history=list(session.conversation_history) or None,
+            cancelled=stopped,
         )
 
         # Validate
@@ -2293,7 +2348,7 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
 
         # Handle edit_plan — dispatch to existing planner
         if intent.family == TaskFamily.EDIT_PLAN:
-            async with session_mgr.session_lock(body.session_id):
+            async with _planning_lock(session, body.planning_id) as stopped:
                 try:
                     from cad_dxf_agent.core.semantic_model import build_planner_context
                     from cad_dxf_agent.core.validators import validate_changeset
@@ -2323,7 +2378,8 @@ async def v2_prompt(body: PromptRequest, user: dict = Depends(get_user)):
                         image_path=image_path,
                         context=session.context,
                         rule_config=rule_config,
-                        conversation_history=session.conversation_history or None,
+                        conversation_history=list(session.conversation_history) or None,
+                        cancelled=stopped,
                     )
                     if changeset.planner_trace:
                         audit.token_usage = changeset.planner_trace.token_usage
@@ -3132,7 +3188,7 @@ async def compare(
                 detail=f"File too large ({len(content) / 1024 / 1024:.1f} MB). Maximum is 25 MB.",
             )
 
-        session_dir = Path("/tmp/cad-sessions") / session.session_id
+        session_dir = session.session_dir
         async with session_mgr.session_lock(session_id):
             revision_path = await _replace_revision(session, content, ext)
 
@@ -3682,7 +3738,7 @@ async def revision_diff(body: RevisionDiffRequest, user: dict = Depends(get_user
             approval_set = build_initial_approvals(ops)
 
             # Generate outputs for changelog
-            session_dir = Path("/tmp/cad-sessions") / session.session_id
+            session_dir = session.session_dir
             output_dir = session_dir / "comparison"
             outputs = engine.generate_outputs(
                 session.original_path, session.revision_path, result, output_dir

@@ -231,6 +231,12 @@ the desktop or API process. The base URL must be reachable from that process.
 An endpoint on the host needs a host-reachable address when the API runs in Docker.
 Review the proposed operations before applying them. [Local model setup](README.md#plan-edits-with-a-local-model)
 
+For [Stop](README.md#stop-a-pending-edit), see `_planning_lock` in
+`web/backend/main.py` and `run_planner` in `llm/planner.py`. The request UUID
+identifies one pending edit, including its wait for the session lock.
+Keep cancellation outside that lock. Retain the in-flight provider slot
+until the worker exits and ignore its late response.
+
 Use a Python `PlannerProvider` plugin for a different protocol. The planner loads
 the configured plugin when a request needs it. Explicit commands on known handles
 can run locally even if the plugin is unavailable. [Custom provider contract](README.md#write-a-custom-provider)

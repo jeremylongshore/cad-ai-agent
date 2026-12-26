@@ -2086,6 +2086,29 @@ fits the remaining trial budget before sending any requests.
 a cold model may need a longer timeout. The browser waits for the API to finish planning. If you run a reverse proxy in front of the API, allow enough time for planning in its upstream read timeout. The desktop reports why an endpoint call failed.
 [Ollama API compatibility](https://docs.ollama.com/api/openai-compatibility)
 
+### Stop a pending edit
+
+While the workstation is preparing a proposal, choose **Stop** beside the
+prompt. Wait for **Planning stopped** before sending a replacement. Your prompt
+stays visible in chat. The stopped request adds no proposal to the review
+queue or model history. An edit you already applied stays in the drawing.
+If the proposal finished first, inspect or discard it normally. If the
+workstation cannot confirm the stop, retry it or wait for the response.
+
+Stopping prevents further planner retries and corrections. A request already
+sent to a provider may finish and incur charges. Its reply is discarded and
+its provider slot stays occupied until the call returns. You can still use
+a direct handle command while model slots are busy.
+
+For an API client, send a fresh UUID in the optional `planning_id` field
+of `POST /api/v2/prompt` or `POST /api/plan`. To withdraw that request, POST
+the same `session_id` and `planning_id` to `/api/plan/cancel` using the same
+identity. A confirmed stop returns `{"cancelled": true}`. The original request
+returns HTTP 409 with `detail.code` set to `planning_cancelled`. A false result
+means there was no matching pending edit. An active duplicate ID returns
+409 on submission. Use a new ID for every retry. Cancellation applies only
+to planning. Review and Apply use the separate `plan_id`.
+
 ### Optional Gemini HTTP proxy
 
 External clients that use `POST /v1/generate` can run the standalone service in

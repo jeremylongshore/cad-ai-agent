@@ -292,6 +292,8 @@ For model usage receipts, compare each counter to the provider replies across re
 
 For chat cost limits, use the synthetic rates in [planner settings](README.md#plan-edits-with-a-local-model). Check the first output allowance, missing counts, a retry, a correction, and a provider exceeding its ceiling. Compare the upper bound and limit on both routes and in the workstation. Use a loopback fixture and confirm a zero limit still permits a direct handle edit.
 
+For [planning cancellation](README.md#stop-a-pending-edit), run `python -m pytest tests/unit/test_planner_timeout.py tests/web/test_plan_cancellation.py --no-cov` and the workstation Playwright test in `web/frontend/e2e/stop-planning.spec.js`. Hold a model response, stop the edit and verify Preview is empty. Submit another edit in the same session, release the first response and reopen the approved DXF. Check that the first call keeps its slot until it returns and that no correction or retry follows cancellation.
+
 For chat budget changes, inspect the requested output limit on a retry and validation correction. Check both browser planning routes report exhaustion, clear the pending edit, and accept another edit. [Model settings](README.md#plan-edits-with-a-local-model)
 
 For revision overlay changes, reopen the exported DXF and inspect the change layers. Verify both endpoints of a sloped line, a moved entity’s displacement in world coordinates, and block references with same-name definitions in the two drawings.

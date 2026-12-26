@@ -396,6 +396,8 @@ export default function Workspace({ user, onSignOut }) {
             <ChatPanel
               messages={messages}
               onSend={session.sendPrompt}
+              onStopPlanning={session.stopPlanning}
+              promptPhase={session.promptPhase}
               onClear={session.clearConversation}
               onRetry={session.retryLastAi}
               loading={loading}

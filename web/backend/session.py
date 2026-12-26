@@ -12,8 +12,9 @@ import logging
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from threading import Lock
+from threading import Event, Lock
 from typing import TYPE_CHECKING
+from uuid import UUID
 from weakref import WeakValueDictionary
 
 from cad_dxf_agent.core.session_store import (
@@ -61,6 +62,8 @@ class Session:
     drawing_picker: DrawingPicker | None = field(default=None, repr=False)
     file_info: dict = field(default_factory=dict)
     conversation_history: list[dict] = field(default_factory=list)
+    # Runtime only. Both registration and cancellation run on the API event loop.
+    planning_jobs: dict[UUID, tuple[asyncio.Task, Event]] = field(default_factory=dict, repr=False)
     # Comparison state
     comparison_result: object | None = None
     comparison_changelog: object | None = None
