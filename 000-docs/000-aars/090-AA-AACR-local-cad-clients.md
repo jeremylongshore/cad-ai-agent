@@ -74,7 +74,10 @@ wheel was 693,065 bytes and the source archive 626,902 bytes. An initial image
 build lacked JPEG headers. Supplying local development headers restored the
 pinned build and its PNG, JPEG and ImageMath checks. An interrupted export test
 and an interrupted Node trial were repeated to completion. The cancellation
-trial was deliberate. The [PR checks](https://github.com/jeremylongshore/cad-ai-agent/pull/454/checks)
+trial was deliberate. The first Windows run on Python 3.11 and 3.12 reported
+a failed reader probe on a base installation. The drawing dependency expands
+the home path on import. The follow-up assigns the worker a private Windows
+profile and application directories. Track the rerun in cad-dxf-agent-0oj. The [PR checks](https://github.com/jeremylongshore/cad-ai-agent/pull/454/checks)
 record remote attempts separately. Aggregate runner seconds, cache hits,
 agent usage attributable to this epic and billed cost are unknown.
 

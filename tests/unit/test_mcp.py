@@ -100,8 +100,15 @@ async def test_cancel_and_timeout_reap_child_before_job_cleanup(drawings, monkey
     processes = []
     started = anyio.Event()
 
+    monkeypatch.setenv("CAD_LLM_API_KEY", "fixture-only")
+    monkeypatch.setenv("USERPROFILE", str(drawings))
+
     async def launch(command, **kwargs):
         assert command[0] == sys.executable
+        env = kwargs["env"]
+        assert "CAD_LLM_API_KEY" not in env
+        for key in ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP"):
+            assert env[key] == str(kwargs["cwd"]) and env[key] != str(drawings)
         process = await original(
             [sys.executable, "-I", "-c", "import time; time.sleep(60)"], **kwargs
         )

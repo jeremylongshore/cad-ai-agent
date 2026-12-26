@@ -48,7 +48,11 @@ async def _run_worker(root: Path, timeout: int) -> dict:
         if key in os.environ
     }
     environment.update(
+        # Windows expands ~ with USERPROFILE even when HOME is present.
         HOME=str(root),
+        USERPROFILE=str(root),
+        APPDATA=str(root),
+        LOCALAPPDATA=str(root),
         TMPDIR=str(root),
         TEMP=str(root),
         TMP=str(root),
