@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from ..models.ops_schema import ChangeSet, OpType
 from ..models.trace_schema import PlannerTokenUsage, PlannerTrace
 from ..settings import settings
+from .attempts import measure_request
 from .cost import EditBudget, dollars, job_cost
 from .errors import PlannerOutputBudgetError, PlannerTimeoutError
 from .prompt_templates import SYSTEM_PROMPT, format_planner_prompt
@@ -183,77 +184,89 @@ class ChatCompletionsProvider(PlannerProvider):
             remaining_job_tokens.set(remaining - max_tokens)
         usage = job_token_usage.get() or PlannerTokenUsage()
         usage.requests += 1
-        try:
-            response = httpx.post(
-                endpoint,
-                json=payload,
-                headers=headers,
-                timeout=settings.planner_timeout,
-                trust_env=False,
-            )
-            if response.status_code != 200:
-                raise ValueError(
-                    f"Chat endpoint returned HTTP {response.status_code}. "
-                    "Check the server, model and credentials."
-                )
+        with measure_request(settings.llm_model, max_tokens) as call:
             try:
-                body = response.json()
-                if isinstance(body, dict):
-                    if budget:
-                        budget.settle(body.get("usage"), max_tokens)
-                    usage.record(body.get("usage"))
-                reply = _Reply.model_validate(body)
-                choice = reply.choices[0]
-            except (ValueError, IndexError):
-                raise ValueError("Chat endpoint returned a malformed completion.") from None
-        except httpx.TimeoutException:
-            raise PlannerTimeoutError(settings.planner_timeout) from None
-        except httpx.RequestError:
-            raise ValueError(
-                "Chat endpoint unreachable. Check CAD_LLM_BASE_URL and the model server."
-            ) from None
-        finally:
-            if budget:
-                usage.cost_limit_usd = dollars(budget.policy.limit)
-                usage.cost_upper_bound_usd = dollars(budget.charged)
-            logger.info("Chat planner token usage %s", usage.model_dump_json())
-        if remaining is not None and isinstance(reply.usage, dict):
-            spent = reply.usage.get("completion_tokens")
-            if type(spent) is int and spent >= 0:
-                remaining_job_tokens.set(max(0, remaining - spent))
-        if choice.finish_reason == "length" and remaining_job_tokens.get() == 0:
-            raise PlannerOutputBudgetError()
-        if choice.finish_reason == "length" and budget:
-            budget.affordable_output()
-        if choice.finish_reason != "stop" or choice.message.refusal or not choice.message.content:
-            raise ValueError(
-                "Chat endpoint returned no complete proposal. Check the request and token limit."
-            )
-        try:
-            changeset = parse_planner_response(choice.message.content, prompt)
-        except (TypeError, ValueError):
-            raise ValueError("Chat endpoint returned invalid drawing operations.") from None
-        source_labels = {
-            entity["handle"]: entity.get("text")
-            for entity in drawing.get("entities", [])
-            if entity.get("type") in {"TEXT", "MTEXT"} and "handle" in entity
-        }
-        for op in changeset.operations:
-            if op.op_type == OpType.EDIT_TEXT:
-                current_text = op.params.pop("current_text", None)
-                if (
-                    not isinstance(current_text, str)
-                    or source_labels.get(op.target_handle) != current_text
-                ):
+                response = httpx.post(
+                    endpoint,
+                    json=payload,
+                    headers=headers,
+                    timeout=settings.planner_timeout,
+                    trust_env=False,
+                )
+                if call:
+                    call.received(response)
+                if response.status_code != 200:
                     raise ValueError(
-                        "The proposed label text and drawing handle do not match. "
-                        "Select the intended label and retry."
+                        f"Chat endpoint returned HTTP {response.status_code}. "
+                        "Check the server, model and credentials."
                     )
-        changeset.prompt = prompt
-        changeset.planner_trace = PlannerTrace(
-            provider_name=self.name,
-            total_turns=1,
-            token_usage=usage.model_copy(),
-            total_duration_ms=(time.monotonic() - start) * 1000,
-        )
-        return changeset
+                try:
+                    body = response.json()
+                    if isinstance(body, dict):
+                        if budget:
+                            budget.settle(body.get("usage"), max_tokens)
+                        usage.record(body.get("usage"))
+                    reply = _Reply.model_validate(body)
+                    choice = reply.choices[0]
+                except (ValueError, IndexError):
+                    raise ValueError("Chat endpoint returned a malformed completion.") from None
+            except httpx.TimeoutException:
+                raise PlannerTimeoutError(settings.planner_timeout) from None
+            except httpx.RequestError:
+                raise ValueError(
+                    "Chat endpoint unreachable. Check CAD_LLM_BASE_URL and the model server."
+                ) from None
+            finally:
+                if budget:
+                    usage.cost_limit_usd = dollars(budget.policy.limit)
+                    usage.cost_upper_bound_usd = dollars(budget.charged)
+                logger.info("Chat planner token usage %s", usage.model_dump_json())
+            if remaining is not None and isinstance(reply.usage, dict):
+                spent = reply.usage.get("completion_tokens")
+                if type(spent) is int and spent >= 0:
+                    remaining_job_tokens.set(max(0, remaining - spent))
+            if call:
+                call.outcome = "refusal" if choice.message.refusal else "incomplete"
+            if choice.finish_reason == "length" and remaining_job_tokens.get() == 0:
+                raise PlannerOutputBudgetError()
+            if choice.finish_reason == "length" and budget:
+                budget.affordable_output()
+            if (
+                choice.finish_reason != "stop"
+                or choice.message.refusal
+                or not choice.message.content
+            ):
+                raise ValueError(
+                    "Chat endpoint returned no complete proposal. "
+                    "Check the request and token limit."
+                )
+            if call:
+                call.outcome = "invalid_proposal"
+            try:
+                changeset = parse_planner_response(choice.message.content, prompt)
+            except (TypeError, ValueError):
+                raise ValueError("Chat endpoint returned invalid drawing operations.") from None
+            source_labels = {
+                entity["handle"]: entity.get("text")
+                for entity in drawing.get("entities", [])
+                if entity.get("type") in {"TEXT", "MTEXT"} and "handle" in entity
+            }
+            for op in changeset.operations:
+                if op.op_type == OpType.EDIT_TEXT:
+                    current_text = op.params.pop("current_text", None)
+                    if (
+                        not isinstance(current_text, str)
+                        or source_labels.get(op.target_handle) != current_text
+                    ):
+                        raise ValueError(
+                            "The proposed label text and drawing handle do not match. "
+                            "Select the intended label and retry."
+                        )
+            changeset.prompt = prompt
+            changeset.planner_trace = PlannerTrace(
+                provider_name=self.name,
+                total_turns=1,
+                token_usage=usage.model_copy(),
+                total_duration_ms=(time.monotonic() - start) * 1000,
+            )
+            return changeset

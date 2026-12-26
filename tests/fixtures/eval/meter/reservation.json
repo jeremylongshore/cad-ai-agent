@@ -1,0 +1,9 @@
+{
+  "model": "snapshot-A",
+  "on": "2026-12-26",
+  "cap_usd": "0.013014",
+  "input_ceiling": 1000,
+  "output_ceiling": 100,
+  "attempts": 2,
+  "validation_turns": 2
+}

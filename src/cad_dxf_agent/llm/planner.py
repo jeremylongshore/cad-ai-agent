@@ -17,6 +17,7 @@ from ..models.ops_schema import ChangeSet
 from ..models.trace_schema import PlannerTokenUsage, PlannerTrace
 from ..otel import get_tracer
 from ..settings import settings
+from .attempts import begin_job, mark_rejected
 from .chat_provider import ChatCompletionsProvider, job_token_usage, remaining_job_tokens
 from .cost import EditBudget, job_cost
 from .errors import (
@@ -280,6 +281,7 @@ def run_planner(
         timeout = settings.planner_timeout
 
         def run_attempts(deadline: float) -> ChangeSet:
+            begin_job()
             active_provider = provider
             if active_provider is None:
                 active_provider = get_provider(image_path=image_path, request_class=request_class)
@@ -325,6 +327,7 @@ def run_planner(
                             result = validate_changeset(changeset, context, rule_config)
                             if not result.blockers:
                                 break
+                            mark_rejected()
                             logger.warning(
                                 "Validation found %d blocker(s) on attempt %d/%d: %s",
                                 len(result.blockers),
@@ -354,6 +357,7 @@ def run_planner(
                         ):
                             changeset.operations = [expected]
                         else:
+                            mark_rejected()
                             changeset = ChangeSet(
                                 prompt=prompt,
                                 clarification_required=True,

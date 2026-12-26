@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "rates": [{
+    "provider": "synthetic",
+    "model": "snapshot-A",
+    "source": "Fictional offline billing exercise, rate card A",
+    "effective": "2026-01-01",
+    "until": "2027-01-01",
+    "usd_per_million": {"input": "2", "cached": "0.5", "output": "10", "reasoning": "15"},
+    "discount_bps": 1000
+  }]
+}
