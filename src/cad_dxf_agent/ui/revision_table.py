@@ -74,9 +74,10 @@ class RevisionTableDialog(QDialog):
             layout.addWidget(
                 QLabel("Partial drawing. Issuing a row leaves failed edits unapplied.")
             )
-        layout.addWidget(
-            QLabel("Issue one row in a separate copy. The open drawing stays unchanged.")
+        self.issue_hint = QLabel(
+            "Issue one row in a separate copy. The open drawing stays unchanged."
         )
+        layout.addWidget(self.issue_hint)
         self.controls = QWidget()
         layout.addWidget(self.controls)
         form = QFormLayout(self.controls)
@@ -85,7 +86,8 @@ class RevisionTableDialog(QDialog):
         form.addRow("Sheet and source", self.tables)
         self.choose_set = QPushButton("Choose verified ZIP…")
         self.choose_set.clicked.connect(self._choose_set)
-        form.addRow("Drawing set", self.choose_set)
+        self.set_label = QLabel("Drawing set")
+        form.addRow(self.set_label, self.choose_set)
         self.native_grid = QTableWidget()
         self.native_grid.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.native_grid.setMinimumHeight(280)
@@ -258,6 +260,8 @@ class RevisionTableDialog(QDialog):
         for control in (self.review, self.rows, self.add, self.remove):
             control.setEnabled(enabled)
         native = table.native if table else None
+        for control in (self.issue_hint, self.choose_set, self.set_label):
+            control.setVisible(not table or table.kind != "native")
         self.editor.setVisible(native is None)
         self.native_grid.setVisible(native is not None)
         self.graphics.setVisible(native is not None)

@@ -2331,11 +2331,33 @@ appearance, clipping, viewport visibility, plotted output or linked data freshne
 Rotated tables, nested proxy transforms and incomplete records can leave a check
 unavailable. Review any warnings even when the difference count is zero.
 
-Version 2 snapshots and comparisons include these checks. Version 1 reports still
-verify against the original drawings. Loading an older snapshot compares embedded
-values only. Save a new snapshot from the earlier drawing to include its graphics.
+**Distinguish formatting from changed wording.** In version 3, a cell can show its
+stored value, displayed text, format code and empty flag. Open
+`tests/fixtures/revision/title_blocks/native-format.dxf` and choose A-301, table 34.
+Or run this command from the repository root.
 
-Rows and columns start at 1. R3C3 changes from “Issued for review” to “Issued for bid”,
+```bash
+cad-analyze revision-table tests/fixtures/revision/title_blocks/native-format.dxf --native --layout A-301 --target 34 --output formatted.json
+```
+
+| Cell | What the reviewer sees |
+| --- | --- |
+| R3C3 | The stored “Issued for review” appears as “ISSUED FOR REVIEW”. The supported `%tc1` uppercase format explains the difference. The graphics check uses the displayed text. |
+| R4C3 | The same format cannot turn “Pipe clearance” into “WITHDRAWN”. Review the conflict in CAD. |
+| R5C1 and R5C2 | The first contains a numeric zero. The second is an empty numeric cell. |
+| R5C3 and R5C4 | The unknown format and field remain unevaluated. |
+
+Only the tested uppercase format on printable ASCII text is recognized. Formatted
+cells stay read-only and appear under **review** in comparisons. The JSON records
+numeric payloads as strings and binary data as hexadecimal. The type and units
+are the drawing’s own codes. A cached numeric display does not establish a quantity.
+
+The CLI can still verify archived reports against their original drawings.
+Loading a version 1 snapshot compares embedded values only. Version 2 adds graphics
+checks but retains the earlier handling of format differences. Save a fresh snapshot
+from the earlier drawing for a version 3 comparison.
+
+Rows and columns start at 1. In the issued and revised pair above, R3C3 changes from “Issued for review” to “Issued for bid”,
 R4C4 loses its initials and row 5 gains four values. Three merged positions need
 manual review. The comparison matches by address and requires the same layout, handle
 and table size. Check row reordering yourself. Each table can have up to 4,096 cells,

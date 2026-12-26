@@ -16,9 +16,9 @@ from ..models.revision_table import (
     FIELDS,
     Inventory,
     NativeComparison,
-    NativeComparisonV2,
+    NativeComparisonWithGraphics,
     NativeTable,
-    NativeTableV2,
+    NativeTableWithGraphics,
     Preview,
     RevisionEntry,
     RowApproval,
@@ -37,9 +37,11 @@ def _line(*parts) -> None:
     print(text.encode(encoding, errors="backslashreplace").decode(encoding))
 
 
-def _native(args, layout: str, target: str) -> NativeTable | NativeComparison:
+def _native(
+    args, layout: str, target: str, *, typed: bool = True
+) -> NativeTable | NativeComparison:
     def read(path) -> NativeTable:
-        inventory = review_table(path)
+        inventory = review_table(path, typed_native=typed)
         assert isinstance(inventory, Inventory)
         return select_native(inventory, layout, target)
 
@@ -56,7 +58,7 @@ def _native_result(args, saved):
         raise ValueError("Supply the original DXF with --original for comparison replay.")
     if not isinstance(saved.get("layout"), str) or not isinstance(saved.get("target"), str):
         raise ValueError("Missing native table identity.")
-    actual = _native(args, saved["layout"], saved["target"])
+    actual = _native(args, saved["layout"], saved["target"], typed=saved.get("version") == 3)
     if saved.get("version") == 1:
         actual = legacy_native(actual)
     if not same_review(saved, actual.model_dump(mode="json")):
@@ -72,11 +74,13 @@ def _print_native(report, verified=False):
         report.target,
         f"· {report.shape[0]} rows × {report.shape[1]} columns",
     )
-    if isinstance(report, NativeComparisonV2):
+    if isinstance(report, NativeComparisonWithGraphics):
         _line("Original drawing")
         for line in report.original_graphics.lines():
             _line(" ", line)
-    if isinstance(report, (NativeTableV2, NativeComparisonV2)):
+    if isinstance(report, (NativeTableWithGraphics, NativeComparisonWithGraphics)):
+        if report.version == 2:
+            _line("Version 2 predates typed cell inspection.")
         _line("Current drawing")
         for line in report.graphics.lines():
             _line(" ", line)

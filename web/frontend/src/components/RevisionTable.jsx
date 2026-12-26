@@ -12,7 +12,15 @@ function download(data, name) {
 
 function CellValue({ cell }) {
   if (cell.kind === 'text') return <span>{cell.value}</span>;
-  return <span className="native-table__kind">{cell.kind}{cell.value && ' · ' + cell.value}</span>;
+  const { record } = cell;
+  return <span>
+    <span className="native-table__kind">{cell.kind}{cell.value && ' · ' + cell.value}</span>
+    {record && cell.kind !== 'blank' && <span className="native-table__record">
+      <span>{record.raw === null ? 'No stored payload' : 'Stored ' + JSON.stringify(record.raw)}</span>
+      {record.format_code && <span>Format {record.format_code}</span>}
+      {record.empty && <span>Empty flag set</span>}
+    </span>}
+  </span>;
 }
 
 function GraphicsCheck({ graphics, title }) {
@@ -88,6 +96,7 @@ function NativeTable({ snapshot, sessionId, run }) {
     {comparison && <section aria-label="Cell comparison">
       <h3>Cell comparison</h3>
       <p>Verify the saved comparison with both original DXFs before relying on the earlier values.</p>
+      {comparison.version === 2 && <p>Version 2 predates typed cell inspection. Save a new snapshot to include formats.</p>}
       {comparison.original_graphics
         ? <GraphicsCheck graphics={comparison.original_graphics} title="Earlier snapshot · unverified" />
         : <p>Version 1 compares embedded values only. Save a new snapshot to include graphics.</p>}

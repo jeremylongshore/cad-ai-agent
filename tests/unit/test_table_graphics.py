@@ -19,7 +19,7 @@ def read(doc):
 
 def test_true_layer_merged_title_and_blank_slots():
     snapshot = table(ISSUED)
-    assert snapshot.version == 2
+    assert snapshot.version == 3
     graphics = snapshot.graphics
     assert graphics.layer == "Revisions" and graphics.locked
     assert graphics.block.checked == 17
@@ -154,7 +154,7 @@ def test_replay_old_evidence_and_reject_tampered_graphics(tmp_path, capsys):
     assert "Withdrawn" in capsys.readouterr().out
     assert main([*args, "--verify", str(saved)]) == 0
     evidence = json.loads(saved.read_bytes())
-    assert evidence["version"] == 2
+    assert evidence["version"] == 3
     evidence["graphics"]["block"]["mismatches"] = []
     saved.write_text(json.dumps(evidence))
     assert main([*args, "--verify", str(saved)]) == 2

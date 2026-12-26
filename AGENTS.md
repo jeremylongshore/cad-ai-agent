@@ -107,6 +107,12 @@ Check the actual locked Revisions layer, 17 checked cells and a stale MTEXT 3C a
 R3C3 with unchanged embedded values. Replay both archived v1 reports. Check one
 cached text mismatch and an unsupported nested transform separately.
 
+For native cell formats, open A-301 table 34 in `native-format.dxf`. Check R3C3
+against uppercase `%tc1`, the conflict at R4C3, zero and the empty numeric slot in
+row 5. Compare the desktop and workstation with the installed CLI. Replay the
+archived v2 comparison from `native-issued.dxf` to `native-format.dxf` before
+generating a fresh v3 report. Check that a changed stored value fails replay.
+
 ## Working on a module
 
 For [IFC coordination](README.md#review-ifc4-models-in-the-workstation), run

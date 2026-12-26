@@ -1,0 +1,155 @@
+{
+  "kind": "native-table-comparison",
+  "layout": "A-301",
+  "target": "34",
+  "original_sha256": "409e5789f69fe291967f67a5a2500b5994866329064d756df0d0de8de68b6b99",
+  "source_sha256": "ba98b9458eec9db8b652b6506668793a82b13705fc00ddfa47df71566b8d8ae6",
+  "shape": [
+    5,
+    4
+  ],
+  "changes": [
+    {
+      "row": 1,
+      "column": 2,
+      "action": "review",
+      "before": {
+        "kind": "merged",
+        "value": ""
+      },
+      "after": {
+        "kind": "merged",
+        "value": ""
+      }
+    },
+    {
+      "row": 1,
+      "column": 3,
+      "action": "review",
+      "before": {
+        "kind": "merged",
+        "value": ""
+      },
+      "after": {
+        "kind": "merged",
+        "value": ""
+      }
+    },
+    {
+      "row": 1,
+      "column": 4,
+      "action": "review",
+      "before": {
+        "kind": "merged",
+        "value": ""
+      },
+      "after": {
+        "kind": "merged",
+        "value": ""
+      }
+    },
+    {
+      "row": 3,
+      "column": 3,
+      "action": "review",
+      "before": {
+        "kind": "text",
+        "value": "Issued for review"
+      },
+      "after": {
+        "kind": "conflict",
+        "value": "ISSUED FOR REVIEW"
+      }
+    },
+    {
+      "row": 4,
+      "column": 3,
+      "action": "review",
+      "before": {
+        "kind": "text",
+        "value": "Pipe clearance"
+      },
+      "after": {
+        "kind": "conflict",
+        "value": "WITHDRAWN"
+      }
+    },
+    {
+      "row": 5,
+      "column": 1,
+      "action": "review",
+      "before": {
+        "kind": "blank",
+        "value": ""
+      },
+      "after": {
+        "kind": "display",
+        "value": "0"
+      }
+    },
+    {
+      "row": 5,
+      "column": 2,
+      "action": "review",
+      "before": {
+        "kind": "blank",
+        "value": ""
+      },
+      "after": {
+        "kind": "display",
+        "value": ""
+      }
+    },
+    {
+      "row": 5,
+      "column": 3,
+      "action": "review",
+      "before": {
+        "kind": "blank",
+        "value": ""
+      },
+      "after": {
+        "kind": "conflict",
+        "value": "VERIFY"
+      }
+    },
+    {
+      "row": 5,
+      "column": 4,
+      "action": "review",
+      "before": {
+        "kind": "blank",
+        "value": ""
+      },
+      "after": {
+        "kind": "conflict",
+        "value": "JD"
+      }
+    }
+  ],
+  "version": 2,
+  "original_graphics": {
+    "layer": "Revisions",
+    "locked": true,
+    "warnings": [],
+    "block": {
+      "checked": 17,
+      "mismatches": [],
+      "warnings": []
+    },
+    "proxy": null
+  },
+  "graphics": {
+    "layer": "Revisions",
+    "locked": true,
+    "warnings": [],
+    "block": {
+      "checked": 11,
+      "mismatches": [],
+      "warnings": [
+        "Only plain text and blanks are checked."
+      ]
+    },
+    "proxy": null
+  }
+}
