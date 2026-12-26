@@ -19,6 +19,7 @@ from ezdxf.entities import Insert
 from pydantic import BaseModel, Field
 
 from ..models.pdf_page import ReviewedLabel
+from .image_setup import image_setup
 
 Bounds = tuple[float, float, float, float]
 
@@ -192,7 +193,7 @@ def _pdf_sheets(path: Path, revision: str | None, labels: list[ReviewedLabel]) -
         import pypdfium2 as pdfium
         from pdfminer.pdftypes import resolve1
     except ImportError as exc:
-        raise ManifestError("PDF manifests require pip install 'cad-dxf-agent[convert]'") from exc
+        raise ManifestError("PDF libraries missing. " + image_setup("convert")) from exc
 
     pages = []
     with pdfplumber.open(path) as pdf, closing(pdfium.PdfDocument(path)) as rendered:
