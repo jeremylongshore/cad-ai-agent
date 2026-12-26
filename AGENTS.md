@@ -146,6 +146,8 @@ counts separate from generated test results.
 
 For revision benchmark changes, run the scorer on seeded DXF and PDF observations. Compare two runs in different pair orders, then introduce a wrong unit and a missing observation. Verify the correct-job timing count and both individual error reports. [Benchmark comparison](tests/fixtures/revision/README.md#compare-two-workflows-on-the-same-drawing-pairs)
 
+For [engineering review packets](README.md#reconcile-a-second-calculation), run the installed CLI outside the checkout on the 32 ft floor and the 1,120 ft² slab. Check both overlays offline, a changed archive, a blocked route and a conflicting hand value. Verify the recorded comparison. Keep synthetic tests separate from evidence of a qualified second review.
+
 For [single-floor exit routes](README.md#trace-a-route-to-a-designated-exit), run `python -m pytest -k "compliance or egress or corridor" --no-cov`. Replay the 32 ft detour on both units. Confirm the door lies on two boundaries. Block it, move it off the wall, remove a link, and check stairs, a courtyard and an unknown exit. Verify a nearby insertion leaves the CLI and both HTTP screens in review.
 
 For [DXF engineering measurements](README.md#measure-dxf-spans-routes-and-area-ratios), run `python -m pytest tests/unit/test_dxf_measure.py --no-cov`. Compare the feet and millimetre examples using the installed CLI. Verify the 4 ft span, 15 ft projection, 19 ft spatial route and 0.25 area ratio. Replay the rule report and check a blocked span, a broken link and a zero denominator.

@@ -1468,6 +1468,59 @@ geometry. A reviewer must still confirm the level, exit designation,
 obstacles, clear widths, door swings and any applicable requirements.
 The graph cannot establish a safe evacuation route or regulatory compliance.
 
+### Reconcile a second calculation
+
+Give a reviewer the original drawing, the selected geometry, the versioned
+project rules and the measured findings in one ZIP. **The entire source file
+travels with the packet.** Share it only with authorized recipients. From
+the repository root, try the floor above or the calibrated PDF slab.
+
+```bash
+floor=tests/fixtures/revision/egress
+cad-analyze measure-dxf "$floor/floor-ft.dxf" --selection "$floor/route.json" \
+  --rules "$floor/limits.json" --packet floor.zip
+
+pdf=tests/fixtures/pdf_review
+cad-analyze review-pdf-measurement "$pdf/issued-area.json" \
+  --source src/cad_dxf_agent/examples/slab/slab.pdf \
+  --calibration "$pdf/issued-calibration.json" --rules "$pdf/project-rules.json" \
+  --packet slab.zip
+```
+
+Send the printed `packet_sha256` separately through a trusted channel.
+The reviewer substitutes that value for `DIGEST` below. Run this on the
+unopened ZIP to check the manifest and regenerate the findings and overlay.
+PDF checks need the `convert` extra on both machines. Keep the same software,
+PDFium and Pillow versions, since even differences in rendered bytes can
+stop verification.
+
+```bash
+cad-analyze review-engineering floor.zip --sha256 DIGEST --template hand.json
+```
+
+Work from the original drawing and specification. In `hand.json`, enter a
+different `reviewer`, the arithmetic in `calculation` and a numeric `value`
+in the listed unit. Leave an unavailable value as `null` and explain why.
+For every rule and version, set the expected `status` to `pass`, `fail`,
+`needs_review` or `not_applicable`. Return the completed form separately.
+After calculating, open the verified `overlay.html` offline to compare
+the selected geometry with the calculation in `findings.json`.
+
+```bash
+cad-analyze review-engineering floor.zip --sha256 DIGEST \
+  --hand-check hand.json --output record.json
+cad-analyze review-engineering floor.zip --sha256 DIGEST \
+  --hand-check hand.json --verify record.json
+```
+
+Inspect each entry in `comparisons`. The difference is the hand value
+minus the measured value. For the example floor, 32 ft at the project
+maximum agrees with a pass. A different decision or a value outside
+tolerance disagrees. Missing measurements cannot agree. A successful
+replay can reproduce a disagreement or an unresolved check. Resolve these
+with the reviewer and retain both records. Matching arithmetic cannot
+establish identity, qualifications or code compliance.
+
 ### Compare quantities across two DXF revisions
 
 ```bash
