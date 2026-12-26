@@ -1268,7 +1268,7 @@ make scorecard         # mock mode
 make smoke
 ```
 
-To inventory the published CAD revision fixtures, run `python scripts/check_revision_corpus.py --smoke`. For independently reviewed projects, the same tool can freeze private inputs and check for overlap between tuning and blind drawings. Score timed workflow and baseline observations against the frozen labels to see missed material changes, wrong units, source-location errors, and review time by project and drawing format. Add `--baseline-run` to compare seconds saved on the same correctly reviewed drawing pairs. [Corpus intake](tests/fixtures/revision/README.md#inventory-and-private-benchmarks) · [Score a reviewed revision run](tests/fixtures/revision/README.md#score-a-reviewed-revision-run)
+To inventory the published CAD revision fixtures, run `python scripts/check_revision_corpus.py --smoke`. For independently reviewed projects, the same tool can freeze private inputs and check for overlap between tuning and blind drawings. Score timed workflow and baseline observations against the frozen labels to see missed material changes, wrong units, source-location errors, and review time by project and drawing format. Add `--baseline-run` to compare seconds saved on the same correctly reviewed drawing pairs. [Corpus intake](tests/fixtures/revision/README.md#inventory-and-private-benchmarks) · [Freeze IFC, scan and edit inputs](tests/fixtures/revision/README.md#freeze-ifc-scan-and-edit-inputs) · [Score a reviewed revision run](tests/fixtures/revision/README.md#score-a-reviewed-revision-run)
 
 ### Export a quantity takeoff
 

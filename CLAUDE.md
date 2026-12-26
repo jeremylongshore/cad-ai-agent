@@ -28,6 +28,11 @@ The baseline (`cad-dxf-agent-bnf`) covers documentation, evaluation, dependency 
 | Scan assistance | `jz6` | Compare suggestions with manual review on held-out sheets and preserve manual recovery. |
 | Model evaluation | `tzq` | Separate intent, safe refusal and verified edits. Start offline. Live trials require approved data, provider and spend ceiling. |
 
+Use [the evaluation intake](tests/fixtures/revision/README.md#freeze-ifc-scan-and-edit-inputs)
+to check shared project splits before tuning. Run `python -m scripts.check_evaluation_corpus --help`
+from the checkout. The revision scorer still reads the original v1 manifest.
+Keep raw inputs, rights receipts and reviewer records outside Git.
+
 Release qualification lives under `cad-dxf-agent-cyp`. Distinguish the source revision, installable artifact and observed deployment. Keep the [changelog](CHANGELOG.md) limited to actual changes.
 
 ## Engineering map
