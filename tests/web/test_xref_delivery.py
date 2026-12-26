@@ -83,7 +83,8 @@ def test_snapshot_restart_and_approved_export(client, tmp_path, monkeypatch, aut
             assert output.read(name) == archive.read(name)
     assert digest(client.post(route, data={"original": "true"})) == original
     assert client.post(route, data={"original": "true", "reviewed": original}).content == stored
-    assert client.delete(f"/api/documents/{key}").status_code == 200
+    deleted = client.delete(f"/api/documents/{key}")
+    assert deleted.status_code == 200
     assert client.post(route).status_code == 404
     assert reopened.get_file_data(uid, key) is None
 

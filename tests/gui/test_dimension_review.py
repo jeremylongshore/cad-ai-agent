@@ -110,5 +110,6 @@ def test_blocked_graphics_and_stale_source(editor, qapp, monkeypatch, tmp_path):
     window._dxf_path.write_bytes((FIXTURES / "shop.dxf").read_bytes())
     window.btn_apply.click()
     idle(qapp, window)
-    assert "drawing changed" in errors.pop()
+    error = errors.pop()
+    assert "drawing changed" in error
     assert not output.exists() and not window.btn_undo.isEnabled()

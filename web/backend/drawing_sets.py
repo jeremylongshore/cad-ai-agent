@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from contextlib import suppress
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -35,15 +36,13 @@ def original_host(doc: UserDocument, data: bytes) -> bytes:
     if "drawing_set_sha256" not in doc.metadata:
         return data
     _check_bytes(doc, data)
-    try:
-        with ZipFile(BytesIO(data)) as archive:
-            host = archive.getinfo(doc.metadata["drawing_set_host"])
-            if host.file_size <= MAX_FILE:
-                raw = archive.read(host)
-                if hashlib.sha256(raw).hexdigest() == doc.metadata["host_sha256"]:
-                    return raw
-    except (BadZipFile, KeyError, ValueError):
-        pass
+    # Invalid archives and missing metadata have the same conflict response as a hash mismatch.
+    with suppress(BadZipFile, KeyError, ValueError), ZipFile(BytesIO(data)) as archive:
+        host = archive.getinfo(doc.metadata["drawing_set_host"])
+        if host.file_size <= MAX_FILE:
+            raw = archive.read(host)
+            if hashlib.sha256(raw).hexdigest() == doc.metadata["host_sha256"]:
+                return raw
     raise HTTPException(409, "The stored host does not match the reviewed drawing set.")
 
 
