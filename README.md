@@ -70,7 +70,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | DXF files (2D) | DWG native editing; DWG import/export requires the separately installed ODA File Converter |
 | Model space + paper space layouts | |
 | LINE, LWPOLYLINE, TEXT, MTEXT, INSERT, CIRCLE, ARC | |
-| [Regenerate linked linear, aligned, angular, radius and diameter dimensions](#check-dimensions-before-an-edit) | Ordinate, nested and cross-layout dimension updates |
+| [Regenerate linked linear, aligned, angular, radius, diameter and X/Y ordinate dimensions](#check-dimensions-before-an-edit) | Nested and cross-layout dimension updates |
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
 | [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) · [Save a drawing set](#save-and-reissue-a-drawing-set) · [Issue a host revision with its references](#issue-a-referenced-sheet) | Editing externally owned entities through the host |
 | Compliance screening (ADA, IBC 2021, residential), [single-floor exit routes](#trace-a-route-to-a-designated-exit) and [reviewed PDF project limits](#check-a-measured-quantity-against-project-rules) | Regulatory sign-off |
@@ -157,6 +157,18 @@ verified LINE endpoint picks. The arc stays in the measured sector, with
 its original radius. The review displays decimal degrees. A radius or
 diameter requires a verified CIRCLE center snap and matching rim geometry.
 Moving or resizing the circle preserves the direction of the dimension line.
+
+For X and Y ordinates, open `tests/fixtures/revision/dimensions/ordinate.dxf`.
+Request `move 32 by (15, -5) then move 31 by (5, 2)`. The hole moves to
+(65, 40) mm. Its X datum moves to (15, 22), so X changes from 40 to 50 mm.
+Y uses a fixed origin at (10, 20), so it changes from 25 to 20 mm.
+The third measurement changes from 85 to 80 mm and still prints FIELD.
+
+The origin, feature or both can link to LINE endpoints or CIRCLE centers on
+the same zero-elevation XY layout. Unlinked points stay fixed. The leader
+follows the feature and keeps its offset. Readings are absolute distances
+along the dimension's local X or Y axis, including on rotated axes.
+Check the printed label before issue, especially for manual text.
 
 The app blocks affected changes when a source is deleted, a span collapses,
 a sector becomes ambiguous, or a source and its association disagree.

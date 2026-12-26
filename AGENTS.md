@@ -31,6 +31,11 @@ For dimension dependencies, use the [coincident source control](tests/fixtures/r
 
 For angular and circular dimensions, run `python -m pytest tests/unit/test_dimension_curves.py --no-cov` and the [inch and metric browser replay](tests/fixtures/revision/README.md#turn-a-line-and-resize-a-circle). Reopen each delivery and both history states. Verify the angle sector and arrows, R30, Ø60, FIELD, the unchanged survey and the stored radians. Include a revision with only a radius change and a circle whose association names another source.
 
+For ordinate dimensions, run `python -m pytest tests/unit/test_dimension_ordinates.py --no-cov`.
+Replay the [hole and datum moves](tests/fixtures/revision/README.md#move-a-hole-and-its-datum)
+in the workstation. Check the two origins, both leaders, the locked control and FIELD.
+Reopen the downloaded DXF and verify the saved receipt with the installed CLI.
+
 For dimension delivery, review the 120 to 180 mm change on the styled shop sheet in
 desktop and workstation. Deselect the circle on the angle fixture, review again
 and verify both saved history states. Reopen each DXF and replay the exported

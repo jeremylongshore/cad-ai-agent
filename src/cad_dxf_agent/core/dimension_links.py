@@ -1,14 +1,24 @@
 """Read AcDbDimAssoc objects, separately from owner and persistent reactor tags."""
 
 from collections import defaultdict
+from math import isclose
 
 from ezdxf.entities import Circle, Dimension, Line
 from ezdxf.entities.dxfentity import DXFTagStorage
+from ezdxf.lldxf.const import DIM_ORDINATE
 from ezdxf.lldxf.tags import Tags
 from ezdxf.math import Vec3
 
 from ..models.dimensions import Association, Endpoint
-from .dimension_forms import ANGULAR, CIRCULAR, EPS, LINE_POINTS, native_measurement, spoke
+from .dimension_forms import (
+    ANGULAR,
+    CIRCULAR,
+    EPS,
+    LINE_POINTS,
+    native_measurement,
+    ordinate_fields,
+    spoke,
+)
 
 
 def index_links(doc):
@@ -67,13 +77,12 @@ def _circle_pick(doc, dim, source, point):
         or circle.dxf.extrusion != Vec3(0, 0, 1)
     ):
         raise ValueError("Expected one planar CIRCLE on this layout")
-    center, arm = spoke(dim)
-    if (
-        circle.dxf.center.distance(point) > EPS
-        or center.distance(circle.dxf.center) > EPS
-        or abs(arm.magnitude - circle.dxf.radius) > EPS
-    ):
+    if not isclose(circle.dxf.center.distance(point), 0, abs_tol=EPS):
         raise ValueError("Circle center or radius disagrees with dimension")
+    if dim.dimtype in CIRCULAR:
+        center, arm = spoke(dim)
+        if center.distance(circle.dxf.center) > EPS or abs(arm.magnitude - circle.dxf.radius) > EPS:
+            raise ValueError("Circle center or radius disagrees with dimension")
     return Endpoint(handle=source, endpoint="center")
 
 
@@ -93,9 +102,11 @@ def inspect_link(doc, dim, handle, attached, tags) -> Association:
         issues.append("Wrong extension dictionary")
     if any(doc.entitydb.get(source) is None for source in sources):
         issues.append("Missing source geometry")
+    ordinate = dim.dimtype == DIM_ORDINATE
     if (
         dim.dimtype not in LINE_POINTS
         and dim.dimtype not in CIRCULAR
+        and not ordinate
         or dim.dxftype() != "DIMENSION"
     ):
         return Association(
@@ -109,10 +120,12 @@ def inspect_link(doc, dim, handle, attached, tags) -> Association:
     if handle not in dim.get_reactors():
         issues.append("Dimension is missing its association reactor")
     circular = dim.dimtype in CIRCULAR
-    fields = LINE_POINTS.get(dim.dimtype, ())
+    mask = flags[0] if len(flags) == 1 else None
+    fields = ordinate_fields(mask) if ordinate else LINE_POINTS.get(dim.dimtype, ())
     size = 1 if circular else len(fields)
     expected_flags = 2 if circular else (1 << size) - 1
-    if flags != [expected_flags]:
+    valid_mask = bool(fields) if ordinate else flags == [expected_flags]
+    if not valid_mask:
         issues.append("Unexpected association point mask")
     if any(values(70)) or any(values(71)):
         issues.append("Cross-space or rotated association mode")
@@ -138,20 +151,20 @@ def inspect_link(doc, dim, handle, attached, tags) -> Association:
             if len(snaps_at) != 1:
                 issues.append("Missing or repeated snap location")
                 continue
-            if circular:
+            point = dim.dxf.get(fields[index]) if not circular else snaps_at[0]
+            if point is None or not isclose(snaps_at[0].distance(point), 0, abs_tol=EPS):
+                issues.append("Stored snap disagrees with definition point")
+                continue
+            if circular or (ordinate and snaps == [3]):
                 if snaps != [3]:
                     issues.append("Expected circle center snap")
                     continue
                 try:
-                    pick = _circle_pick(doc, dim, handles[0], snaps_at[0])
+                    pick = _circle_pick(doc, dim, handles[0], point)
                 except ValueError as exc:
                     issues.append(str(exc))
                     continue
             else:
-                point = dim.dxf.get(fields[index])
-                if point is None or snaps_at[0].distance(point) > EPS:
-                    issues.append("Stored snap disagrees with definition point")
-                    continue
                 matches = endpoint_matches(doc, dim, point, handles[0])
                 if (
                     len(matches) != 1
@@ -171,10 +184,12 @@ def inspect_link(doc, dim, handle, attached, tags) -> Association:
             issues.append("Expected two distinct LINE pairs")
         if dim.dimtype == 5 and len({(e.handle, e.endpoint) for e in endpoints}) != 3:
             issues.append("Expected three distinct angular picks")
-    if not issues and dim.dimtype in ANGULAR | CIRCULAR:
+    if not issues and (ordinate or dim.dimtype in ANGULAR | CIRCULAR):
         try:
             measured = native_measurement(dim)
-            if abs(dim.dxf.get("actual_measurement", measured) - measured) > EPS:
+            if not isclose(
+                dim.dxf.get("actual_measurement", measured), measured, abs_tol=EPS, rel_tol=0
+            ):
                 issues.append("Stored measurement disagrees with geometry")
         except ValueError as exc:
             issues.append(str(exc))

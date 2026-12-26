@@ -62,6 +62,29 @@ measure 180 mm. The first prints 180 with arrows at (0,15) and (180,15), while 6
 prints FIELD. The locked survey dimension 48 stays at 120 mm. Compare aligned 7E
 on shop (source 7D) with 7A on styled (source 79).
 
+## Move a hole and its datum
+
+Generate `dimensions/ordinate.dxf` with `python tests/fixtures/revision/dimensions/build_ordinate.py`.
+The millimeter sheet uses synthetic geometry. Open it in the workstation and
+request `move 32 by (15, -5) then move 31 by (5, 2)`. Save the review,
+approve, then download the edited DXF and the dimension receipt.
+
+| Dimension | Linked points | Expected result |
+| --- | --- | --- |
+| 34 | Datum 31 and hole 32 | X 50 mm, leader end (73, 70) |
+| 41 | Hole 32 | Y 20 mm from the original datum, leader end (97, 34) |
+| 4E | Datum 31 | X 80 mm with the original FIELD label |
+
+Check that locked circle 33 stays at (50, 45). Reopen Undo and Redo and
+compare the original and approved labels. From the repository root, replay
+both downloaded reports with the installed CLI.
+
+```bash
+sheet=tests/fixtures/revision/dimensions/ordinate.dxf
+cad-analyze dimensions "$sheet" --edit 31 --edit 32 --verify dimension-review.json
+cad-analyze dimensions "$sheet" --issued edited.dxf --verify dimension-receipt.json
+```
+
 ## Turn a line and resize a circle
 
 Run `TARGET=workstation npx playwright test dimensions.spec.js` in `web/frontend`

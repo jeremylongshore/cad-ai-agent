@@ -9,13 +9,22 @@ from pathlib import Path
 import ezdxf
 from ezdxf.blkrefs import BlockReferenceCounter
 from ezdxf.entities import Circle, Dimension, Line
+from ezdxf.lldxf.const import DIM_ORDINATE
 from ezdxf.lldxf.types import DXFVertex
 from ezdxf.math import Vec3
 
 from ..models.config_schema import RuleConfig
 from ..models.dimensions import DimensionReport, DimensionRow, DimensionUpdate
 from ..models.ops_schema import ChangeSet, OpType
-from .dimension_forms import ANGULAR, CIRCULAR, native_measurement, update_angle, update_circle
+from .dimension_forms import (
+    ANGULAR,
+    CIRCULAR,
+    dimension_angle,
+    native_measurement,
+    update_angle,
+    update_circle,
+    update_ordinate,
+)
 from .dimension_graphics import check_graphics, dimension_renderer
 from .dimensions import definition_points, inspect_dimensions
 
@@ -172,7 +181,9 @@ def _rebuild(doc, row: DimensionRow) -> DimensionUpdate:
     before = native_measurement(dim)
     angular = dim.dimtype in ANGULAR
     try:
-        if angular:
+        if dim.dimtype == DIM_ORDINATE:
+            after = update_ordinate(dim, link.flags, points)
+        elif angular:
             after = update_angle(dim, points)
         elif dim.dimtype in CIRCULAR:
             after = update_circle(dim, doc.entitydb[link.endpoints[0].handle])
@@ -208,7 +219,7 @@ def _rebuild(doc, row: DimensionRow) -> DimensionUpdate:
         endpoints=link.endpoints,
         points=[tuple(p) for p in points],
         anchor=tuple(dim.dxf.defpoint),
-        angle=dim.dxf.get("angle", 0.0),
+        angle=dimension_angle(dim),
         flags=link.flags,
         snaps=link.snaps,
         definition_points=definition_points(dim),
@@ -293,7 +304,7 @@ def verify_dimensions(path: Path, updates: list[DimensionUpdate]) -> None:
             or row.graphics != update.graphics
             or row.scale != update.scale
             or row.precision != update.precision
-            or not math.isclose(dim.dxf.get("angle", 0.0), update.angle, abs_tol=1e-8, rel_tol=0)
+            or not math.isclose(dimension_angle(dim), update.angle, abs_tol=1e-8, rel_tol=0)
             or not dim.dxf.hasattr("actual_measurement")
             or not math.isclose(dim.dxf.actual_measurement, expected, abs_tol=1e-8, rel_tol=0)
             or not math.isclose(native_measurement(dim), expected, abs_tol=1e-8, rel_tol=0)

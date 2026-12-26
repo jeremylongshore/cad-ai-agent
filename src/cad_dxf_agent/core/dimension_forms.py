@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 
+from ezdxf.lldxf.const import DIM_ORDINATE, DIM_ORDINATE_TYPE
 from ezdxf.math import Vec3
 
 ANGULAR = {2, 5}
@@ -22,6 +23,45 @@ EPS = 1e-8
 def _planar(points):
     if any(p.z != 0 or not all(map(math.isfinite, p)) for p in points):
         raise ValueError("requires finite zero-elevation XY points")
+
+
+def ordinate_fields(mask):
+    # AcDbDimAssoc slots 0 and 1 are the origin and defining point.
+    # Group 14 is the end of the leader, never an association slot.
+    return {1: ("defpoint",), 2: ("defpoint2",), 3: ("defpoint", "defpoint2")}.get(mask, ())
+
+
+def dimension_angle(dim) -> float:
+    if dim.dimtype == DIM_ORDINATE:
+        # Group 51 runs clockwise. Match the browser receipt's unsigned zero.
+        return -float(dim.dxf.get("horizontal_direction", 0.0)) or 0.0
+    return float(dim.dxf.get("angle", 0.0))
+
+
+def ordinate_measurement(dim) -> float:
+    origin, feature, leader = (dim.dxf.get(k) for k in ("defpoint", "defpoint2", "defpoint3"))
+    if origin is None or feature is None or leader is None:
+        raise ValueError("missing ordinate definition point")
+    _planar((origin, feature, leader))
+    angle = dimension_angle(dim)
+    if not math.isfinite(angle):
+        raise ValueError("invalid ordinate frame")
+    axis = Vec3.from_deg_angle(angle)
+    if not dim.dxf.dimtype & DIM_ORDINATE_TYPE:
+        axis = axis.orthogonal()
+    if abs((leader - feature).dot(axis.orthogonal())) <= EPS:
+        raise ValueError("collapsed ordinate leader")
+    # A feature on the datum axis legitimately reads zero.
+    return abs(float((feature - origin).dot(axis)))
+
+
+def update_ordinate(dim, mask, points):
+    offset = dim.dxf.defpoint3 - dim.dxf.defpoint2
+    for key, point in zip(ordinate_fields(mask), points, strict=True):
+        dim.dxf.set(key, point)
+    if mask & 2:
+        dim.dxf.defpoint3 = dim.dxf.defpoint2 + offset
+    return ordinate_measurement(dim)
 
 
 def _rays(kind, points):
@@ -106,4 +146,6 @@ def native_measurement(dim) -> float:
     """Group 42 stores angular measurements in radians."""
     if dim.dimtype in ANGULAR:
         return float(angular_geometry(dim)[0])
+    if dim.dimtype == DIM_ORDINATE:
+        return ordinate_measurement(dim)
     return float(dim.get_measurement())

@@ -113,3 +113,30 @@ def test_blocked_graphics_and_stale_source(editor, qapp, monkeypatch, tmp_path):
     error = errors.pop()
     assert "drawing changed" in error
     assert not output.exists() and not window.btn_undo.isEnabled()
+
+
+def test_ordinate_receipt_and_selection(editor, qapp, monkeypatch, tmp_path):
+    from PySide6.QtWidgets import QFileDialog
+
+    window, errors = editor
+    output = tmp_path / "hole.dxf"
+    receipt = tmp_path / "hole.json"
+    targets = iter((output, receipt))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(next(targets)), ""))
+    prompt = "move 32 by (15, -5) then move 31 by (5, 2)"
+    text = review(qapp, window, "ordinate.dxf", prompt)
+    assert "ordinate X 34" in text and "40 Millimeters → 50 Millimeters" in text
+    assert "ordinate Y 41" in text and "25 Millimeters → 20 Millimeters" in text
+    assert "85 Millimeters → 80 Millimeters" in text and "FIELD" in text
+    window._op_checkboxes[1].setChecked(False)
+    window.btn_apply.click()
+    idle(qapp, window)
+    text = window.dimension_review.toPlainText()
+    assert "40 Millimeters → 55 Millimeters" in text and "2 affected" in text
+    window.btn_apply.click()
+    idle(qapp, window)
+    assert not errors
+    window.btn_receipt.click()
+    result = replay_delivery(FIXTURES / "ordinate.dxf", output, [], json.loads(receipt.read_text()))
+    assert result.drivers == ["32"]
+    assert [u.after for u in result.dimension_updates] == [55, 20]

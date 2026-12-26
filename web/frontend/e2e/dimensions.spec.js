@@ -221,3 +221,88 @@ for (const [name, units] of [['angles-mm', 'Millimeters'], ['angles-in', 'Inches
       expect(errors).toEqual([]);
     });
 }
+
+function checkOrdinates(bytes, changed) {
+  const doc = new DxfParser().parseSync(bytes.toString('utf8'));
+  const entity = handle => doc.entities.find(e => e.handle === handle);
+  const [x, y] = changed ? [65, 40] : [50, 45];
+  const datum = changed ? { x: 15, y: 22 } : { x: 10, y: 20 };
+  expect(entity('31').vertices[0]).toMatchObject(datum);
+  expect(entity('32').center).toMatchObject({ x, y });
+  expect(entity('33').center).toMatchObject({ x: 50, y: 45 });
+  expect(entity('33').layer).toBe('Survey');
+  expect(entity('34').anchorPoint).toMatchObject(datum);
+  expect(entity('41').anchorPoint).toMatchObject({ x: 10, y: 20 });
+  expect(entity('4E').anchorPoint).toMatchObject(datum);
+  expect(entity('4E').linearOrAngularPoint1).toMatchObject({ x: 95, y: 12 });
+  for (const [handle, value, text] of [
+    ['34', x - datum.x, String(x - datum.x)],
+    ['41', y - 20, String(y - 20)],
+    ['4E', 95 - datum.x, 'FIELD'],
+  ]) {
+    const dim = entity(handle);
+    const graphics = doc.blocks[dim.block].entities;
+    expect(dim.actualMeasurement).toBeCloseTo(Number(value), 8);
+    expect(dim.dimensionType).toBe(handle === '41' ? 38 : 102);
+    expect(graphics.find(e => e.type === 'MTEXT').text).toBe(text);
+    if (handle === '4E') continue;
+    const isX = handle === '34';
+    expect(dim.linearOrAngularPoint1.x).toBeCloseTo(x, 8);
+    expect(dim.linearOrAngularPoint1.y).toBeCloseTo(y, 8);
+    expect(dim.linearOrAngularPoint2.x).toBeCloseTo(x + (isX ? 8 : 32), 8);
+    expect(dim.linearOrAngularPoint2.y).toBeCloseTo(y + (isX ? 30 : -6), 8);
+    const leader = graphics.filter(e => e.type === 'LINE');
+    expect(leader).toHaveLength(3);
+    expect(leader[0].vertices[0].x).toBeCloseTo(x + (isX ? 0 : 1), 8);
+    expect(leader[0].vertices[0].y).toBeCloseTo(y + (isX ? 1 : 0), 8);
+  }
+}
+
+test('move an ordinate hole and its datum with a fixed Y origin',
+  { tag: '@seeded-workstation' }, async ({ page }, info) => {
+    const sheet = path.resolve(import.meta.dirname, '../../../tests/fixtures/revision/dimensions/ordinate.dxf');
+    const button = name => page.getByRole('button', { name, exact: true });
+    const response = route => page.waitForResponse(r => r.url().endsWith('/api/' + route));
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto('/');
+    await page.getByTestId('file-upload-input').setInputFiles(sheet);
+    await expect(page.locator('.message--system').filter({ hasText: 'Loaded' })).toBeVisible({ timeout: 30000 });
+    await page.getByTestId('chat-textarea').fill('move 32 by (15, -5) then move 31 by (5, 2)');
+    await page.getByTestId('chat-send').click();
+    await button('Review Selected').click();
+    const panel = page.getByRole('region', { name: 'Dimension dependencies' });
+    await expect(panel.getByText('Model · ordinate X 34 · linked')).toBeVisible();
+    await expect(panel.getByText('Model · ordinate Y 41 · linked')).toBeVisible();
+    for (const label of ['40 → 50 Millimeters · Prints “50”', '25 → 20 Millimeters · Prints “20”',
+      '85 → 80 Millimeters · Prints “FIELD”']) {
+      await expect(panel.getByText(label)).toBeVisible();
+    }
+    await info.attach('Ordinate review', { body: await page.screenshot(), contentType: 'image/png' });
+    const review = page.waitForEvent('download');
+    await button('Save dimension review').click();
+    await (await review).saveAs(info.outputPath('dimension-review.json'));
+    const applied = response('v2/apply');
+    await button('Approve & Apply').click();
+    const reply = await applied;
+    expect(reply.ok()).toBeTruthy();
+    const result = await reply.json();
+    const session = reply.request().postDataJSON().session_id;
+    const download = page.waitForEvent('download');
+    await button('Download Edited DXF').click();
+    const dest = info.outputPath('edited.dxf');
+    await (await download).saveAs(dest);
+    await checkReceipt(page, info, sheet, dest, result, ['31', '32']);
+    checkOrdinates(await readFile(dest), true);
+    for (const action of ['Undo', 'Redo']) {
+      const restored = response(action.toLowerCase());
+      await button(action).click();
+      expect((await restored).ok()).toBeTruthy();
+      const active = await page.request.get('/api/dxf', { params: { session_id: session, type: 'edited' } });
+      expect(active.ok()).toBeTruthy();
+      const bytes = await active.body();
+      await info.attach(action + '.dxf', { body: bytes, contentType: 'application/dxf' });
+      checkOrdinates(bytes, action === 'Redo');
+    }
+    expect(errors).toEqual([]);
+  });
