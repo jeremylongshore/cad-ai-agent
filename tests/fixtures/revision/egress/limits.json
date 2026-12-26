@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "measurement_sha256": "e7ce8eb8707f06cab8ec67e55696c9bcad65ab81cb419e55cc04e33ac10737ae",
+  "level": "Ground",
+  "rules": [
+    {
+      "rule_id": "PATH-MAX",
+      "version": "1",
+      "basis": "project",
+      "project_spec": "Fictional floor routing exercise",
+      "section": "Route A",
+      "review_status": "reviewed",
+      "reviewer": "Example reviewer",
+      "applicable_levels": [
+        "Ground"
+      ],
+      "operation": "dxf.egress_route",
+      "unit": "ft",
+      "formula": "maximum",
+      "threshold": 32,
+      "tolerance": 0
+    }
+  ]
+}

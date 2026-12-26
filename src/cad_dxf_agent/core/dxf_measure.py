@@ -37,6 +37,8 @@ from ..models.dxf_measure import (
     AreaRatio,
     Areas,
     ClearSpan,
+    EgressPath,
+    EgressRoute,
     Face,
     Leg,
     MeasurementReport,
@@ -48,6 +50,7 @@ from ..models.dxf_measure import (
     Trace,
     Witness,
 )
+from .egress import find_route
 from .engineering_rules import evaluate_rules
 from .pdf_measure import read_evidence_json
 from .review import MAX_SOURCE, ReviewError, ReviewRequest, check_files, operation, same_review
@@ -69,7 +72,9 @@ class _GapError(ValueError):
         super().__init__(reason)
 
 
-def _handles(measure: ClearSpan | Route | AreaRatio) -> tuple[str, ...]:
+def _handles(measure: ClearSpan | Route | AreaRatio | EgressRoute) -> tuple[str, ...]:
+    if isinstance(measure, EgressRoute):
+        return measure.handles()
     if isinstance(measure, AreaRatio):
         a, b = measure.numerator, measure.denominator
         return (a.outline, *a.voids, b.outline, *b.voids)
@@ -256,6 +261,59 @@ class _Geometry:
             net=float(remaining * factor),
         ), remaining
 
+    def egress(self, request: EgressRoute) -> EgressPath:
+        entity = self.entities.get(request.origin)
+        if entity is None or entity.dxftype() != "POINT":
+            raise _GapError(request.origin, "Choose a native POINT as the origin.")
+        x, y, z = entity.dxf.location
+        start = PlanPoint(x, y)
+        if z != self.z or not start.is_valid:
+            raise _GapError(request.origin, "The origin must be on the selected level.")
+
+        rooms: dict[str, Polygon] = {}
+        for handle in request.rooms:
+            points, closed = self.planar(handle)
+            if not closed or len(points) < 4:
+                raise _GapError(handle, f"Room {handle} requires a closed boundary.")
+            room = Polygon([p[:2] for p in points])
+            if not room.is_valid or room.area <= 0:
+                raise _GapError(handle, f"Invalid room boundary {handle}.")
+            if any(room.relate_pattern(other, "T********") for other in rooms.values()):
+                raise _GapError(handle, f"Room {handle} overlaps another selected room.")
+            rooms[handle] = room
+        if not any(room.contains(start) for room in rooms.values()):
+            raise _GapError(
+                request.origin, "The origin must lie strictly inside one selected room."
+            )
+
+        openings: dict[str, LineString] = {}
+        for opening in request.openings:
+            points, closed = self.planar(opening.handle)
+            if closed or len(points) != 2 or points[0] == points[1]:
+                raise _GapError(opening.handle, "Each opening requires one straight segment.")
+            segment = LineString([p[:2] for p in points])
+            if any(segment.intersects(other) for other in openings.values()):
+                raise _GapError(
+                    opening.handle, f"Opening {opening.handle} touches another opening."
+                )
+            openings[opening.handle] = segment
+
+        margin = float(Decimal(str(request.obstacle_margin)) / self.scale)
+        barriers = {}
+        for handle in request.obstructions:
+            points, closed = self.planar(handle)
+            xy = [p[:2] for p in points]
+            if closed and len(xy) < 4:
+                raise _GapError(handle, f"Invalid obstruction {handle}.")
+            shape = Polygon(xy) if closed else LineString(xy)
+            if not shape.is_valid:
+                raise _GapError(handle, f"Invalid obstruction {handle}.")
+            expanded = shape.buffer(margin, cap_style="square", join_style="mitre")
+            if expanded.is_empty or not contains_properly(expanded, shape):
+                raise _GapError(handle, f"Cannot resolve the margin at {handle}.")
+            barriers[handle] = expanded
+        return find_route(request, rooms, openings, barriers, start, z, self.scale)
+
     def route(self, request: Route) -> PathLengths:
         top = self.z if request.max_elevation is None else request.max_elevation
         paths = []
@@ -333,7 +391,7 @@ def _measure(doc, digest: str, selection: Selection) -> tuple[Trace, Coordinatio
     )
     native = drawing_unit_from_document(doc)
     scale = None
-    calculation = None
+    calculation: Witness | PathLengths | Areas | EgressPath | None = None
     value = None
     gaps: tuple[Gap, ...] = ()
     try:
@@ -348,7 +406,18 @@ def _measure(doc, digest: str, selection: Selection) -> tuple[Trace, Coordinatio
         selected = set(handles)
         entities = {e.dxf.handle: e for e in doc.modelspace() if e.dxf.handle in selected}
         geometry = _Geometry(entities, selection.elevation, scale)
-        calculation, value = _calculate(geometry, measure)
+        if isinstance(measure, EgressRoute):
+            calculation = geometry.egress(measure)
+            value = calculation.length
+            if value is None:
+                issue = next(
+                    (o.handle for o in calculation.openings if o.status == calculation.status),
+                    measure.origin,
+                )
+                reason = calculation.status.replace("_", " ")
+                raise _GapError(issue, f"No confirmed single-floor route ({reason}).")
+        else:
+            calculation, value = _calculate(geometry, measure)
     except _GapError as exc:
         gaps = (Gap(source_index=handles.index(exc.handle), reason=str(exc)),)
     except (ArithmeticError, GEOSException) as exc:
@@ -362,10 +431,21 @@ def _measure(doc, digest: str, selection: Selection) -> tuple[Trace, Coordinatio
         calculation=calculation,
     )
     data = json.dumps(trace.model_dump(mode="json"), sort_keys=True, separators=(",", ":")).encode()
+    policy = "Selected native DXF geometry"
+    warnings: tuple[str, ...] = ()
+    if isinstance(measure, EgressRoute):
+        policy = "Single-floor visibility graph through opening midpoints"
+        warnings = (
+            "Only selected geometry and designated exits are considered. Stairs stop the search.",
+            "The obstacle margin applies to the centerline. Wall clearance, door swing, "
+            "capacity and regulatory compliance remain unverified.",
+        )
+    elif not isinstance(measure, AreaRatio):
+        warnings = ("Obstruction checks cover only the supplied handles in plan projection.",)
     result = CoordinationResult(
         schema_version=1,
         operation=f"dxf.{measure.kind}",
-        policy=Policy(name="Selected native DXF geometry", version="1", tolerance=0),
+        policy=Policy(name=policy, version="1", tolerance=0),
         sources=sources,
         scope=Scope(layouts=("Model",), levels=(selection.level,) if selection.level else ()),
         coverage=Coverage(eligible=1, evaluated=0 if gaps else 1, unresolved=gaps),
@@ -377,9 +457,7 @@ def _measure(doc, digest: str, selection: Selection) -> tuple[Trace, Coordinatio
             Observation(source_index=i, description=f"Selected model geometry {handle}")
             for i, handle in enumerate(handles)
         ),
-        warnings=()
-        if isinstance(measure, AreaRatio)
-        else ("Obstruction checks cover only the supplied handles in plan projection.",),
+        warnings=warnings,
         artifacts=(
             Artifact(
                 role="verified trace",

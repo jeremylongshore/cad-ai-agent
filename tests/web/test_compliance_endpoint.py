@@ -175,3 +175,23 @@ class TestComplianceEndpoint:
             json={"session_id": session_with_dxf},
         )
         assert resp.json()["entity_count"] > 0
+
+
+@pytest.mark.web
+@pytest.mark.parametrize("unit", ["ft", "mm"])
+def test_egress_screen_with_nearby_block_needs_review_on_both_apis(client, unit):
+    plan = Path(__file__).parents[1] / f"fixtures/revision/egress/floor-{unit}.dxf"
+    files = {"file": (plan.name, plan.read_bytes())}
+    session = client.post("/api/upload", files=files).json()["session_id"]
+    responses = [
+        client.post("/api/drawing-compliance", json={"session_id": session}),
+        client.post("/api/v1/compliance", files=files),
+    ]
+    for response in responses:
+        assert response.status_code == 200
+        data = response.json()
+        assert data["passed"] is False and data["violation_count"] == 0
+        assert "Egress proximity screening" in data["review_reason"]
+        [opening] = [f for f in data["findings"] if f["rule_id"] == "EGRESS-001"]
+        assert opening["severity"] == "warning"
+        assert "3E" in opening["entity_handles"]

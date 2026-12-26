@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "level": "Ground",
+  "elevation": 0,
+  "unit": "ft",
+  "measure": {
+    "kind": "egress_route",
+    "origin": "35",
+    "rooms": [
+      "33",
+      "34"
+    ],
+    "openings": [
+      {
+        "handle": "36",
+        "role": "door",
+        "state": "open"
+      },
+      {
+        "handle": "37",
+        "role": "exit",
+        "state": "open"
+      }
+    ],
+    "obstructions": [
+      "38"
+    ],
+    "obstacle_margin": 1
+  }
+}

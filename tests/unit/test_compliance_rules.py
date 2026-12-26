@@ -656,7 +656,7 @@ class TestRoomAreaChecks:
 class TestEgressChecks:
     """Test room egress compliance checks."""
 
-    def test_room_with_nearby_door_passes(self):
+    def test_room_with_nearby_door_needs_route_review(self):
         from cad_dxf_agent.core.compliance_rules import _check_egress
 
         door = _make_entity(
@@ -682,9 +682,11 @@ class TestEgressChecks:
         thresholds = ComplianceThresholds()
 
         findings = _check_egress(context, zones, None, thresholds)
-        passes = [f for f in findings if f.severity == ComplianceSeverity.PASS]
-        assert len(passes) == 1
-        assert passes[0].rule_id == "EGRESS-001"
+        assert len(findings) == 1
+        assert findings[0].severity == ComplianceSeverity.WARNING
+        assert "screening" in findings[0].title
+        assert "Exit connectivity is unknown" in findings[0].description
+        assert findings[0].rule_id == "EGRESS-001"
 
     def test_room_without_egress_warning(self):
         from cad_dxf_agent.core.compliance_rules import _check_egress
@@ -708,9 +710,9 @@ class TestEgressChecks:
         findings = _check_egress(context, zones, None, thresholds)
         warnings = [f for f in findings if f.severity == ComplianceSeverity.WARNING]
         assert len(warnings) == 1
-        assert "lack egress" in warnings[0].title
+        assert "no nearby opening" in warnings[0].title
 
-    def test_room_with_nearby_window_passes(self):
+    def test_room_with_nearby_window_needs_route_review(self):
         from cad_dxf_agent.core.compliance_rules import _check_egress
 
         window = _make_entity(
@@ -736,8 +738,10 @@ class TestEgressChecks:
         thresholds = ComplianceThresholds()
 
         findings = _check_egress(context, zones, None, thresholds)
-        passes = [f for f in findings if f.severity == ComplianceSeverity.PASS]
-        assert len(passes) == 1
+        assert len(findings) == 1
+        assert findings[0].severity == ComplianceSeverity.WARNING
+        assert "screening" in findings[0].title
+        assert "Exit connectivity is unknown" in findings[0].description
 
     def test_hallway_not_checked_for_egress(self):
         from cad_dxf_agent.core.compliance_rules import _check_egress
@@ -1021,7 +1025,7 @@ class TestFullProfileChecks:
         assert report.violation_count >= 1  # narrow door
         assert not report.passed
 
-    def test_ibc_profile_on_compliant_drawing(self):
+    def test_ibc_profile_needs_route_review_even_with_passing_dimensions(self):
         from cad_dxf_agent.core.compliance_rules import check_compliance
 
         # Good door + good hallway + good room
@@ -1062,7 +1066,7 @@ class TestFullProfileChecks:
 
         assert report.violation_count == 0
         assert report.pass_count > 0
-        assert report.passed
+        assert not report.passed and "Egress" in report.review_reason
         assert report.score > 0
 
     def test_residential_profile(self):
@@ -1125,7 +1129,7 @@ def test_profile_screens_equivalent_model_geometry(tmp_path, units, per_foot):
     path = tmp_path / "screen.dxf"
     doc.saveas(path)
     report = check_compliance(load_dxf(path), "ibc-2021")
-    assert report.zone_count == 3 and report.review_reason is None
+    assert report.zone_count == 3 and "Egress" in report.review_reason
     assert all(paper.dxf.handle not in f.entity_handles for f in report.findings)
     areas = sorted(
         (f.measured_value, f.severity, f.unit)
