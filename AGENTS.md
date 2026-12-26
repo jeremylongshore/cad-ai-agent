@@ -61,7 +61,7 @@ For a referenced issue, use [the combined set](tests/fixtures/revision/README.md
 
 For [IFC coordination](README.md#review-ifc4-models-in-the-workstation), run
 `docker compose -f compose.yaml -f compose.bim.yaml up --build`. From `web/frontend`
-run `CAD_TEST_BIM=1 TARGET=workstation npx playwright test ifc-coordination.spec.js`.
+run `TARGET=workstation npx playwright test -c playwright.bim.config.js`.
 Reopen the review with the installed `ifc-review` command. Check both source
 jumps, 0.016 m³, retained exception, independent BCF selection and a changed
 note. Exercise both the repeated plant IDs and the incomplete sleeve scope.

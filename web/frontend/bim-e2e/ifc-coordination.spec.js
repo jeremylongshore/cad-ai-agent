@@ -21,7 +21,6 @@ async function download(page, dialog, title, name, info) {
 }
 
 test.describe('IFC4 workstation', { tag: '@ifc-workstation' }, () => {
-  test.skip(process.env.CAD_TEST_BIM !== '1', 'Start the optional BIM API with compose.bim.yaml');
   test.beforeEach(async ({ page }) => { test.setTimeout(360000); page.setDefaultTimeout(30000); });
 
   test('check a beam and duct, record an exception and verify the original handoff', async ({ page }, info) => {

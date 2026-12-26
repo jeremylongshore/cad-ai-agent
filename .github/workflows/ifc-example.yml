@@ -11,7 +11,8 @@ on:
       - 'web/backend/ifc.py'
       - 'web/backend/requirements-bim.txt'
       - 'web/frontend/src/components/Ifc*'
-      - 'web/frontend/e2e/ifc-*'
+      - 'web/frontend/bim-e2e/**'
+      - 'web/frontend/playwright*.js'
       - 'compose.bim.yaml'
       - 'Dockerfile'
       - 'web/frontend/Dockerfile'
@@ -93,7 +94,6 @@ jobs:
     env:
       COMPOSE_FILE: compose.yaml:compose.bim.yaml
       TARGET: workstation
-      CAD_TEST_BIM: '1'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -110,7 +110,7 @@ jobs:
         run: |
           npm ci
           npx playwright install --with-deps chromium
-          npx playwright test ifc-coordination.spec.js --fail-on-flaky-tests
+          npx playwright test -c playwright.bim.config.js --fail-on-flaky-tests
       - name: Save services log and stop the workstation
         if: always()
         run: |
