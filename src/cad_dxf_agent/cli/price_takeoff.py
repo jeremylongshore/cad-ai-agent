@@ -46,7 +46,7 @@ def _run(args: argparse.Namespace) -> int:
                     raise ValueError("Supply --before and --after for a JSON schedule or review")
                 first, second = args.before, args.after
                 review = load_review(args.review)
-            stack.enter_context(verified_source_drawings(review, first, second))
+            sources = stack.enter_context(verified_source_drawings(review, first, second))
             if args.template:
                 save_sidecar(PriceMap.template(review), args.template)
                 return 0
@@ -82,6 +82,11 @@ def _run(args: argparse.Namespace) -> int:
                 from .estimate_memo import render_memo
 
                 publish_office(estimate, args.memo, ".docx", render_memo)
+            elif args.packet:
+                from .estimate_packet import digest, export_estimate
+
+                export_estimate(estimate, *sources, args.packet)
+                print(f"Estimate ZIP SHA-256 {digest(args.packet)}")
             elif args.output:
                 save_sidecar(estimate, args.output)
             elif not args.verify:
@@ -95,7 +100,7 @@ def _run(args: argparse.Namespace) -> int:
                     f"{warnings} coverage warning{'s' if warnings != 1 else ''}.",
                     file=sys.stderr,
                 )
-            elif args.output or args.verify or args.workbook or args.memo:
+            elif args.output or args.verify or args.workbook or args.memo or args.packet:
                 totals = estimate.total
                 print(
                     f"{estimate.currency} baseline {totals.baseline:.2f}, "
@@ -125,8 +130,36 @@ def add_price_takeoff_command(sub) -> None:
     mode.add_argument("--template", type=Path, help="Save a blank schedule-specific price map")
     mode.add_argument("--output", type=Path, help="Save a new JSON estimate")
     mode.add_argument("--workbook", type=Path, help="Save a new XLSX cost workbook")
+    mode.add_argument("--packet", type=Path, help="Save a complete estimate review ZIP")
     mode.add_argument("--memo", type=Path, help="Save an editable DOCX review draft")
     parser.add_argument(
         "--verify", type=Path, help="Reproduce a delivered estimate with these inputs"
     )
     parser.set_defaults(handler=_run)
+
+    receipt = sub.add_parser("review-estimate", help="Check a priced DXF handoff offline")
+    receipt.add_argument("delivery", type=Path)
+    receipt.add_argument("--sha256", required=True, help="Trusted ZIP digest from the sender")
+    receipt.add_argument("--book", type=Path, help="Independent original price book")
+    receipt.add_argument("--mapping", type=Path, help="Original price map for this schedule")
+    receipt.add_argument("--reissue", type=Path, help="Reproduce all documents before copying")
+    receipt.set_defaults(handler=_receipt)
+
+
+def _receipt(args: argparse.Namespace) -> int:
+    from .estimate_packet import review_estimate
+
+    try:
+        estimate = review_estimate(
+            args.delivery, args.sha256, args.book, args.mapping, args.reissue
+        )
+    except (ValueError, OSError, DXFError, DecimalException, RecursionError) as exc:
+        print(f"cad-analyze: {exc}", file=sys.stderr)
+        return 2
+    basis = "original book and mapping" if args.book else "selected quotes only"
+    print(f"Verified {estimate.status} estimate using {basis}.")
+    if estimate.total:
+        print(f"{estimate.currency} change {estimate.total.delta:+.2f}")
+    else:
+        print(f"Total withheld. {estimate.unpriced_rows} unpriced.")
+    return 0

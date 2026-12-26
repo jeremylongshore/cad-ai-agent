@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Export an editable review memo and linked cost workbook. Send both with the original drawings and highlighted PDF in an estimate ZIP, then check the sender’s digest, quantities and costs offline with `cad-analyze review-estimate`.
+
 - Price reviewed DXF quantities offline with `cad-analyze price-takeoff`. Use a dated local price book and a schedule-specific map, inspect unpriced rows and replay the JSON estimate against the original drawings or a quantity ZIP.
 
 - Review IFC4 models in the optional BIM workstation. Inspect source elements, confirm placement, check solids, record decisions and reopen the review with `cad-analyze ifc-review`. Export verified BCF viewpoints for unambiguous issues.

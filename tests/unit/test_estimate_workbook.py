@@ -171,3 +171,70 @@ def test_rfi_memo_does_not_invent_questions_after_resolution(reviewed, tmp_path)
     assert "Site measurement" in text and "Reviewer    Owner" in text
     assert "change +352.04" in text and "change +392.04" in text
     assert all(row.row_id in text for row in reviewed.schedule.rows)
+
+
+def test_estimate_packet_reissue_checks_drawings_and_deliverables(reviewed, tmp_path, capsys):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    from cad_dxf_agent.cli.estimate_packet import digest
+    from cad_dxf_agent.cli.packet import publish_packet
+
+    packet = tmp_path / "bid.zip"
+    assert export(tmp_path, reviewed, "--packet", packet) == 0
+    pin = digest(packet)
+    assert pin in capsys.readouterr().out
+    with ZipFile(packet) as z:
+        contents = {key: z.read(key) for key in z.namelist() if key != "manifest.json"}
+        assert z.read("before.dxf") == BEFORE.read_bytes()
+        assert z.read("after.dxf") == AFTER.read_bytes()
+        assert z.read("changes.pdf").startswith(b"%PDF")
+        assert b"review-estimate" in z.read("README.txt")
+        assert json.loads(z.read("estimate.json"))["total"]["delta"] == "360.04"
+        assert b"office-book.json" not in z.read("manifest.json")
+        sheet = load_workbook(BytesIO(z.read("estimate.xlsx")), data_only=True)
+        assert sheet["Summary"]["D5"].value == 360.04
+
+    def check(path, *flags, receipt=None):
+        return main(
+            ["review-estimate", str(path), "--sha256", receipt or digest(path), *map(str, flags)]
+        )
+
+    copy = tmp_path / "copy.zip"
+    assert check(packet) == 0
+    assert "selected quotes only" in capsys.readouterr().out
+    assert check(packet, "--book", BOOK, "--mapping", MAP, "--reissue", copy) == 0
+    assert copy.read_bytes() == packet.read_bytes()
+    assert check(packet, "--reissue", copy) == 2
+
+    denied = tmp_path / "denied.zip"
+    altered = tmp_path / "repacked.zip"
+    publish_packet(altered, {**contents, "estimate.xlsx": b"edited"}, manifest="estimate")
+    assert check(altered, "--reissue", denied, receipt=pin) == 2
+    assert "supplied SHA-256" in capsys.readouterr().err
+    assert check(altered, "--reissue", denied) == 2
+    assert "estimate.xlsx differs" in capsys.readouterr().err
+
+    stale = tmp_path / "changed.json"
+    stale.write_bytes(BOOK.read_bytes().replace(b"52.50", b"52.51"))
+    assert check(packet, "--book", stale, "--mapping", MAP, "--reissue", denied) == 2
+    assert "rates or policy" in capsys.readouterr().err
+    for name, changed in (
+        ("after.dxf", contents["after.dxf"] + b" "),
+        ("estimate.json", contents["estimate.json"].replace(b"360.04", b"360.05")),
+    ):
+        bad = tmp_path / (name + ".zip")
+        publish_packet(bad, {**contents, name: changed}, manifest="estimate")
+        assert check(bad, "--reissue", denied) == 2
+    assert not denied.exists() and digest(copy) == pin
+
+
+def test_estimate_packet_without_private_book_keeps_expired_rates_unpriced(
+    reviewed, tmp_path, capsys
+):
+    from cad_dxf_agent.cli.estimate_packet import digest
+
+    packet = tmp_path / "expired.zip"
+    assert export(tmp_path, reviewed, "--packet", packet, day="2027-01-01") == 0
+    assert main(["review-estimate", str(packet), "--sha256", digest(packet)]) == 0
+    assert "Total withheld. 1 unpriced" in capsys.readouterr().out
