@@ -4,13 +4,14 @@ from collections import defaultdict
 from math import isclose, isfinite
 from typing import Literal
 
-from ezdxf.entities import Circle, Dimension, Line, LWPolyline
+from ezdxf.entities import Circle, Dimension, Line, LWPolyline, Polyline
 from ezdxf.entities.dxfentity import DXFTagStorage
 from ezdxf.lldxf.const import DIM_ORDINATE
 from ezdxf.lldxf.tags import Tags
 from ezdxf.math import Vec3
 
-from ..models.dimensions import Association, Endpoint, PolylineEndpoint
+from ..models.dimensions import Association, ClassicEndpoint, Endpoint, NativePick, PolylineEndpoint
+from .classic_polyline import vertex_handles
 from .dimension_forms import (
     ANGULAR,
     CIRCULAR,
@@ -73,17 +74,31 @@ def endpoint_matches(doc, dim, point, handle):
     ]
 
 
-def polyline_point(path: LWPolyline, pick: PolylineEndpoint) -> Vec3:
-    """Resolve a one-based edge marker in the current native vertex order."""
-    count = len(path)
-    if count != pick.vertex_count or path.closed != pick.closed:
+def polyline_point(path: LWPolyline | Polyline, pick: PolylineEndpoint) -> Vec3:
+    """Resolve a one-based edge in WCS, preserving classic vertex identity."""
+    count = len(path.vertices) if isinstance(path, Polyline) else len(path)
+    if count != pick.vertex_count or path.is_closed != pick.closed:
         raise ValueError("Polyline vertex count or closure changed")
-    if pick.edge > (count if path.closed else count - 1):
+    if pick.edge > (count if pick.closed else count - 1):
         raise ValueError("Polyline edge is out of range")
-    if path.dxf.elevation != 0 or path.dxf.extrusion not in (Vec3(0, 0, 1), Vec3(0, 0, -1)):
-        raise ValueError("Expected a zero-elevation XY polyline")
+    indices = (pick.edge - 1, pick.edge % count)
     ocs = path.ocs()
-    start, end = (ocs.to_wcs(Vec3(*path[i][:2])) for i in (pick.edge - 1, pick.edge % count))
+    if path.dxf.extrusion not in (Vec3(0, 0, 1), Vec3(0, 0, -1)):
+        raise ValueError("Expected a zero-elevation XY polyline")
+    if isinstance(path, Polyline):
+        handles = vertex_handles(path)
+        if not isinstance(pick, ClassicEndpoint) or (handles[indices[0]], handles[indices[1]]) != (
+            pick.start_vertex,
+            pick.end_vertex,
+        ):
+            raise ValueError("POLYLINE edge vertex identity changed")
+        if path.dxf.elevation.z != 0 or any(v.dxf.location.z != 0 for v in path.vertices):
+            raise ValueError("Expected a zero-elevation XY polyline")
+        start, end = (ocs.to_wcs(path.vertices[i].dxf.location) for i in indices)
+    else:
+        if path.dxf.elevation != 0 or isinstance(pick, ClassicEndpoint):
+            raise ValueError("Expected a zero-elevation XY lightweight polyline")
+        start, end = (ocs.to_wcs(Vec3(*path[i][:2])) for i in indices)
     if not all(map(isfinite, (*start, *end))) or start.distance(end) <= EPS:
         raise ValueError("Invalid or collapsed polyline edge")
     return start if pick.endpoint == "start" else end
@@ -112,15 +127,30 @@ def _indexed_pick(dim, source, group, point, stored, snaps):
         ):
             raise ValueError("LINE parameter disagrees with definition point")
         return line_pick
-    if markers[0] < 1 or len(source) < 2:
+    count = len(source.vertices) if isinstance(source, Polyline) else len(source)
+    edge = markers[0]
+    if count < 2 or not 1 <= edge <= (count if source.is_closed else count - 1):
         raise ValueError("Invalid polyline edge")
-    pick = PolylineEndpoint(
-        handle=source.dxf.handle,
-        edge=markers[0],
-        endpoint=side,
-        vertex_count=len(source),
-        closed=source.closed,
-    )
+    pick: PolylineEndpoint
+    if isinstance(source, Polyline):
+        handles = vertex_handles(source)
+        pick = ClassicEndpoint(
+            handle=source.dxf.handle,
+            edge=edge,
+            endpoint=side,
+            vertex_count=count,
+            closed=source.is_closed,
+            start_vertex=handles[edge - 1],
+            end_vertex=handles[edge % count],
+        )
+    else:
+        pick = PolylineEndpoint(
+            handle=source.dxf.handle,
+            edge=edge,
+            endpoint=side,
+            vertex_count=count,
+            closed=source.is_closed,
+        )
     vertex = polyline_point(source, pick)
     if point is None or not isclose(vertex.distance(point), 0, abs_tol=EPS):
         raise ValueError("Polyline edge disagrees with definition point")
@@ -157,7 +187,7 @@ def inspect_link(doc, dim, handle, attached, tags) -> Association:
 
     flags = values(90)
     issues: list[str] = []
-    endpoints: list[Endpoint | PolylineEndpoint] = []
+    endpoints: list[NativePick] = []
     sources = [v for c, v in tags if c in {331, 332} and v != "0"]
     if attached != handle or values(330) != [dim.dxf.handle]:
         issues.append("Broken association ownership")
@@ -218,7 +248,7 @@ def inspect_link(doc, dim, handle, attached, tags) -> Association:
             point = dim.dxf.get(fields[index]) if not circular else snaps_at[0]
             source = doc.entitydb.get(handles[0])
             if partial and (
-                isinstance(source, LWPolyline)
+                isinstance(source, (LWPolyline, Polyline))
                 or (isinstance(source, Line) and snaps_at[0] == Vec3(0, 0, 2e50))
             ):
                 try:

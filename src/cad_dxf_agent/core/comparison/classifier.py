@@ -268,8 +268,22 @@ def _geometry_changes(a: GeometrySnapshot, b: GeometrySnapshot) -> dict[str, obj
         new_thickness = b.attributes.get("thickness", 0.0)
         if not math.isclose(old_thickness, new_thickness, abs_tol=1e-9):
             changes["thickness"] = {"from": old_thickness, "to": new_thickness}
-    if a.entity_type == b.entity_type == EntityType.LWPOLYLINE:
-        for key, default in (("closed", False), ("const_width", 0.0)):
+    if a.entity_type == b.entity_type == EntityType.POLYLINE and bool(
+        a.attributes.get("classic_2d")
+    ) != bool(b.attributes.get("classic_2d")):
+        changes["polyline_mode"] = {
+            "from": bool(a.attributes.get("classic_2d")),
+            "to": bool(b.attributes.get("classic_2d")),
+        }
+    if a.entity_type == b.entity_type == EntityType.LWPOLYLINE or (
+        a.attributes.get("classic_2d") and b.attributes.get("classic_2d")
+    ):
+        for key, default in (
+            ("closed", False),
+            ("const_width", 0.0),
+            ("default_start_width", 0.0),
+            ("default_end_width", 0.0),
+        ):
             old, new = a.attributes.get(key, default), b.attributes.get(key, default)
             if not math.isclose(old, new, abs_tol=1e-9):
                 changes[key] = {"from": old, "to": new}

@@ -148,11 +148,16 @@ class EditEngine:
         }
         handler = handlers.get(op.op_type)
         layer = op.creation_layer
-        if layer is None and op.target_handle:
-            target = self._find_entity(op.target_handle)
-            if target is not None and target.is_alive:
-                layer = getattr(target.dxf, "layer", None)
-        if layer and layer in self.doc.layers and self.doc.layers.get(layer).is_locked():
+        target = self._find_entity(op.target_handle) if op.target_handle else None
+        if layer is None and target is not None and target.is_alive:
+            layer = getattr(target.dxf, "layer", None)
+        if target is not None and target.dxftype() in ("VERTEX", "SEQEND"):
+            result = AppliedChange(
+                operation=op,
+                success=False,
+                description="Edit the parent POLYLINE instead of its child record",
+            )
+        elif layer and layer in self.doc.layers and self.doc.layers.get(layer).is_locked():
             result = AppliedChange(
                 operation=op, success=False, description=f"DXF layer is locked: {layer}"
             )

@@ -27,7 +27,7 @@ from ..units import conversion_factor, drawing_unit_from_document
 from .annotation_width import annotation_width
 from .annotations import mtext_columns
 from .circular import circular_properties
-from .polyline import native_polyline
+from .polyline import classic_geometry, native_polyline
 
 tracer = get_tracer(__name__)
 
@@ -191,6 +191,12 @@ def _draw_snapshot(
         attrs = {"radius": 1.0, "start_angle": 0.0, "end_angle": 360.0, **snap.attributes}
         native = circular_properties(etype, _xyz(snap.points[0]), attrs)
         msp.new_entity(etype, {"layer": layer, **native})
+
+    elif etype == "POLYLINE" and snap.attributes.get("classic_2d"):
+        pts, attrs, closed = classic_geometry(
+            [p.model_dump(exclude_none=True) for p in snap.points], snap.attributes
+        )
+        msp.add_polyline2d(pts, format="xyseb", close=closed, dxfattribs={"layer": layer, **attrs})
 
     elif etype == "POLYLINE" and len(snap.points) >= 2:
         msp.add_polyline3d([_xyz(p) for p in snap.points], dxfattribs={"layer": layer})

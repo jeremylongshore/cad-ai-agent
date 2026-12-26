@@ -1,4 +1,4 @@
-"""Reconstruct DXF lightweight polyline vertices without dropping segment data."""
+"""Reconstruct DXF polyline vertices without dropping segment data."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ from typing import Any
 
 from ezdxf.entities import LWPolyline
 from ezdxf.math import OCS, Vec3
+
+from ..classic_polyline import vertex_handles
 
 
 def active_segments(attributes: dict[str, Any]) -> tuple[tuple[float, ...], ...]:
@@ -72,3 +74,40 @@ def native_polyline(
     if not isinstance(closed, bool):
         raise ValueError("LWPOLYLINE closure must be a boolean")
     return vertices, dxf, closed
+
+
+def classic_geometry(points, attributes):
+    """Restore world points to OCS and preserve the two default widths separately."""
+    if attributes.get("classic_2d") is not True or len(points) < 2:
+        raise ValueError("Expected an ordinary 2D POLYLINE revision")
+    if (
+        len(attributes.get("vertex_shape", ())) != len(points)
+        or "closed" not in attributes
+        or "extrusion" not in attributes
+        or "const_width" in attributes
+    ):
+        raise ValueError("Incomplete or inconsistent POLYLINE segment or plane data")
+    vertices, attrs, closed = native_polyline(points, attributes)
+    elevation = attrs.pop("elevation", 0.0)
+    attrs["elevation"] = Vec3(0, 0, elevation)
+    for key in ("default_start_width", "default_end_width"):
+        width = float(attributes[key])
+        if not math.isfinite(width) or width < 0:
+            raise ValueError("Invalid POLYLINE default width")
+        attrs[key] = width
+    return vertices, attrs, closed
+
+
+def update_classic(path, points, attributes):
+    """Modify existing VERTEX records in order. Never recreate the chain."""
+    handles = vertex_handles(path)
+    if len(points) != len(handles):
+        raise ValueError("Changing the POLYLINE vertex count requires manual review")
+    vertices, attrs, closed = classic_geometry(points, attributes)
+    path.update_dxf_attribs(attrs)
+    path.close(closed)
+    for vertex, (x, y, start, end, bulge) in zip(path.vertices, vertices, strict=True):
+        vertex.dxf.location = (x, y, 0)
+        vertex.dxf.start_width = start
+        vertex.dxf.end_width = end
+        vertex.dxf.bulge = bulge

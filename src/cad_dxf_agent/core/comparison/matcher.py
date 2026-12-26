@@ -161,7 +161,7 @@ def _fingerprint(snap: GeometrySnapshot) -> str:
             start, end = attrs.get("start_angle", 0.0), attrs.get("end_angle", 360.0)
             dimensions.extend([round(start, 6) % 360, arc_angle_span_deg(start, end)])
         parts.append(str(tuple(round(float(v), 6) or 0.0 for v in dimensions)))
-    if snap.entity_type.value == "LWPOLYLINE":
+    if snap.entity_type.value == "LWPOLYLINE" or snap.attributes.get("classic_2d"):
         parts.extend(
             [
                 str(snap.attributes.get("closed", False)),
@@ -169,6 +169,11 @@ def _fingerprint(snap: GeometrySnapshot) -> str:
                 str(tuple(round(v, 9) for v in snap.attributes.get("extrusion", (0.0, 0.0, 1.0)))),
                 str(active_segments(snap.attributes)),
             ]
+        )
+    if snap.attributes.get("classic_2d"):
+        parts.extend(
+            str(round(float(snap.attributes[key]), 9))
+            for key in ("default_start_width", "default_end_width")
         )
     raw = "|".join(parts)
     return hashlib.sha256(raw.encode()).hexdigest()

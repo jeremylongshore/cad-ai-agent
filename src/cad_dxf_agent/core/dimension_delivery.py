@@ -3,10 +3,11 @@
 from pathlib import Path
 
 import ezdxf
-from ezdxf.entities import Circle, Line, LWPolyline
+from ezdxf.entities import Circle, Line, LWPolyline, Polyline
 
 from ..models.config_schema import RuleConfig
 from ..models.dimensions import DimensionReceipt
+from .classic_polyline import segment_data, vertex_handles
 from .dimension_regeneration import (
     DimensionError,
     affected,
@@ -29,6 +30,13 @@ def _inventory(doc):
         ),
         sorted(block.name for block in doc.blocks if block.name.upper().startswith("*D")),
     )
+
+
+def _classic_records(path: Polyline):
+    return [
+        (v.dxf.handle, v.dxf.location, v.dxf.flags, v.dxf.layer, *shape)
+        for v, shape in zip(path.vertices, segment_data(path), strict=True)
+    ]
 
 
 def replay_delivery(
@@ -54,9 +62,10 @@ def replay_delivery(
         report = inspect_dimensions(doc, original)
         changes = {}
         paths = {}
+        classic = {}
         for handle in {h for row in report.dimensions for h in row.sources}:
             old = doc.entitydb.get(handle)
-            if not isinstance(old, (Line, Circle, LWPolyline)):
+            if not isinstance(old, (Line, Circle, LWPolyline, Polyline)):
                 continue
             new = delivered.entitydb.get(handle)
             if (
@@ -71,6 +80,17 @@ def replay_delivery(
                 attrs = ("flags", "elevation", "extrusion", "const_width")
                 paths[handle] = new.get_points()
                 vertices_changed = old.get_points() != paths[handle]
+            elif isinstance(old, Polyline) and isinstance(new, Polyline):
+                attrs = (
+                    "flags",
+                    "elevation",
+                    "extrusion",
+                    "default_start_width",
+                    "default_end_width",
+                )
+
+                vertices_changed = _classic_records(old) != _classic_records(new)
+                classic[handle] = new
             elif isinstance(old, Line):
                 attrs = ("start", "end")
             else:
@@ -92,6 +112,19 @@ def replay_delivery(
             entity.update_dxf_attribs(values)
             if isinstance(entity, LWPolyline):
                 entity.set_points(paths[handle])
+            elif isinstance(entity, Polyline):
+                final_path = classic[handle]
+                try:
+                    same_vertices = vertex_handles(entity) == vertex_handles(final_path)
+                except ValueError as exc:
+                    raise DimensionError(f"Invalid POLYLINE {handle}: {exc}") from exc
+                if not same_vertices:
+                    raise DimensionError(f"POLYLINE {handle} vertex identity changed.")
+                for vertex, delivered_vertex in zip(
+                    entity.vertices, final_path.vertices, strict=True
+                ):
+                    for key in ("location", "start_width", "end_width", "bulge"):
+                        setattr(vertex.dxf, key, getattr(delivered_vertex.dxf, key))
         updates = regenerate(doc, rows)
         verify_dimensions(after, updates)
         actual = DimensionReceipt(

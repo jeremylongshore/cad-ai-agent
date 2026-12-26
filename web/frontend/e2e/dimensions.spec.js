@@ -312,34 +312,42 @@ test('move an ordinate hole and its datum with a fixed Y origin',
     expect(errors).toEqual([]);
   });
 
-function checkPlate(bytes, changed) {
+function checkPlate(bytes, changed, classic) {
   const doc = new DxfParser().parseSync(bytes.toString('utf8'));
   const entity = handle => doc.entities.find(e => e.handle === handle);
   const [x, y] = changed ? [100, 75] : [80, 60];
+  const [width, clearance, diagonal, ordinate] = classic ? ['3E', '53', '64', '75'] : ['34', '49', '5A', '6B'];
+  const widths = (startWidth, endWidth) => classic ? {} : { startWidth, endWidth };
+  if (classic) {
+    expect(entity('31').vertices.map(v => v.handle)).toEqual(['33', '34', '35', '36']);
+    expect(entity('37').vertices.map(v => v.handle)).toEqual(['39', '3A', '3B', '3C']);
+  }
   expect(entity('31')).toMatchObject({ shape: true, vertices: [
-    { x: 0, y: 0 }, { x, y: 0, startWidth: x / 80, endWidth: x / 40, bulge: 0.25 },
+    { x: 0, y: 0 }, { x, y: 0, ...widths(x / 80, x / 40), bulge: 0.25 },
     { x, y }, { x: 0, y },
   ] });
-  expect(entity('32')).toMatchObject({ layer: 'Survey', shape: true, vertices: [
-    { x: 0, y: 0 }, { x: 80, y: 0, startWidth: 1, endWidth: 2, bulge: 0.25 },
+  expect(entity(classic ? '37' : '32')).toMatchObject({ layer: 'Survey', shape: true, vertices: [
+    { x: 0, y: 0 }, { x: 80, y: 0, ...widths(1, 2), bulge: 0.25 },
     { x: 80, y: 60 }, { x: 0, y: 60 },
   ] });
-  expect(entity('33').vertices[1]).toMatchObject({ x: 120, y: 60 });
-  expect(entity('5A').linearOrAngularPoint1).toMatchObject({ x: 0, y: 0 });
-  expect(entity('5A').linearOrAngularPoint2).toMatchObject({ x, y });
-  expect(entity('6B').linearOrAngularPoint2).toMatchObject({ x: x + 8, y: -36 });
-  for (const [handle, value] of [['34', x], ['49', 120 - x], ['5A', Math.hypot(x, y)], ['6B', 10 + x]]) {
+  expect(entity(classic ? '3D' : '33').vertices[1]).toMatchObject({ x: 120, y: 60 });
+  expect(entity(diagonal).linearOrAngularPoint1).toMatchObject({ x: 0, y: 0 });
+  expect(entity(diagonal).linearOrAngularPoint2).toMatchObject({ x, y });
+  expect(entity(ordinate).linearOrAngularPoint2).toMatchObject({ x: x + 8, y: -36 });
+  for (const [handle, value] of [[width, x], [clearance, 120 - x], [diagonal, Math.hypot(x, y)], [ordinate, 10 + x]]) {
     const dim = entity(handle);
     const graphics = doc.blocks[dim.block].entities;
     expect(dim.actualMeasurement).toBeCloseTo(Number(value), 8);
     expect(graphics.find(e => e.type === 'MTEXT').text).toBe(String(value));
-    if (handle !== '6B') expect(graphics.filter(e => e.type === 'INSERT')).toHaveLength(2);
+    if (handle !== ordinate) expect(graphics.filter(e => e.type === 'INSERT')).toHaveLength(2);
   }
 }
 
-test('scale a plate and keep the closing edge, fixed datum and survey distinct',
+for (const name of ['plate', 'classic-plate']) {
+  const classic = name === 'classic-plate';
+  test('scale ' + name + ' and keep the closing edge, fixed datum and survey distinct',
   { tag: '@seeded-workstation' }, async ({ page }, info) => {
-    const sheet = path.resolve(import.meta.dirname, '../../../tests/fixtures/revision/dimensions/plate.dxf');
+    const sheet = path.resolve(import.meta.dirname, '../../../tests/fixtures/revision/dimensions/' + name + '.dxf');
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.goto('/');
@@ -349,12 +357,15 @@ test('scale a plate and keep the closing edge, fixed datum and survey distinct',
     await page.getByTestId('chat-send').click();
     await page.getByRole('button', { name: 'Review Selected' }).click();
     const panel = page.getByRole('region', { name: 'Dimension dependencies' });
-    for (const label of ['31 edge 4 end', '31 edge 3 start', '80 → 100 Millimeters · Prints “100”',
+    for (const label of [classic ? '31 edge 4 end (vertex 33)' : '31 edge 4 end',
+      classic ? '31 edge 3 start (vertex 35)' : '31 edge 3 start', '80 → 100 Millimeters · Prints “100”',
       '40 → 20 Millimeters · Prints “20”', '100 → 125 Millimeters · Prints “125”',
       '90 → 110 Millimeters · Prints “110”']) {
       await expect(panel.getByText(label, { exact: true })).toBeVisible();
     }
     await info.attach('Plate review', { body: await page.screenshot(), contentType: 'image/png' });
-    await approveAndReplay(page, info, sheet, ['31'], 'plate-review.json', 'plate-approved.dxf', checkPlate);
+    await approveAndReplay(page, info, sheet, ['31'], name + '-review.json',
+      name + '-approved.dxf', (bytes, changed) => checkPlate(bytes, changed, classic));
     expect(errors).toEqual([]);
   });
+}

@@ -245,6 +245,9 @@ def _describe_modified(change: EntityChange) -> str:
             parts.append("polyline segment width or curvature changed")
         for key in (
             "closed",
+            "default_start_width",
+            "default_end_width",
+            "polyline_mode",
             "const_width",
             "polyline_plane",
             "arc_plane",

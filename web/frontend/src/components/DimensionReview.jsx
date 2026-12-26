@@ -28,6 +28,7 @@ function DimensionGroup({ label, group, units }) {
             {row.associations?.flatMap(link => link.endpoints).filter(pick => pick.edge).map(pick => (
               <div key={pick.handle + '-' + pick.edge + '-' + pick.endpoint}>
                 {pick.handle} edge {pick.edge} {pick.endpoint}
+                {pick.start_vertex && ' (vertex ' + (pick.endpoint === 'start' ? pick.start_vertex : pick.end_vertex) + ')'}
               </div>
             ))}
           </div>

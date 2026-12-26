@@ -157,6 +157,18 @@ def _geometry_payload(snap: GeometrySnapshot, *, arc_plane: bool = False) -> dic
     if arc_plane:
         payload["start_angle"] = snap.attributes["start_angle"]
         payload["end_angle"] = snap.attributes["end_angle"]
+    if snap.attributes.get("classic_2d"):
+        payload["polyline"] = {
+            key: snap.attributes[key]
+            for key in (
+                "classic_2d",
+                "closed",
+                "extrusion",
+                "default_start_width",
+                "default_end_width",
+                "vertex_shape",
+            )
+        }
     if snap.entity_type.value == "LWPOLYLINE" and "closed" in snap.attributes:
         payload["polyline"] = {
             "closed": snap.attributes["closed"],
@@ -325,6 +337,9 @@ def _ops_for_modified(change: EntityChange, change_index: int) -> list[RevisionO
         "changed_point_indices",
         "closed",
         "const_width",
+        "default_start_width",
+        "default_end_width",
+        "polyline_mode",
         "vertex_shape",
         "polyline_plane",
         "circle_plane",

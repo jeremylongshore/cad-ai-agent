@@ -50,7 +50,7 @@ from .block_definitions import remember_import
 from .block_references import INSTANCE_FIELDS
 from .circular import circular_placement, circular_properties, validate_circular_dimensions
 from .ellipse import SHAPE_FIELDS, ellipse_center, ellipse_shape
-from .polyline import native_polyline
+from .polyline import classic_geometry, native_polyline, update_classic
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +154,9 @@ class RevisionApplier:
                 for h in drivers:
                     entity = self.doc.entitydb[h]
                     originals[h] = entity.dxf.copy(entity)
+                    if isinstance(entity, Polyline):
+                        for vertex in entity.vertices:
+                            originals[vertex.dxf.handle] = vertex.dxf.copy(vertex)
                     if isinstance(entity, LWPolyline):
                         original_paths[h] = (entity, deepcopy(entity.lwpoints))
             except DimensionError as exc:
@@ -234,7 +237,15 @@ class RevisionApplier:
                     success=False,
                     error=f"Unknown op type: {op.op_type}",
                 )
-            if op.op_type in (RevisionOpType.MODIFY_ATTRIBUTES, RevisionOpType.MODIFY_GEOMETRY):
+            if op.op_type != RevisionOpType.ADD and op.target_handle:
+                target = self._find_entity(op.target_handle)
+                if target is not None and target.dxftype() in ("VERTEX", "SEQEND"):
+                    raise ValueError("Edit the parent POLYLINE instead of its child record")
+            if op.op_type in (
+                RevisionOpType.MODIFY_ATTRIBUTES,
+                RevisionOpType.MODIFY_GEOMETRY,
+                RevisionOpType.MOVE,
+            ):
                 return self._apply_entity_update(op, handler)
             return handler(op)
         except Exception as exc:
@@ -259,17 +270,16 @@ class RevisionApplier:
             rollback.callback(setattr, entity, "dxf", entity.dxf.copy(entity))
             if op.op_type == RevisionOpType.MODIFY_GEOMETRY and isinstance(entity, LWPolyline):
                 rollback.callback(setattr, entity, "lwpoints", deepcopy(entity.lwpoints))
-            if op.op_type == RevisionOpType.MODIFY_ATTRIBUTES:
-                if isinstance(entity, MText) and "text" in op.forward:
-                    rollback.callback(setattr, entity, "text", entity.text)
-                if isinstance(entity, Polyline) and {
-                    "layer",
-                    "linetype",
-                    "appearance",
-                }.intersection(op.forward):
-                    # Native setters propagate these attributes to the linked vertices.
-                    for vertex in entity.vertices:
-                        rollback.callback(setattr, vertex, "dxf", vertex.dxf.copy(vertex))
+            if (
+                op.op_type == RevisionOpType.MODIFY_ATTRIBUTES
+                and isinstance(entity, MText)
+                and "text" in op.forward
+            ):
+                rollback.callback(setattr, entity, "text", entity.text)
+            if isinstance(entity, Polyline):
+                # Native transforms and appearance setters also update child records.
+                for vertex in entity.vertices:
+                    rollback.callback(setattr, vertex, "dxf", vertex.dxf.copy(vertex))
             result = handler(op)
             if result.success:
                 rollback.pop_all()
@@ -386,6 +396,11 @@ class RevisionApplier:
         elif polyline is not None:
             pts, attrs, closed = polyline
             new_entity = self.msp.add_lwpolyline(
+                pts, format="xyseb", close=closed, dxfattribs={"layer": layer, **attrs}
+            )
+        elif entity_type == "POLYLINE" and snapshot.get("attributes", {}).get("classic_2d"):
+            pts, attrs, closed = classic_geometry(points, snapshot["attributes"])
+            new_entity = self.msp.add_polyline2d(
                 pts, format="xyseb", close=closed, dxfattribs={"layer": layer, **attrs}
             )
         elif annotation is not None:
@@ -505,6 +520,8 @@ class RevisionApplier:
                 validate_circular_dimensions(op.forward)
                 entity.dxf.start_angle = op.forward["start_angle"]
                 entity.dxf.end_angle = op.forward["end_angle"]
+        elif isinstance(entity, Polyline):
+            update_classic(entity, new_points, op.forward.get("polyline", {}))
         elif dxf_type == "LWPOLYLINE":
             pts, attrs, closed = native_polyline(new_points, op.forward.get("polyline", {}), entity)
             entity.set_points(pts, format="xyseb")
