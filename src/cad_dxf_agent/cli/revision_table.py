@@ -7,7 +7,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from ..core.issue_revision import issue_revision, verify_issue
-from ..core.native_table import compare_native, select_native
+from ..core.native_table import compare_native, legacy_native, select_native
 from ..core.pdf_measure import parse_evidence_json, read_evidence_json
 from ..core.review import check_files, same_review
 from ..core.revision_table import replay_table, review_table
@@ -16,7 +16,9 @@ from ..models.revision_table import (
     FIELDS,
     Inventory,
     NativeComparison,
+    NativeComparisonV2,
     NativeTable,
+    NativeTableV2,
     Preview,
     RevisionEntry,
     RowApproval,
@@ -55,6 +57,8 @@ def _native_result(args, saved):
     if not isinstance(saved.get("layout"), str) or not isinstance(saved.get("target"), str):
         raise ValueError("Missing native table identity.")
     actual = _native(args, saved["layout"], saved["target"])
+    if saved.get("version") == 1:
+        actual = legacy_native(actual)
     if not same_review(saved, actual.model_dump(mode="json")):
         raise ValueError("Native table report differs from the supplied drawing evidence.")
     return actual
@@ -68,7 +72,17 @@ def _print_native(report, verified=False):
         report.target,
         f"· {report.shape[0]} rows × {report.shape[1]} columns",
     )
-    _line("Embedded values only. Check linked data and rendered graphics in CAD.")
+    if isinstance(report, NativeComparisonV2):
+        _line("Original drawing")
+        for line in report.original_graphics.lines():
+            _line(" ", line)
+    if isinstance(report, (NativeTableV2, NativeComparisonV2)):
+        _line("Current drawing")
+        for line in report.graphics.lines():
+            _line(" ", line)
+        _line("Text anchors only. Check linked data and rendered graphics in CAD.")
+    else:
+        _line("Version 1 covers embedded values only. Check graphics separately.")
     if isinstance(report, NativeComparison):
         _line("Original SHA-256", report.original_sha256)
         for item in report.changes:

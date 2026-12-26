@@ -91,6 +91,12 @@ class RevisionTableDialog(QDialog):
         self.native_grid.setMinimumHeight(280)
         self.native_grid.hide()
         form.addRow(self.native_grid)
+        self.graphics = QPlainTextEdit()
+        self.graphics.setReadOnly(True)
+        self.graphics.setAccessibleName("Native table graphics")
+        self.graphics.setMaximumHeight(120)
+        self.graphics.hide()
+        form.addRow(self.graphics)
         self.editor = QWidget()
         form.addRow(self.editor)
         form = QFormLayout(self.editor)
@@ -254,7 +260,10 @@ class RevisionTableDialog(QDialog):
         native = table.native if table else None
         self.editor.setVisible(native is None)
         self.native_grid.setVisible(native is not None)
+        self.graphics.setVisible(native is not None)
+        self.graphics.clear()
         if native:
+            self.graphics.setPlainText("\n".join(native.graphics.lines()))
             height, width = native.shape
             grid = self.native_grid
             grid.clear()
@@ -268,7 +277,7 @@ class RevisionTableDialog(QDialog):
             grid.resizeColumnsToContents()
             self.status.setText(
                 f"Read-only · {height} rows × {width} columns · {native.graphics_block}\n"
-                "Embedded values only. Check linked data and rendered graphics in CAD."
+                "Text anchors only. Check linked data and rendered graphics in CAD."
             )
             return
         if table is None:

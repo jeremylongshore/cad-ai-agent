@@ -78,3 +78,12 @@
   padding-block: var(--space-2);
   border-bottom: 1px solid var(--border-default);
 }
+.native-table__check {
+  padding: var(--space-3);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  margin-block: var(--space-3);
+}
+.native-table__check :is(h4, p) { margin: var(--space-1) 0; }
+.native-table__check ul { max-height: 14rem; overflow: auto; }
+.native-table__check li { white-space: pre-wrap; }

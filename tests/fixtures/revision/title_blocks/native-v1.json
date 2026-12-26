@@ -1,0 +1,102 @@
+{
+  "kind": "native-table",
+  "version": 1,
+  "source_sha256": "409e5789f69fe291967f67a5a2500b5994866329064d756df0d0de8de68b6b99",
+  "layout": "A-301",
+  "target": "34",
+  "graphics_block": "*T1",
+  "proxy_graphics": false,
+  "extension_data": false,
+  "rows": [
+    [
+      {
+        "kind": "text",
+        "value": "REVISIONS"
+      },
+      {
+        "kind": "merged",
+        "value": ""
+      },
+      {
+        "kind": "merged",
+        "value": ""
+      },
+      {
+        "kind": "merged",
+        "value": ""
+      }
+    ],
+    [
+      {
+        "kind": "text",
+        "value": "REV"
+      },
+      {
+        "kind": "text",
+        "value": "DATE"
+      },
+      {
+        "kind": "text",
+        "value": "DESCRIPTION"
+      },
+      {
+        "kind": "text",
+        "value": "BY"
+      }
+    ],
+    [
+      {
+        "kind": "text",
+        "value": "A"
+      },
+      {
+        "kind": "text",
+        "value": "2026-10-05"
+      },
+      {
+        "kind": "text",
+        "value": "Issued for review"
+      },
+      {
+        "kind": "text",
+        "value": "JD"
+      }
+    ],
+    [
+      {
+        "kind": "text",
+        "value": "B"
+      },
+      {
+        "kind": "text",
+        "value": "2026-11-14"
+      },
+      {
+        "kind": "text",
+        "value": "Pipe clearance"
+      },
+      {
+        "kind": "text",
+        "value": "KP"
+      }
+    ],
+    [
+      {
+        "kind": "blank",
+        "value": ""
+      },
+      {
+        "kind": "blank",
+        "value": ""
+      },
+      {
+        "kind": "blank",
+        "value": ""
+      },
+      {
+        "kind": "blank",
+        "value": ""
+      }
+    ]
+  ]
+}

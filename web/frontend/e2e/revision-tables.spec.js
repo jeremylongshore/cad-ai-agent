@@ -419,3 +419,52 @@ test('compare native table snapshots on a narrow screen without issuing a row',
     await expect(changes).toHaveCount(0);
     expect(errors).toEqual([]);
   });
+
+test('find stale block text when the native revision cells have not changed',
+  { tag: '@seeded-workstation' }, async ({ page }, info) => {
+    await page.setViewportSize({ width: 360, height: 780 });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const source = path.join(path.dirname(sheet), 'native-issued.dxf');
+    const issued = await readFile(source);
+    // Change only MTEXT 3C in the graphics block. Keep both embedded copies intact.
+    const stale = Buffer.from(issued.toString('utf8').replace('Issued for review', 'Withdrawn'));
+    expect(stale.toString('utf8').match(/Issued for review/g)).toHaveLength(2);
+    const file = { name: 'stale.dxf', mimeType: 'application/octet-stream', buffer: stale };
+    const { dialog } = await openTable(page, file);
+    await dialog.getByLabel('Sheet and revision source').selectOption({ label: 'A-301 · Native table · 34' });
+    const current = dialog.getByRole('region', { name: 'Current drawing' });
+    await expect(current.getByText('Layer Revisions · locked')).toBeVisible();
+    await expect(current.getByText(/17 cells checked/)).toBeVisible();
+    await expect(current.getByText('R3C3')).toBeVisible();
+    await expect(current.getByText(/Withdrawn.*3C/)).toBeVisible();
+    await expect(dialog.getByRole('cell', { name: 'Issued for review' })).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Preview row' })).toHaveCount(0);
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await current.scrollIntoViewIfNeeded();
+    await info.attach('Stale label on A-301', { body: await page.screenshot(), contentType: 'image/png' });
+    await info.attach('stale.dxf', { body: stale, contentType: 'application/octet-stream' });
+    const snapshot = await download(page, dialog, 'Save table snapshot', 'stale.json', info);
+    const saved = JSON.parse(await readFile(snapshot, 'utf8'));
+    expect(saved.source_sha256).toBe(createHash('sha256').update(stale).digest('hex'));
+    expect(saved.graphics.block.mismatches).toEqual([{
+      row: 3, column: 3, expected: 'Issued for review', found: ['Withdrawn'], sources: ['3C'],
+    }]);
+    await page.goto('about:blank');
+    const next = (await openTable(page, source)).dialog;
+    await next.getByLabel('Sheet and revision source').selectOption({ label: 'A-301 · Native table · 34' });
+    const earlier = next.getByLabel('Compare earlier snapshot');
+    await earlier.setInputFiles(snapshot);
+    const comparison = next.getByRole('region', { name: 'Cell comparison' });
+    await expect(comparison.getByText(/Withdrawn.*3C/)).toBeVisible();
+    const report = await download(page, next, 'Save cell comparison', 'reconciled.json', info);
+    const diff = JSON.parse(await readFile(report, 'utf8'));
+    expect(diff.version).toBe(2);
+    expect(diff.original_graphics).toEqual(saved.graphics);
+    expect(diff.graphics.block.mismatches).toEqual([]);
+    expect(diff.changes.map(change => change.action)).toEqual(['review', 'review', 'review']);
+    await earlier.setInputFiles(path.join(path.dirname(sheet), 'native-v1.json'));
+    await expect(comparison.getByText(/Version 1 compares embedded values only/)).toBeVisible();
+    await expect(comparison.getByText(/Withdrawn/)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });

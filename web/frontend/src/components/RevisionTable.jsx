@@ -15,6 +15,28 @@ function CellValue({ cell }) {
   return <span className="native-table__kind">{cell.kind}{cell.value && ' · ' + cell.value}</span>;
 }
 
+function GraphicsCheck({ graphics, title }) {
+  const { layer, locked, block, proxy, warnings } = graphics;
+  return <section aria-label={title} className="native-table__check">
+    <h4>{title}</h4>
+    <p>Layer {layer || '(unknown)'}{locked && ' · locked'}</p>
+    {warnings.map(note => <p key={note}>{note}</p>)}
+    {[['Block', block], ['Proxy', proxy]].map(([name, check]) => check &&
+      <div key={name}>
+        <p>{name} · {check.checked
+          ? check.checked + ' cells checked · ' + check.mismatches.length + ' differences'
+          : 'text unchecked'}</p>
+        {check.warnings.map(note => <p key={note}>{note}</p>)}
+        {check.mismatches.length > 0 && <ul>{check.mismatches.map((item, i) =>
+          <li key={i}><strong>R{item.row}C{item.column}</strong>
+            <span>Cell {JSON.stringify(item.expected)} · {name} {item.found.length
+              ? item.found.map((value, j) => JSON.stringify(value) + ' (' + item.sources[j] + ')').join(', ')
+              : 'has no text'}</span>
+          </li>)}</ul>}
+      </div>)}
+  </section>;
+}
+
 function NativeTable({ snapshot, sessionId, run }) {
   const [comparison, setComparison] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -37,7 +59,8 @@ function NativeTable({ snapshot, sessionId, run }) {
   }
   return <section className="native-table" aria-label="Native table values">
     <h3>Read-only · {rows.length} rows × {rows[0].length} columns</h3>
-    <p>Embedded values from {layout} · {target}. Check linked data and rendered graphics in CAD.</p>
+    <p>Text anchors only. Check linked data and rendered graphics in CAD.</p>
+    <GraphicsCheck graphics={snapshot.graphics} title="Current drawing" />
     <details>
       <summary>Drawing evidence</summary>
       <p>Graphics block {graphics_block || 'unknown'} · Proxy graphics {snapshot.proxy_graphics ? 'present' : 'absent'} · Extension data {snapshot.extension_data ? 'present' : 'absent'}</p>
@@ -64,6 +87,9 @@ function NativeTable({ snapshot, sessionId, run }) {
     {comparison && <section aria-label="Cell comparison">
       <h3>Cell comparison</h3>
       <p>Verify the saved comparison with both original DXFs before relying on the earlier values.</p>
+      {comparison.original_graphics
+        ? <GraphicsCheck graphics={comparison.original_graphics} title="Earlier snapshot · unverified" />
+        : <p>Version 1 compares embedded values only. Save a new snapshot to include graphics.</p>}
       {comparison.changes.length === 0 ? <p>No embedded cell changes.</p> :
         <ul>{comparison.changes.map(item => <li key={item.row + '-' + item.column}>
           <strong>R{item.row}C{item.column} · {item.action}</strong>

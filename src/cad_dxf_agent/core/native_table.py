@@ -13,38 +13,36 @@ from ..models.revision_table import (
     NativeCell,
     NativeChange,
     NativeComparison,
+    NativeComparisonV1,
+    NativeComparisonV2,
     NativeTable,
+    NativeTableV1,
+    NativeTableV2,
 )
-
-
-def _one(tags, code: int, default=None):
-    matches = [v for k, v in tags if k == code]
-    if len(matches) > 1:
-        raise ValueError(f"Repeated group {code} in native table.")
-    return matches[0] if matches else default
+from .table_graphics import check_graphics, single_tag
 
 
 def _cell(tags: Tags) -> NativeCell:
     # The order matters. A field or block can also carry an empty cached value.
-    if _one(tags, 173, 0):
+    if single_tag(tags, 173, 0):
         return NativeCell(kind="merged")
-    if _one(tags, 171) == 2:
-        return NativeCell(kind="block", value=_one(tags, 340, ""))
-    if _one(tags, 171) != 1:
+    if single_tag(tags, 171) == 2:
+        return NativeCell(kind="block", value=single_tag(tags, 340, ""))
+    if single_tag(tags, 171) != 1:
         return NativeCell(kind="unknown")
-    if field := _one(tags, 344):
+    if field := single_tag(tags, 344):
         return NativeCell(kind="field", value=field)
-    if _one(tags, 301) is not None:
-        if _one(tags, 301) != "CELL_VALUE" or _one(tags, 304) != "ACVALUE_END":
+    if single_tag(tags, 301) is not None:
+        if single_tag(tags, 301) != "CELL_VALUE" or single_tag(tags, 304) != "ACVALUE_END":
             return NativeCell(kind="unknown")
         data = tags[tags.tag_index(301) + 1 : tags.tag_index(304)]
-        display = _one(data, 302)
-        storage = _one(data, 90)
-        raw = _one(data, 1)
+        display = single_tag(data, 302)
+        storage = single_tag(data, 90)
+        raw = single_tag(data, 1)
         if (
             display is None
-            or _one(tags, 302) != display
-            or _one(tags, 1) != raw
+            or single_tag(tags, 302) != display
+            or single_tag(tags, 1) != raw
             or tags.has_tag(2)
             or tags.has_tag(3)
         ):
@@ -59,7 +57,7 @@ def _cell(tags: Tags) -> NativeCell:
     else:
         # R2004 uses a final group 1 preceded by optional 2 or 3 chunks.
         chunks = [(code, value) for code, value in tags if code in (1, 2, 3)]
-        if not chunks or chunks[-1][0] != 1 or _one(tags, 1) is None or tags.has_tag(302):
+        if not chunks or chunks[-1][0] != 1 or single_tag(tags, 1) is None or tags.has_tag(302):
             return NativeCell(kind="unknown")
         text = "".join(v for _, v in chunks)
     if "%<" in text:
@@ -67,7 +65,7 @@ def _cell(tags: Tags) -> NativeCell:
     return NativeCell(kind="text" if text else "blank", value=text)
 
 
-def read_native_table(entity, layout: str, digest: str) -> NativeTable:
+def read_native_table(entity, layout: str, digest: str) -> NativeTableV2:
     """Bound work before reshaping records. Groups 91 and 92 repeat in cells."""
     try:
         if (
@@ -81,7 +79,7 @@ def read_native_table(entity, layout: str, digest: str) -> NativeTable:
         header = tags[: tags.tag_index(171)]
     except (DXFKeyError, ValueError, AttributeError) as exc:
         raise ValueError("Missing native table header or cells.") from exc
-    rows, cols = _one(header, 91, 0), _one(header, 92, 0)
+    rows, cols = single_tag(header, 91, 0), single_tag(header, 92, 0)
     if rows <= 0 or cols <= 0 or rows * cols > MAX_NATIVE_CELLS:
         raise ValueError(f"Expected 1–{MAX_NATIVE_CELLS} native table cells.")
     cells: list[NativeCell] = []
@@ -96,18 +94,21 @@ def read_native_table(entity, layout: str, digest: str) -> NativeTable:
         cells.append(cell)
     if len(cells) != rows * cols:
         raise ValueError("Missing native cells. Check the declared table size.")
-    return NativeTable(
+    table = NativeTable(
         source_sha256=digest,
         layout=layout,
         target=entity.dxf.handle,
-        graphics_block=_one(reference, 2, ""),
+        graphics_block=single_tag(reference, 2, ""),
         proxy_graphics=bool(entity.proxy_graphic),
         extension_data=entity.has_extension_dict,
         rows=[cells[i : i + cols] for i in range(0, len(cells), cols)],
     )
 
+    graphics = check_graphics(entity, table, header, tags, reference)
+    return NativeTableV2(**table.model_dump(), graphics=graphics)
 
-def select_native(inventory: Inventory, layout: str, target: str) -> NativeTable:
+
+def select_native(inventory: Inventory, layout: str, target: str) -> NativeTableV2:
     tables = [
         t
         for t in inventory.tables
@@ -139,11 +140,25 @@ def compare_native(before: NativeTable, after: NativeTable) -> NativeComparison:
             else:
                 action = "changed"
             changes.append(NativeChange(row=i, column=j, action=action, before=old, after=new))
-    return NativeComparison(
+    result = NativeComparison(
         layout=after.layout,
         target=after.target,
         original_sha256=before.source_sha256,
         source_sha256=after.source_sha256,
         shape=after.shape,
         changes=changes,
+    )
+    if isinstance(before, NativeTableV2) and isinstance(after, NativeTableV2):
+        return NativeComparisonV2(
+            **result.model_dump(), original_graphics=before.graphics, graphics=after.graphics
+        )
+    return NativeComparisonV1(**result.model_dump())
+
+
+def legacy_native(report: NativeTable | NativeComparison) -> NativeTableV1 | NativeComparisonV1:
+    """Reproduce only the fields covered by a version 1 report."""
+    if isinstance(report, NativeTable):
+        return NativeTableV1(**report.model_dump(exclude={"graphics", "version"}))
+    return NativeComparisonV1(
+        **report.model_dump(exclude={"graphics", "original_graphics", "version"})
     )

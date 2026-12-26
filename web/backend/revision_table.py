@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
 from fastapi import HTTPException
-from pydantic import Field, model_validator
+from pydantic import Field, TypeAdapter, model_validator
 
 from cad_dxf_agent.core.document_store import DocumentStore
 from cad_dxf_agent.core.issue_packet import issue_packet
@@ -23,7 +23,8 @@ from cad_dxf_agent.models.revision_table import (
     Digest,
     Inventory,
     Name,
-    NativeTable,
+    NativeTableV1,
+    NativeTableV2,
     Preview,
     RowApproval,
     Selection,
@@ -180,7 +181,7 @@ def process_table(
                 if isinstance(report, Inventory) and body.baseline:
                     baseline = body.baseline
                     try:
-                        earlier = NativeTable.model_validate(
+                        earlier = TypeAdapter(NativeTableV1 | NativeTableV2).validate_python(
                             parse_evidence_json(baseline.snapshot, "native table"), strict=True
                         )
                         current = select_native(report, baseline.layout, baseline.target)
