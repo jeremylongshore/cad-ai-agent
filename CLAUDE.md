@@ -197,6 +197,38 @@ Tool definitions in `llm/tool_definitions.py` — 20+ tools split into query (re
 - **Supported entity types** are defined canonically by `EntityType` in `models/cad_schema.py`: LINE, LWPOLYLINE, TEXT, MTEXT, INSERT, CIRCLE, ARC, DIMENSION, HATCH, SPLINE, POLYLINE, ELLIPSE, SOLID, and LEADER. Types outside that enum are recorded and skipped during load; do not maintain a shorter hand-copied subset here.
 - **Response contracts** — every API response wraps in `PlatformResponse` with `TaskFamily` (11 categories), `ResponseType` (7 kinds), and `AuditMetadata` for traceability.
 
+### Read-only IFC4 inventory
+
+`cad-analyze ifc-inventory` calls `bim.inventory.inventory` with one file.
+The CLI checks the typed report before publishing a new JSON file. Only the
+isolated `bim/inventory_worker.py` process loads IfcOpenShell. Keep the input
+hash bound to the bytes sent to that worker. Placement matrices use project
+units and the reported origin uses local metres. Preserve review reasons
+when consuming a row. [Limits and fixture walkthrough](README.md#inspect-an-ifc4-project)
+
+Install with `python -m pip install ".[dev,bim]"` and run
+`python -m pytest -k "ifc or bcf" --no-cov`. The installed wheel matrix in
+`.github/workflows/ifc-example.yml` also exercises the base installation.
+
+`ifc-federate` reuses the inventory worker to transform Body vertices in
+metres. The parent checks the ordered alignment preview and uses a 3D
+spatial index for candidate selection. Preserve null totals on review.
+[Federation walkthrough](README.md#align-two-ifc4-models-and-screen-their-bounding-boxes)
+
+For `ifc-clashes`, install `python -m pip install ".[dev,bim-solids]"`.
+`bim/solids.py` checks the reviewed frame and verifies candidate coverage.
+`bim/solid_worker.py` loads native closed solids and measures overlap and
+distance in isolation. Run `python -m pytest -k "ifc or bcf" --no-cov`.
+[Solid evidence and contact policy](README.md#check-ifc4-solids-and-required-clearance)
+
+`bim/bcf.py` creates BCF XML 2.1 topics only from confirmed solid results.
+The pair determines topic identity. The camera and selection determine
+the viewpoint ID. Replay rebuilds the files without extracting supplied
+archive paths. Run `python -m pytest tests/unit/test_ifc_bcf.py` with
+the solids extra. Set `BCF_SCHEMA_DIR` to the buildingSMART `Schemas`
+directory and install `lxml` for XSD validation. The IFC workflow pins
+the 2.1 schema revision for Linux and Windows.
+
 ### Source Layout
 
 ```

@@ -36,6 +36,29 @@ For a referenced issue, use [the combined set](tests/fixtures/revision/README.md
 
 ## Working on a module
 
+For IFC4 inventory, run `python -m pytest -k "ifc or bcf" --no-cov` with the
+installed BIM extra. Compare both plant fixtures in `tests/fixtures/ifc` with
+an independent viewer. Check two elements, the source hash and GlobalIds,
+the rotated Level 2 beam at (9, −2, 4.5) m and duct at (11, −3, 5) m.
+Verify missing support, duplicate identities and cyclic placement refusals.
+
+For IFC4 federation, follow the [plant alignment example](README.md#align-two-ifc4-models-and-screen-their-bounding-boxes).
+Compare the transformed mesh bounds with an independent geometry reader.
+Check the B1 and D1 candidate, a stale confirmation, missing Body geometry,
+touching faces and the raised duct. Keep solid decisions separate.
+
+For [BCF deliveries](README.md#share-ifc4-clashes-with-a-bcf-viewer), export
+the bundled beam and duct in both orders. Compare the topic GUID, replay
+with `--verify-bcf`, and change a viewpoint to check refusal. Open the two
+originals in an independent viewer, check the selected GlobalIds and confirm
+the camera aims at the measured witnesses in the reviewed frame.
+
+For [IFC4 solid checks](README.md#check-ifc4-solids-and-required-clearance),
+install the BIM solids extra. Check 0.016 m³ overlap on the bundled pair,
+0.2 m separation after raising the duct and 0.05 m through the sleeve in
+`tests/fixtures/ifc/sleeved-beam.ifc`. Compare the independent geometry,
+reverse the model order and check both pair identity and missing coverage.
+
 Record the design, dependencies and acceptance checks in Beads before changing a module.
 Implement on a feature branch. Explain the user-visible change, rationale and verification
 in the commit and PR. Run repo-sweep after each module, record its findings in Beads, and

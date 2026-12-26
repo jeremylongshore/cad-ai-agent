@@ -798,6 +798,202 @@ cad-analyze example --output office.zip
 
 The example should report **PARTITIONS +20.00 ft** and **OUTLET +1.00 ea**. This archive installs the base DXF CLI. If pip reports that it cannot find a matching distribution, check the named dependency and rebuild the wheelhouse on a matching connected computer with a compatible binary wheel available.
 
+### Check the bundled IFC4 beam and duct
+
+This development example tests a fixed pair of synthetic building models and a
+revised duct. From a checkout containing the example, use a fresh virtual
+environment on Python 3.11 or 3.12.
+
+```bash
+python -m pip install ".[bim]"
+cad-analyze ifc-example --output coordination.zip
+```
+
+The command prints JSON and creates a new ZIP without overwriting an existing
+file. Unzip it and open `beam.ifc` with `duct.ifc` in an IFC viewer. Supply duct
+D1 crosses beam B1 between the faces at Y = 0.8 m and Y = 1.2 m. The two witness
+points are 0.4 m apart. Replace the duct with `clear.ifc`. Its bottom is at
+3.2 m, leaving a 0.2 m gap above the beam. The revised duct keeps its GlobalId.
+Use the source hashes in `report.json` to distinguish the two revisions.
+
+The example checks one piercing and an empty result for the raised duct at
+1 mm tolerance. It accepts only the bundled models, which already share the same
+coordinate frame and metre units. Arbitrary project imports, clearance rules,
+issue exchange and project-wide coverage checks remain outside this example.
+Missing BIM support or failed verification returns exit code 2. A failed check
+publishes no ZIP. DXF analysis still works without the extra.
+
+The optional [IfcOpenShell](https://pypi.org/project/ifcopenshell/0.9.0.post1/)
+worker runs in a separate process with a 60-second deadline, one geometry iterator
+thread and a 2 GiB address-space ceiling on Linux. The tree gives us explicit
+control over which elements reached the geometry engine. The installation test
+uses [IfcClash](https://pypi.org/project/ifcclash/0.9.0/) for a second calculation
+using the same engine. To run that test, install `ifcclash==0.9.0` in the
+example environment and run `python -I scripts/verify_ifc_example.py`.
+
+Both upstream packages declare LGPL-3.0-or-later. This wheel contains the
+synthetic examples and adapter only. Before redistributing a bundled backend,
+review the [license terms](https://www.gnu.org/licenses/lgpl-3.0.html),
+notices, corresponding source, library replacement and native dependency obligations.
+
+### Inspect an IFC4 project
+
+Install the BIM extra as above. To list a project's elements, give the reader
+a local IFC4 STEP file and a new JSON filename. Omit `--output` to print JSON.
+
+```bash
+cad-analyze ifc-inventory "Level 2.ifc" --output level-2.json
+cad-analyze ifc-inventory tests/fixtures/ifc/plant-mm.ifc
+```
+
+The second command uses a fixture from this checkout. Its two rows identify
+beam B1 at (9, −2, 4.5) m and supply duct D1 at (11, −3, 5) m. Try
+`plant-m.ifc` for the same locations in a different revision. Match a row to
+its original using both `source.source_sha256` and `source.global_id`.
+
+Read `element_count` as the number of IfcElement records, including openings
+and parts. Check `review_count` and each row's `review` list for missing storeys,
+placements, body representations and unsupported properties. Instance and type
+properties retain their separate values and explicit unit references.
+Only single-value properties are expanded.
+
+The placement steps run from the outermost parent to the element. Each 3 × 4
+matrix has translation in the last column in project units. The composed
+`origin_m` is a placement origin in local metres. It can differ from a solid's
+centre. Survey registration, map conversion and solid intersection checks are
+separate operations. An empty review list says nothing about clashes.
+
+The isolated reader accepts one project with SI lengths in m, cm or mm and
+3D local placements. Limits are 32 MiB of STEP input, 10,000 elements,
+64 levels per chain, 16 MiB of worker output and 60 seconds. Use STEP character
+escapes for non-ASCII text. Unsupported schemas, duplicate identities, parser
+diagnostics and invalid placements stop publication with exit code 2.
+The reader leaves existing files intact.
+
+### Align two IFC4 models and screen their bounding boxes
+
+Use the first model as the reference. Run `cad-analyze ifc-federate fixed.ifc moving.ifc`
+to inspect each file in its own local coordinates. Equal project names, units or
+GlobalIds alone cannot establish a shared origin. When you have checked the
+coordinate systems, propose `--shared-frame` or supply `--matrix` with three
+rows of four numbers. The last column is translation in metres. The other
+columns must form a rotation. Both models are converted to metres first.
+
+Try this example from the checkout with the BIM extra installed. The matrix
+turns the millimetre model 90 degrees about Z, then translates it by
+(6, −13, −0.5) metres. Neither source file is changed.
+
+```bash
+cad-analyze ifc-federate tests/fixtures/ifc/plant-m.ifc tests/fixtures/ifc/plant-mm.ifc \
+  --matrix 0 -1 0 6  1 0 0 -13  0 0 1 -0.5 --output preview.json
+```
+
+Inspect `preview.json`. The moving duct D1 should extend from (8.9, −3, 4.5)
+to (9.1, −1, 4.7) m in the reference frame. Verify the model hashes, axes,
+translation and exclusions. If those are correct, replace `REVIEWED_ID` below
+with the preview's `alignment_id` and repeat the operation.
+
+```bash
+cad-analyze ifc-federate tests/fixtures/ifc/plant-m.ifc tests/fixtures/ifc/plant-mm.ifc \
+  --matrix 0 -1 0 6  1 0 0 -13  0 0 1 -0.5 \
+  --confirm-alignment REVIEWED_ID --output candidates.json
+```
+
+Expect one candidate pairing reference beam B1 with moving duct D1.
+Each pair identifies both elements by file hash and GlobalId. A candidate
+means their mesh bounds overlap or approach within 0.0000001 m on each axis.
+It does **not** establish a solid clash or certify clearance. This screen
+uses tessellated geometry and does not evaluate solid intersections.
+
+Always check `status`. A missing or stale confirmation, invalid transform,
+empty model, excluded geometry or candidate overflow returns `review` with
+`candidate_count: null`. The command can successfully write a review report.
+If some elements lack bounds, a confirmed run lists candidates only for the
+available geometry. A result over 10,000 candidates withholds the whole list.
+The inventory limits apply to each file, with a two-million-vertex budget per
+model. Confirmation binds the ordered inputs, reported geometry, backend and
+transform. It records the operator's choice without authenticating a reviewer.
+
+### Check IFC4 solids and required clearance
+
+Install the optional solid engine from this checkout. Use the same two files,
+order and reviewed alignment ID as in the [plant example](#align-two-ifc4-models-and-screen-their-bounding-boxes).
+The class filter below checks beams against ducts in either direction.
+
+```bash
+python -m pip install ".[bim-solids]"
+cad-analyze ifc-clashes tests/fixtures/ifc/plant-m.ifc tests/fixtures/ifc/plant-mm.ifc \
+  --matrix 0 -1 0 6  1 0 0 -13  0 0 1 -0.5 \
+  --classes IfcBeam IfcDuctSegment --clearance-m 0.05 \
+  --confirm-alignment REVIEWED_ID --output solids.json
+```
+
+You can also start with `ifc-clashes` and omit `--confirm-alignment` to get
+a preview. Check `status` before using the totals. Only a confirmed frame
+can produce solid results. Each pair ID follows both model hashes and GlobalIds
+when you reverse the files. Review the inverse alignment separately.
+
+For the plant example, expect two eligible pairs. One is outside the search
+distance. The other shows the moving duct inside the beam with 0.08 m³ of
+common volume. Inspect `results[].evidence` for the common volume, gap and
+two witness points in reference metres. The gap is zero for intersecting solids.
+The common volume does not measure penetration depth.
+
+| Result | Interpretation |
+| --- | --- |
+| `penetration`, `containment`, `coincident` | Positive common volume. Always flagged. |
+| `touch` | Zero common volume and a gap within `--contact-m` (default 0.000001 m, minimum 0.0000001 m). Use `--touch-policy allow` to permit contact when the required clearance is met. |
+| `clearance` | A larger gap still falls short of `--clearance-m`. The comparison allows 0.000000001 m for rounding. |
+| `separated` | Tested solids meet the requested separation. |
+| `review` | The geometry operation could not establish a decision. |
+
+The worker reads IFC Body geometry with openings applied, validates closed
+solids and uses Open CASCADE distance and Boolean operations. It expands
+the search to include nearby solids whose mesh boxes do not overlap.
+Subtraction features are listed as exclusions when selected directly.
+Use `--classes` with exact IFC class names to scope the check to physical
+elements. A missing solid, empty scope, unresolved pair or exceeded candidate
+limit withholds the violation count. A failed worker stops publication.
+Each run permits 2,000 selected elements, 2,000 solid candidates and 90 seconds
+for the solid worker in addition to the inventory limits.
+
+### Share IFC4 clashes with a BCF viewer
+
+After reviewing the alignment, choose a fresh `.bcf` or `.bcfzip` path for a
+BCF XML 2.1 delivery. For the plant pair above, use the same reviewed ID and
+matrix. Run the second command with the unopened delivery and both originals.
+
+```bash
+cad-analyze ifc-clashes tests/fixtures/ifc/plant-m.ifc tests/fixtures/ifc/plant-mm.ifc \
+  --matrix 0 -1 0 6  1 0 0 -13  0 0 1 -0.5 \
+  --classes IfcBeam IfcDuctSegment --clearance-m 0.05 \
+  --confirm-alignment REVIEWED_ID --output plant.bcf
+cad-analyze ifc-clashes tests/fixtures/ifc/plant-m.ifc tests/fixtures/ifc/plant-mm.ifc \
+  --matrix 0 -1 0 6  1 0 0 -13  0 0 1 -0.5 \
+  --classes IfcBeam IfcDuctSegment --clearance-m 0.05 \
+  --confirm-alignment REVIEWED_ID --verify-bcf plant.bcf
+```
+
+Load both original IFCs in your viewer and apply the reviewed placement to
+the moving model before opening the topic. The delivery contains no model
+geometry. A BCF viewpoint records a camera and selection in the reference
+frame. It cannot move a model into that frame. Expect one containment
+topic on this pair. Select its viewpoint to locate the beam and duct.
+
+Each violation produces one topic. Its ID follows the pair across input
+order changes. A changed source hash produces a new ID. The camera looks
+at the midpoint of the two measured witnesses. The ZIP includes the full
+JSON report in `Documents/solids.json` and a file inventory with topic
+and viewpoint IDs in `Documents/manifest.json`. A complete check with
+no violations has no topics. Incomplete coverage or an ambiguous selection
+stops BCF export. Use JSON to inspect the reasons.
+
+Verification reruns the solid check and compares the individual files,
+ignoring ZIP order and timestamps. Keep the original delivery to verify
+with the same software versions, model order, alignment and policy. Save
+viewer comments separately. Verification checks content integrity and
+does not authenticate the sender.
+
 ### Optional DWG support
 
 DWG import and export use the separately installed [ODA File Converter](https://www.opendesign.com/guestfiles/oda_file_converter). Install it on the computer that runs the CLI or desktop app. For browser users, the converter belongs on the API server. The [server image instructions](#host-the-browser-app-for-a-team) cover the optional ODA package.
