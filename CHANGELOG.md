@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Measure selected DXF clear spans, projected and 3D route lengths, and net-area ratios with `cad-analyze measure-dxf`. Replay the trace and optional project limits against the original drawing. Unresolved geometry returns a review reason and no value.
+
 - Compare a recalculated PDF quantity with versioned project limits using `review-pdf-measurement --rules`. Replay each finding with the original sheet, calibration, trace and rule file. Missing review evidence and regulatory provisions require review.
 
 - Verify an issued BCF and the coordinator’s review together with `cad-analyze ifc-review --verify-bcf`. The original models are checked using the saved placement and clearance policy before any reviewed JSON is written.

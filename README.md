@@ -76,7 +76,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | Compliance screening (ADA, IBC 2021, residential) and [reviewed PDF project limits](#check-a-measured-quantity-against-project-rules) | Regulatory sign-off |
 | [Preview title-block rows](#preview-a-title-block-revision) and [issue an approved ISSUE_BOX or text grid row in the browser, desktop or CLI](#issue-an-approved-title-block-row) | Native writes to other templates and ACAD_TABLE entities |
 | Health reports + quality metrics | |
-| Automated quantity takeoff | |
+| Automated quantity takeoff and [selected DXF spans, routes and area ratios](#measure-dxf-spans-routes-and-area-ratios) | |
 | Plain-English drawing summaries | |
 | RFI generation | |
 | Zone/room detection with area calc | |
@@ -1342,6 +1342,56 @@ points inside its boundary, even when the array starts outside that area.
 
 For unitless drawings, omit
 `--unit` to export the native all-layout report.
+
+### Measure DXF spans, routes and area ratios
+
+Use `cad-analyze measure-dxf` when you know which model-space handles define
+the quantity. Start from the repository root with the [example drawings and
+selection files](tests/fixtures/revision/engineering). The command reads a
+snapshot of the original DXF and prints JSON. Use a new filename for each export.
+
+```bash
+plans=tests/fixtures/revision/engineering
+cad-analyze measure-dxf "$plans/feet.dxf" --selection "$plans/span.json"
+cad-analyze measure-dxf "$plans/millimeters.dxf" --selection "$plans/route-mm.json"
+cad-analyze measure-dxf "$plans/feet.dxf" --selection "$plans/ratio.json" \
+  --rules "$plans/ratio-rules.json" --output share.json
+cad-analyze measure-dxf "$plans/feet.dxf" --selection "$plans/ratio.json" \
+  --rules "$plans/ratio-rules.json" --verify share.json
+```
+
+| Selection | What to check in `trace.calculation` |
+| --- | --- |
+| [Clear span](tests/fixtures/revision/engineering/span.json) | LINE 2F and edge 0 of polyline 30 overlap for 6 ft. The perpendicular from (5, 0) to (5, 4) measures **4 ft**. |
+| [Spatial route](tests/fixtures/revision/engineering/route.json) | Link 32 climbs 4 ft in a 3 ft run. Link 33 adds 12 ft and a 2 ft riser. The route is **19 ft** in space and **15 ft** in plan. Choose `route_projected` to test the plan length. |
+| [Area ratio](tests/fixtures/revision/engineering/ratio.json) | Two 10 ft² openings leave 100 ft². A 20 ft² shaft leaves 400 ft² in the denominator. The share is **0.25**, exactly the example maximum. |
+
+For your drawing, copy the relevant selection. Set `level` and the world Z
+`elevation` in native drawing units. A rising route also needs its upper
+`max_elevation` in native units. Set `unit` to `mm`, `cm`, `m`, `in`, `ft` or
+`yd` for lengths and their squares for areas. Witness and leg coordinates
+stay in native world coordinates. The ratio is dimensionless.
+
+- Select two parallel LINEs or straight polyline edges numbered from zero.
+  Supply route links in order. They can run in either direction and must meet
+  at identical XYZ endpoints. Use straight LINEs or open polylines.
+- List obstruction handles explicitly. Use `[]` only after checking that
+  none apply. The check covers the full strip between overlapping faces or
+  the projected route centerline. Lines, straight polylines and circular
+  disks at the chosen elevation count, including contact. The command cannot
+  discover omitted obstacles or establish a safe route or load capacity.
+- Use closed straight polylines for each outline and its interior `voids`.
+  List openings separately for the two areas. Use `[]` for a solid outline.
+
+Inspect `result.status` before using `result.value`. A review result has a
+reason and a null value. To check a [reviewed project rule](#check-a-measured-quantity-against-project-rules),
+copy the [example rule](tests/fixtures/revision/engineering/ratio-rules.json).
+Use the first run’s `result.artifacts[0].sha256` for `measurement_sha256`
+and match its operation, level and unit. With `--rules`, see
+`result.measurement` and `result.findings`. A changed drawing, selection
+or rule must be reviewed again. Replay with all original inputs.
+Exit 2 means the inputs, output path or replay failed. A successful run
+can still report a failed limit or a condition that needs review.
 
 ### Screen model-space dimensions against a profile
 

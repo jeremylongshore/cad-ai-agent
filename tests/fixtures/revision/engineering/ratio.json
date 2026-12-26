@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "level": "Ground",
+  "elevation": 0,
+  "unit": "ft",
+  "measure": {
+    "kind": "area_ratio",
+    "numerator": {
+      "outline": "38",
+      "voids": [
+        "39",
+        "3A"
+      ]
+    },
+    "denominator": {
+      "outline": "3B",
+      "voids": [
+        "3C"
+      ]
+    }
+  }
+}

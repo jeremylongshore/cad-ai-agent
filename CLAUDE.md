@@ -24,7 +24,7 @@ The baseline (`cad-dxf-agent-bnf`) covers documentation, evaluation, dependency 
 | Local Model Context Protocol (MCP) tools | `7xr` | Two clients agree with the CLI. The host controls approval and destination. |
 | Complete 2D drawing sets | `6lb`, `loo`, `502` | Resolve nested xrefs, regenerate associated dimensions and approve one revision row. Reopen the set under `1kw.12` and verify locked layers. |
 | Priced estimates and RFIs | `39m` | Trace workbook and memo amounts to reviewed quantities, source revisions and a dated price book. |
-| Engineering checks | `1n8` | Replay [PDF project limits](README.md#check-a-measured-quantity-against-project-rules) with `review-pdf-measurement --rules`. See `core/engineering_rules.py` for the four outcomes. Route checks remain proposed. |
+| Engineering checks | `1n8` | Replay [PDF project limits](README.md#check-a-measured-quantity-against-project-rules) with `review-pdf-measurement --rules`. Use [measure-dxf](README.md#measure-dxf-spans-routes-and-area-ratios) for selected spans, connected paths and ratios. See `core/engineering_rules.py` for the four outcomes. Automatic egress routing remains proposed. |
 | Scan assistance | `jz6` | Compare suggestions with manual review on held-out sheets and preserve manual recovery. |
 | Model evaluation | `tzq` | Separate intent, safe refusal and verified edits. Start offline. Live trials require approved data, provider and spend ceiling. |
 

@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "level": "Ground",
+  "elevation": 0,
+  "unit": "ft",
+  "measure": {
+    "kind": "route_spatial",
+    "links": [
+      "32",
+      "33"
+    ],
+    "obstructions": [
+      "31"
+    ],
+    "max_elevation": 6
+  }
+}

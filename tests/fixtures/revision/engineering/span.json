@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "level": "Ground",
+  "elevation": 0,
+  "unit": "ft",
+  "measure": {
+    "kind": "clear_span",
+    "faces": [
+      {
+        "handle": "2F"
+      },
+      {
+        "handle": "30",
+        "edge": 0
+      }
+    ],
+    "obstructions": [
+      "31"
+    ]
+  }
+}

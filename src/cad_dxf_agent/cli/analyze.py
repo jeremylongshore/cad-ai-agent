@@ -7,6 +7,7 @@ extractors, which makes this CLI the stable contract the Claude Code skill drive
 
 Subcommands:
   compliance  built-in ADA/IBC/residential rule screening
+  measure-dxf  selected model-space spans, routes and area ratios
   health      drawing quality / health report
   takeoff     automated quantity takeoff
   compare-takeoff  signed changes in model-space quantities
@@ -286,6 +287,7 @@ def build_parser() -> argparse.ArgumentParser:
     from .backup_library import run_backup_library
     from .compare_takeoff import add_compare_takeoff_command
     from .dimensions import add_dimensions_command
+    from .dxf_measure import add_measure_dxf_command
     from .example import run_example
     from .ifc_example import run_ifc_example
     from .ifc_federation import add_federation_command
@@ -351,6 +353,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_revision_table_command(sub)
     add_sheet_label_command(sub)
     add_dimensions_command(sub)
+    add_measure_dxf_command(sub)
     add_xrefs_command(sub)
     return parser
 
