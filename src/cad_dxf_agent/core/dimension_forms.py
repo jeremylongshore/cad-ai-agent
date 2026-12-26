@@ -25,15 +25,15 @@ def _planar(points):
         raise ValueError("requires finite zero-elevation XY points")
 
 
-def linked_fields(kind, mask):
+def linked_fields(kind: int, mask: int | None) -> list[str]:
     """Select the actual DIMASSOC slots, keeping unlinked points stationary."""
     # For ordinates group 14 is the leader end, never an association slot.
     fields = ("defpoint", "defpoint2") if kind == DIM_ORDINATE else LINE_POINTS.get(kind, ())
     if kind in (0, 1, DIM_ORDINATE):
         if mask not in (1, 2, 3):
-            return ()
-        return tuple(key for i, key in enumerate(fields) if mask & (1 << i))
-    return fields
+            return []
+        return [key for i, key in enumerate(fields) if mask & (1 << i)]
+    return list(fields)
 
 
 def dimension_angle(dim) -> float:
