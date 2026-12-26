@@ -3132,7 +3132,7 @@ async def compare(
                 detail=f"File too large ({len(content) / 1024 / 1024:.1f} MB). Maximum is 25 MB.",
             )
 
-        session_dir = Path("/tmp/cad-sessions") / session.session_id
+        session_dir = session.session_dir
         async with session_mgr.session_lock(session_id):
             revision_path = await _replace_revision(session, content, ext)
 
@@ -3682,7 +3682,7 @@ async def revision_diff(body: RevisionDiffRequest, user: dict = Depends(get_user
             approval_set = build_initial_approvals(ops)
 
             # Generate outputs for changelog
-            session_dir = Path("/tmp/cad-sessions") / session.session_id
+            session_dir = session.session_dir
             output_dir = session_dir / "comparison"
             outputs = engine.generate_outputs(
                 session.original_path, session.revision_path, result, output_dir
