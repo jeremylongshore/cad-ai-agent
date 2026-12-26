@@ -135,7 +135,8 @@ class Session:
             )
         if isinstance(request, ReadReport):
             return self._page(request.report_id, request.page)
-        assert isinstance(request, Operation)
+        if not isinstance(request, Operation):
+            raise AccessError("Unknown CAD operation.")
         if self._busy:
             raise AccessError("Another drawing operation is active. Retry after it finishes.")
         self._busy = True
@@ -280,7 +281,8 @@ def main() -> int:
         import anyio
         import mcp
     except ImportError:
-        parser.error("Install cad-dxf-agent[mcp] to use cad-mcp.")
+        print("Install cad-dxf-agent[mcp] to use cad-mcp.", file=sys.stderr)
+        return 2
     if mcp.types.LATEST_PROTOCOL_VERSION != PROTOCOL:
         parser.error("Reinstall the pinned cad-dxf-agent[mcp] SDK.")
     try:

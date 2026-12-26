@@ -325,3 +325,12 @@ async def test_stdio_matches_cli_for_signed_rows_pdf_and_locked_target(drawings,
         )
         assert refused.isError
     assert {p.name: p.read_bytes() for p in drawings.iterdir()} == original
+
+
+def test_missing_extra_exits_without_protocol_output(drawings, monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "mcp", None)
+    monkeypatch.setattr(sys, "argv", ["cad-mcp", "--workspace", str(drawings), "issued.dxf"])
+    assert mcp_server.main() == 2
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "cad-dxf-agent[mcp]" in output.err
