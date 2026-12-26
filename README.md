@@ -1163,17 +1163,31 @@ retain review history and only the original IFCs with authorized recipients.
 ### Share IFC4 clashes with a BCF viewer
 
 Choose **Download BCF issues** in the workstation or export BCF XML 2.1
-from the same review. The following example uses the bundled beam and duct
-in the shared frame with the default policy. Replace `REVIEWED_ID` with
-`report.alignment_id` from the review.
+from the same review. Give the recipient the review JSON, the original BCF
+and access to both original models. For the bundled beam and duct, the
+sender can create the BCF with this command.
 
 ```bash
 models=src/cad_dxf_agent/bim/examples
 cad-analyze ifc-review "$models/beam.ifc" "$models/duct.ifc" \
   --resume ifc-review.json --output coordination.bcf
-cad-analyze ifc-clashes "$models/beam.ifc" "$models/duct.ifc" --shared-frame \
-  --confirm-alignment REVIEWED_ID --verify-bcf coordination.bcf
 ```
+
+As the recipient, run the following in the folder with the four files.
+Use the original model order. The command restores the placement, class
+filters and clearance policy from the review, reruns the measurements and
+checks the issued topics and viewpoints before writing a new JSON file.
+
+```bash
+cad-analyze ifc-review beam.ifc duct.ifc --resume ifc-review.json \
+  --verify-bcf coordination.bcf --output verified.json
+```
+
+Omit `--output` to print the verified review. On a mismatch the command
+exits with code 2 and leaves the destination untouched. The JSON carries
+the decision history. BCF describes the measured issues, including accepted
+exceptions. If you only have the BCF and models, use `ifc-clashes --verify-bcf`
+with the original placement, confirmation ID and policy.
 
 Load both original IFCs in your viewer and apply the reviewed placement to
 the moving model before opening the topic. The delivery contains no model

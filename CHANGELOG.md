@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Verify an issued BCF and the coordinator’s review together with `cad-analyze ifc-review --verify-bcf`. The original models are checked using the saved placement and clearance policy before any reviewed JSON is written.
+
+- Review selected IFC4 models with local MCP clients. The host enables confirmed solid checks for a specific alignment. For DXF edits and quantity packets, a separate host approval can authorize one new file.
+
 - Inspect selected DXF and PDF files with the optional local `cad-mcp` server. Compare quantities and sheets, measure calibrated PDF geometry and preview a marked edit with source digests and read-only session IDs.
 
 - Export an editable review memo and linked cost workbook. Send both with the original drawings and highlighted PDF in an estimate ZIP, then check the sender’s digest, quantities and costs offline with `cad-analyze review-estimate`.
