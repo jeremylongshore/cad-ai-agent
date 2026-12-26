@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, cast
 
 import ezdxf
-from ezdxf.entities import Insert, MText, Text
+from ezdxf.entities import Insert, MText, Polyline, Text
 from ezdxf.math import Matrix44
 
 from ...models.cad_schema import EntityType, Point2D, TextGeometry
@@ -19,6 +19,7 @@ from ...models.comparison_schema import (
     GeometrySnapshot,
 )
 from ...otel import get_tracer
+from ..classic_polyline import ordinary_path, segment_data
 from ..dxf_reader import _elevation, _extract_mtext_geometry, _extract_text_geometry, _point
 from .annotations import capture_annotation, transform_annotations
 from .appearance import appearance_reader
@@ -123,7 +124,13 @@ def scale_snapshots(snapshots: list[GeometrySnapshot], factor: float) -> list[Ge
     for snap in snapshots:
         attributes = dict(snap.attributes)
         transform_annotations(attributes, matrix)
-        for spacing in ("row_spacing", "column_spacing", "thickness"):
+        for spacing in (
+            "row_spacing",
+            "column_spacing",
+            "thickness",
+            "default_start_width",
+            "default_end_width",
+        ):
             if spacing in attributes:
                 attributes[spacing] *= factor
         if "radius" in attributes:
@@ -424,6 +431,18 @@ def _extract_one(
             if dxf_type == "ARC":
                 attributes["start_angle"] = entity.dxf.start_angle
                 attributes["end_angle"] = entity.dxf.end_angle
+
+        elif isinstance(entity, Polyline) and ordinary_path(entity):
+            normal = entity.dxf.extrusion.normalize()
+            points = [_point(p) for p in entity.points_in_wcs()]
+            attributes.update(
+                classic_2d=True,
+                closed=bool(entity.is_closed),
+                default_start_width=entity.dxf.default_start_width,
+                default_end_width=entity.dxf.default_end_width,
+                extrusion=tuple(normal),
+                vertex_shape=segment_data(entity),
+            )
 
         elif dxf_type == "POLYLINE":
             try:

@@ -64,7 +64,7 @@ on shop (source 7D) with 7A on styled (source 79).
 
 ## Scale a dimensioned plate
 
-Generate `dimensions/plate.dxf` with `python tests/fixtures/revision/dimensions/build_polyline.py`.
+Generate `dimensions/plate.dxf` and `dimensions/classic-plate.dxf` with `python tests/fixtures/revision/dimensions/build_polyline.py`.
 In the workstation, open that file and request `scale 31 by 1.25 about (0,0)`.
 Save the dimension review, approve the edit, and download the edited drawing and receipt.
 
@@ -77,6 +77,11 @@ Save the dimension review, approve the edit, and download the edited drawing and
 
 Check the curved edge's bulge of 0.25 and new widths of 1.25 and 2.5 mm.
 The locked Survey copy 32 keeps its original widths of 1 and 2 mm.
+
+Repeat with `classic-plate.dxf` and set `sheet` to that file for the commands below.
+Dimensions 3E, 53, 64 and 75 should give the same four readings in order. Check
+the closing edge from vertex 36 to 33, the independent LINE 3D and the locked
+Survey copy 37. The scaled default widths are 0.5 and 0.75 mm.
 Undo and redo the edit. Replay the downloaded files with the installed CLI.
 
 ```bash

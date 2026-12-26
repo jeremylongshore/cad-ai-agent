@@ -31,6 +31,11 @@ For dimension dependencies, use the [coincident source control](tests/fixtures/r
 
 For angular and circular dimensions, run `python -m pytest tests/unit/test_dimension_curves.py --no-cov` and the [inch and metric browser replay](tests/fixtures/revision/README.md#turn-a-line-and-resize-a-circle). Reopen each delivery and both history states. Verify the angle sector and arrows, R30, Ø60, FIELD, the unchanged survey and the stored radians. Include a revision with only a radius change and a circle whose association names another source.
 
+For classic POLYLINEs, run `python -m pytest tests/unit/test_dimension_classic.py tests/unit/test_revision_classic.py --no-cov`.
+Scale classic-plate.dxf in the workstation. Verify vertices 33–36, the locked
+Survey copy 37 and the four readings after undo, redo and installed CLI replay.
+Compare bulges, segment widths and both default widths in the revision overlay and delivery.
+
 For lightweight polyline links, run `python -m pytest tests/unit/test_dimension_polylines.py --no-cov`.
 Replay the [plate edit](tests/fixtures/revision/README.md#scale-a-dimensioned-plate)
 in the workstation. Check the closing edge, fixed datum, locked survey and both

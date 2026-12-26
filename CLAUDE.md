@@ -94,11 +94,14 @@ Run `python -m pytest tests/unit/test_issue_set.py tests/unit/test_issue_revisio
 
 `core/dimension_regeneration.py` resolves endpoints after the entire approved batch. Keep pre-edit `dimension_report` evidence separate from proposed or delivered `dimension_updates`. Both `EditEngine` and `RevisionApplier` must verify the staged DXF, including any optional revision note, before publishing it. Run `python -m pytest tests/unit/test_dimension_regeneration.py --no-cov` from the root. In the seeded browser replay, check a blocked style mismatch on shop.dxf and independently read the approved 180 mm copy from styled.dxf. Detached or unsupported annotations still need review.
 
-For [lightweight polyline links](tests/fixtures/revision/README.md#scale-a-dimensioned-plate),
+For [lightweight and classic polyline links](tests/fixtures/revision/README.md#scale-a-dimensioned-plate),
 resolve group 91 as a one-based edge only for a single native edge reference.
 Check the parameter, definition point and source reactor before editing.
 Keep the vertex count and closure in each pick. Restore the point array as
 well as the DXF attributes if revision regeneration fails.
+Classic POLYLINEs store separate VERTEX records. Check both edge handles in
+`core/dimension_links.py` and keep the records when applying an approved
+shape in `core/comparison/polyline.py`. Run the classic replay in AGENTS.md.
 
 For [ordinate dimensions](tests/fixtures/revision/README.md#move-a-hole-and-its-datum),
 `core/dimension_forms.py` maps association slots to the origin and feature.

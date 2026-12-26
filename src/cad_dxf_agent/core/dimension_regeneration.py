@@ -8,7 +8,7 @@ from pathlib import Path
 
 import ezdxf
 from ezdxf.blkrefs import BlockReferenceCounter
-from ezdxf.entities import Circle, Dimension, Line, LWPolyline
+from ezdxf.entities import Circle, Dimension, Line, LWPolyline, Polyline
 from ezdxf.lldxf.const import DIM_ORDINATE
 from ezdxf.lldxf.types import DXFVertex
 from ezdxf.math import Vec3
@@ -99,7 +99,7 @@ def _problem(doc, row, counter, protected):
     for handle in row.changed_sources:
         line = doc.entitydb.get(handle)
         if (
-            not isinstance(line, (Line, Circle, LWPolyline))
+            not isinstance(line, (Line, Circle, LWPolyline, Polyline))
             or line.dxf.layer.upper() in protected
             or line.dxf.layer not in doc.layers
             or doc.layers.get(line.dxf.layer).is_locked()
@@ -141,7 +141,7 @@ def validate_drivers(doc, rows: list[DimensionRow], rules: RuleConfig, orphans: 
 def _point(doc, dim, pick) -> Vec3:
     line = doc.entitydb.get(pick.handle)
     if isinstance(pick, PolylineEndpoint):
-        if not isinstance(line, LWPolyline) or line.dxf.owner != dim.dxf.owner:
+        if not isinstance(line, (LWPolyline, Polyline)) or line.dxf.owner != dim.dxf.owner:
             raise DimensionError(f"Dimension {dim.dxf.handle} lost polyline {pick.handle}.")
         try:
             return polyline_point(line, pick)

@@ -28,6 +28,20 @@ class PolylineEndpoint(Evidence):
     closed: bool
 
 
+class ClassicEndpoint(PolylineEndpoint):
+    """Both ends of a classic edge are individually named DXF objects."""
+
+    start_vertex: str = Field(pattern=r"^[A-F0-9]+$")
+    end_vertex: str = Field(pattern=r"^[A-F0-9]+$")
+
+    @property
+    def vertex(self) -> str:
+        return self.start_vertex if self.endpoint == "start" else self.end_vertex
+
+
+NativePick = Endpoint | PolylineEndpoint | ClassicEndpoint
+
+
 class MappingChoice(Evidence):
     layout: str
     dimension: str
@@ -45,7 +59,7 @@ class Association(Evidence):
     snaps: list[int]
     sources: list[str]
     issues: list[str]
-    endpoints: list[Endpoint | PolylineEndpoint]
+    endpoints: list[NativePick]
 
 
 class DimensionRow(Evidence):
@@ -73,6 +87,7 @@ class DimensionRow(Evidence):
         sources = ", ".join(self.sources) or "none"
         edges = [
             f"{pick.handle} edge {pick.edge} {pick.endpoint}"
+            + (f" (vertex {pick.vertex})" if isinstance(pick, ClassicEndpoint) else "")
             for link in self.associations
             for pick in link.endpoints
             if isinstance(pick, PolylineEndpoint)
@@ -98,7 +113,7 @@ class DimensionUpdate(Evidence):
     kind: str
     layer: str
     association: str
-    endpoints: list[Endpoint | PolylineEndpoint]
+    endpoints: list[NativePick]
     flags: int
     snaps: list[int]
     definition_points: dict[str, tuple[float, float, float]]

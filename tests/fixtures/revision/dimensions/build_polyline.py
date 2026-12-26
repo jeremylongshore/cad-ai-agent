@@ -7,7 +7,7 @@ from build_sheet import attach
 from ezdxf.lldxf.types import DXFTag, DXFVertex
 
 
-def build():
+def build(*, classic=False):
     doc = ezdxf.new("R2013", units=4)
     model = doc.modelspace()
     doc.layers.new("Survey").lock()
@@ -30,8 +30,10 @@ def build():
         ),
     )
     outline = [(0, 0, 0, 0, 0), (80, 0, 1, 2, 0.25), (80, 60, 0, 0, 0), (0, 60, 0, 0, 0)]
-    plate = model.add_lwpolyline(outline, close=True)
-    model.add_lwpolyline(outline, close=True, dxfattribs={"layer": "Survey"})
+    add_path = model.add_polyline2d if classic else model.add_lwpolyline
+    attrs = {"default_start_width": 0.4, "default_end_width": 0.6} if classic else {}
+    plate = add_path(outline, format="xyseb", close=True, dxfattribs=attrs)
+    add_path(outline, format="xyseb", close=True, dxfattribs={**attrs, "layer": "Survey"})
     stop = model.add_line((120, 0), (120, 60))
 
     def link(style, mask, refs):
@@ -51,7 +53,7 @@ def build():
             elif code == 10 and mask == 2:
                 tags[pos] = DXFVertex(10, (0, 0, 2e50))
 
-    a, b, c, _ = plate.vertices_in_wcs()
+    a, b, c, _ = plate.points_in_wcs() if classic else plate.vertices_in_wcs()
     link(
         model.add_linear_dim(base=(0, -12), p1=a, p2=b, dimstyle="Shop"),
         3,
@@ -70,8 +72,9 @@ def build():
         2,
         [(plate, 1, True, b)],
     )
-    doc.saveas(Path(__file__).with_name("plate.dxf"))
+    doc.saveas(Path(__file__).with_name("classic-plate.dxf" if classic else "plate.dxf"))
 
 
 if __name__ == "__main__":
     build()
+    build(classic=True)
