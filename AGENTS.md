@@ -63,6 +63,13 @@ render a long RFI draft to PDF and verify the ZIP from another directory. Check 
 partition handles and corrected quantities. Reject a changed rate, edited workbook and
 wrong receipt before reissue. Keep the full book private.
 
+For [local MCP review](README.md#inspect-selected-drawings-from-an-mcp-client), run
+`python -m pytest -k mcp --no-cov` after installing the checkout with dev extras.
+Use the installed `cad-mcp` in separate Python and TypeScript clients. Compare both
+with the CLI on the office pair, calibrated slab and piping comment. Recheck handle 43,
+the locked Survey 3F, duplicate label, wrong calibration, source replacement,
+cancellation and a second request in the same session. Verify the input hashes.
+
 ## Working on a module
 
 For [IFC coordination](README.md#review-ifc4-models-in-the-workstation), run
