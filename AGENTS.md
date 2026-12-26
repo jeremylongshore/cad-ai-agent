@@ -146,6 +146,8 @@ counts separate from generated test results.
 
 For revision benchmark changes, run the scorer on seeded DXF and PDF observations. Compare two runs in different pair orders, then introduce a wrong unit and a missing observation. Verify the correct-job timing count and both individual error reports. [Benchmark comparison](tests/fixtures/revision/README.md#compare-two-workflows-on-the-same-drawing-pairs)
 
+For [DXF engineering measurements](README.md#measure-dxf-spans-routes-and-area-ratios), run `python -m pytest tests/unit/test_dxf_measure.py --no-cov`. Compare the feet and millimetre examples using the installed CLI. Verify the 4 ft span, 15 ft projection, 19 ft spatial route and 0.25 area ratio. Replay the rule report and check a blocked span, a broken link and a zero denominator.
+
 For [project rules](README.md#check-a-measured-quantity-against-project-rules), run `python -m pytest tests/unit/test_engineering_rules.py --no-cov`. Recheck the 1,120 ft² slab with the installed CLI. Verify the threshold, an excluded floor and a missing reviewer. Change the rule version or saved finding and confirm replay fails.
 
 For compliance profile changes, run the same labeled rooms, corridor and door in feet, inches and millimeters through CLI and HTTP. Check a paper-only detail, unknown units, a PDF-derived drawing and an opening on another floor.

@@ -20,7 +20,9 @@ Text = Annotated[str, StringConstraints(min_length=1, max_length=1024, pattern=r
 Number = Annotated[float, Field(strict=True, allow_inf_nan=False)]
 Index = Annotated[int, Field(strict=True, ge=0)]
 LengthUnit = Literal["mm", "cm", "m", "in", "ft", "yd"]
-Unit = Literal["mm", "cm", "m", "in", "ft", "yd", "mm2", "cm2", "m2", "in2", "ft2", "yd2", "count"]
+Unit = Literal[
+    "mm", "cm", "m", "in", "ft", "yd", "mm2", "cm2", "m2", "in2", "ft2", "yd2", "count", "ratio"
+]
 Row = tuple[Number, Number, Number, Number]
 
 
@@ -192,7 +194,7 @@ class CoordinationResult(_Record):
         for observation in self.evidence:
             if (
                 observation.transform
-                and self.unit != "count"
+                and self.unit not in ("count", "ratio")
                 and observation.transform.target_unit != self.unit.removesuffix("2")
             ):
                 raise ValueError("placement and result units disagree")

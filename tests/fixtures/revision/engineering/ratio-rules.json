@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "measurement_sha256": "6803e9a886e01d9d5a48d135557ba712838a070d75f3d9d419344ba0d9cf4698",
+  "level": "Ground",
+  "rules": [
+    {
+      "rule_id": "AREA-SHARE",
+      "version": "1",
+      "basis": "project",
+      "project_spec": "Fictional area schedule",
+      "section": "A.2",
+      "review_status": "reviewed",
+      "reviewer": "Example reviewer",
+      "applicable_levels": [
+        "Ground"
+      ],
+      "operation": "dxf.area_ratio",
+      "unit": "ratio",
+      "formula": "maximum",
+      "threshold": 0.25,
+      "tolerance": 0
+    }
+  ]
+}
