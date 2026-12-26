@@ -16,12 +16,15 @@ from ..core.price_book import PriceBook, PriceMap, read_json
 from ..core.priced_takeoff import PricingPolicy, price_takeoff
 from ..core.sheet_manifest import save_sidecar
 from ..core.takeoff_review import load_review, verified_source_drawings
+from .estimate_office import publish_office
 from .formatters import model_json
 from .takeoff_exports import open_quantity_packet
 
 
 def _run(args: argparse.Namespace) -> int:
     try:
+        if args.verify and (args.template or args.output):
+            raise ValueError("Verify the original estimate before creating a new JSON file")
         if args.template and any(
             v is not None
             for v in (args.book, args.mapping, args.as_of, args.waste_percent, args.markup_percent)
@@ -71,9 +74,13 @@ def _run(args: argparse.Namespace) -> int:
                         "Estimate differs from the reproduced quantities, rates or policy"
                     )
                 print(f"Verified {estimate.status} estimate.")
+            if args.workbook:
+                from .estimate_workbook import render_workbook
+
+                publish_office(estimate, args.workbook, ".xlsx", render_workbook)
             elif args.output:
                 save_sidecar(estimate, args.output)
-            else:
+            elif not args.verify:
                 print(model_json(estimate))
             if estimate.total is None:
                 count = estimate.unpriced_rows
@@ -84,7 +91,7 @@ def _run(args: argparse.Namespace) -> int:
                     f"{warnings} coverage warning{'s' if warnings != 1 else ''}.",
                     file=sys.stderr,
                 )
-            elif args.output or args.verify:
+            elif args.output or args.verify or args.workbook:
                 totals = estimate.total
                 print(
                     f"{estimate.currency} baseline {totals.baseline:.2f}, "
@@ -113,7 +120,8 @@ def add_price_takeoff_command(sub) -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--template", type=Path, help="Save a blank schedule-specific price map")
     mode.add_argument("--output", type=Path, help="Save a new JSON estimate")
-    mode.add_argument(
+    mode.add_argument("--workbook", type=Path, help="Save a new XLSX cost workbook")
+    parser.add_argument(
         "--verify", type=Path, help="Reproduce a delivered estimate with these inputs"
     )
     parser.set_defaults(handler=_run)
