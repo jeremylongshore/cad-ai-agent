@@ -25,6 +25,16 @@
 6. Commit with a subject describing the change and a body explaining the reason and verification.
 7. Run repo-sweep after completing the module. Open a PR against the intended base with the user-visible change, test evidence, limitations and Beads issue. [Agent workflow](AGENTS.md)
 
+## Verify a Python build
+
+Run `python -m build` and `python scripts/verify_dist.py dist` in a clean checkout.
+The verifier compares the packaged DXF, PDF and IFC examples with that checkout.
+Keep both `.gitignore` and `.hgignore` when copying or exporting the source.
+Hatchling searches parent directories for each missing file and can copy those
+rules into the source distribution. To check isolation, build a Git archive
+under a directory that ignores `*.dxf` and `*.pdf` and compare the resulting
+archives with the checkout build.
+
 ## Commit Message Convention
 
 Use conventional commits:

@@ -18,7 +18,9 @@ tests/fixtures/pdf_review/issued-area.json text eol=lf
 
 # Git
 .gitattributes export-ignore
-.gitignore export-ignore
+# Hatchling searches parent directories when these files are absent.
+.gitignore text eol=lf -export-ignore
+.hgignore text eol=lf -export-ignore
 
 # Use bd merge for beads JSONL files
 .beads/issues.jsonl merge=beads
