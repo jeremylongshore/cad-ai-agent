@@ -183,7 +183,7 @@ export default function PreviewPanel({
       setFocusedOpIndex(Math.max(index - 1, 0));
     } else if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
-      if (!loading && !e.repeat && onRevisionApproveOp) {
+      if (!loading && !savingDecision && !e.repeat && onRevisionApproveOp) {
         if (isOpApproved(op)) onRevisionApproveOp(op.op_id, 'reject');
         else if (!op.requires_force) onRevisionApproveOp(op.op_id, 'approve');
       }
@@ -650,19 +650,22 @@ export default function PreviewPanel({
                       </div>
                       <p className="revision-op-item__desc">{op.description}</p>
                       {op.requires_force && <p className="text-xs">Low match confidence. Refine the alignment or reject this change.</p>}
+                      {/* Keep keyboard focus while saving. Native disabled would blur the active button. */}
                       <div className="revision-op-item__actions">
                         <button
                           className={`btn btn--sm ${isApproved ? 'btn--primary' : 'btn--secondary'}`}
-                          onClick={(e) => { e.stopPropagation(); onRevisionApproveOp(op.op_id, 'approve'); }}
-                          disabled={loading || savingDecision || op.requires_force}
+                          onClick={(e) => { e.stopPropagation(); if (!savingDecision) onRevisionApproveOp(op.op_id, 'approve'); }}
+                          disabled={loading || op.requires_force}
+                          aria-disabled={savingDecision || undefined}
                           aria-pressed={isApproved}
                         >
                           {isApproved ? 'Approved' : 'Approve'}
                         </button>
                         <button
                           className={`btn btn--sm ${isRejected ? 'btn--danger' : 'btn--ghost'}`}
-                          onClick={(e) => { e.stopPropagation(); onRevisionApproveOp(op.op_id, 'reject'); }}
-                          disabled={loading || savingDecision}
+                          onClick={(e) => { e.stopPropagation(); if (!savingDecision) onRevisionApproveOp(op.op_id, 'reject'); }}
+                          disabled={loading}
+                          aria-disabled={savingDecision || undefined}
                           aria-pressed={isRejected}
                         >
                           {isRejected ? 'Rejected' : 'Reject'}
