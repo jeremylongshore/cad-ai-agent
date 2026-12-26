@@ -172,10 +172,37 @@ test('choose the published partial output and retain its successful edit', { tag
       0, 'LINE', 5, '111', 8, 'FIELD-LINES', 10, 50, 20, 60, 30, -3, 11, 64, 21, 60, 31, 10));
   await page.locator('.preview__tab').filter({ hasText: 'Compare' }).click();
   await page.locator('input#revision-upload').setInputFiles({ name: 'revision.dxf', mimeType: 'application/dxf', buffer: Buffer.from(revision) });
-  await page.getByRole('button', { name: 'Approve All', exact: true }).click({ timeout: 30000 });
+  // Auto-approved rows already enable Apply. Hold the new decision until
+  // the user would have had time to click with the previous review token.
+  const approveAll = page.getByRole('button', { name: 'Approve All', exact: true });
+  const apply = page.getByRole('button', { name: /Apply.*Approved Change/ });
+  const decision = page.waitForResponse(r => r.url().endsWith('/api/revision/approve'));
+  const requested = page.waitForRequest(r => r.url().endsWith('/api/revision/approve'));
+  let release;
+  const hold = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/revision/approve', async route => {
+    const response = await route.fetch();
+    await hold;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await expect(apply).toBeEnabled({ timeout: 30000 });
+  await approveAll.click();
+  await requested;
+  try {
+    await expect(apply).toBeDisabled();
+    await expect(approveAll).toBeDisabled();
+    await expect(page.getByRole('button', { name: 'Reject All', exact: true })).toBeDisabled();
+  } finally {
+    release();
+  }
+  const latest = await (await decision).json();
+  expect(latest.review_token).not.toBe((await requested).postDataJSON().review_token);
   const applied = page.waitForResponse(r => r.url().endsWith('/api/revision/apply'));
-  await page.getByRole('button', { name: /Apply.*Approved Change/ }).click();
-  const run = await (await applied).json();
+  await apply.click();
+  const response = await applied;
+  expect(response.request().postDataJSON().review_token).toBe(latest.review_token);
+  expect(response.ok()).toBeTruthy();
+  const run = await response.json();
   expect(run.apply_outcome).toBe('partial');
   await page.getByRole('button', { name: 'Info', exact: true }).click();
   await page.getByRole('button', { name: 'Revision table', exact: true }).click();

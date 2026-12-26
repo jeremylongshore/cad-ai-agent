@@ -62,6 +62,7 @@ export default function PreviewPanel({
   comparisonResult,
   loading,
   revisionOps,
+  savingDecision,
   revisionFile,
   alignmentResult,
   diffSummary,
@@ -585,18 +586,20 @@ export default function PreviewPanel({
                 <button
                   className="btn btn--sm btn--secondary"
                   onClick={() => onRevisionBulkApprove('approve')}
-                  disabled={loading || revisionOps.every(op => op.requires_force)}
+                  disabled={loading || savingDecision || revisionOps.every(op => op.requires_force)}
                 >
                   {revisionOps.some(op => op.requires_force) ? 'Approve eligible changes' : 'Approve All'}
                 </button>
                 <button
                   className="btn btn--sm btn--ghost"
                   onClick={() => onRevisionBulkApprove('reject')}
-                  disabled={loading}
+                  disabled={loading || savingDecision}
                 >
                   Reject All
                 </button>
               </div>
+
+              {savingDecision && <p role="status">Saving review decisions…</p>}
 
               {/* Status counts */}
               <div className="revision-apply__summary" aria-live="polite">
@@ -651,7 +654,7 @@ export default function PreviewPanel({
                         <button
                           className={`btn btn--sm ${isApproved ? 'btn--primary' : 'btn--secondary'}`}
                           onClick={(e) => { e.stopPropagation(); onRevisionApproveOp(op.op_id, 'approve'); }}
-                          disabled={loading || op.requires_force}
+                          disabled={loading || savingDecision || op.requires_force}
                           aria-pressed={isApproved}
                         >
                           {isApproved ? 'Approved' : 'Approve'}
@@ -659,7 +662,7 @@ export default function PreviewPanel({
                         <button
                           className={`btn btn--sm ${isRejected ? 'btn--danger' : 'btn--ghost'}`}
                           onClick={(e) => { e.stopPropagation(); onRevisionApproveOp(op.op_id, 'reject'); }}
-                          disabled={loading}
+                          disabled={loading || savingDecision}
                           aria-pressed={isRejected}
                         >
                           {isRejected ? 'Rejected' : 'Reject'}
@@ -683,7 +686,7 @@ export default function PreviewPanel({
                     <button
                       className="btn btn--primary btn--full"
                       onClick={onRevisionApply}
-                      disabled={loading || !canApply}
+                      disabled={loading || savingDecision || !canApply}
                       title={!loading && !canApply ? disabledTitle : undefined}
                       style={{ marginTop: 'var(--space-2)' }}
                     >

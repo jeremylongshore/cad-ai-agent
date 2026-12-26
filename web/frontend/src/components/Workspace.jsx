@@ -355,6 +355,7 @@ export default function Workspace({ user, onSignOut }) {
               comparisonResult={comparisonResult}
               loading={loading}
               revisionOps={session.revisionOps}
+              savingDecision={session.savingDecision}
               revisionFile={session.revisionFile}
               alignmentResult={session.alignmentResult}
               diffSummary={session.diffSummary}
