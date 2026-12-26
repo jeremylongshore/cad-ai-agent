@@ -5,13 +5,14 @@ import json
 import shutil
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import anyio
 import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from cad_dxf_agent.cli import mcp_server
+from cad_dxf_agent.cli import mcp_server, mcp_workspace
 from cad_dxf_agent.cli.mcp_contract import MAX_CACHED, PAGE, PROTOCOL, TOOLS
 from cad_dxf_agent.cli.mcp_workspace import MAX_BYTES, AccessError, Workspace
 
@@ -49,6 +50,29 @@ def test_workspace_rejects_escapes_links_and_oversized_sources(drawings):
     (drawings / "second.dxf").hardlink_to(src)
     with pytest.raises(AccessError):
         Workspace(drawings, [src.name])
+
+
+def test_windows_file_times_are_comparable_and_still_detect_changes(drawings, monkeypatch):
+    real = mcp_workspace.os
+    times = iter([20, 20, 20, 21])
+
+    def stat_view(info, change):
+        fields = ("st_mode", "st_nlink", "st_size", "st_dev", "st_ino", "st_mtime_ns")
+        return SimpleNamespace(
+            **{field: getattr(info, field) for field in fields},
+            st_birthtime_ns=10,
+            st_ctime_ns=change,
+        )
+
+    lstat = Path.lstat
+    monkeypatch.setattr(Path, "lstat", lambda path: stat_view(lstat(path), 10))
+    windows = SimpleNamespace(**vars(real))
+    windows.name = "nt"
+    windows.fstat = lambda fd: stat_view(real.fstat(fd), next(times))
+    monkeypatch.setattr(mcp_workspace, "os", windows)
+    ws = Workspace(drawings, ["issued.dxf"])
+    with pytest.raises(AccessError, match="changed during read"):
+        ws.recheck(list(ws.sources.values()))
 
 
 def test_worker_rejects_replacement_and_foreign_source_id(drawings):

@@ -1,6 +1,7 @@
 """IFC tools on a local host with zero, one or both optional native readers."""
 
 import json
+import os
 import shutil
 import sys
 import sysconfig
@@ -50,6 +51,8 @@ async def call(client, name, **args):
 async def test_mcp_ifc_backend_and_inventory(tmp_path, capsys):
     model = tmp_path / "plant.ifc"
     shutil.copyfile(FIXTURES / "plant-mm.ifc", model)
+    # An issued model can carry a modification date older than its local copy.
+    os.utime(model, (1700000000, 1700000000))
     async with host(tmp_path) as (client, ids):
         tools = (await client.list_tools()).tools
         assert all(t.annotations.readOnlyHint for t in tools)

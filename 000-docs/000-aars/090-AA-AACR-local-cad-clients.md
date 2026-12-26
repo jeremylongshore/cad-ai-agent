@@ -77,7 +77,12 @@ and an interrupted Node trial were repeated to completion. The cancellation
 trial was deliberate. The first Windows run on Python 3.11 and 3.12 reported
 a failed reader probe on a base installation. The drawing dependency expands
 the home path on import. The follow-up assigns the worker a private Windows
-profile and application directories. Track the rerun in cad-dxf-agent-0oj. The [PR checks](https://github.com/jeremylongshore/cad-ai-agent/pull/454/checks)
+profile and application directories. Both probes then passed. Windows 3.11
+completed the matrix, while 3.12 rejected four model pairs during startup.
+On Windows the path and file handle can report different meanings for ctime.
+The follow-up compares creation times across open and checks the handle's
+change time across the read. Track the rerun in cad-dxf-agent-0oj.
+The [PR checks](https://github.com/jeremylongshore/cad-ai-agent/pull/454/checks)
 record remote attempts separately. Aggregate runner seconds, cache hits,
 agent usage attributable to this epic and billed cost are unknown.
 
