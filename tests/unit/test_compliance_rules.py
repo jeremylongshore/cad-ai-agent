@@ -6,6 +6,7 @@ import pytest
 
 from cad_dxf_agent.models.cad_schema import (
     DrawingContext,
+    DrawingUnit,
     EntityRef,
     EntityType,
     LayerRule,
@@ -56,6 +57,7 @@ def _make_context(
     layer_rules = [LayerRule(name=n, color=1) for n in (layers or ["0"])]
     return DrawingContext(
         file_path="test.dxf",
+        drawing_unit=DrawingUnit.INCHES,
         entities=entities or [],
         layers=layer_rules,
     )
@@ -490,7 +492,7 @@ class TestHallwayWidthChecks:
     """Test corridor width compliance checks."""
 
     def test_narrow_hallway_violation(self):
-        from cad_dxf_agent.core.compliance_rules import _check_hallway_widths
+        from cad_dxf_agent.core.compliance_rules import check_compliance
 
         # Hallway that is 30 wide (below 44 minimum)
         hallway = _make_zone(
@@ -508,13 +510,15 @@ class TestHallwayWidthChecks:
         zones = _make_zones_result([hallway])
         thresholds = ComplianceThresholds(min_hallway_width=44.0)
 
-        findings = _check_hallway_widths(context, zones, None, thresholds)
+        profile = ComplianceProfile(name="native", description="", thresholds=thresholds)
+        report = check_compliance(context, profile, zones=zones)
+        findings = [f for f in report.findings if f.rule_id == "CORRIDOR-WIDTH-001"]
         violations = [f for f in findings if f.severity == ComplianceSeverity.VIOLATION]
         assert len(violations) == 1
         assert violations[0].measured_value == 30.0
 
     def test_wide_hallway_pass(self):
-        from cad_dxf_agent.core.compliance_rules import _check_hallway_widths
+        from cad_dxf_agent.core.compliance_rules import check_compliance
 
         hallway = _make_zone(
             zone_id="hall2",
@@ -531,19 +535,23 @@ class TestHallwayWidthChecks:
         zones = _make_zones_result([hallway])
         thresholds = ComplianceThresholds(min_hallway_width=44.0)
 
-        findings = _check_hallway_widths(context, zones, None, thresholds)
+        profile = ComplianceProfile(name="native", description="", thresholds=thresholds)
+        report = check_compliance(context, profile, zones=zones)
+        findings = [f for f in report.findings if f.rule_id == "CORRIDOR-WIDTH-001"]
         passes = [f for f in findings if f.severity == ComplianceSeverity.PASS]
         assert len(passes) == 1
 
     def test_non_hallway_zones_ignored(self):
-        from cad_dxf_agent.core.compliance_rules import _check_hallway_widths
+        from cad_dxf_agent.core.compliance_rules import check_compliance
 
         room = _make_zone(zone_id="r1", area=200.0, inferred_type="bedroom")
         context = _make_context()
         zones = _make_zones_result([room])
         thresholds = ComplianceThresholds()
 
-        findings = _check_hallway_widths(context, zones, None, thresholds)
+        profile = ComplianceProfile(name="native", description="", thresholds=thresholds)
+        report = check_compliance(context, profile, zones=zones)
+        findings = [f for f in report.findings if f.rule_id == "CORRIDOR-WIDTH-001"]
         assert len(findings) == 0
 
 
@@ -804,7 +812,7 @@ class TestDeadEndCorridorChecks:
     """Test dead-end corridor compliance checks."""
 
     def test_long_corridor_warning(self):
-        from cad_dxf_agent.core.compliance_rules import _check_dead_end_corridors
+        from cad_dxf_agent.core.compliance_rules import check_compliance
 
         # Corridor 300 units long (exceeds 240 default limit)
         hallway = _make_zone(
@@ -822,13 +830,15 @@ class TestDeadEndCorridorChecks:
         zones = _make_zones_result([hallway])
         thresholds = ComplianceThresholds(max_dead_end_corridor_length=240.0)
 
-        findings = _check_dead_end_corridors(context, zones, None, thresholds)
+        profile = ComplianceProfile(name="native", description="", thresholds=thresholds)
+        report = check_compliance(context, profile, zones=zones)
+        findings = [f for f in report.findings if f.rule_id == "CORRIDOR-LENGTH-001"]
         warnings = [f for f in findings if f.severity == ComplianceSeverity.WARNING]
         assert len(warnings) == 1
         assert warnings[0].measured_value == 300.0
 
     def test_short_corridor_no_warning(self):
-        from cad_dxf_agent.core.compliance_rules import _check_dead_end_corridors
+        from cad_dxf_agent.core.compliance_rules import check_compliance
 
         hallway = _make_zone(
             zone_id="hall2",
@@ -845,7 +855,9 @@ class TestDeadEndCorridorChecks:
         zones = _make_zones_result([hallway])
         thresholds = ComplianceThresholds(max_dead_end_corridor_length=240.0)
 
-        findings = _check_dead_end_corridors(context, zones, None, thresholds)
+        profile = ComplianceProfile(name="native", description="", thresholds=thresholds)
+        report = check_compliance(context, profile, zones=zones)
+        findings = [f for f in report.findings if f.rule_id == "CORRIDOR-LENGTH-001"]
         assert len(findings) == 0
 
 
@@ -1078,3 +1090,235 @@ class TestFullProfileChecks:
             if f.rule_id == "DOOR-WIDTH-001" and f.severity == ComplianceSeverity.VIOLATION
         ]
         assert len(door_violations) == 0
+
+
+@pytest.mark.parametrize(("units", "per_foot"), [(1, 12), (2, 1), (4, 304.8)])
+def test_profile_screens_equivalent_model_geometry(tmp_path, units, per_foot):
+    import ezdxf
+
+    from cad_dxf_agent.core.compliance_rules import check_compliance
+    from cad_dxf_agent.core.dxf_reader import load_dxf
+
+    doc = ezdxf.new(units=units)
+    model = doc.modelspace()
+    for x, width, height, label in [
+        (0, 10, 7, "OFFICE"),
+        (20, 5, 5, "OFFICE"),
+        (40, 30, 3, "CORRIDOR"),
+    ]:
+        model.add_lwpolyline(
+            [
+                (a * per_foot, b * per_foot)
+                for a, b in [(x, 0), (x + width, 0), (x + width, height), (x, height)]
+            ],
+            close=True,
+            dxfattribs={"layer": "A-WALL"},
+        )
+        model.add_text(
+            label, dxfattribs={"insert": ((x + width / 2) * per_foot, height * per_foot / 2)}
+        )
+    doc.blocks.new("DOOR")
+    other_floor = model.add_blockref("DOOR", (5 * per_foot, 3.5 * per_foot, 10 * per_foot))
+    other_floor.add_attrib("width", str(3 * per_foot))
+    paper = doc.layout().add_blockref("DOOR", (3, 0))
+    paper.add_attrib("width", "1")
+    path = tmp_path / "screen.dxf"
+    doc.saveas(path)
+    report = check_compliance(load_dxf(path), "ibc-2021")
+    assert report.zone_count == 3 and report.review_reason is None
+    assert all(paper.dxf.handle not in f.entity_handles for f in report.findings)
+    areas = sorted(
+        (f.measured_value, f.severity, f.unit)
+        for f in report.findings
+        if f.rule_id == "ROOM-AREA-001"
+    )
+    assert [a for a, _, _ in areas] == pytest.approx([3600, 10080])
+    assert [(s, u) for _, s, u in areas] == [("violation", "in²"), ("pass", "in²")]
+    [corridor] = [f for f in report.findings if f.rule_id == "CORRIDOR-WIDTH-001"]
+    assert corridor.measured_value == pytest.approx(36)
+    assert (corridor.severity, corridor.unit, corridor.required_value) == ("violation", "in", 44)
+    [door] = [f for f in report.findings if f.rule_id == "DOOR-WIDTH-001"]
+    assert door.measured_value == pytest.approx(36) and door.severity == "pass"
+    egress = [f for f in report.findings if f.rule_id == "EGRESS-001"]
+    assert len(egress) == 2 and all(f.severity == "warning" for f in egress)
+
+
+def test_physical_profile_requires_scale_but_native_profile_preserves_dimensions():
+    from cad_dxf_agent.core.compliance_rules import check_compliance
+
+    ctx = _make_context()
+    ctx.drawing_unit = DrawingUnit.UNITLESS
+    zones = _make_zones_result([_make_zone(area=100)])
+    unknown = check_compliance(ctx, "ibc-2021", zones=zones)
+    assert not unknown.passed and unknown.review_reason and not unknown.checks_run
+    ctx.drawing_unit = DrawingUnit.FEET
+    ctx.metadata["pdf_import_scope"] = "vector_page"
+    page = check_compliance(ctx, "ibc-2021", zones=zones)
+    assert not page.passed and "PDF" in page.review_reason and not page.checks_run
+    custom = ComplianceProfile(
+        name="native",
+        description="Custom native thresholds",
+        thresholds=ComplianceThresholds(min_habitable_room_area=50),
+        enabled_categories=[ComplianceCategory.ROOM_SIZE],
+    )
+    result = check_compliance(ctx, custom, zones=zones)
+    [area] = result.findings
+    assert result.passed and area.unit == "drawing_units²" and area.measured_value == 100
+
+
+def test_native_door_attributes_preserve_conflicts_for_physical_review(tmp_path):
+    import ezdxf
+
+    from cad_dxf_agent.core.compliance_rules import check_compliance
+    from cad_dxf_agent.core.dxf_reader import load_dxf
+
+    doc = ezdxf.new(units=1)
+    doc.blocks.new("DOOR")
+    for values in [("36", "30"), ("36 in",), ("NaN",), ()]:
+        door = doc.modelspace().add_blockref("DOOR", (0, 0), dxfattribs={"xscale": 42})
+        for value in values:
+            door.add_attrib("WIDTH", value)
+    path = tmp_path / "widths.dxf"
+    doc.saveas(path)
+    report = check_compliance(load_dxf(path), "ada")
+    assert not report.passed and report.review_reason
+    assert {f.entity_handles[0] for f in report.findings if f.rule_id == "DOOR-WIDTH-REVIEW"} == {
+        entity.dxf.handle for entity in doc.modelspace()
+    }
+    assert not any(f.rule_id == "DOOR-WIDTH-001" for f in report.findings)
+
+
+@pytest.mark.parametrize(("unit", "per_inch", "angle"), [(1, 1, 0), (2, 1 / 12, 45), (4, 25.4, 31)])
+@pytest.mark.parametrize("source", ["polyline", "walls", "mixed"])
+def test_rotated_corridor_measures_native_sides(tmp_path, unit, per_inch, angle, source):
+    import math
+
+    import ezdxf
+
+    from cad_dxf_agent.core.compliance_rules import check_compliance
+    from cad_dxf_agent.core.dxf_reader import load_dxf
+
+    doc = ezdxf.new(units=unit)
+    model = doc.modelspace()
+    t = math.radians(angle)
+    points = [
+        (
+            per_inch * (350 + x * math.cos(t) - y * math.sin(t)),
+            per_inch * (230 + x * math.sin(t) + y * math.cos(t)),
+        )
+        for x, y in [(0, 0), (126, 0), (252, 0), (252, 36), (0, 36)]
+    ]
+    attrs = {"layer": "A-WALL"}
+    if source == "polyline":
+        handles = [model.add_lwpolyline(points, close=True, dxfattribs=attrs).dxf.handle]
+    elif source == "mixed":
+        handles = [
+            model.add_lwpolyline(points[:3], dxfattribs=attrs).dxf.handle,
+            model.add_polyline2d(points[2:], dxfattribs=attrs).dxf.handle,
+            model.add_line(points[-1], points[0], dxfattribs=attrs).dxf.handle,
+        ]
+    else:
+        handles = [
+            model.add_line(a, b, dxfattribs=attrs).dxf.handle
+            for a, b in zip(points, points[1:] + points[:1], strict=True)
+        ]
+    path = tmp_path / "corridor.dxf"
+    doc.saveas(path)
+    report = check_compliance(load_dxf(path), "ibc-2021")
+    assert report.review_reason is None
+    width, length = [f for f in report.findings if f.rule_id.startswith("CORRIDOR")]
+    assert width.severity == "violation" and width.measured_value == pytest.approx(36)
+    assert length.severity == "warning" and length.measured_value == pytest.approx(252)
+    assert width.zone_id == length.zone_id
+    assert set(width.entity_handles) == set(length.entity_handles) == set(handles)
+
+
+@pytest.mark.parametrize("outline", ["hole", "notch", "cut_corner", "crossed", "taper"])
+def test_unresolved_outline_marks_partial_report_for_review(outline):
+    from cad_dxf_agent.core.compliance_rules import check_compliance
+
+    coords = {
+        "hole": [(0, 0), (260, 0), (260, 48), (0, 48)],
+        "notch": [
+            (0, 0),
+            (260, 0),
+            (260, 48),
+            (100, 48),
+            (100, 20),
+            (99.999, 20),
+            (99.999, 48),
+            (0, 48),
+        ],
+        "cut_corner": [(0, 0), (260, 0), (260, 45), (257, 48), (0, 48)],
+        "crossed": [(0, 0), (260, 48), (260, 0), (0, 48)],
+        "taper": [(0, 0), (260, 0), (260, 30), (0, 48)],
+    }[outline]
+    zone = _make_zone(inferred_type="corridor", boundary=[Point2D(x=x, y=y) for x, y in coords])
+    if outline == "hole":
+        zone.holes = [[Point2D(x=x, y=y) for x, y in [(20, 10), (40, 10), (40, 25), (20, 25)]]]
+    neighbor = _make_zone(zone_id="office", inferred_type="office", area=14400)
+    report = check_compliance(
+        _make_context(), "ibc-2021", zones=_make_zones_result([zone, neighbor])
+    )
+    [review] = [f for f in report.findings if f.rule_id.startswith("CORRIDOR")]
+    assert review.rule_id == "CORRIDOR-SHAPE-REVIEW" and review.measured_value is None
+    assert review.zone_id == zone.zone_id and review.entity_handles == zone.source_handles
+    assert report.review_reason and not report.passed
+    assert any(f.rule_id == "ROOM-AREA-001" and f.severity == "pass" for f in report.findings)
+
+
+@pytest.mark.parametrize(
+    ("gap", "width", "severity"),
+    [(0, 43.998, "violation"), (0, 44, "pass"), (0.001, 44, "warning")],
+)
+@pytest.mark.parametrize("open_path", [False, True])
+def test_wall_grid_cannot_change_threshold_decision(tmp_path, gap, width, severity, open_path):
+    import ezdxf
+
+    from cad_dxf_agent.core.compliance_rules import check_compliance
+    from cad_dxf_agent.core.dxf_reader import load_dxf
+
+    doc = ezdxf.new(units=1)
+    model = doc.modelspace()
+    for a, b in [
+        ((gap, 0), (180, 0)),
+        ((180, 0), (180, width)),
+        ((180, width), (0, width)),
+        ((0, width), (0, 0)),
+    ]:
+        if open_path:
+            model.add_lwpolyline([a, b], dxfattribs={"layer": "A-WALL"})
+        else:
+            model.add_line(a, b, dxfattribs={"layer": "A-WALL"})
+    model.add_text("CORRIDOR", dxfattribs={"insert": (50, 25)})
+    path = tmp_path / "wall-loop.dxf"
+    doc.saveas(path)
+    report = check_compliance(load_dxf(path), "ibc-2021")
+    [finding] = [f for f in report.findings if f.rule_id.startswith("CORRIDOR")]
+    assert finding.severity == severity
+    if gap:
+        assert finding.measured_value is None and report.review_reason and not report.passed
+    else:
+        assert finding.measured_value == pytest.approx(width)
+        assert report.review_reason is None
+
+
+@pytest.mark.parametrize(("width", "severity"), [(44.0, "pass"), (43.998, "violation")])
+def test_threshold_at_survey_origin_survives_rotation(width, severity):
+    import math
+
+    from cad_dxf_agent.core.compliance_rules import check_compliance
+
+    for degrees in range(0, 90, 3):
+        angle = math.radians(degrees)
+        boundary = [
+            Point2D(
+                x=10_000_000 + x * math.cos(angle) - y * math.sin(angle),
+                y=-10_000_000 + x * math.sin(angle) + y * math.cos(angle),
+            )
+            for x, y in [(0, 0), (240, 0), (240, width), (0, width)]
+        ]
+        zone = _make_zone(inferred_type="corridor", boundary=boundary)
+        report = check_compliance(_make_context(), "ibc-2021", zones=_make_zones_result([zone]))
+        [finding] = [f for f in report.findings if f.rule_id.startswith("CORRIDOR")]
+        assert finding.severity == severity and finding.measured_value == pytest.approx(width)

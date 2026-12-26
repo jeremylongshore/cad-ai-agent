@@ -331,7 +331,7 @@ Firestore: sessions/{session_id}
 
 | Stage | Budget | Source | Retryable? |
 |-------|--------|--------|-----------|
-| **Planner (LLM call)** | 60s wall-clock | `CAD_PLANNER_TIMEOUT` setting | No — timeout is terminal for that attempt |
+| **Planner (model job)** | 60s across queueing, model calls, validation and retry delays | `CAD_PLANNER_TIMEOUT` setting | Expiry ends the job |
 | **Validation-retry loop** | 60s per re-call | Same timeout applies per LLM re-call | Yes — up to `planner_max_validation_retries` (default 2) |
 | **Error-retry loop** | 60s per attempt + exponential backoff | `CAD_PLANNER_MAX_RETRIES` (default 2) | Yes — with `retry_delay * 2^(attempt-1)` backoff |
 | **DXF load** | No explicit timeout | Bounded by file size (~2s for large drawings) | No |

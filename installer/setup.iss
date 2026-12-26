@@ -6,7 +6,7 @@
 
 #define AppName "CAD DXF Agent"
 #ifndef AppVersion
-  #define AppVersion "0.1.0"
+  #define AppVersion "1.0.0"
 #endif
 #define AppPublisher "Intent Solutions"
 #define AppURL "https://github.com/jeremylongshore/cad-ai-agent"
@@ -23,6 +23,7 @@ AppUpdatesURL={#AppURL}
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 AllowNoIcons=yes
+ChangesAssociations=yes
 LicenseFile=..\LICENSE
 OutputDir=..\dist
 OutputBaseFilename=cad-dxf-agent-setup-{#AppVersion}

@@ -16,7 +16,7 @@
 
 set -euo pipefail
 
-REPO_ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$(dirname "$0")/../.."
 VIOLATIONS=0
 
 red()    { printf '\033[0;31m%s\033[0m\n' "$1"; }
@@ -27,9 +27,7 @@ header() { printf '\n=== %s ===\n' "$1"; }
 # Reads from stdin, prints unapproved hits to stdout.
 filter_approved() {
     while IFS= read -r line; do
-        local file_path
-        file_path=$(echo "$line" | cut -d: -f1)
-        local relative="${file_path#"$REPO_ROOT"/}"
+        local relative="${line%%:*}"
         local is_approved=0
         for approved in "${APPROVED_MUTATION_FILES[@]}"; do
             if [[ "$relative" == "$approved" ]]; then
@@ -49,7 +47,7 @@ filter_approved() {
 header "Check 1: No forbidden framework imports"
 
 FORBIDDEN_FRAMEWORKS="langchain|crewai|autogen|llamaindex|llama_index"
-if grep -rn --include='*.py' -E "^(import |from )(${FORBIDDEN_FRAMEWORKS})" "$REPO_ROOT/src/"; then
+if grep -rn --include='*.py' -E "^(import |from )(${FORBIDDEN_FRAMEWORKS})" "src/"; then
     red "FAIL: Forbidden framework imports found in src/."
     red "      This project uses Vertex AI / ADK only — no langchain, crewai, autogen, or llamaindex."
     VIOLATIONS=$((VIOLATIONS + 1))
@@ -78,7 +76,7 @@ APPROVED_MUTATION_FILES=(
 DXF_MUTATION_FOUND=0
 
 # 2a. Check for msp.add_* calls (entity creation)
-HITS=$(grep -rn --include='*.py' -E 'msp\.add_' "$REPO_ROOT/src/" | filter_approved || true)
+HITS=$(grep -rn --include='*.py' -E 'msp\.add_' "src/" | filter_approved || true)
 if [[ -n "$HITS" ]]; then
     red "FAIL: DXF entity creation (msp.add_*) found outside approved modules:"
     echo "$HITS"
@@ -86,7 +84,7 @@ if [[ -n "$HITS" ]]; then
 fi
 
 # 2b. Check for .saveas() calls (file saving)
-HITS=$(grep -rn --include='*.py' -E '\.saveas\(' "$REPO_ROOT/src/" | filter_approved || true)
+HITS=$(grep -rn --include='*.py' -E '\.saveas\(' "src/" | filter_approved || true)
 if [[ -n "$HITS" ]]; then
     red "FAIL: DXF save operations found outside approved modules:"
     echo "$HITS"
@@ -95,7 +93,7 @@ fi
 
 # 2c. Check for entity.dxf.X = ... (attribute mutation via assignment)
 #     Filter out comparison operators (==, !=) which are reads, not writes.
-HITS=$(grep -rn --include='*.py' -E 'entity\.dxf\.\w+\s*=[^=]' "$REPO_ROOT/src/" | filter_approved || true)
+HITS=$(grep -rn --include='*.py' -E 'entity\.dxf\.\w+\s*=[^=]' "src/" | filter_approved || true)
 if [[ -n "$HITS" ]]; then
     red "FAIL: DXF entity attribute mutation found outside approved modules:"
     echo "$HITS"
@@ -119,19 +117,19 @@ PROTECTED_LAYERS_RE='TITLE.*TITLEBLOCK.*SEAL.*REVISION'
 DUAL_ENFORCEMENT_OK=1
 
 # Check validators.py has protected layer reference
-if ! grep -q 'protected_layers' "$REPO_ROOT/src/cad_dxf_agent/core/validators.py"; then
+if ! grep -q 'protected_layers' "src/cad_dxf_agent/core/validators.py"; then
     red "FAIL: src/cad_dxf_agent/core/validators.py does not enforce protected layers."
     DUAL_ENFORCEMENT_OK=0
 fi
 
 # Check tool_executor.py has protected layer reference
-if ! grep -q 'protected' "$REPO_ROOT/src/cad_dxf_agent/llm/tool_executor.py"; then
+if ! grep -q 'protected' "src/cad_dxf_agent/llm/tool_executor.py"; then
     red "FAIL: src/cad_dxf_agent/llm/tool_executor.py does not enforce protected layers."
     DUAL_ENFORCEMENT_OK=0
 fi
 
 # Verify the canonical list exists in config_schema.py (source of truth)
-if ! grep -qE "$PROTECTED_LAYERS_RE" "$REPO_ROOT/src/cad_dxf_agent/models/config_schema.py"; then
+if ! grep -qE "$PROTECTED_LAYERS_RE" "src/cad_dxf_agent/models/config_schema.py"; then
     red "FAIL: Canonical protected layer list (TITLE, TITLEBLOCK, SEAL, REVISION) missing from config_schema.py."
     DUAL_ENFORCEMENT_OK=0
 fi
@@ -150,7 +148,7 @@ fi
 header "Check 4: No .env files committed"
 
 # Check for tracked .env files (excluding .env.example which is expected)
-TRACKED_ENV=$(cd "$REPO_ROOT" && git ls-files '*.env' '.env*' 'web/.env*' | grep -v '\.env\.example$' || true)
+TRACKED_ENV=$(git ls-files '*.env' '.env*' 'web/.env*' | grep -v '\.env\.example$' || true)
 if [[ -n "$TRACKED_ENV" ]]; then
     red "FAIL: .env files are tracked by git:"
     echo "$TRACKED_ENV"
@@ -165,7 +163,7 @@ fi
 # --------------------------------------------------------------------------
 header "Check 5: No google.adk imports outside approved module"
 
-ADK_IMPORT_HITS=$(grep -rn --include='*.py' -E '^(import |from )google\.adk' "$REPO_ROOT/src/" | grep -v 'src/cad_dxf_agent/adk/' || true)
+ADK_IMPORT_HITS=$(grep -rn --include='*.py' -E '^(import |from )google\.adk' "src/" | grep -v 'src/cad_dxf_agent/adk/' || true)
 if [[ -n "$ADK_IMPORT_HITS" ]]; then
     red "FAIL: google.adk imports found outside src/cad_dxf_agent/adk/:"
     echo "$ADK_IMPORT_HITS"
@@ -180,7 +178,7 @@ fi
 # --------------------------------------------------------------------------
 header "Check 6: Gateway (web/backend/main.py) does not import google.adk"
 
-if grep -qn -E '^(import |from )google\.adk' "$REPO_ROOT/web/backend/main.py" 2>/dev/null; then
+if grep -qn -E '^(import |from )google\.adk' "web/backend/main.py" 2>/dev/null; then
     red "FAIL: web/backend/main.py imports google.adk."
     red "      The gateway must be a pure proxy — no ADK dependency."
     VIOLATIONS=$((VIOLATIONS + 1))

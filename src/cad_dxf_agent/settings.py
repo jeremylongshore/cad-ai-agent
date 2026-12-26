@@ -45,7 +45,6 @@ class Settings:
         self.log_level: str = os.getenv("CAD_LOG_LEVEL", "INFO")
 
         # Conversion (V2)
-        self.oda_path: str | None = os.getenv("CAD_ODA_PATH")  # auto-detected if None
         self.target_dxf_version: str = os.getenv("CAD_TARGET_DXF_VERSION", "R2010")
 
         # Vision pipeline (render DXF → PNG → Gemini vision → text description)
@@ -68,6 +67,11 @@ class Settings:
         self.llm_top_p: float | None = float(v) if (v := os.getenv("CAD_LLM_TOP_P")) else None
         self.llm_top_k: int | None = int(v) if (v := os.getenv("CAD_LLM_TOP_K")) else None
         self.llm_max_output_tokens: int = int(os.getenv("CAD_LLM_MAX_OUTPUT_TOKENS", "4096"))
+
+        limit = os.getenv("CAD_LLM_JOB_OUTPUT_TOKENS")
+        self.llm_job_output_tokens: int | None = int(limit) if limit else None
+        if self.llm_job_output_tokens is not None and self.llm_job_output_tokens < 0:
+            raise ValueError("CAD_LLM_JOB_OUTPUT_TOKENS must be nonnegative")
 
         # Cloud / GCP (generic — e.g. OTel gcp-trace exporter; optional for BYO providers)
         self.gcp_project: str | None = os.getenv("CAD_GCP_PROJECT")

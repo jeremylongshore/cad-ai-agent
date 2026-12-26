@@ -46,6 +46,21 @@ class EditOperation(BaseModel):
     )
     params: dict[str, Any] = Field(default_factory=dict)
 
+    @property
+    def creation_layer(self) -> str | None:
+        """Return the layer the writer uses for a newly created entity."""
+        if self.op_type == OpType.ADD_BLOCK:
+            return self.target_layer or "0"
+        if self.op_type in (
+            OpType.ADD_LINE,
+            OpType.ADD_POLYLINE,
+            OpType.ADD_CIRCLE,
+            OpType.ADD_ARC,
+            OpType.ADD_TEXT,
+        ):
+            return self.params.get("layer") or self.target_layer or "0"
+        return None
+
     # move_entity params: dx, dy
     # edit_text params: new_text
     # delete_entity params: (none)
@@ -73,6 +88,7 @@ class ChangeSet(BaseModel):
         default=None,
         description="Optional message from the LLM (e.g. explanation when no ops are returned)",
     )
+    clarification_required: bool = Field(default=False, exclude=True)
     planner_trace: Any = Field(default=None, exclude=True)
 
     @property
@@ -86,4 +102,5 @@ class AppliedChange(BaseModel):
     operation: EditOperation
     success: bool = True
     entity_handle: str | None = None
+    entity_space: str | None = None
     description: str = ""

@@ -1,0 +1,3 @@
+-r requirements.txt
+# The loopback contract client is independent of the SDK transport.
+httpx>=0.27,<1

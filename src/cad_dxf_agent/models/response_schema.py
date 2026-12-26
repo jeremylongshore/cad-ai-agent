@@ -15,6 +15,8 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from .trace_schema import PlannerTokenUsage
+
 
 class TaskFamily(StrEnum):
     """Intent categories for the Drawing Intelligence Platform.
@@ -92,6 +94,7 @@ class AuditMetadata(BaseModel):
     total_request_time_ms: float | None = None
     router_source: str | None = None
     router_confidence: float | None = None
+    token_usage: PlannerTokenUsage | None = None
 
 
 class PlatformRequest(BaseModel):

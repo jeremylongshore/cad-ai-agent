@@ -10,13 +10,16 @@ import ezdxf
 
 from ...models.comparison_schema import ComparisonConfig, ComparisonResult, MatchSummary
 from ...otel import get_tracer
-from ..units import conversion_factor, inches_to_drawing_units, read_drawing_unit
+from ..comparison_sources import ComparisonSourceChangedError, source_hashes
+from ..save_as import staged_artifacts
+from ..units import conversion_factor, drawing_unit_from_document, inches_to_drawing_units
 from .alignment import align_drawings, apply_alignment
+from .block_definitions import identify_block_families, prepare_block_changes
 from .canonical import QuantizationConfig, assign_stable_ids, sort_changes, sort_snapshots
 from .changelog import ChangeLog, generate_changelog, generate_summary
 from .classifier import classify_changes
 from .diff_overlay import write_diff_overlay
-from .geometry import detect_titleblock_region, extract_snapshots, scale_snapshots
+from .geometry import detect_titleblock_region, extract_snapshots
 from .matcher import match_entities
 
 logger = logging.getLogger(__name__)
@@ -41,7 +44,7 @@ class ComparisonEngine:
 
         engine = ComparisonEngine()
         result = engine.compare("master.dxf", "revision.dxf")
-        outputs = engine.generate_outputs("master.dxf", result, output_dir)
+        outputs = engine.generate_outputs("master.dxf", "revision.dxf", result, output_dir)
     """
 
     def compare(
@@ -69,8 +72,11 @@ class ComparisonEngine:
 
             profile_warnings: list[str] = []
 
-            master_unit = read_drawing_unit(master_path)
-            revision_unit = read_drawing_unit(revision_path)
+            source_sha256 = source_hashes(master_path, revision_path)
+            master_doc = ezdxf.readfile(master_path)
+            revision_doc = ezdxf.readfile(revision_path)
+            master_unit = drawing_unit_from_document(master_doc)
+            revision_unit = drawing_unit_from_document(revision_doc)
             unit_scale = conversion_factor(revision_unit, master_unit)
 
             if master_unit.value == 0 and revision_unit.value == 0:
@@ -97,7 +103,7 @@ class ComparisonEngine:
             # Auto-detect titleblock region once from master, apply to both
             if config.profile and not config.profile.exclude_regions:
                 logger.info("Extracting raw master snapshots for titleblock detection")
-                raw_master = extract_snapshots(master_path)
+                raw_master = extract_snapshots(master_path, _document=master_doc)
                 detected = detect_titleblock_region(raw_master)
                 if detected is not None:
                     logger.info("Auto-detected titleblock region: %s", detected)
@@ -111,14 +117,22 @@ class ComparisonEngine:
 
             logger.info("Extracting geometry from master: %s", Path(master_path).name)
             master_snaps = extract_snapshots(
-                master_path, config, _profile_warnings=profile_warnings, _source="master"
+                master_path,
+                config,
+                _profile_warnings=profile_warnings,
+                _source="master",
+                _document=master_doc,
             )
 
             logger.info("Extracting geometry from revision: %s", Path(revision_path).name)
             revision_snaps = extract_snapshots(
-                revision_path, config, _profile_warnings=profile_warnings, _source="revision"
+                revision_path,
+                config,
+                _profile_warnings=profile_warnings,
+                _source="revision",
+                _document=revision_doc,
+                unit_scale=unit_scale,
             )
-            revision_snaps = scale_snapshots(revision_snaps, unit_scale)
 
             # Canonical model: assign stable IDs and sort deterministically
             if config.use_canonical:
@@ -134,7 +148,9 @@ class ComparisonEngine:
             if config.alignment.enabled:
                 span.set_attribute("cad.compare.alignment", True)
                 logger.info("Running alignment ladder")
-                alignment_result = align_drawings(master_snaps, revision_snaps, config.alignment)
+                alignment_result = align_drawings(
+                    master_snaps, revision_snaps, config.alignment, revision_point_scale=unit_scale
+                )
                 span.set_attribute("cad.align.method", alignment_result.method.value)
                 span.set_attribute("cad.align.confidence", alignment_result.confidence)
 
@@ -156,6 +172,8 @@ class ComparisonEngine:
                 len(master_snaps),
                 len(revision_snaps),
             )
+            identify_block_families(master_doc, master_snaps)
+            identify_block_families(revision_doc, revision_snaps)
             match_result = match_entities(master_snaps, revision_snaps, config)
 
             # Log match statistics with confidence
@@ -172,6 +190,9 @@ class ComparisonEngine:
                 len(match_result.revision_only),
             )
             classified = classify_changes(match_result, config)
+            prepare_block_changes(
+                classified, master_doc, revision_doc, unit_scale, profile_warnings
+            )
 
             # Build match summary
             method_dist: dict[str, int] = {}
@@ -192,6 +213,7 @@ class ComparisonEngine:
                 final_changes = sort_changes(final_changes)
 
             result = ComparisonResult(
+                source_sha256=source_sha256,
                 changes=final_changes,
                 summary=classified.summary,
                 config=classified.config,
@@ -204,6 +226,7 @@ class ComparisonEngine:
 
             span.set_attribute("cad.compare.total_changes", result.total_changes)
 
+            source_hashes(master_path, revision_path, source_sha256)
             return result
 
     def generate_outputs(
@@ -226,31 +249,30 @@ class ComparisonEngine:
         """
         with tracer.start_as_current_span("cad.compare.engine.generate_outputs") as span:
             output_dir = Path(output_dir)
-            output_dir.mkdir(parents=True, exist_ok=True)
-
-            # Generate change log
             changelog = generate_changelog(result)
+            with staged_artifacts(output_dir, Path(master_path), Path(revision_path)) as staging:
+                (staging / "changelog.json").write_text(changelog.to_json(), encoding="utf-8")
+                (staging / "changelog.txt").write_text(changelog.to_text(), encoding="utf-8")
 
-            # Write change log files
-            changelog_json_path = output_dir / "changelog.json"
-            changelog_json_path.write_text(changelog.to_json(), encoding="utf-8")
-
-            changelog_text_path = output_dir / "changelog.txt"
-            changelog_text_path.write_text(changelog.to_text(), encoding="utf-8")
-
-            # Generate diff overlay DXF
-            overlay_target = output_dir / "diff_overlay.dxf"
-            diff_overlay_path: Path | None = overlay_target
-            overlay_generated = False
-            try:
-                write_diff_overlay(master_path, result, overlay_target)
-                overlay_generated = True
-            except Exception as e:
-                span.record_exception(e)
-                logger.error("Failed to generate diff overlay", exc_info=True)
                 diff_overlay_path = None
+                try:
+                    write_diff_overlay(
+                        master_path,
+                        result,
+                        staging / "diff_overlay.dxf",
+                        revision_path=revision_path,
+                    )
+                    diff_overlay_path = output_dir / "diff_overlay.dxf"
+                except ComparisonSourceChangedError:
+                    raise
+                except Exception as e:
+                    span.record_exception(e)
+                    logger.error("Failed to generate diff overlay", exc_info=True)
 
-            span.set_attribute("cad.compare.overlay_generated", overlay_generated)
+                if result.source_sha256 is not None:
+                    source_hashes(master_path, revision_path, result.source_sha256)
+
+            span.set_attribute("cad.compare.overlay_generated", diff_overlay_path is not None)
             span.set_attribute("cad.compare.changelog_entries", len(changelog.entries))
 
             return ComparisonOutputs(

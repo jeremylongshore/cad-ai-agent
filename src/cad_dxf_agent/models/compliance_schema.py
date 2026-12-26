@@ -8,6 +8,7 @@ rules engine for deterministic code checking.
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -51,10 +52,7 @@ class ComplianceFinding(BaseModel):
 class ComplianceThresholds(BaseModel):
     """Configurable thresholds for a compliance profile.
 
-    Values are in drawing units. The caller is responsible for
-    converting real-world dimensions to match the drawing scale.
-    Default values use common architectural scales where
-    1 drawing unit = 1 inch.
+    Values use the profile's threshold unit for lengths and its square for areas.
     """
 
     min_door_width: float = 36.0
@@ -73,6 +71,7 @@ class ComplianceProfile(BaseModel):
 
     name: str
     description: str
+    threshold_unit: Literal["in", "drawing_units"] = "drawing_units"
     thresholds: ComplianceThresholds = Field(
         default_factory=ComplianceThresholds,
     )
@@ -85,6 +84,7 @@ class ComplianceReport(BaseModel):
     """Aggregate result of compliance checking against a profile."""
 
     profile_name: str
+    review_reason: str | None = None
     findings: list[ComplianceFinding] = Field(default_factory=list)
     checks_run: list[str] = Field(default_factory=list)
     violation_count: int = 0
@@ -96,7 +96,7 @@ class ComplianceReport(BaseModel):
     @property
     def passed(self) -> bool:
         """True if no violations were found."""
-        return self.violation_count == 0
+        return self.review_reason is None and self.violation_count == 0
 
     @property
     def score(self) -> int:
@@ -111,6 +111,7 @@ class ComplianceReport(BaseModel):
 
 ADA_PROFILE = ComplianceProfile(
     name="ada",
+    threshold_unit="in",
     description="ADA accessibility compliance checks",
     thresholds=ComplianceThresholds(
         min_door_width=36.0,
@@ -125,6 +126,7 @@ ADA_PROFILE = ComplianceProfile(
 
 IBC_PROFILE = ComplianceProfile(
     name="ibc-2021",
+    threshold_unit="in",
     description="IBC 2021 building code compliance checks",
     thresholds=ComplianceThresholds(),
     enabled_categories=list(ComplianceCategory),
@@ -132,6 +134,7 @@ IBC_PROFILE = ComplianceProfile(
 
 RESIDENTIAL_PROFILE = ComplianceProfile(
     name="residential",
+    threshold_unit="in",
     description="Residential building code compliance (IRC-based)",
     thresholds=ComplianceThresholds(
         min_door_width=32.0,

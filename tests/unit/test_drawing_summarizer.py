@@ -9,6 +9,7 @@ from cad_dxf_agent.core.drawing_summarizer import (
 from cad_dxf_agent.llm.stage_handlers.summarize_handler import SummarizeHandler
 from cad_dxf_agent.models.cad_schema import (
     DrawingContext,
+    DrawingUnit,
     EntityRef,
     EntityType,
     LayerRule,
@@ -332,3 +333,30 @@ class TestSummarizeHandler:
         assert result["room_count"] == 1
         assert len(result["rooms"]) == 1
         assert result["rooms"][0]["name"] == "Bedroom"
+
+
+def test_room_areas_keep_their_coordinate_space():
+    context = _make_context()
+    context.drawing_unit = DrawingUnit.FEET
+    model = _make_zone(area=12.5)
+    summary = summarize_drawing(context, zones=_make_zones_result([model]))
+    assert summary.area_unit == "square feet"
+    assert "12.5 square feet" in summary.plain_description
+
+    paper = model.model_copy(update={"space": "Sheet 1"})
+    mixed = summarize_drawing(context, zones=_make_zones_result([model, paper]))
+    assert mixed.total_area is None and mixed.area_unit is None
+    assert mixed.rooms[1].area_unit == "square layout units"
+    assert any("multiple layouts" in warning for warning in mixed.zone_warnings)
+
+    context.metadata["pdf_import_scope"] = "page 1"
+    assert (
+        summarize_drawing(context, zones=_make_zones_result([model])).area_unit
+        == "square page units"
+    )
+    context.metadata.clear()
+    context.drawing_unit = DrawingUnit.UNITLESS
+    assert (
+        summarize_drawing(context, zones=_make_zones_result([model])).area_unit
+        == "square drawing units"
+    )

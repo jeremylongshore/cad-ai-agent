@@ -127,7 +127,7 @@ def score_insert(
     notes: list[str] = []
 
     # Block name match (== handles None==None correctly)
-    if master.block_name == revision.block_name:
+    if master.matching_block_name == revision.matching_block_name:
         features["block_name"] = _BLOCK_NAME_WEIGHT
         score += _BLOCK_NAME_WEIGHT
         notes.append("same block name")
@@ -323,7 +323,7 @@ def _get_signature(
         snap.points,
         config,
         text_content=snap.text_content,
-        block_name=snap.block_name,
+        block_name=snap.matching_block_name,
         attributes=snap.attributes,
     )
 

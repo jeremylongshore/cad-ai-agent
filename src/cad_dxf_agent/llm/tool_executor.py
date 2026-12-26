@@ -32,7 +32,7 @@ class ToolExecutor:
     ) -> None:
         self._context = context
         self._index = context.index
-        self._protected = [p.upper() for p in (protected_layers or [])]
+        self._protected = [p.upper() for p in context.get_protected_layers(protected_layers or [])]
         self._operations: list[EditOperation] = []
 
     @property
@@ -241,8 +241,8 @@ class ToolExecutor:
         layer = args.get("layer")
         space = args.get("space", "Model")
 
-        if layer and layer.upper() in self._protected:
-            return {"error": f"Cannot insert block on protected layer: {layer}"}
+        if (layer or "0").upper() in self._protected:
+            return {"error": f"Cannot insert block on protected layer: {layer or '0'}"}
 
         op = EditOperation(
             op_type=OpType.ADD_BLOCK,
@@ -374,8 +374,8 @@ class ToolExecutor:
 
     def _add_line(self, args: dict[str, Any]) -> dict[str, Any]:
         layer = args.get("layer")
-        if layer and layer.upper() in self._protected:
-            return {"error": f"Cannot create entity on protected layer: {layer}"}
+        if (layer or "0").upper() in self._protected:
+            return {"error": f"Cannot create entity on protected layer: {layer or '0'}"}
 
         # Accept both Point2D objects and flat coordinates for backward compat
         start = args.get("start") or {"x": args.get("start_x", 0), "y": args.get("start_y", 0)}
@@ -396,8 +396,8 @@ class ToolExecutor:
 
     def _add_polyline(self, args: dict[str, Any]) -> dict[str, Any]:
         layer = args.get("layer")
-        if layer and layer.upper() in self._protected:
-            return {"error": f"Cannot create entity on protected layer: {layer}"}
+        if (layer or "0").upper() in self._protected:
+            return {"error": f"Cannot create entity on protected layer: {layer or '0'}"}
 
         points = args["points"]
         closed = args.get("closed", False)
@@ -421,8 +421,8 @@ class ToolExecutor:
 
     def _add_circle(self, args: dict[str, Any]) -> dict[str, Any]:
         layer = args.get("layer")
-        if layer and layer.upper() in self._protected:
-            return {"error": f"Cannot create entity on protected layer: {layer}"}
+        if (layer or "0").upper() in self._protected:
+            return {"error": f"Cannot create entity on protected layer: {layer or '0'}"}
 
         # Accept both Point2D object and flat coordinates
         center = args.get("center") or {"x": args.get("center_x", 0), "y": args.get("center_y", 0)}
@@ -442,8 +442,8 @@ class ToolExecutor:
 
     def _add_arc(self, args: dict[str, Any]) -> dict[str, Any]:
         layer = args.get("layer")
-        if layer and layer.upper() in self._protected:
-            return {"error": f"Cannot create entity on protected layer: {layer}"}
+        if (layer or "0").upper() in self._protected:
+            return {"error": f"Cannot create entity on protected layer: {layer or '0'}"}
 
         # Accept both Point2D object and flat coordinates
         center = args.get("center") or {"x": args.get("center_x", 0), "y": args.get("center_y", 0)}
@@ -469,8 +469,8 @@ class ToolExecutor:
 
     def _add_text(self, args: dict[str, Any]) -> dict[str, Any]:
         layer = args.get("layer")
-        if layer and layer.upper() in self._protected:
-            return {"error": f"Cannot create entity on protected layer: {layer}"}
+        if (layer or "0").upper() in self._protected:
+            return {"error": f"Cannot create entity on protected layer: {layer or '0'}"}
 
         text_type = args.get("text_type", "TEXT")
 

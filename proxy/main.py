@@ -1,33 +1,20 @@
-"""Cloud Run Gemini proxy — shields desktop users from GCP credentials.
-
-Desktop app sends requests with a license key. Proxy validates the key,
-forwards the request to Vertex AI, and streams the response back. Users
-never need GCP credentials or a billing account.
-
-Routes:
-    POST /v1/generate   — Forward a generate request to Gemini
-    GET  /health        — Health check
-"""
+"""Optional Cloud Run service for license-authenticated Gemini generation."""
 
 from __future__ import annotations
 
+import base64
 import logging
 import os
 import time
 from collections import defaultdict
 from typing import Any
 
-import vertexai
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from google import genai
+from google.genai import types
 from pydantic import BaseModel, Field
-from vertexai.generative_models import (
-    Content,
-    FunctionDeclaration,
-    GenerativeModel,
-    Part,
-    Tool,
-)
+from starlette.concurrency import run_in_threadpool
 
 logger = logging.getLogger(__name__)
 
@@ -46,9 +33,6 @@ DEFAULT_MODEL = os.getenv("CAD_GEMINI_MODEL", "gemini-2.5-flash")
 
 # Rate limiting (per-key, in-memory — good enough for MVP)
 MAX_REQUESTS_PER_MINUTE = int(os.getenv("CAD_RATE_LIMIT_RPM", "30"))
-
-# Initialize Vertex AI once at startup
-vertexai.init(project=GCP_PROJECT, location=GCP_LOCATION)
 
 app = FastAPI(title="CAD DXF Agent Proxy", version="1.0.0")
 
@@ -128,92 +112,119 @@ async def generate(body: GenerateRequest, request: Request):
     _validate_license(request)
 
     try:
-        model_name = body.model or DEFAULT_MODEL
-
-        # Rebuild tools if provided
-        gemini_tools = None
-        if body.tools:
-            declarations = []
-            for tool_group in body.tools:
-                for fd in tool_group.get("function_declarations", []):
-                    declarations.append(
-                        FunctionDeclaration(
-                            name=fd["name"],
-                            description=fd.get("description", ""),
-                            parameters=fd.get("parameters", {}),
-                        )
-                    )
-            if declarations:
-                gemini_tools = [Tool(function_declarations=declarations)]
-
-        model = GenerativeModel(
-            model_name,
-            system_instruction=body.system_instruction,
-            tools=gemini_tools,
-        )
-
-        # Convert contents to Gemini format
-        gemini_contents = []
-        for msg in body.contents:
-            role = msg.get("role", "user")
-            parts_raw = msg.get("parts", [])
-            parts = []
-            for p in parts_raw:
-                if isinstance(p, str):
-                    parts.append(Part.from_text(p))
-                elif isinstance(p, dict) and "text" in p:
-                    parts.append(Part.from_text(p["text"]))
-                elif isinstance(p, dict) and "function_call" in p:
-                    fc = p["function_call"]
-                    parts.append(Part.from_dict({"function_call": fc}))
-                elif isinstance(p, dict) and "function_response" in p:
-                    fr = p["function_response"]
-                    parts.append(
-                        Part.from_function_response(
-                            name=fr["name"],
-                            response=fr["response"],
-                        )
-                    )
-            gemini_contents.append(Content(role=role, parts=parts))
-
-        response = model.generate_content(
-            gemini_contents,
-            generation_config=body.generation_config,
-        )
-
-        # Serialize response
-        result = _serialize_response(response)
-        return JSONResponse(content=result)
-
+        return JSONResponse(content=await run_in_threadpool(_generate, body))
     except Exception as e:
-        logger.error("Gemini proxy error: %s", e, exc_info=True)
-        raise HTTPException(status_code=502, detail=f"Upstream error: {e}") from e
+        logger.error("Gemini generation failed (%s)", type(e).__name__)
+        raise HTTPException(status_code=502, detail="Upstream generation failed") from e
 
 
-def _serialize_response(response) -> dict[str, Any]:
-    """Convert Gemini response to JSON-serializable dict."""
-    candidates = []
-    for candidate in response.candidates:
-        parts = []
-        for part in candidate.content.parts:
-            if hasattr(part, "function_call") and part.function_call:
-                fc = part.function_call
-                parts.append(
-                    {
-                        "function_call": {
-                            "name": fc.name,
-                            "args": dict(fc.args) if fc.args else {},
-                        }
-                    }
-                )
-            elif hasattr(part, "text") and part.text:
-                parts.append({"text": part.text})
-        candidates.append(
-            {
-                "content": {
-                    "role": candidate.content.role,
-                    "parts": parts,
-                }
-            }
+# The old wire contract accepts Vertex GenerationConfig fields. The new SDK
+# also has client-side settings on its config object, including HTTP routing.
+_GENERATION_FIELDS = {
+    "temperature",
+    "top_p",
+    "top_k",
+    "candidate_count",
+    "max_output_tokens",
+    "stop_sequences",
+    "response_logprobs",
+    "logprobs",
+    "presence_penalty",
+    "frequency_penalty",
+    "seed",
+    "response_mime_type",
+    "response_schema",
+    "response_json_schema",
+    "routing_config",
+    "audio_timestamp",
+    "response_modalities",
+    "media_resolution",
+    "speech_config",
+    "thinking_config",
+    "model_config",
+    "image_config",
+}
+
+
+def _generate(body: GenerateRequest) -> dict[str, Any]:
+    config = dict(body.generation_config or {})
+    if config.keys() - _GENERATION_FIELDS:
+        raise ValueError("Unsupported generation_config field")
+    if "model_config" in config:
+        config["model_selection_config"] = config.pop("model_config")
+    declarations = [
+        types.FunctionDeclaration(
+            name=fd["name"],
+            description=fd.get("description", ""),
+            parameters=fd.get("parameters", {}),
         )
+        for group in body.tools or []
+        for fd in group.get("function_declarations", [])
+    ]
+    options = types.GenerateContentConfig(
+        **config,
+        system_instruction=body.system_instruction,
+        tools=[types.Tool(function_declarations=declarations)] if declarations else None,
+        automatic_function_calling=types.AutomaticFunctionCallingConfig(disable=True),
+        automatic_continuation=False,
+    )
+    contents = []
+    for msg in body.contents:
+        parts = []
+        for part in msg.get("parts", []):
+            if isinstance(part, str):
+                parts.append(types.Part(text=part))
+            elif isinstance(part, dict):
+                fields = {
+                    key: part[key]
+                    for key in (
+                        "text",
+                        "function_call",
+                        "function_response",
+                        "thought_signature",
+                        "thought",
+                    )
+                    if key in part
+                }
+                if fields:
+                    parts.append(types.Part.model_validate(fields))
+        contents.append(types.Content(role=msg.get("role", "user"), parts=parts))
+
+    with genai.Client(
+        enterprise=True,
+        project=GCP_PROJECT or None,
+        location=GCP_LOCATION,
+        http_options=types.HttpOptions(api_version="v1"),
+    ) as client:
+        response = client.models.generate_content(
+            model=body.model or DEFAULT_MODEL, contents=contents, config=options
+        )
+    return _serialize_response(response)
+
+
+def _serialize_response(response: types.GenerateContentResponse) -> dict[str, Any]:
+    """Preserve the proxy's candidate, text and function-call wire format."""
+    candidates = []
+    for candidate in response.candidates or []:
+        content = candidate.content or types.Content()
+        parts = []
+        for part in content.parts or []:
+            result = {}
+            if part.function_call:
+                fc = part.function_call
+                call = {"name": fc.name, "args": fc.args or {}}
+                if fc.id is not None:
+                    call["id"] = fc.id
+                result["function_call"] = call
+            elif part.text is not None:
+                result["text"] = part.text
+            if part.thought_signature is not None:
+                result["thought_signature"] = base64.b64encode(part.thought_signature).decode(
+                    "ascii"
+                )
+            if part.thought is not None:
+                result["thought"] = part.thought
+            if result:
+                parts.append(result)
+        candidates.append({"content": {"role": content.role or "", "parts": parts}})
     return {"candidates": candidates}

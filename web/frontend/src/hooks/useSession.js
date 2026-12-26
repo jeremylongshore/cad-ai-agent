@@ -1,12 +1,13 @@
 import { useState, useCallback, useRef } from 'react';
 import {
-  uploadFile, v2Prompt, applyChanges, downloadFile, getRenderBlob, getDxfBlob,
-  clearHistory, compareFiles, revisionUpload, revisionAlign, revisionDiff,
+  uploadFile, openOfficeExample, v2Prompt, applyChanges, downloadFile, getRenderBlob, getDxfBlob,
+  clearHistory, getEditHistory, restoreEdit, compareFiles, revisionUpload, revisionAlign, revisionDiff,
   revisionApprove, revisionApply, revisionDownloadBlob,
   v2Preview, v2Approve, v2Apply,
 } from '../lib/api';
 
 
+const LIBRARY_SAVE_WARNING = 'Library save failed. Download the current DXF before closing this session.';
 const NO_CHANGES_MESSAGE = "I couldn't plan any changes. Try being more specific about which element to edit.";
 
 /** Create a message object with a unique ID and timestamp */
@@ -30,9 +31,9 @@ export function useSession() {
   const [previewUrls, setPreviewUrls] = useState({ original: null, edited: null });
   const [dxfUrls, setDxfUrls] = useState({ original: null, edited: null, comparison: null });
   const [comparisonResult, setComparisonResult] = useState(null);
+  const applyReview = useRef(null);
   const [revisionOps, setRevisionOps] = useState(null);
   const [revisionApplyResult, setRevisionApplyResult] = useState(null);
-  const [bundleReady, setBundleReady] = useState(false);
   const [loading, setLoading] = useState(false);
   const [loadingStartTime, setLoadingStartTime] = useState(null);
   const [error, setError] = useState(null);
@@ -54,41 +55,67 @@ export function useSession() {
   const [diffSummary, setDiffSummary] = useState(null);
   const [wizardStep, setWizardStep] = useState(1);
 
-  // Track last user prompt for retry
-  const lastPromptRef = useRef(null);
-
   const clearError = useCallback(() => setError(null), []);
 
-  const upload = useCallback(async (file) => {
+  const [history, setHistory] = useState(null);
+  const refreshEdited = useCallback(async (id, fileInfo) => {
+    if (fileInfo) setFileInfo(fileInfo);
+    const [render, dxf, timeline] = await Promise.allSettled([
+      getRenderBlob(id, 'edited'), getDxfBlob(id, 'edited'), getEditHistory(id),
+    ]);
+    for (const [result, setter] of [[render, setPreviewUrls], [dxf, setDxfUrls]]) {
+      const edited = result.status === 'fulfilled' ? URL.createObjectURL(result.value) : null;
+      setter(prev => {
+        revokeIfBlob(prev.edited);
+        return { ...prev, edited };
+      });
+    }
+    setHistory(timeline.status === 'fulfilled' ? timeline.value : null);
+    if (render.status === 'rejected' && dxf.status === 'rejected') {
+      setMessages(prev => [...prev, msg('system', 'Preview unavailable. Download the current DXF to view it.')]);
+    }
+  }, []);
+
+  const loadDrawing = useCallback(async (data) => {
+    const [render, dxf] = await Promise.allSettled([
+      getRenderBlob(data.session_id, 'original'),
+      getDxfBlob(data.session_id, 'original'),
+    ]);
+    const replaceUrls = (result, setter) => {
+      const original = result.status === 'fulfilled' ? URL.createObjectURL(result.value) : null;
+      setter((previous) => {
+        Object.values(previous).forEach(revokeIfBlob);
+        return { original, edited: null, comparison: null };
+      });
+    };
+    replaceUrls(render, setPreviewUrls);
+    replaceUrls(dxf, setDxfUrls);
+    setHistory(null);
+    setRevisionApplyResult(null);
+    setRevisionFile(null);
+    applyReview.current = null;
+    setRevisionOps(null);
+    setComparisonResult(null);
+    setAlignmentResult(null);
+    setDiffSummary(null);
+    setWizardStep(1);
+    if (data.has_edited) await refreshEdited(data.session_id);
+    setSessionId(data.session_id);
+    setFileInfo({ ...data.file_info, page_classifications: data.page_classifications || data.file_info.page_classifications || null });
+  }, [refreshEdited]);
+
+  const openTemporaryDrawing = useCallback(async (startSession, hint = '') => {
     setLoading(true);
     setLoadingStartTime(Date.now());
     setError(null);
     try {
-      const data = await uploadFile(file);
-      setSessionId(data.session_id);
-      setFileInfo({ ...data.file_info, page_classifications: data.page_classifications || null });
-      // Fetch PNG render and DXF blob in parallel
-      const [renderResult, dxfResult] = await Promise.allSettled([
-        getRenderBlob(data.session_id, 'original'),
-        getDxfBlob(data.session_id, 'original'),
-      ]);
-      if (renderResult.status === 'fulfilled') {
-        setPreviewUrls((prev) => {
-          revokeIfBlob(prev.original);
-          return { ...prev, original: URL.createObjectURL(renderResult.value) };
-        });
-      } else {
-        console.warn('[cad] Original render fetch failed:', renderResult.reason?.message);
-      }
-      if (dxfResult.status === 'fulfilled') {
-        setDxfUrls((prev) => {
-          revokeIfBlob(prev.original);
-          return { ...prev, original: URL.createObjectURL(dxfResult.value) };
-        });
-      } else {
-        console.warn('[cad] Original DXF fetch failed:', dxfResult.reason?.message);
-      }
-      setMessages([msg('system', `Loaded ${file.name} (${data.file_info.entity_count} entities, ${data.file_info.layer_count} layers)`)]);
+      const data = await startSession();
+      await loadDrawing(data);
+      setDocumentId(null);
+      localStorage.removeItem('intentcad_active_document_id');
+      const loaded = `Loaded ${data.file_info.filename} (${data.file_info.entity_count} entities, ${data.file_info.layer_count} layers)`;
+      const review = data.page_classifications?.some((page) => page.review?.length);
+      setMessages([msg('system', review ? `${loaded}. Review PDF import limits in Info.` : loaded + hint)]);
       setOperations([]);
       setSelectedOps([]);
       setValidation(null);
@@ -98,7 +125,12 @@ export function useSession() {
       setLoading(false);
       setLoadingStartTime(null);
     }
-  }, []);
+  }, [loadDrawing]);
+
+  const upload = useCallback((file) => openTemporaryDrawing(() => uploadFile(file)), [openTemporaryDrawing]);
+  const openExample = useCallback(() => openTemporaryDrawing(
+    openOfficeExample, '. Try “Summarize this drawing” to see what the plan contains.',
+  ), [openTemporaryDrawing]);
 
   const sendPrompt = useCallback(async (prompt, selectedRegions = null) => {
     if (!sessionId) return;
@@ -106,8 +138,13 @@ export function useSession() {
     setLoading(true);
     setLoadingStartTime(startTime);
     setError(null);
-    lastPromptRef.current = prompt;
-    setMessages((prev) => [...prev, msg('user', prompt)]);
+    setEditPreview(null);
+    setEditApplyResult(null);
+    setCurrentPlanId(null);
+    setEditApproval(null);
+    setOperations([]);
+    setSelectedOps([]);
+    setMessages((prev) => [...prev, msg('user', prompt, { selectedRegions })]);
 
     try {
       // Build client metadata from precision controls if set (EPIC-CAD-14)
@@ -172,7 +209,7 @@ export function useSession() {
           aiText += `\n\nSummary: ${data.summary}`;
         }
       }
-      setMessages((prev) => [...prev, msg('ai', aiText, { elapsed })]);
+      setMessages((prev) => [...prev, msg('ai', aiText, { elapsed, tokenUsage: data.audit?.token_usage })]);
 
       // Surface validation blockers as error messages (C2)
       if (val && val.blockers && val.blockers.length > 0) {
@@ -203,27 +240,17 @@ export function useSession() {
   }, [sessionId, precisionControls]);
 
   const retryLastAi = useCallback((messageId) => {
-    // Remove the AI message (and any validation messages after it) then re-send
-    if (!lastPromptRef.current) return;
-    const prompt = lastPromptRef.current;
-
-    setMessages((prev) => {
-      // Find the message to retry and remove it + everything after it
-      const idx = prev.findIndex((m) => m.id === messageId);
-      if (idx === -1) return prev;
-      // Also remove the user message right before it
-      const userIdx = idx - 1;
-      if (userIdx >= 0 && prev[userIdx].role === 'user') {
-        return prev.slice(0, userIdx);
-      }
-      return prev.slice(0, idx);
-    });
-
-    // Re-send after state update
-    setTimeout(() => sendPrompt(prompt), 0);
-  }, [sendPrompt]);
+    const index = messages.findIndex(message => message.id === messageId);
+    const request = messages[index - 1];
+    if (loading || request?.role !== 'user') return;
+    setMessages(messages.slice(0, index - 1));
+    sendPrompt(request.text, request.selectedRegions);
+  }, [loading, messages, sendPrompt]);
 
   const toggleOp = useCallback((index) => {
+    setEditPreview(null);
+    setEditApproval(null);
+    setCurrentPlanId(null);
     setSelectedOps((prev) =>
       prev.includes(index) ? prev.filter((i) => i !== index) : [...prev, index]
     );
@@ -237,6 +264,8 @@ export function useSession() {
     setError(null);
     try {
       const data = await applyChanges(sessionId, selectedOps);
+      if (data.library_warning) setError(data.library_warning);
+      else if (data.library_saved === false) setError(LIBRARY_SAVE_WARNING);
 
       // Build detailed post-apply summary from results array (H1)
       let summaryText = data.message || 'Changes applied.';
@@ -254,41 +283,50 @@ export function useSession() {
       setMessages((prev) => [...prev, msg('system', summaryText)]);
 
       // Fetch PNG render and DXF blob in parallel
-      const [renderRes, dxfRes] = await Promise.allSettled([
-        getRenderBlob(sessionId, 'edited'),
-        getDxfBlob(sessionId, 'edited'),
-      ]);
-      if (renderRes.status === 'fulfilled') {
-        setPreviewUrls((prev) => {
-          revokeIfBlob(prev.edited);
-          return { ...prev, edited: URL.createObjectURL(renderRes.value) };
-        });
-      } else {
-        console.warn('[cad] Edited render fetch failed:', renderRes.reason?.message);
-        setMessages((prev) => [...prev,
-          msg('system', 'Preview not available — download the edited DXF to view.'),
-        ]);
-      }
-      if (dxfRes.status === 'fulfilled') {
-        setDxfUrls((prev) => {
-          revokeIfBlob(prev.edited);
-          return { ...prev, edited: URL.createObjectURL(dxfRes.value) };
-        });
-      }
+      setOperations([]);
+      setSelectedOps([]);
+      await refreshEdited(sessionId, data.file_info);
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
       setLoadingStartTime(null);
     }
-  }, [sessionId, selectedOps, operations]);
+  }, [sessionId, selectedOps, operations, refreshEdited]);
 
-  const download = useCallback(async () => {
+  const moveInHistory = useCallback(async (direction) => {
     if (!sessionId) return;
     setLoading(true);
     setError(null);
     try {
-      await downloadFile(sessionId);
+      const state = await restoreEdit(sessionId, direction);
+      if (state.library_warning) setError(state.library_warning);
+      else if (state.library_saved === false) setError(LIBRARY_SAVE_WARNING);
+      if (state.undone || state.redone) {
+        setEditPreview(null);
+        setEditApproval(null);
+        setEditApplyResult(null);
+        setCurrentPlanId(null);
+        setOperations([]);
+        setSelectedOps([]);
+        setValidation(null);
+        await refreshEdited(sessionId, state.file_info);
+      }
+      setHistory(state);
+      setMessages(prev => [...prev, msg('system', state.message)]);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [sessionId, refreshEdited]);
+
+  const download = useCallback(async (format = 'dxf') => {
+    if (!sessionId) return;
+    setLoading(true);
+    setError(null);
+    try {
+      await downloadFile(sessionId, format);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -307,7 +345,6 @@ export function useSession() {
     setOperations([]);
     setSelectedOps([]);
     setValidation(null);
-    lastPromptRef.current = null;
   }, [sessionId]);
 
   const compareRevision = useCallback(async (file, profile = null) => {
@@ -317,6 +354,7 @@ export function useSession() {
     setError(null);
     try {
       const data = await compareFiles(sessionId, file, profile);
+      setRevisionApplyResult(null);
       setComparisonResult(data);
       setMessages((prev) => [...prev,
         msg('system', `Comparison complete: ${data.total_changes} change(s) found — ${data.summary.added || 0} added, ${data.summary.removed || 0} removed, ${data.summary.modified || 0} modified, ${data.summary.moved || 0} moved.`),
@@ -344,14 +382,46 @@ export function useSession() {
 
   // --- Revision pipeline handlers (wizard flow) ---
 
+  const loadRevisionForPicking = useCallback(async () => {
+    if (!sessionId) return false;
+    setLoading(true);
+    setError(null);
+    try {
+      const blob = await getDxfBlob(sessionId, 'revision');
+      const revision = URL.createObjectURL(blob);
+      setDxfUrls(prev => {
+        revokeIfBlob(prev.revision);
+        return { ...prev, revision };
+      });
+      return true;
+    } catch (err) {
+      setError(err.message);
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  }, [sessionId]);
+
   const handleRevisionUpload = useCallback(async (file, profile = null) => {
     if (!sessionId) return;
     setLoading(true);
     setLoadingStartTime(Date.now());
     setError(null);
-    setRevisionFile(file.name);
     try {
       await revisionUpload(sessionId, file);
+      setRevisionFile(file.name);
+      setRevisionApplyResult(null);
+      applyReview.current = null;
+      setRevisionOps(null);
+      setComparisonResult(null);
+      setAlignmentResult(null);
+      setDiffSummary(null);
+      setWizardStep(1);
+      setDxfUrls(prev => {
+        revokeIfBlob(prev.revision);
+        revokeIfBlob(prev.comparison);
+        return { ...prev, revision: null, comparison: null };
+      });
       setMessages((prev) => [...prev,
         msg('system', `Revision file uploaded: ${file.name}`),
       ]);
@@ -367,6 +437,7 @@ export function useSession() {
       // Auto-run diff with profile
       const diffData = await revisionDiff(sessionId, profile);
       setComparisonResult(diffData);
+      applyReview.current = { sessionId, token: diffData.review_token, comparison: diffData.review_token, key: null };
       setRevisionOps(diffData.ops || []);
       setDiffSummary(diffData.diff_summary || null);
       setWizardStep(3);
@@ -405,83 +476,109 @@ export function useSession() {
     }
   }, [sessionId]);
 
-  const handleRevisionApproveOp = useCallback(async (opId, action) => {
-    if (!sessionId) return;
+  const submitRevisionDecisions = useCallback(async (approvals) => {
+    const review = applyReview.current;
+    if (!approvals.length || !review || review.sessionId !== sessionId) return;
     setError(null);
+    let data;
     try {
-      const data = await revisionApprove(sessionId, [{ op_id: opId, action }]);
-      // Update local ops state
-      setRevisionOps((prev) =>
-        prev.map((op) => {
-          const updated = data.ops.find((d) => d.op_id === op.op_id);
-          return updated ? { ...op, status: updated.status } : op;
-        })
-      );
+      data = await revisionApprove(sessionId, approvals, review.token);
     } catch (err) {
-      setError(err.message);
+      if (applyReview.current !== review) return;
+      if (!Object.hasOwn(err, 'currentReview')) {
+        setError(err.status ? err.message : `Decision response unavailable. Repeat the same decision to recover it. ${err.message}`);
+        return;
+      }
+      data = err.currentReview;
+      if (!data || data.comparison_token !== review.comparison) {
+        applyReview.current = null;
+        setRevisionOps(null);
+        setRevisionApplyResult(null);
+        setComparisonResult(null);
+        setAlignmentResult(null);
+        setRevisionFile(null);
+        setDiffSummary(null);
+        setWizardStep(1);
+        setDxfUrls(prev => {
+          revokeIfBlob(prev.revision);
+          revokeIfBlob(prev.comparison);
+          return { ...prev, revision: null, comparison: null };
+        });
+        setError('The comparison was replaced. Upload the intended revision to start a new review.');
+        return;
+      }
+      setError('The review changed. Current decisions are shown. Check them before continuing.');
     }
+    if (applyReview.current !== review) return;
+    applyReview.current = { ...review, token: data.review_token, key: null };
+    setRevisionApplyResult(null);
+    const statuses = new Map(data.ops.map(op => [op.op_id, op.status]));
+    setRevisionOps(prev => prev.map(op => ({ ...op, status: statuses.get(op.op_id) })));
   }, [sessionId]);
 
-  const handleRevisionBulkApprove = useCallback(async (action) => {
-    if (!sessionId || !revisionOps) return;
-    setError(null);
-    try {
-      const approvals = revisionOps
-        .filter((op) => {
-          if (action === 'approve') return op.status !== 'approved';
-          if (action === 'reject') return op.status !== 'rejected';
-          return false;
-        })
-        .map((op) => ({ op_id: op.op_id, action }));
-      if (approvals.length === 0) return;
-      const data = await revisionApprove(sessionId, approvals);
-      setRevisionOps((prev) =>
-        prev.map((op) => {
-          const updated = data.ops.find((d) => d.op_id === op.op_id);
-          return updated ? { ...op, status: updated.status } : op;
-        })
-      );
-    } catch (err) {
-      setError(err.message);
-    }
-  }, [sessionId, revisionOps]);
+  const handleRevisionApproveOp = useCallback((opId, action) =>
+    submitRevisionDecisions([{ op_id: opId, action }]), [submitRevisionDecisions]);
+
+  const handleRevisionBulkApprove = useCallback((action) => {
+    if (!revisionOps) return;
+    const approvals = revisionOps.filter(op => action === 'approve'
+      ? !op.requires_force && op.status !== 'approved' && op.status !== 'force_approved'
+      : op.status !== 'rejected'
+    ).map(op => ({ op_id: op.op_id, action }));
+    return submitRevisionDecisions(approvals);
+  }, [revisionOps, submitRevisionDecisions]);
 
   const handleRevisionApply = useCallback(async () => {
-    if (!sessionId) return;
+    const review = applyReview.current;
+    if (!review || review.sessionId !== sessionId) return;
+    review.key ??= crypto.randomUUID();
     setLoading(true);
     setError(null);
     try {
-      const data = await revisionApply(sessionId);
+      const data = await revisionApply(sessionId, review.token, review.key);
+      if (applyReview.current !== review) return;
+      review.key = null;
       setRevisionApplyResult(data);
-      setBundleReady(true);
       const failMsg = data.failure_count > 0 ? ` (${data.failure_count} failed)` : '';
       setMessages((prev) => [...prev,
-        msg('system', `Applied ${data.success_count} revision change(s) successfully${failMsg}.`),
+        msg('system', `Revision run ${data.run_id}: ${data.success_count} applied${failMsg}.`),
       ]);
     } catch (err) {
-      setError(err.message);
-      setMessages((prev) => [...prev, msg('error', `Apply failed: ${err.message}`)]);
+      if (applyReview.current !== review) return;
+      if (err.status === 409) review.key = null;
+      const message = !err.status && review.token
+        ? `Apply response unavailable. Click Apply again to recover this run. ${err.message}`
+        : err.message;
+      setError(message);
+      setMessages((prev) => [...prev, msg('error', message)]);
     } finally {
       setLoading(false);
     }
   }, [sessionId]);
 
   const handleRealign = useCallback(async (controlPointStrings) => {
-    if (!sessionId) return;
+    if (!sessionId) return false;
     setLoading(true);
     setError(null);
     try {
       const alignData = await revisionAlign(sessionId, controlPointStrings);
+      setRevisionApplyResult(null);
+      applyReview.current = null;
+      setRevisionOps(null);
+      setComparisonResult(null);
+      setWizardStep(2);
       setAlignmentResult(alignData);
       setMessages((prev) => [...prev,
-        msg('system', `Re-aligned with ${controlPointStrings.length} control point(s): ${alignData.method} (${(alignData.confidence * 100).toFixed(0)}% confidence)`),
+        msg('system', `Re-aligned with ${alignData.diagnostics.match_count} distinct control point(s): ${alignData.method} (${(alignData.confidence * 100).toFixed(0)}% confidence)`),
       ]);
 
       // Re-run diff with new alignment
       const diffData = await revisionDiff(sessionId);
       setComparisonResult(diffData);
+      applyReview.current = { sessionId, token: diffData.review_token, comparison: diffData.review_token, key: null };
       setRevisionOps(diffData.ops || []);
       setDiffSummary(diffData.diff_summary || null);
+      setWizardStep(3);
 
       // Re-fetch comparison DXF
       try {
@@ -493,22 +590,24 @@ export function useSession() {
       } catch (dxfErr) {
         console.warn('[cad] Comparison DXF re-fetch failed:', dxfErr.message);
       }
+      return true;
     } catch (err) {
       setError(err.message);
       setMessages((prev) => [...prev, msg('error', `Re-alignment failed: ${err.message}`)]);
+      return false;
     } finally {
       setLoading(false);
     }
   }, [sessionId]);
 
   const handleBundleDownload = useCallback(async () => {
-    if (!sessionId) return;
+    if (!sessionId || !revisionApplyResult) return;
     try {
-      const blob = await revisionDownloadBlob(sessionId);
+      const blob = await revisionDownloadBlob(sessionId, revisionApplyResult.run_id);
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
-      a.download = 'revision_bundle.zip';
+      a.download = `revision-${revisionApplyResult.run_id}.zip`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -516,7 +615,7 @@ export function useSession() {
     } catch (err) {
       setError(err.message);
     }
-  }, [sessionId]);
+  }, [sessionId, revisionApplyResult]);
 
   // --- Structured edit plan preview/approve/apply (EPIC-CAD-08) ---
 
@@ -525,7 +624,7 @@ export function useSession() {
     setLoading(true);
     setError(null);
     try {
-      const data = await v2Preview(sessionId);
+      const data = await v2Preview(sessionId, selectedOps);
       setEditPreview(data);
       if (data.data?.plan_id) setCurrentPlanId(data.data.plan_id);
       setMessages((prev) => [...prev, msg('system', `Preview ready: ${data.data?.total_actions || 0} action(s)`)]);
@@ -534,7 +633,7 @@ export function useSession() {
     } finally {
       setLoading(false);
     }
-  }, [sessionId]);
+  }, [sessionId, selectedOps]);
 
   const approvePlan = useCallback(async (approved, notes = '') => {
     if (!sessionId || !currentPlanId) return;
@@ -542,6 +641,10 @@ export function useSession() {
     try {
       const data = await v2Approve(sessionId, currentPlanId, approved, notes);
       setEditApproval(data);
+      if (!approved) {
+        setEditPreview(null);
+        setCurrentPlanId(null);
+      }
       setMessages((prev) => [...prev, msg('system', approved ? 'Plan approved.' : 'Plan rejected.')]);
     } catch (err) {
       setError(err.message);
@@ -557,42 +660,34 @@ export function useSession() {
       setEditApproval({ approved: true, plan_id: currentPlanId });
       setMessages((prev) => [...prev, msg('system', 'Plan approved.')]);
 
-      const data = await v2Apply(sessionId);
+      const data = await v2Apply(sessionId, currentPlanId);
       setEditApplyResult(data);
       const status = data.data?.status || 'unknown';
       const successCount = data.data?.success_count || 0;
       const failCount = data.data?.failure_count || 0;
       setMessages((prev) => [...prev, msg('system', `Apply ${status}: ${successCount} succeeded, ${failCount} failed`)]);
 
-      const [renderRes, dxfRes] = await Promise.allSettled([
-        getRenderBlob(sessionId, 'edited'),
-        getDxfBlob(sessionId, 'edited'),
-      ]);
-      if (renderRes.status === 'fulfilled') {
-        setPreviewUrls((prev) => {
-          revokeIfBlob(prev.edited);
-          return { ...prev, edited: URL.createObjectURL(renderRes.value) };
-        });
+      if (status !== 'success') {
+        setError(data.message);
+        return;
       }
-      if (dxfRes.status === 'fulfilled') {
-        setDxfUrls((prev) => {
-          revokeIfBlob(prev.edited);
-          return { ...prev, edited: URL.createObjectURL(dxfRes.value) };
-        });
-      }
+
+      setOperations([]);
+      setSelectedOps([]);
+      await refreshEdited(sessionId, data.data?.file_info);
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, [sessionId, currentPlanId]);
+  }, [sessionId, currentPlanId, refreshEdited]);
 
   const applyPlan = useCallback(async () => {
-    if (!sessionId) return;
+    if (!sessionId || !currentPlanId) return;
     setLoading(true);
     setError(null);
     try {
-      const data = await v2Apply(sessionId);
+      const data = await v2Apply(sessionId, currentPlanId);
       setEditApplyResult(data);
       const status = data.data?.status || 'unknown';
       const successCount = data.data?.success_count || 0;
@@ -600,28 +695,20 @@ export function useSession() {
       setMessages((prev) => [...prev, msg('system', `Apply ${status}: ${successCount} succeeded, ${failCount} failed`)]);
 
       // Fetch edited render and DXF
-      const [renderRes, dxfRes] = await Promise.allSettled([
-        getRenderBlob(sessionId, 'edited'),
-        getDxfBlob(sessionId, 'edited'),
-      ]);
-      if (renderRes.status === 'fulfilled') {
-        setPreviewUrls((prev) => {
-          revokeIfBlob(prev.edited);
-          return { ...prev, edited: URL.createObjectURL(renderRes.value) };
-        });
+      if (status !== 'success') {
+        setError(data.message);
+        return;
       }
-      if (dxfRes.status === 'fulfilled') {
-        setDxfUrls((prev) => {
-          revokeIfBlob(prev.edited);
-          return { ...prev, edited: URL.createObjectURL(dxfRes.value) };
-        });
-      }
+
+      setOperations([]);
+      setSelectedOps([]);
+      await refreshEdited(sessionId, data.data?.file_info);
     } catch (err) {
       setError(err.message);
     } finally {
       setLoading(false);
     }
-  }, [sessionId]);
+  }, [sessionId, currentPlanId, refreshEdited]);
 
   /**
    * Hydrate session state from a library load response.
@@ -635,30 +722,7 @@ export function useSession() {
     setError(null);
     try {
       setDocumentId(docId);
-      setSessionId(data.session_id);
-      setFileInfo({ ...data.file_info, page_classifications: data.page_classifications || null });
-
-      const [renderResult, dxfResult] = await Promise.allSettled([
-        getRenderBlob(data.session_id, 'original'),
-        getDxfBlob(data.session_id, 'original'),
-      ]);
-      if (renderResult.status === 'fulfilled') {
-        setPreviewUrls((prev) => {
-          revokeIfBlob(prev.original);
-          return { ...prev, original: URL.createObjectURL(renderResult.value) };
-        });
-      } else {
-        console.warn('[cad] Library load render fetch failed:', renderResult.reason?.message);
-      }
-      if (dxfResult.status === 'fulfilled') {
-        setDxfUrls((prev) => {
-          revokeIfBlob(prev.original);
-          return { ...prev, original: URL.createObjectURL(dxfResult.value) };
-        });
-      } else {
-        console.warn('[cad] Library load DXF fetch failed:', dxfResult.reason?.message);
-      }
-
+      await loadDrawing(data);
       const filename = data.file_info?.filename || 'document';
       setMessages([
         msg('system', `Loaded ${filename} (${data.file_info?.entity_count ?? '?'} entities, ${data.file_info?.layer_count ?? '?'} layers) from library`),
@@ -672,7 +736,7 @@ export function useSession() {
       setLoading(false);
       setLoadingStartTime(null);
     }
-  }, []);
+  }, [loadDrawing]);
 
   const reset = useCallback(() => {
     // Revoke blob URLs to free memory
@@ -682,6 +746,7 @@ export function useSession() {
     Object.values(dxfUrls).forEach((url) => {
       if (url) URL.revokeObjectURL(url);
     });
+    setHistory(null);
     setSessionId(null);
     setDocumentId(null);
     localStorage.removeItem('intentcad_active_document_id');
@@ -693,9 +758,9 @@ export function useSession() {
     setPreviewUrls({ original: null, edited: null, comparison: null });
     setDxfUrls({ original: null, edited: null, comparison: null });
     setComparisonResult(null);
+    applyReview.current = null;
     setRevisionOps(null);
     setRevisionApplyResult(null);
-    setBundleReady(false);
     setError(null);
     setLoadingStartTime(null);
     setRevisionFile(null);
@@ -709,7 +774,6 @@ export function useSession() {
     setPrecisionControls(null);
     setAmbiguityCandidates([]);
     setPrecisionActions([]);
-    lastPromptRef.current = null;
   }, [previewUrls, dxfUrls]);
 
   return {
@@ -730,9 +794,12 @@ export function useSession() {
     error,
     clearError,
     upload,
+    openExample,
     sendPrompt,
     retryLastAi,
     toggleOp,
+    history,
+    moveInHistory,
     apply,
     download,
     compareRevision,
@@ -743,8 +810,9 @@ export function useSession() {
     diffSummary,
     wizardStep,
     revisionApplyResult,
-    bundleReady,
+    bundleReady: Boolean(revisionApplyResult),
     handleRevisionUpload,
+    loadRevisionForPicking,
     handleRevisionApproveOp,
     handleRevisionBulkApprove,
     handleRevisionApply,

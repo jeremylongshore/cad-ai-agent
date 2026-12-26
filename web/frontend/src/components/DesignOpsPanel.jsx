@@ -231,6 +231,16 @@ export default function DesignOpsPanel({ data }) {
 
   const payload = data.data || {};
 
+  if (payload.drawing_type) {
+    return (
+      <section className="design-ops-panel" aria-label="Drawing summary">
+        <p>{payload.plain_description}</p>
+        <ul>{payload.layer_breakdown.map(layer => <li key={layer}>{layer}</li>)}</ul>
+        <CaveatList caveats={payload.zone_warnings} />
+      </section>
+    );
+  }
+
   // Scope / field summary (has sections array)
   if (payload.sections) {
     return (

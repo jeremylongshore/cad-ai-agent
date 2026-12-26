@@ -17,15 +17,19 @@ class TestCORS:
         )
         assert resp.headers.get("access-control-allow-origin") == "http://localhost:3000"
 
-    def test_cors_allows_firebase_origin(self, client):
+    @pytest.mark.parametrize(
+        "retired", ["https://cad-dxf-agent.web.app", "https://cad-dxf-agent.firebaseapp.com"]
+    )
+    def test_retired_hosting_has_no_default_access(self, client, retired):
         resp = client.options(
             "/api/health",
             headers={
-                "Origin": "https://cad-dxf-agent.web.app",
+                "Origin": retired,
                 "Access-Control-Request-Method": "GET",
             },
         )
-        assert resp.headers.get("access-control-allow-origin") == "https://cad-dxf-agent.web.app"
+        assert resp.status_code == 400
+        assert "access-control-allow-origin" not in resp.headers
 
     def test_cors_blocks_unknown_origin(self, client):
         resp = client.options(
@@ -44,5 +48,4 @@ class TestCORS:
         from web.backend.main import ALLOWED_ORIGINS
 
         assert "http://localhost:3000" in ALLOWED_ORIGINS
-        assert "https://cad-dxf-agent.web.app" in ALLOWED_ORIGINS
-        assert "https://cad-dxf-agent.firebaseapp.com" in ALLOWED_ORIGINS
+        assert "http://localhost:5173" in ALLOWED_ORIGINS

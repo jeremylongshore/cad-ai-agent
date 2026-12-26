@@ -13,6 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from .dimensions import DimensionReport, DimensionUpdate
 from .response_schema import RiskLevel
 
 
@@ -33,6 +34,8 @@ class ActionPreview(BaseModel):
     target_handle: str | None = None
     target_layer: str | None = None
     target_entity_type: str | None = None
+    target_space: str = "Model"
+    params: dict[str, Any] = Field(default_factory=dict)
     before_state: dict[str, Any] = Field(default_factory=dict)
     after_state: dict[str, Any] = Field(default_factory=dict)
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
@@ -48,6 +51,7 @@ class EditPreview(BaseModel):
     """Complete preview of an edit plan — what will happen if applied."""
 
     preview_id: str = Field(default_factory=lambda: uuid.uuid4().hex[:16])
+    selected_entity_handles: list[str] = Field(default_factory=list)
     plan_id: str = ""
     request_id: str = ""
     status: PreviewStatus = PreviewStatus.READY
@@ -61,4 +65,6 @@ class EditPreview(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     approval_requirements: list[str] = Field(default_factory=list)
     requires_approval: bool = True
+    dimension_updates: list[DimensionUpdate] = Field(default_factory=list)
+    dimension_report: DimensionReport | None = None
     preview_build_ms: float | None = None

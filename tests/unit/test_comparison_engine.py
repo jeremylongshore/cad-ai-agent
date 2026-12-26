@@ -29,6 +29,24 @@ class TestComparisonEngine:
     def setup_method(self):
         self.engine = ComparisonEngine()
 
+    def test_revision_replaced_during_comparison_requires_another_review(
+        self, tmp_path, monkeypatch
+    ):
+        from cad_dxf_agent.core.comparison import engine
+        from cad_dxf_agent.core.comparison_sources import ComparisonSourceChangedError
+
+        master, revision = make_moved_entity_pair(tmp_path)
+        classify = engine.classify_changes
+
+        def replace_revision(match, config):
+            result = classify(match, config)
+            revision.write_bytes(master.read_bytes())
+            return result
+
+        monkeypatch.setattr(engine, "classify_changes", replace_revision)
+        with pytest.raises(ComparisonSourceChangedError, match="Compare the drawings again"):
+            self.engine.compare(master, revision)
+
     def test_identical_files(self, tmp_path):
         master, revision = make_identical_pair(tmp_path)
         result = self.engine.compare(master, revision)

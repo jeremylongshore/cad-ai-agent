@@ -7,13 +7,256 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- Reject stale Pillow imports and changed image modules even when the package metadata reports the patched build. Both API images now check the runtime installation during the build.
+
+- Verify the same Pillow source archive in pip and uv-created environments. If the installer omitted the source digest, the verifier now explains how to reinstall Pillow alone and check it again.
+
+- Image-enabled builds require a Pillow version newer than 13.0.0 for CVE-2026-137940. The supplied installation commands build the upstream ImageMath fix from a hash-checked source archive. Rebuild existing installations to pick up the fix. Contributor setup, plugin PDF instructions and missing dependency messages now point to the same verified build.
+
+### Added
+
+- Share confirmed IFC4 violations as BCF 2.1 topics. Open the selected pair in a viewer and replay the delivered viewpoints and measurements against the original models with `ifc-clashes --verify-bcf`.
+
+- Check reviewed IFC4 solids for penetration, containment, contact and clearance with `cad-analyze ifc-clashes`. Inspect volume, distance and witness points, including ducts routed through openings.
+
+- Preview a shared frame or rigid transform between two IFC4 models with `cad-analyze ifc-federate`. Confirm the alignment to list bounding-box candidates and identify elements missing from the screen.
+
+- Inspect a local IFC4 project with `cad-analyze ifc-inventory`. Find each element by model hash and GlobalId, check its storey, properties and placement in metres, and see which records need review.
+
+- Run `cad-analyze ifc-example` with the optional BIM extra to verify a 400 mm duct penetration and its cleared revision. Export the three bundled IFC4 models and a source-linked JSON report for independent inspection.
+
+- Documented how to transfer the released DXF CLI and its Python dependencies to a disconnected workstation and verify the installation with the bundled office plans.
+
+- Open a quantity review packet’s offline table to jump from a schedule row to its before and after drawing pages. The reviewed CSV includes the same source references.
+
+- Include a file manifest in DXF and PDF quantity review ZIPs from the workstation or CLI. Recipients can check every attachment and still replay older reviews. Use `--require-manifest` when a sender promised an inventory.
+
+- Check nested DXF references in the workstation or with `cad-analyze xrefs`. Reopen the report after relocating a drawing set to verify original hashes, repeated placements and unresolved links. Choose **View and measure paths** or `--geometry` to inspect linked paths, compare two drawing sets and verify length changes. Incomplete layouts retain measured subtotals and withhold deltas.
+
+- Issue a title-block revision with the reviewed host and its referenced DXFs. Reopen the stamped set or verify the full packet against the original set. Incomplete references and changed inputs stop publication.
+
+- Save a reviewed DXF drawing set in Documents. Reopen its original or approved host revision and deliver a verified ZIP with the required sidecars. The installed CLI can create a set from a directory and reopen it after relocation.
+
+- Approve a title-block row in the browser or desktop and save both DXFs, the reviewed preview and the receipt in one ZIP. The browser also supports the verified output of a comparison run and identifies partial deliveries.
+
+- Issue an approved revision on an existing two-row DXF text grid. The CLI checks headers, ruling lines and both rows before filling three TEXT cells and one MTEXT description. The original sheet and earlier entries stay intact.
+
+- Issue one approved row on the three-row ISSUE_BOX template with `cad-analyze issue-revision`. Reopen a new DXF alongside its preview and receipt. An exact retry verifies the earlier delivery without adding another revision.
+
+- Preview a title-block revision on a specific DXF sheet in the workstation or with `cad-analyze revision-table`. Reuse checked field mappings, inspect occupied rows and replay a saved proposal without changing the drawing.
+
+- Review selected dimensions on desktop and preview revision changes with `cad-revision dry-run --dimensions`. Save a dimension receipt in desktop or browser and check the delivered DXF against its source with `cad-analyze dimensions --issued`.
+
+- Review native dimension links before an edit. The workstation flags affected annotations, detached dimensions and manual labels. Replay the report with `cad-analyze dimensions` or check explicit endpoint choices.
+
+- Update linked angles, radii and diameters during approved edits and revision delivery. Review angle changes in degrees, preserve literal labels and block conflicting source records. A radius-only revision now refreshes both circular dimensions.
+
+- Preview and regenerate native linear and aligned dimensions linked to LINE endpoints. Preserve literal labels, update measurement placeholders and verify the staged DXF before delivery. Unsafe links block affected edits.
+
+- Flag differences between the saved style and issued dimension graphics before changing a driving line. Check arrow size, labels and linework in a separate drawing.
+
+- Compare an original unitless DXF using a documented physical reference in the CLI or workstation. Saved reviews and CSVs retain the unit evidence for each drawing.
+
+- Reopen a saved manual registration in the workstation or CLI to locate another comment on the same PDF page and native DXF.
+
+- Register a scanned or unlabeled PDF comment by pairing displayed sheet points with native DXF coordinates. The workstation and CLI show the manual fit, reuse the points for target selection, and replay them when approving an edited copy.
+
+- Select native DXF geometry under a registered PDF comment and replay the selected edit against both original files. The workstation and CLI distinguish intersecting strokes from text and block insertion points and show native layer locks.
+
+- Locate a PDF comment in native DXF model coordinates using shared plotted labels. The workstation and CLI report the control handles, held-out error and mapped corners, and flag comments outside the supported area.
+
+- Preview native DXF edits from PDF comments in the workstation or with `cad-analyze review-redline`. Review duplicate handles, verify the marked sheet and drawing, then approve a separate edited copy.
+
+- Read and locate native review comments on the original PDF sheet. Export the page’s comments and highlighted bounds from the workstation or with `cad-analyze pdf-markups`.
+
+- Export and replay versioned evidence for PDF lengths, routes and net areas with `review-pdf-measurement`. The check recalculates the quantity and detects changes to the source sheet, calibration or saved trace.
+
+- Enter a printed dimension such as `2 400 mm` when calibrating a PDF. The browser and CLI convert it to the selected reference unit and save the normalized scale.
+
+- Back up the running local drawing library with `cad-analyze backup-library`. The archive restores original drawings, saved edits and their history in a separate workstation. Recovered files carry the snapshot time.
+
+- Rotate, copy, scale and mirror selected entities or native handles with exact dimensions without a model. Rotations and scales accept explicit pivots, and reflections accept a horizontal or vertical coordinate equation.
+
+- Model-backed edit proposals now show provider-reported input and output tokens across retries and validation corrections, including how many requests supplied each count.
+
+- Compare two revision review workflows on the same drawing pairs. The benchmark reports time saved on correctly completed jobs and shows where either workflow missed a job or made an error.
+
+- Find DXF quantity rows by scope or the row ID printed in an issued PDF or CSV. Filter the schedule by measurement and review status, then download the complete verified spreadsheet directly from the library. Reopened rows return to Pending and retain their history.
+
+- Open a received DXF quantity ZIP from Documents, verify its spreadsheet and source drawings, inspect both highlighted locations, and return a corrected review or RFI with the sender’s decisions intact.
+
+- Fix false DXF quantity changes caused by rounding differently capitalized references to the same layer separately. Version 14 keeps distinct DXF layer and block names separate through measurement, review and export. Existing schedules replay using their recorded version.
+- Fit the workstation upload, example drawing, saved library, viewer and chat to phone screens. Open a PDF handoff from Documents on the opening screen and return to its launch button after review.
+- Open a received PDF change ZIP in the self-hosted browser with one file selection. Verify both original sheets, inspect their recorded pages and export the reconciled spreadsheet.
+- Reopen a PDF quantity change ZIP directly with `cad-analyze review-pdf-change`. The CLI replays both original sheets at their recorded scales and reconciles the delivered spreadsheet before exporting the change.
+
+- Open a received DXF quantity review ZIP directly with `cad-analyze review-takeoff`. The CLI remeasures the included drawings and checks the delivered CSV against the recorded decisions before displaying or exporting rows.
+
+- Calibrate a PDF detail from printed feet and fractional inches in the workstation or CLI. Saved calibrations contain the normalized numeric distance and can be replayed in another unit.
+
+- Review printed sheet labels directly on the original PDF in the workstation. Pick a region, use local OCR or type the text, and download a confirmed label for sheet matching.
+
+- Match changed PDF sheets in the workstation using reviewed sheet-number and title files. The downloaded report retains the printed regions and source hashes for CLI replay.
+
+- Revision benchmark reports show weighted absolute percentage error for each unit, along with the reference magnitude and comparable quantity count. Missing quantities and zero reference totals are explicit.
+
+- Hand off a verified PDF quantity change as one ZIP from the CLI or workstation. The recipient can inspect both marked sheets and replay the spreadsheet offline from the included drawings and calibrations.
+
+- Compare PDF takeoffs across revisions in the workstation, inspect both original pages and export or reopen a verified quantity change with a source-linked CSV.
+- Reopen saved PDF takeoffs in the workstation, verify them against the original sheet and calibration, and download a marked sheet and trace detail.
+- Trace multi-leg runs on original PDF sheets, correct individual bends, review each leg and export the total for CLI verification.
+- Measure gross and net PDF areas in the workstation, trace and correct individual openings, and export the outlines and deductions for independent CLI verification.
+- Navigate original PDF pages in the self-hosted workstation, calibrate a detail and measure a length. Download the calibration and trace for replay against the original PDF with the CLI.
+
+- Compare calibrated PDF lengths, routes and net areas across revisions. Replay both traces against the original sheets, export the signed change to CSV, and reopen the evidence with `review-pdf-change`. The installed example includes a dimensioned slab addendum.
+
+- Score a revision-review workflow against a pinned private corpus. Reports include per-project and per-format quantity and evidence accuracy, high-impact misses, unsupported tasks, and reviewer timing.
+
+- Reopen a saved sheet correspondence report with its two original drawings in the workstation or with `match-sheets --resume`. Reviewed pairs and printed PDF labels survive handoff.
+
+- Match PDF pages and DXF layouts across revisions in the workstation, resolve ambiguous pairs and download their source manifests and evidence.
+
+- Inspect the highlighted before and after source drawings for a quantity row in the workstation, including model-space coordinates, handles and a full-size view.
+- Accept, correct, reopen or raise an RFI on a measured quantity in the workstation. Save and reopen estimator decisions as portable JSON and include the reviewed amounts in the downloaded packet.
+- Measure a quantity schedule from two saved library DXFs in the browser and download the original drawings, measured spreadsheet, PDF highlights and portable estimator review together.
+- Measure control-defined 3D DXF splines, including rational curves, in layer totals and version 9 revision schedules. The measured takeoff is also available at `POST /api/v1/takeoff/measure`.
+- Package a verified DXF quantity review with `review-takeoff --packet`. The ZIP includes both source drawings, the decision history, the full spreadsheet and indexed PDF highlights.
+- Save a PDF length, route or area directly to a new UTF-8 evidence file with `--output`. The terminal still shows the quantity, and an existing report is preserved.
+- Verify a saved PDF length, route or area against its original drawing and calibration with `cad-analyze review-pdf-measurement`. Export a marked sheet and enlarged detail for visual review.
+- Trace a routed length through bends on a calibrated PDF with `cad-analyze measure-path-pdf`. Click the route or supply ordered vertices to export the total, individual segment lengths and source calibration.
+- Include full and partial native DXF ellipses in linear takeoffs and quantity comparisons. Version 6 schedules measure the swept length in the curve’s own plane and retain the contributing handles. Saved versions 1–5 verify using their original measurement rules.
+- Match a reviewed PDF sheet title to an explicit DXF `SHEET_TITLE` attribute, even when a sheet was renumbered. The sheet inventory displays native titles and the matcher flags duplicate or conflicting titles for review.
+
+### Fixed
+
+- The CLI now checks every calibrated page against the original PDF before measuring. A calibration that points to a missing page or a changed crop stops the measurement in either client.
+- Workstation sheet matching, PDF quantity changes and redline review now read structured results from isolated workers. Diagnostic messages can no longer be mistaken for a comparison or a refusal.
+
+- Printing requests and protected revision-number changes now stop before edit planning and clear stale approvals. The offline scorecard checks exact routes and refusal behavior separately and leaves unmeasured safety and quality scores empty.
+
+- Quantity differences now measure a closed outline drawn with separate lines and arcs. A revision that redraws it as a polyline keeps the original enclosed area as its baseline.
+
+- Multi-row quantity review PDFs reuse each original drawing’s vector background. Large CNC drawings with repeated text now export faster.
+
+- Install the graphics libraries required by the Linux ODA converter in the hosted API image. Builds with a supplied converter now verify native DWG export and import as the API user.
+
+- Native DXF layer locks now protect geometry during edit review and apply. Reviewers can approve the unlocked portion of a mixed proposal.
+
+- Quantity schedules now report the same pipe length when a revision splits the run into segments or changes drawing units at a rounding midpoint. Saved schedules replay with their recorded measurements.
+
+- Picking a mirrored or inclined curve now follows its visible stroke and returns its world anchor and highlight bounds. The workstation displays projected top-level curves while preserving the native DXF download.
+
+- Native edit review and click-to-focus now use world positions for mirrored and inclined entities. Arc review includes both endpoints, elevation and the plane used for its angles.
+
+- CI and local checks now lint and format first-party Python across the repository, including workstation API, proxy and utility scripts.
+
+- Mirror proposals, apply receipts and DXF revision notes now identify the coordinate line used for the reflection.
+
+- The workstation rehearses a selection on the current DXF before approval. Repeated moves and label edits now show the result of the preceding step. A native edit failure identifies the blocked action.
+
+- Native handle commands preserve quoted label text and plan compound edits in order. Negated instructions, incomplete commands and unavailable handles leave no partial edit for approval.
+
+- A single named label rename now checks the proposed handle and replacement against the drawing. Ambiguous labels prompt for a selection, and conflicting proposals leave the drawing untouched.
+
+- Users can keep working on other drawings while the API converts a DWG. Overlapping DWG requests share one converter per API worker, and queued exports preserve the requested revision.
+
+- Download an edited DWG repeatedly from the workstation when the API has ODA File Converter installed. Each download uses its own output file. The setup guide now shows how to configure a custom converter installation for the desktop, CLI or API.
+
+- Equivalent DXF floor areas in different drawing units now agree at a two-decimal rounding midpoint when neighboring floating-point values straddle it. Saved version 15 schedules retain their issued results.
+
+- DXF revision schedules now total room areas on each floor before rounding. Subdividing a floor can change its wall length while its floor area stays unchanged. Previously issued schedules replay with their recorded totals.
+
+- Reopen an older DXF quantity review in the workstation using the original drawing pair, including renamed copies. Source highlights, decisions and downloaded packets retain the measurement version on which the estimator signed off.
+
+- The self-hosted Compose API now honors the configured chat model, endpoint, credentials and planner limits. The browser can review and apply edits from a model on its private Docker network.
+
+- Activate revision decision buttons by keyboard. Enter and Space on a focused Approve or Reject button now submit the action shown on that button.
+
+- Recover a lost revision approval or rejection without recording it twice. Delayed decisions now surface the latest review and preserve the drawing selected by the newer decision.
+
+- Retry a revision Apply after a lost browser response and recover its original verified ZIP and receipt. API clients can bind the request to the reviewed decisions and reuse an idempotency key.
+
+- Review and verify TEXT width factors and MTEXT wrapping widths, including no-wrap transitions and compatible column widths and gutters.
+
+- Review inline MTEXT changes even when the wording is identical. Delivery reopens the saved DXF and checks the approved native text in each column.
+
+- Review TEXT and MTEXT base heights independently of wording and position. Before delivery, verify approved height edits by reopening the staged DXF. The revision bundle records the measured values or a failed verification.
+
+- Preserve DXF entity color, lineweight, transparency and linetype overrides in approved additions. Review appearance-only changes independently and report incompatible layer or dash definitions before issuing a drawing.
+
+- Deliver added and edited native DXF ellipses in R2000 and newer drawings. Partial ellipses preserve their reviewed axes and swept endpoints after alignment and unit conversion.
+
+- Apply approved native DXF arcs and preserve their plane, swept endpoints and signed thickness in the delivered drawing and overlay. Reordered concentric arcs and equivalent rotated, mixed-unit revisions retain their matches.
+
+- Reopening a library DXF restores its original PNG preview. A saved edit also has its own preview after a workstation restart.
+
+- Carry manual DXF alignment points and comparison tolerance through the CLI preview, changelog, approved drawing and revision bundle. The bundle records the alignment settings for replay.
+- Apply approved native circles with their radius, center, plane and thickness in master units. Registration near coordinate zero preserves exact matches for unchanged lines.
+
+- Manual DXF alignment rejects contradictory and non-finite control points, counts repeated pairs once, and lets workstation reviewers undo a bad pair while keeping the prior comparison.
+
+- Mixed-unit DXF alignment now converts native revision control points and geometry to master units consistently in the CLI, workstation preview and comparison. Profile exclusion regions use the same units on both sources.
+
+- Re-exporting the office example or the same reviewed DXF or PDF quantities now produces an identical ZIP on the same software stack. A recipient can compare the whole delivery by SHA-256.
+
+- The quickstart links to the released Windows installer, Python wheel and tagged browser source. It identifies the v1.0.0 operator guide and the archived v0.11.0 Firebase playbook.
+
+- Use verified native wall coordinates for room quantities. Version 13 eliminates false area changes caused by rounding an already closed wall network to the join grid.
+
+- Preserve room area when a revised DXF splits its walls across straight open polylines and lines. Version 12 comparisons retain the contributing handles and replay earlier schedules under their original measurement rules.
+
+- Flag self-crossing and degenerate DXF room outlines in zones, takeoff and version 11 quantity comparisons. The affected area and signed change require review. The workstation and exported source highlights identify the outline by handle.
+
+- Signed takeoff now separates room area by model-space elevation. A gain on one floor and an equal loss on another remain visible in the workstation, spreadsheet and reviewed packet. Earlier schedules retain their original area totals.
+
+- Keep quantities, units and measurement statuses on one line in the browser review table, including on narrow screens.
+
+- Rotating a straight corridor now preserves its measured width and length in built-in profiles. Bent outlines, interior rings, and wall loops that close only after snapping are flagged for review.
+- Built-in compliance screens compare model geometry in inches and square inches, identify the door or window used for a proximity finding, and return a review reason for unresolved scale or dimension evidence.
+- Standalone takeoff with `--unit` now uses a 0.5 mm room join tolerance across DXF source units, matching signed comparisons. Equivalent imperial and metric wall gaps produce consistent room counts.
+- Room detection withholds combined floor area when rooms span layouts or dense wall geometry was skipped. Select a layout through `cad-analyze zones --layout` or the zones API to inspect its rooms, units and source handles.
+- The optional license-key Gemini proxy now forwards CAD tool calls through the Google Gen AI SDK. Its existing HTTP routes and nested tool arguments continue to work.
+- Room labels now apply only to the enclosure containing their text anchor, and room-size estimates use consistent physical units. Version 8 recognizes walls on implicit DXF layers and identifies label evidence and conflicting labels. Earlier schedules retain their original verification rules.
+- Standalone takeoff shows an unavailable total when a layer contains unmeasured paths. CSV leaves the quantity blank, and JSON preserves the measured portions and the handles that need review.
+- Signed quantity comparisons now flag incomplete linear totals by source layer. Version 7 keeps an unmeasured spline or fitted polyline from appearing as a removal or zero change, and includes its source handle in the review.
+
+## [1.0.0] - 2026-12-06
+
+### Added
+
+- Run a private browser workstation with Docker Compose, a SQLite drawing library, loopback access and an offline office example. Saved library drawings survive container replacement.
+- Use `cad-analyze` for sheet inventories, sheet matching, import-loss reports, calibrated PDF distances and gross or net floor areas. The supplied slab demonstrates two opening deductions.
+- Compare signed DXF quantities in physical units, review changes by source handle and floor elevation, and export CSV, highlighted drawings or indexed PDF review sets. Curves, sloped runs and native block arrays retain their geometry.
+- Match and approve drawing revisions, record reviewer decisions and source hashes, and verify the delivered DXF against the bundle receipt. Open DXF or DWG drawings from the installed Windows editor.
+- Resolve drawing coordinate systems, preserve native elevations and transform drawing points to and from WGS84. Run the separately versioned CAD analysis plugin against a pinned CLI installation.
+
 ### Changed
 
-- Hardened the public `cad-dxf-agent` skill and plugin to version 0.2.0 with
-  consent-bound, commit-pinned installation; exact runtime output contracts;
-  read-only comparison scope; and explicit building-code screening limits.
-- Restricted `cad-analyze compliance --profile` to the three implemented
-  built-in profiles instead of advertising an unsupported custom profile.
+- Model-backed edits accept a configured chat endpoint or a custom planner. Explicit handle edits and drawing analysis work offline. Operators upgrading from 0.12 should follow the [model setup guide](https://github.com/jeremylongshore/cad-ai-agent/blob/v1.0.0/README.md#plan-edits-with-a-local-model).
+- Drawing review now reports incomplete imports, ambiguous matches and failed operations. The CLI exposes the built-in ADA, IBC 2021 and residential screening profiles. Check profile, units and supported drawing family before using findings.
+- Python distributions include these notes and first-party examples. Use the Git checkout for the full workstation, test fixtures and contributor tools.
+
+### Removed
+
+- Retired the project-operated hosted demo and its deploy jobs. Start the local workstation or configure your own authenticated hosting.
+- Removed the bundled Gemini/Vertex planner implementations, their provider names and the Gemini installation extras. Update existing provider configuration before enabling model-backed edits.
+
+### Fixed
+
+- Report a malformed legacy viewport as an unreadable drawing and exit with status 2.
+- Preserve the selected geometry, text, blocks and coordinate frames across edit approval, retries, undo and revision exports. New automatic revision notes on survey drawings stay near the geometry.
+- Recover saved library drawings and edit receipts after interrupted requests. Reject stale revisions and keep reviewed source drawings unchanged.
+- Preserve drawn PDF wall endpoints and viewport calibration, trace shared walls once per floor, and separate gross areas, deductions and net quantities.
+- Validate clean installations on Windows and Linux, installer file associations, artifact manifests and seeded browser workflows; retain diagnostic evidence for failures.
+
+### Security
+
+- Hardened session paths and deletion, bounded planner use, removed embedded Firebase configuration values and updated audited web and Python dependencies.
+- Removed the AGPL PDF dependency from default installation and excluded local credentials, application state and generated assets from Python packages.
+
+[All included commits and file changes](https://github.com/jeremylongshore/cad-ai-agent/compare/v0.12.0...v1.0.0)
 
 ## [0.12.0] - 2026-04-01
 

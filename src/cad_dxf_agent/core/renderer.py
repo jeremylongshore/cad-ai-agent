@@ -13,6 +13,7 @@ import logging
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import Lock
 
 import ezdxf
 
@@ -21,6 +22,8 @@ from ..settings import settings
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
+# ezdxf.qsave temporarily switches the process-wide matplotlib backend.
+_plot_lock = Lock()
 
 
 @dataclass
@@ -42,6 +45,7 @@ def render_dxf_to_png(
     dpi: int | None = None,
     background: str | None = None,
     layout_name: str | None = None,
+    max_entities: int | None = None,
 ) -> RenderResult:
     """Render a DXF file to a PNG image.
 
@@ -51,6 +55,7 @@ def render_dxf_to_png(
         dpi: Image resolution. Defaults to settings.render_dpi.
         background: Background color hex (#RRGGBB). Defaults to settings.
         layout_name: Layout name to render. None = model space.
+        max_entities: Skip plotting layouts above this entity count.
 
     Returns:
         RenderResult with the output path.
@@ -62,6 +67,7 @@ def render_dxf_to_png(
         dpi=dpi,
         background=background,
         layout_name=layout_name,
+        max_entities=max_entities,
     )
 
 
@@ -102,6 +108,7 @@ def _render(
     dpi: int | None,
     background: str | None,
     layout_name: str | None,
+    max_entities: int | None = None,
 ) -> RenderResult:
     """Internal render implementation."""
     with tracer.start_as_current_span("cad.render") as span:
@@ -143,14 +150,19 @@ def _render(
             else:
                 layout = doc.modelspace()
 
-            from ezdxf.addons.drawing.matplotlib import qsave
+            if max_entities is not None and len(layout) > max_entities:
+                return RenderResult(
+                    output_path=output_path,
+                    format=fmt,
+                    dpi=dpi,
+                    success=False,
+                    error=f"Layout exceeds the preview limit of {max_entities} entities.",
+                )
 
-            qsave(
-                layout,
-                str(output_path),
-                dpi=dpi,
-                bg=background,
-            )
+            with _plot_lock:
+                from ezdxf.addons.drawing.matplotlib import qsave
+
+                qsave(layout, str(output_path), dpi=dpi, bg=background)
 
             span.set_attribute("cad.render.output_basename", output_path.name)
             logger.info("Rendered %s → %s (%d dpi)", dxf_path.name, output_path, dpi)
@@ -178,27 +190,48 @@ def _render(
             )
 
 
-def _check_render_quality(output_path: Path) -> list[str]:
-    """Detect mostly-black or mostly-white renders that indicate a rendering bug.
+def _blank_warning(histogram: list[int]) -> str | None:
+    pixels = sum(histogram)
+    mean = sum(level * count for level, count in enumerate(histogram)) / pixels
+    if 20 <= mean <= 250:
+        return None
+    # A thin wall can occupy much less than one percent of a full-size drawing.
+    # Use a few contrasting pixels as evidence of ink, regardless of page size.
+    background = max(range(256), key=histogram.__getitem__)
+    contrast = sum(count for level, count in enumerate(histogram) if abs(level - background) >= 12)
+    if contrast >= min(8, max(1, pixels // 100)):
+        return None
+    appearance = "mostly black" if mean < 20 else "blank"
+    return f"Render appears {appearance} (mean luminance {mean:.0f}/255)"
 
-    Only runs on PNG images (PIL can't open PDF renders).
-    """
+
+def _check_render_quality(output_path: Path) -> list[str]:
+    """Flag empty light, dark or transparent PNGs while preserving sparse CAD strokes."""
     if output_path.suffix.lower() != ".png":
         return []
-    warnings: list[str] = []
     try:
-        import numpy as np
         from PIL import Image
-
-        img = np.array(Image.open(str(output_path)).convert("L"))
-        mean_lum = float(img.mean())
-        if mean_lum < 20:
-            warnings.append(f"Render appears mostly black (mean luminance {mean_lum:.0f}/255)")
-        elif mean_lum > 250:
-            warnings.append(f"Render appears blank (mean luminance {mean_lum:.0f}/255)")
     except ImportError:
-        pass  # PIL/numpy not available, skip check
-    return warnings
+        return []
+
+    with Image.open(output_path) as image:
+        gray = image.convert("L")
+        if "A" in image.getbands() or "transparency" in image.info:
+            rgba = image if image.mode == "RGBA" else image.convert("RGBA")
+            alpha = rgba.getchannel("A")
+            opacity = alpha.getextrema()
+            if opacity == (0, 0):
+                return ["Render appears blank (fully transparent)"]
+            if opacity != (255, 255):
+                # White strokes need a dark canvas and black strokes need a light one.
+                for background in (255, 0):
+                    canvas = Image.new("L", image.size, background)
+                    canvas.paste(gray, mask=alpha)
+                    if _blank_warning(canvas.histogram()) is None:
+                        return []
+                return ["Render appears blank (no visible contrasting marks)"]
+        warning = _blank_warning(gray.histogram())
+        return [warning] if warning else []
 
 
 def _bg_hex(color_name: str) -> str:

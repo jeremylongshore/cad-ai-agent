@@ -14,8 +14,11 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from itertools import chain
 
 from cad_dxf_agent.models.cad_schema import DrawingContext, EntityType
+
+from .block_quantities import placement_count
 
 
 @dataclass
@@ -79,8 +82,9 @@ def extract_symbols(context: DrawingContext) -> SymbolSummary:
 
     for entity in context.entities:
         if entity.entity_type == EntityType.INSERT and entity.block_name:
-            block_counts[entity.block_name] += 1
-            layer_counts[entity.layer] += 1
+            count = placement_count(entity)
+            block_counts[entity.block_name] += count
+            layer_counts[entity.layer] += count
 
     return SymbolSummary(
         total_inserts=sum(block_counts.values()),
@@ -148,12 +152,17 @@ _MEP_PATTERNS = re.compile(
 )
 
 
-def classify_layers(context: DrawingContext) -> LayerClassification:
+def classify_layers(
+    context: DrawingContext, *, include_entity_layers: bool = False
+) -> LayerClassification:
     """Classify layers by their apparent purpose based on naming patterns."""
     result = LayerClassification()
 
-    for layer in context.layers:
-        name = layer.name
+    names = [layer.name for layer in context.layers]
+    if include_entity_layers:
+        # DXF entities can use an implicit layer or a different casing of a declared name.
+        names = list(dict.fromkeys(chain(names, (entity.layer for entity in context.entities))))
+    for name in names:
         if _STRUCTURAL_PATTERNS.search(name):
             result.structural.append(name)
         elif _ANNOTATION_PATTERNS.search(name):

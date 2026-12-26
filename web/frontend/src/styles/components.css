@@ -204,13 +204,6 @@
   margin-top: var(--space-1);
 }
 
-.upload-zone__hint {
-  font-size: var(--text-xs);
-  color: var(--text-tertiary);
-  margin-top: var(--space-2);
-  text-align: center;
-}
-
 /* Chat */
 .chat {
   display: flex;
@@ -1262,6 +1255,7 @@
 
 .control-point-marker {
   position: absolute;
+  transform: translate(-50%, -50%);
   width: 22px;
   height: 22px;
   border: 2px solid var(--accent-primary);
@@ -1755,4 +1749,33 @@
   font-size: 11px;
   color: var(--text-secondary);
   font-weight: 500;
+}
+
+.dimension-review {
+  border-inline-start: 3px solid var(--accent-primary);
+  padding-inline: var(--space-3);
+  overflow-wrap: anywhere;
+}
+
+.dimension-review__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+}
+
+.dimension-review summary {
+  cursor: pointer;
+  padding-block: var(--space-1);
+  font-weight: 600;
+}
+
+.dimension-review__row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr));
+  column-gap: var(--space-2);
+  padding-block: var(--space-1);
+  border-top: 1px solid var(--border-default);
+  font-size: var(--text-xs);
 }

@@ -12,7 +12,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from .cad_schema import EntityRef
-from .region_schema import BoundingBox
+from .region_schema import BoundingBox, NormalizedRegion
 from .response_schema import EvidenceRef
 
 
@@ -45,6 +45,7 @@ class RegionContext(BaseModel):
     ambiguity_flags: list[str] = Field(default_factory=list)
     is_whole_drawing: bool = False
     bounds: BoundingBox | None = None
+    selection: NormalizedRegion | None = None
 
 
 class QnaAnswer(BaseModel):

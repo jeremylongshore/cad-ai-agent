@@ -1,14 +1,17 @@
-.PHONY: install lint format typecheck test test-unit test-integration test-web test-e2e test-cov smoke check run clean build build-clean scorecard audit-harness
+.PHONY: install lint format format-check typecheck test test-unit test-integration test-web test-e2e test-cov smoke check run clean build build-clean scorecard audit-harness
 
 install:
-	pip install -e ".[dev]"
+	pip install -r web/backend/requirements-pillow.txt -e ".[dev]"
 	pre-commit install
 
 lint:
-	ruff check src/ tests/
+	ruff check .
 
 format:
-	ruff format src/ tests/
+	ruff format .
+
+format-check:
+	ruff format --check .
 
 typecheck:
 	mypy src/
@@ -39,7 +42,8 @@ scorecard:
 
 security:
 	bandit -r src/ -ll
-	pip-audit --local
+	python scripts/verify_pillow.py
+	pip-audit --local --strict --vulnerability-service osv
 
 # Vendored audit-harness gates. `verify` is blocking (hash-pin tamper check);
 # escape-scan/bias/arch are advisory locally (leading `-` ignores their exit).
@@ -49,7 +53,7 @@ audit-harness:
 	-bash scripts/audit-harness bias
 	-bash scripts/audit-harness arch
 
-check: lint format typecheck test smoke
+check: lint format-check typecheck test smoke
 	@echo "All checks passed."
 
 run:

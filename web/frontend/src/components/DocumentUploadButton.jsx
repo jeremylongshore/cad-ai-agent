@@ -7,8 +7,6 @@ import { useRef } from 'react';
  *   <DocumentUploadButton onUpload={uploadToLibrary} loading={libraryLoading} atQuota={atQuota} />
  */
 
-const MAX_SIZE_MB = 50;
-
 export default function DocumentUploadButton({ onUpload, loading = false, atQuota = false }) {
   const inputRef = useRef(null);
 
@@ -16,13 +14,6 @@ export default function DocumentUploadButton({ onUpload, loading = false, atQuot
     const file = e.target.files?.[0];
     if (!file) return;
     e.target.value = '';
-
-    const ext = '.' + file.name.split('.').pop().toLowerCase();
-    if (ext !== '.dxf') {
-      // Library only accepts DXF (not PDF/DWG — those go via the main upload)
-      return;
-    }
-    if (file.size > MAX_SIZE_MB * 1024 * 1024) return;
 
     onUpload(file);
   };

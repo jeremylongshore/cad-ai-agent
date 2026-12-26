@@ -35,6 +35,25 @@ mutation.kill_rate: 0
 | Bias count | `ci.yml` → `audit-harness` | advisory |
 | Architecture rules (`arch`) | `ci.yml` → `audit-harness` | advisory (no rule config yet) |
 
+### Which changes run the full suite?
+
+CI compares the checked-out tree with the PR event base or the previous main
+commit. It always runs drift detection, harness verification and the applicable
+security workflows. Two summaries, `ci-summary` and `wheel-summary`, fail on
+missing results, failed checks or an unexpected skip.
+
+| Changes in the entire diff | Lint, types and coverage matrix | Installed Linux and Windows examples |
+| --- | --- | --- |
+| Edits confined to root AGENTS.md, CLAUDE.md and GEMINI.md | Skip | Skip |
+| Edits to root README.md or CHANGELOG.md, optionally with those guides | Skip | Run because the source archive includes these files |
+| Any other path, addition, deletion, rename, mode change or uncertain base | Run | Run |
+
+The benchmark follows the coverage matrix on main pushes. Manual dispatch
+runs the full test and installation workflows when each is selected. Superseded
+PR runs of these two workflows are cancelled. Pushes run independently.
+Use `python -m pytest tests/unit/test_ci_scope.py` to replay the selection
+and failure cases. Compare job times separately from pass/fail decisions.
+
 ## Promoting advisory gates
 
 The harness can do more than is gated today. To promote a gate from advisory to

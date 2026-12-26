@@ -5,6 +5,116 @@ Test corpus proving the deterministic revision workflow is correct and stable.
 Each fixture is a **master + revision DXF pair** that exercises the
 convert → align → diff → dry-run → apply → verify pipeline.
 
+## Issue a referenced sheet
+
+In an empty directory with a copy of `xrefs/combined.zip`, run the installed CLI.
+The package step verifies the saved report before including reachable drawings.
+
+```bash
+python -m zipfile -e combined.zip project
+cad-analyze xrefs host.dxf --root project --output links.json
+cad-analyze xrefs host.dxf --root project --verify links.json --package reviewed.zip
+cad-analyze revision-table project/host.dxf --drawing-set reviewed.zip \
+  --layout A-102 --target 5C --row REV_1 DATE_1 DESC_1 BY_1 \
+  --row REV_2 DATE_2 DESC_2 BY_2 --row REV_3 DATE_3 DESC_3 BY_3 \
+  --entry C 2026-12-25 "Coordination update" JD --output row.json
+cad-analyze revision-table project/host.dxf --drawing-set reviewed.zip --verify row.json
+```
+
+Check the nested frame, direct rail, survey overlay and excluded nested overlay.
+Confirm A and B survive and C goes into the blank third row. Set `approval` to
+the printed preview SHA-256 and `reviewer` to your name.
+
+```bash
+cad-analyze issue-revision project/host.dxf --drawing-set reviewed.zip \
+  --preview row.json --approve "$approval" --reviewer "$reviewer" --output issued
+cad-analyze issue-revision project/host.dxf --drawing-set reviewed.zip --verify issued
+cad-analyze xrefs --archive issued/issued-set.zip --geometry
+```
+
+For the browser edit path, run `revision-tables.spec.js` against the workstation.
+It scales line 84 before issuing. Check 75 → 150 mm on dimension 8B and a
+75 mm model length increase. The CLI example alone leaves the length unchanged.
+`tests/unit/test_issue_set.py` removes the rail and separately sends it back to
+the host. Each case should flag two affected instances, retain the unaffected
+survey and require a new review after repair.
+
+## Check coincident dimension sources
+
+In `dimensions/shop.dxf`, the editable line 31 and locked Survey line 32 occupy the
+same 120 mm segment. In the workstation request `move 31 by (3, -2)` and review
+the selection. Dimensions 33 and 6B depend on 31. The latter reads FIELD.
+Dimension 49 depends on 32. Detached 5B and paper detail 90 have no assigned source.
+Reopen the download with the [CLI checks](../../../README.md#check-dimensions-before-an-edit).
+Deleting 7D affects aligned 7E, which has a 50 mm span and three decimal places.
+
+The synthetic generator `dimensions/build_sheet.py` constructs native DIMASSOC objects
+with owner, target, snap and reactor records. Regenerating the DXF changes its digest.
+The separate MIT-licensed `nasty/uncommon_entities/master.dxf` supplies partial and
+angular association records for the unsupported cases.
+
+The issued graphics in `shop.dxf` use a 0.25 arrow scale and text height 1. The stored
+style specifies 2.5 for both. Review a move on 31 to see the lines, arrows and labels
+that a new render would change. Repeat on `dimensions/styled.dxf`, which materializes
+the same style settings before first rendering. Shop should block approval. On styled,
+approve `scale 31 by 1.5 about (0,0)`. Reopen the DXF and check that 33 and 68 both
+measure 180 mm. The first prints 180 with arrows at (0,15) and (180,15), while 68
+prints FIELD. The locked survey dimension 48 stays at 120 mm. Compare aligned 7E
+on shop (source 7D) with 7A on styled (source 79).
+
+## Turn a line and resize a circle
+
+Run `TARGET=workstation npx playwright test dimensions.spec.js` in `web/frontend`
+against the compiled workstation. The synthetic controls in `dimensions/angles-mm.dxf`
+and `dimensions/angles-in.dxf` use the same drawing coordinates in different units.
+The generator `dimensions/build_curved.py` uses the native association writer in
+`build_sheet.py`. Rebuilding either DXF changes its source hash.
+
+Use the [angle and circle edit](../../../README.md#check-dimensions-before-an-edit).
+Check the printed 60° on 35 and FIELD on 4C, both measuring π/3 radians in the DXF.
+Radius 5E and diameter 6B should print R30 and Ø60. Check the source masks 15, 7,
+2 and 2, the circle center at (90,0) and locked neighbor 34. Interrupt the first
+Apply response. Retry should preserve the edited geometry and four dimension blocks.
+Undo restores π/2 radians and a radius of 20. Reject the stale approval and Redo
+to verify both angular arrows and the two diameter endpoints in the active file.
+
+## Reopen a portable set
+
+The synthetic `xrefs/project.zip` adds an editable host line and two files that must stay out of the delivery. Check `site.dxf`, save the set, reopen the library and use **Review set** to download the original. Open the host card and approve `move 3E by (3, -2)`. Under **Info → Review set**, verify the saved revision and download it. Reopen each ZIP in a new folder.
+
+```bash
+cad-analyze xrefs --archive original-set.zip --geometry
+cad-analyze xrefs --archive working-set.zip --geometry
+cad-analyze xrefs --archive original-set.zip --compare-archive working-set.zip
+```
+
+Expect the host line to move from (1, 4)–(7, 4) to (4, 2)–(10, 2). Its length stays 6 mm. Only the host digest changes. Both deliveries contain the host, frame, two distinct rails and one manifest. The survey stays locked. Neither `office.txt` nor `unused.dxf` belongs in the output. Keep locally assembled sets with licensed real drawings separate from these synthetic controls.
+
+## Compare linked paths
+
+Open `repaired.zip` with host `site.dxf` and choose **View and measure paths**. Download the single set, then supply `extended.zip` as the revision. Compare the two modified rows in both views. Replace the revision with `circular.zip` and save the partial report.
+
+```bash
+cad-analyze xrefs site.dxf --archive repaired.zip --geometry --verify placed.json
+cad-analyze xrefs site.dxf --archive repaired.zip --compare-archive extended.zip --verify extended.json
+cad-analyze xrefs site.dxf --archive repaired.zip --compare-archive circular.zip --verify partial.json
+```
+
+Only `steel/rail.dxf` changes in the extension. The original four-millimeter line grows to six. Check the mirrored placement from (90, 206) to (90, 194) and the direct placement from (15, 18) to (21, 18). Layer 0 grows from 12 to 18 mm. Survey remains √800 mm. The circular comparison exits 1 and withholds the model length change.
+
+## Check a relocated drawing set
+
+The synthetic `xrefs` ZIPs contain native DXFs. From an empty output directory, run `PYTHONHASHSEED=4 python /path/to/xrefs/build_set.py` with CPython 3.12.3 and ezdxf 1.4.4 to reproduce the fixtures. A different hash seed can change DXF class ordering and invalidate saved reports. In **Documents → Check DXF references**, enter `site.dxf`. Save the circular review, map the old survey path and save again. Switch to the repaired set, save the complete report and mark Survey unloaded. Save each report under the name used below.
+
+```bash
+cad-analyze xrefs site.dxf --archive circular.zip --verify circular.json
+cad-analyze xrefs site.dxf --archive circular.zip --remap 'C:\Issued\survey.dxf' survey/rail.dxf --verify remapped.json
+cad-analyze xrefs site.dxf --archive repaired.zip --verify repaired.json
+cad-analyze xrefs site.dxf --archive repaired.zip --unload site.dxf Survey --verify unloaded.json
+```
+
+Expect exit codes 1, 1, 0 and 1 with five, four, zero and one unresolved placements respectively. Unpack the repaired set in a new folder and repeat with `--root` in place of `--archive`. The frame is rotated 90 degrees and doubled. Its mirrored steel line runs from (90, 206) to (90, 198), while the directly placed line runs from (15, 18) to (19, 18). The survey shares the filename `rail.dxf` but has a different path, digest and locked layer. The nested survey overlay stays excluded.
+
 ## Directory Layout
 
 ```
@@ -21,6 +131,14 @@ revision/
     uncommon_entities/    Real DXF with 18 entity types (DIMENSION, SPLINE, MESH, etc.)
     real_columns/         Real column layout with MTEXT + polylines
 ```
+
+## Partitioned floor takeoff
+
+The synthetic `partitioned_floors` pair has two levels at 0 ft and 12 ft. The issued plan uses feet and has one 200.008 × 10 ft floor outline at each level. The revised plan uses inches and divides each floor into 20 adjacent rooms. The last room upstairs extends by 1 ft along its 10 ft edge. The signed changes are 0 ft² downstairs and +10 ft² upstairs. The saved `v14.json` from the previous scorer records the historical −0.08 and +9.92 ft² results for replay testing.
+
+The synthetic `linear_rounding_tie` pair represents one 10.005-foot pipe, first drawn as one line in feet and then as eleven segments in millimeters. The version 16 schedule records a −0.01 ft delta. Version 17 publishes 10.00 ft for both.
+
+The synthetic `floor_rounding_tie` pair has a 1,100.285 ft² footprint, drawn in feet and then in three adjacent bays in inches. The archived version 15 JSON records a +0.01 ft² difference. A fresh comparison rounds both sides to 1,100.28 ft².
 
 ## Taxonomy
 
@@ -65,3 +183,109 @@ Each subdirectory contains its own master/revision pair and expected output.
 3. Run the pipeline with `UPDATE_GOLDENS=1` to generate `expected.json`
 4. Review the golden output, commit
 5. The golden test harness (cad-wcn.4) will catch any future drift
+
+## Inventory and private benchmarks
+
+From a development checkout, run the following to list the SHA-256 of each regression input and golden, its fixture type and any seed attribution. The inventory also identifies the packaged office walkthrough and hashes standalone DXF and PDF files tracked in Git or installed in the optional end-to-end fixture directory. These published examples contribute zero independently reviewed benchmark pairs.
+
+```sh
+python scripts/check_revision_corpus.py --smoke
+```
+
+For an estimator benchmark, keep drawings, permission records, reviewer observations, reconciled labels and manifests in a private directory outside Git. Assign each project to either `tuning` or `blind`. Use project and pair identifiers suitable for an internal report. Preserve each reviewer's observations of material changes, quantities, units and severity, then record how the two reviews were reconciled. A curator must confirm the permission applies to the inputs, that the observations were independent, and that the labels describe the sheets.
+
+A draft for one pair can look like this. Paths may be absolute or relative to the draft.
+
+```json
+{
+  "version": 1,
+  "projects": [{
+    "id": "project-01",
+    "split": "blind",
+    "permission": {"path": "records/permission.pdf"},
+    "pairs": [{
+      "id": "addendum-02",
+      "provenance": "Bid issue and second addendum supplied by project custodian",
+      "before": {"path": "issued/A101.pdf", "format": "vector-pdf"},
+      "after": {"path": "revised/A102.pdf", "format": "vector-pdf"},
+      "features": ["renamed-sheets"],
+      "reviews": [
+        {"reviewer": "reviewer-a", "path": "reviews/observation-a.json"},
+        {"reviewer": "reviewer-b", "path": "reviews/observation-b.json"}
+      ],
+      "reconciled": {"path": "reviews/reconciled.json"}
+    }]
+  }]
+}
+```
+
+Use `native-dxf`, `vector-pdf`, `scanned-pdf` or `mixed-pdf` for each drawing. The curator declares the formats and features. Use `mixed-scales`, `renamed-sheets` and `unchanged-control` when applicable. Byte-identical drawings qualify as an unchanged control. Files with different bytes can also represent unchanged geometry.
+
+```sh
+python scripts/check_revision_corpus.py --manifest /private/corpus/draft.json --freeze-to /private/corpus/frozen.json
+python scripts/check_revision_corpus.py --manifest /private/corpus/frozen.json --expect-manifest-sha256 "$FROZEN_SHA256"
+```
+
+Keep the first command’s `frozen_sha256` separately and use it as `FROZEN_SHA256` when verifying the split. Freezing fills missing hashes for the drawings and evidence files and creates a new manifest. It checks any existing pins. A saved manifest can live in a different directory. The verifier checks the bytes, drawing headers, distinct reviewer records, repeated pairs and reuse of an input on both sides of the split. It reports matching public regression drawings and generated goldens. Related revisions from one project can share an input within that project's split.
+
+A clean but partial collection can be frozen. The command returns **1** and reports how many of the target 30 pairs, six projects and ten blind pairs remain, plus any missing coverage. Findings identify affected pairs by project and pair ID and prevent publication of the frozen file. Exit **0** on a private manifest means the recorded evidence and coverage passed these checks. Exit **2** indicates an invalid manifest, a changed manifest hash, or a file error. Accuracy, reviewer agreement and elapsed review time require separate measurement.
+
+## Score a reviewed revision run
+
+From the checkout root, score a named analyst workflow or baseline against one frozen project split. Use the same manifest, split, task definitions and timing convention for each workflow.
+
+```sh
+python -m scripts.score_revision_run --manifest /private/corpus/frozen.json \
+  --expect-manifest-sha256 "$FROZEN_SHA256" --split blind \
+  --run /private/observations/bid-review.json > /private/results/bid-review-score.json
+```
+
+**Prepare the reference before running the workflow.** Give scopes neutral IDs that a reviewer can use on the input drawings without seeing the answers. Agree on the requested units, material names, and location vocabulary. Use native layout and handle for DXFs. For PDFs, use page and a printed grid, detail or region that distinguishes the location on that page. Keep the before and after sides explicit. Store the independently reconciled answer in each pair’s existing `reconciled` artifact and freeze the manifest. For example, this label records a signed rail increase with a 0.01 ft absolute tolerance.
+
+```json
+{"version":1,"tasks":[{
+  "task":"scope-01","impact":"high","outcome":"change","material":"rail",
+  "quantity":{"delta":4,"unit":"ft"},"tolerance":0.01,
+  "evidence":[{"side":"before","location":"Model/30"},{"side":"after","location":"Model/34"}]
+}]}
+```
+
+Use `change`, `unchanged` or `abstain` for the expected action. Record a control explicitly. A known material change needs a material. Supply a quantity when the task calls for one. A measured control has zero delta. A reference change or control needs at least one source anchor. An abstention can cite an ambiguous source and can omit anchors if localization is impossible. Set impact to `high` or `normal`. Tolerance defaults to zero.
+
+**Record the reviewed run.** Save the workflow’s own findings and original output privately. When mapping a tool’s output into this format, keep omissions, unsupported scopes and additional findings. Use a distinct task ID for each unanticipated finding. Keep the blind answer file with the evaluator. Enter wall-clock seconds from opening the pair through reviewer sign-off, including setup, retries, correction and export. Record the time spent on workflow overhead within that interval. Record the actual time spent on an unsupported or abandoned pair too. Omit a pair only if it was never attempted.
+
+```json
+{"version":1,"system":"workflow and version","manifest_sha256":"<frozen SHA-256>","split":"blind",
+ "pairs":[{"project":"project-01","pair":"addendum-02","elapsed_seconds":90,"overhead_seconds":15,
+ "findings":[{"task":"scope-01","outcome":"change","material":"rail","quantity":{"delta":4,"unit":"ft"},
+ "evidence":[{"side":"before","location":"Model/30"},{"side":"after","location":"Model/34"}]}]}]}
+```
+
+**Read the result.** The JSON gives an overall result, per-project and ordered before/after format results, and errors keyed by pair and task. Material-change recall uses expected changes as its denominator. Precision uses all reported changes. A match requires the expected task, change outcome and material. Quantity accuracy uses all reference quantities, requires the requested unit, and compares the signed delta against the frozen tolerance. Localization requires the reference set of side-specific anchors. Coverage counts answered expected tasks, including deliberate abstentions. Missing and `unsupported` tasks stay in the denominator. Unanticipated findings, wrong outcomes and missed high-impact changes fail the run.
+
+Use `quantity_error_by_unit` to see the size of the errors. For each requested unit, weighted absolute percentage error is **100 × sum of absolute delta errors / sum of absolute reference deltas**. For example, a +4 ft and a −96 ft reference have a combined magnitude of 100 ft. Errors of +1 ft and −1 ft give 2%. The overall calculation pools individual tasks across pairs. The report also provides the result for each pair, project and format.
+
+`expected` counts reference quantities. `comparable` counts those with a reported delta in the requested unit. `reference_magnitude` includes every reference quantity, and `comparable_absolute_error` sums the errors that can be measured. A zero-delta control can contribute error. A tolerance affects the pass decision only, so a small accepted discrepancy still contributes its magnitude. An absent quantity or wrong unit withholds that unit’s percentage. A zero reference magnitude also yields `null`. Magnitudes and percentages are decimal strings computed with 28 significant digits. Check the existing error list for extras and incorrect material, outcome or source evidence.
+
+Elapsed and overhead summaries show the number of timed pairs, median and nearest-rank p90. Missing pairs have no time observation. Rates with an empty denominator are JSON `null`. Compare timing together with coverage, missing pairs and accuracy.
+
+Exit **0** means all selected tasks passed and there were no extra findings. Exit **1** means the run was scored with errors. Exit **2** means the inputs could not be scored, including a changed pin or a submission containing a pair from another split. The report also carries the independent intake result in `corpus_status` and its outstanding targets in `corpus_remaining`. A partial corpus can exercise the scorer while field validation is in progress.
+
+### Compare two workflows on the same drawing pairs
+
+Add a baseline observation file to the scoring command. Each file records the wall-clock time through review and sign-off, with overhead included. Use the same timing convention for both.
+
+```sh
+python -m scripts.score_revision_run --manifest /private/corpus/frozen.json \
+  --expect-manifest-sha256 "$FROZEN_SHA256" --split blind \
+  --run /private/observations/candidate.json --baseline-run /private/observations/baseline.json \
+  > /private/results/paired.json
+```
+
+The report contains the complete `candidate` and `baseline` scores. Under `paired_timing`, each project and pair has a status for each workflow. Positive seconds saved mean the candidate was faster. Negative values mean it took longer. For example, a baseline review of 50 seconds and a candidate review of 30 seconds gives 20 seconds saved. Overhead savings are reported separately and are already part of elapsed savings.
+
+Read `both_correct` for the median and nearest-rank p90 of individual time differences on pairs where both reviews passed every task with no extra findings. Compare its count with `expected_pairs`. The `both_attempted` summary also includes incorrect or abandoned reviews with recorded times. A missing observation leaves that pair's savings empty. Exit 1 means at least one workflow had a scoring error. Exit 2 means the comparison inputs were invalid.
+
+## Title-block mapping
+
+[Preview a revision](../../../README.md#preview-a-title-block-revision) with `title_blocks/sheets.dxf`. The two paper layouts share ISSUE_BOX. The empty cells for A-101 row 2 have handles 50, 53, 56 and 59. On A-102 row 3 they are 60, 63, 66 and 69. The separate Grid layout has TEXT and MTEXT history in 7C–7F and empty cells in 80–83. Both seals stay locked. The synthetic `unsupported.dxf` contains an unresolved external block and a native ACAD_TABLE. Neither can supply a destination. The builder generates new DXF identities, so replay saved previews with the checked-in bytes.

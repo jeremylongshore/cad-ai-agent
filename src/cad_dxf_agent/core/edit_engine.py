@@ -4,13 +4,28 @@ from __future__ import annotations
 
 import logging
 import math
+from copy import deepcopy
 from pathlib import Path
+from typing import Any
 
 import ezdxf
 from ezdxf.math import Matrix44
 
+from ..models.config_schema import RuleConfig
+from ..models.dimensions import DimensionUpdate
 from ..models.ops_schema import AppliedChange, ChangeSet, EditOperation, OpType
 from ..otel import get_tracer
+from .dimension_regeneration import (
+    DimensionError,
+    affected,
+    edit_dependencies,
+    orphaned_drivers,
+    regenerate,
+    validate_drivers,
+    verify_dimensions,
+)
+from .dxf_writer import save_dxf_document
+from .transform_description import describe_transform
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
@@ -23,10 +38,13 @@ class EditEngine:
     Supports both model space and paper space layouts.
     """
 
-    def __init__(self, dxf_path: str | Path) -> None:
-        self.dxf_path = Path(dxf_path)
+    def __init__(self, dxf_path: str | Path, rules: RuleConfig | None = None) -> None:
+        self.dxf_path = Path(dxf_path).resolve()
         self.doc = ezdxf.readfile(str(self.dxf_path))
         self.msp = self.doc.modelspace()
+        self.rules = rules or RuleConfig()
+        self.dimension_drivers: set[str] = set()
+        self.dimension_updates: list[DimensionUpdate] = []
         self._applied: list[AppliedChange] = []
 
     def _get_layout(self, space: str):
@@ -46,20 +64,59 @@ class EditEngine:
         """
         with tracer.start_as_current_span("cad.apply_changeset") as span:
             span.set_attribute("cad.ops.count", changeset.op_count)
-            results = []
-            for op in changeset.operations:
-                result = self._apply_operation(op)
-                results.append(result)
-                self._applied.append(result)
+            report = edit_dependencies(self.doc, changeset, "")
+            rows = affected(report)
+            orphans = orphaned_drivers(self.doc, report)
+            if rows or orphans:
+                results = self._linked_batch(changeset, rows, orphans)
+            else:
+                results = [self._execute_geometry(op) for op in changeset.operations]
             span.set_attribute("cad.ops.success_count", sum(1 for r in results if r.success))
             return results
+
+    def _linked_batch(self, changeset, rows, orphans) -> list[AppliedChange]:
+        # Execute the entire selection on a candidate. If the last measurement
+        # fails, earlier moves and renders must not leak into a later save.
+        original = self.doc
+        count = len(self._applied)
+        try:
+            validate_drivers(original, rows, self.rules, orphans)
+            self.doc = deepcopy(original)
+            self.msp = self.doc.modelspace()
+            results = [self._execute_geometry(op) for op in changeset.operations]
+            for result in results:
+                if not result.success:
+                    raise DimensionError(result.description)
+            updates = regenerate(self.doc, rows)
+        except Exception as exc:
+            self.doc = original
+            self.msp = original.modelspace()
+            del self._applied[count:]
+            reason = (
+                str(exc)
+                if isinstance(exc, DimensionError)
+                else "Could not verify dimension dependencies."
+            )
+            failed = [
+                AppliedChange(operation=op, success=False, description=reason)
+                for op in changeset.operations
+            ]
+            self._applied.extend(failed)
+            return failed
+        self.dimension_drivers.update(h for row in rows for h in row.changed_sources)
+        combined = {u.handle: u for u in self.dimension_updates}
+        combined.update({u.handle: u for u in updates})
+        self.dimension_updates = list(combined.values())
+        return results
+
+    def verify_delivery(self, path: Path) -> None:
+        verify_dimensions(path, self.dimension_updates)
 
     def save(self, output_path: str | Path) -> Path:
         """Save the modified document to a new path."""
         with tracer.start_as_current_span("cad.save") as span:
             output_path = Path(output_path)
-            output_path.parent.mkdir(parents=True, exist_ok=True)
-            self.doc.saveas(str(output_path))
+            save_dxf_document(self.doc, self.dxf_path, output_path, verify=self.verify_delivery)
             span.set_attribute("cad.save.output_basename", output_path.name)
             logger.info("Saved edited DXF to: %s", output_path)
             return output_path
@@ -68,8 +125,12 @@ class EditEngine:
     def applied_changes(self) -> list[AppliedChange]:
         return list(self._applied)
 
-    def _apply_operation(self, op: EditOperation) -> AppliedChange:
-        """Apply a single operation. Assumes validation has already passed."""
+    def apply_operation(self, op: EditOperation) -> AppliedChange:
+        """Apply and record one validated operation on this in-memory document."""
+        return self.apply_changeset(ChangeSet(operations=[op]))[0]
+
+    def _execute_geometry(self, op: EditOperation) -> AppliedChange:
+        """Execute one step within a batch or a disposable preview."""
         handlers = {
             OpType.MOVE_ENTITY: self._apply_move,
             OpType.EDIT_TEXT: self._apply_edit_text,
@@ -86,13 +147,23 @@ class EditEngine:
             OpType.ADD_TEXT: self._apply_add_text,
         }
         handler = handlers.get(op.op_type)
-        if handler is None:
-            return AppliedChange(
-                operation=op,
-                success=False,
-                description=f"Unknown op type: {op.op_type}",
+        layer = op.creation_layer
+        if layer is None and op.target_handle:
+            target = self._find_entity(op.target_handle)
+            if target is not None and target.is_alive:
+                layer = getattr(target.dxf, "layer", None)
+        if layer and layer in self.doc.layers and self.doc.layers.get(layer).is_locked():
+            result = AppliedChange(
+                operation=op, success=False, description=f"DXF layer is locked: {layer}"
             )
-        return handler(op)
+        elif handler is None:
+            result = AppliedChange(
+                operation=op, success=False, description=f"Unknown op type: {op.op_type}"
+            )
+        else:
+            result = handler(op)
+        self._applied.append(result)
+        return result
 
     def _find_entity(self, handle: str):
         """Find entity by handle in model space."""
@@ -110,11 +181,13 @@ class EditEngine:
         dy = op.params.get("dy", 0)
 
         try:
+            layout = entity.get_layout()
             entity.translate(dx, dy, 0)
             return AppliedChange(
                 operation=op,
                 success=True,
                 entity_handle=op.target_handle,
+                entity_space=layout.name if layout is not None else None,
                 description=f"Moved entity {op.target_handle} by ({dx}, {dy})",
             )
         except Exception as e:
@@ -243,7 +316,7 @@ class EditEngine:
                 operation=op,
                 success=True,
                 entity_handle=op.target_handle,
-                description=f"Rotated entity {op.target_handle} by {angle}° around ({cx}, {cy})",
+                description=describe_transform(op, f"entity {op.target_handle}", completed=True),
             )
         except Exception as e:
             return AppliedChange(operation=op, success=False, description=f"Rotate failed: {e}")
@@ -267,7 +340,7 @@ class EditEngine:
                 operation=op,
                 success=True,
                 entity_handle=new_entity.dxf.handle,
-                description=f"Copied entity {op.target_handle} with offset ({dx}, {dy})",
+                description=describe_transform(op, f"entity {op.target_handle}", completed=True),
             )
         except KeyError:
             return AppliedChange(
@@ -300,7 +373,7 @@ class EditEngine:
                 operation=op,
                 success=True,
                 entity_handle=op.target_handle,
-                description=f"Scaled entity {op.target_handle} by {factor}x around ({cx}, {cy})",
+                description=describe_transform(op, f"entity {op.target_handle}", completed=True),
             )
         except Exception as e:
             return AppliedChange(operation=op, success=False, description=f"Scale failed: {e}")
@@ -342,7 +415,7 @@ class EditEngine:
                 operation=op,
                 success=True,
                 entity_handle=op.target_handle,
-                description=f"Mirrored entity {op.target_handle} across {axis}={value}",
+                description=describe_transform(op, f"entity {op.target_handle}", completed=True),
             )
         except Exception as e:
             return AppliedChange(operation=op, success=False, description=f"Mirror failed: {e}")
@@ -352,7 +425,7 @@ class EditEngine:
     def _apply_add_line(self, op: EditOperation) -> AppliedChange:
         start = op.params.get("start", {})
         end = op.params.get("end", {})
-        layer = op.params.get("layer") or op.target_layer
+        layer = op.creation_layer
 
         try:
             layout = self._get_layout(op.target_space)
@@ -386,7 +459,7 @@ class EditEngine:
     def _apply_add_polyline(self, op: EditOperation) -> AppliedChange:
         points = op.params.get("points", [])
         closed = op.params.get("closed", False)
-        layer = op.params.get("layer") or op.target_layer
+        layer = op.creation_layer
 
         try:
             layout = self._get_layout(op.target_space)
@@ -416,7 +489,7 @@ class EditEngine:
     def _apply_add_circle(self, op: EditOperation) -> AppliedChange:
         center = op.params.get("center", {})
         radius = op.params.get("radius", 1.0)
-        layer = op.params.get("layer") or op.target_layer
+        layer = op.creation_layer
 
         try:
             layout = self._get_layout(op.target_space)
@@ -451,7 +524,7 @@ class EditEngine:
         radius = op.params.get("radius", 1.0)
         start_angle = op.params.get("start_angle", 0)
         end_angle = op.params.get("end_angle", 90)
-        layer = op.params.get("layer") or op.target_layer
+        layer = op.creation_layer
 
         try:
             layout = self._get_layout(op.target_space)
@@ -489,12 +562,12 @@ class EditEngine:
         insert = op.params.get("insert", {})
         height = op.params.get("height", 2.5)
         rotation = op.params.get("rotation", 0)
-        layer = op.params.get("layer") or op.target_layer
+        layer = op.creation_layer
         text_type = op.params.get("text_type", "TEXT")
 
         try:
             layout = self._get_layout(op.target_space)
-            attribs = {}
+            attribs: dict[str, Any] = {}
             if layer:
                 attribs["layer"] = layer
 

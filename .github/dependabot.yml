@@ -14,3 +14,15 @@ updates:
     labels:
       - "dependencies"
       - "ci"
+
+  - package-ecosystem: "npm"
+    directory: "/web/frontend"
+    schedule:
+      interval: "weekly"
+    # Keep this workspace on security updates only.
+    open-pull-requests-limit: 0
+    groups:
+      browser-security:
+        applies-to: security-updates
+        patterns:
+          - "*"

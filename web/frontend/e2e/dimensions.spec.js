@@ -1,0 +1,223 @@
+// @ts-check
+import { expect, test } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
+import path from 'node:path';
+import DxfParser from 'dxf-viewer/src/parser/DxfParser.js';
+
+async function checkReceipt(page, info, sheet, dest, result, drivers) {
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Save dimension receipt' }).click();
+  const file = info.outputPath('dimension-receipt.json');
+  await (await download).saveAs(file);
+  await info.attach('dimension-receipt.json', { path: file, contentType: 'application/json' });
+  const digest = async filename => createHash('sha256').update(await readFile(filename)).digest('hex');
+  expect(JSON.parse(await readFile(file, 'utf8'))).toEqual({
+    version: 1, source_sha256: await digest(sheet), output_sha256: await digest(dest),
+    drivers, dimension_updates: result.data.dimension_updates,
+  });
+}
+
+test('review a changed dimension beside an identical locked survey line',
+  { tag: '@seeded-workstation' }, async ({ page }, info) => {
+    const sheet = path.resolve(import.meta.dirname, '../../../tests/fixtures/revision/dimensions/shop.dxf');
+    const errors = [];
+    page.on('pageerror', err => errors.push(err.message));
+    await page.goto('/');
+    await page.getByTestId('file-upload-input').setInputFiles(sheet);
+    await expect(page.locator('.message--system').filter({ hasText: 'Loaded' })).toBeVisible({ timeout: 30000 });
+    await page.getByTestId('chat-textarea').fill('move 31 by (3, -2)');
+    await page.getByTestId('chat-send').click();
+    await page.getByRole('button', { name: 'Review Selected' }).click();
+    const panel = page.getByRole('region', { name: 'Dimension dependencies' });
+    await expect(panel.getByText('Dimensions · 2 affected · 2 other checks')).toBeVisible();
+    await expect(panel.getByText('Model · linear 33 · linked')).toBeVisible();
+    await expect(panel.getByText('Saved style would change lines, arrows, labels')).toHaveCount(2);
+    await expect(panel.getByText('Label “FIELD”')).toBeVisible();
+    await expect(panel.getByRole('status')).toContainText('Edit blocked');
+    await expect(page.getByRole('button', { name: 'Approve & Apply' })).toHaveCount(0);
+    await info.attach('Affected dimensions', { body: await page.screenshot(), contentType: 'image/png' });
+    await panel.getByText('Affected (2)').click();
+    await panel.getByText('Needs review (2)').click();
+    await expect(panel.getByText('Model · linear 5B · detached')).toBeVisible();
+    await panel.getByText('Other links (2)').click();
+    await expect(panel.getByText('Model · linear 49 · linked')).toBeVisible();
+    await info.attach('Dimension review', { body: await page.screenshot(), contentType: 'image/png' });
+    const event = page.waitForEvent('download');
+    await panel.getByRole('button', { name: 'Save dimension review' }).click();
+    const file = info.outputPath('dimensions.json');
+    await (await event).saveAs(file);
+    await info.attach('dimensions.json', { path: file, contentType: 'application/json' });
+    const report = JSON.parse(await readFile(file, 'utf8'));
+    expect(report.edited).toEqual(['31']);
+    expect(report.dimensions[1]).toMatchObject({ handle: '49', sources: ['32'], impact: 'unrelated' });
+    expect(report.dimensions[4]).toMatchObject({ kind: 'aligned', precision: 3 });
+    expect(report.dimensions[5]).toMatchObject({ layout: 'Layout1', relation: 'detached' });
+    expect(errors).toEqual([]);
+  });
+
+test('regenerate styled dimensions and reopen the approved DXF',
+  { tag: '@seeded-workstation' }, async ({ page }, info) => {
+    const sheet = path.resolve(import.meta.dirname, '../../../tests/fixtures/revision/dimensions/styled.dxf');
+    await page.goto('/');
+    await page.getByTestId('file-upload-input').setInputFiles(sheet);
+    await expect(page.locator('.message--system').filter({ hasText: 'Loaded' })).toBeVisible({ timeout: 30000 });
+    await page.getByTestId('chat-textarea').fill('scale 31 by 1.5 about (0,0)');
+    await page.getByTestId('chat-send').click();
+    await page.getByRole('button', { name: 'Review Selected' }).click();
+    const panel = page.getByRole('region', { name: 'Dimension dependencies' });
+    await expect(panel.getByText('Dimensions · 2 affected · 2 other checks')).toBeVisible();
+    await expect(panel.getByText('Label “FIELD”')).toBeVisible();
+    await expect(panel.getByText(/Saved style would change/)).toHaveCount(0);
+    await expect(panel.getByText('120 → 180 Millimeters · Prints “180”')).toBeVisible();
+    await expect(panel.getByText('120 → 180 Millimeters · Prints “FIELD”')).toBeVisible();
+    await expect(panel.getByText(/may be stale/)).toHaveCount(0);
+    await info.attach('Proposed dimensions', { body: await page.screenshot(), contentType: 'image/png' });
+    const event = page.waitForEvent('download');
+    await panel.getByRole('button', { name: 'Save dimension review' }).click();
+    const file = info.outputPath('styled.json');
+    await (await event).saveAs(file);
+    await info.attach('styled.json', { path: file, contentType: 'application/json' });
+    const report = JSON.parse(await readFile(file, 'utf8'));
+    expect(report.dimensions[0].review).toEqual(['Source will change. Dimension graphics may be stale']);
+    expect(report.dimensions[1]).toMatchObject({ sources: ['32'], impact: 'unrelated' });
+
+    const applied = page.waitForResponse(r => r.url().endsWith('/api/v2/apply'));
+    await page.getByRole('button', { name: 'Approve & Apply' }).click();
+    const receipt = await (await applied).json();
+    expect(receipt.data.dimension_updates).toMatchObject([
+      { handle: '33', before: 120, after: 180, labels: ['180'] },
+      { handle: '68', before: 120, after: 180, labels: ['FIELD'] },
+    ]);
+    const pending = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download Edited DXF' }).click();
+    const dest = info.outputPath('regenerated.dxf');
+    await (await pending).saveAs(dest);
+    await info.attach('regenerated.dxf', { path: dest, contentType: 'application/dxf' });
+    await checkReceipt(page, info, sheet, dest, receipt, ['31']);
+    const doc = new DxfParser().parseSync(await readFile(dest, 'utf8'));
+    const entity = handle => doc.entities.find(e => e.handle === handle);
+    expect(entity('33')).toMatchObject({
+      actualMeasurement: 180, styleName: 'Shop', text: '<>',
+      anchorPoint: { x: 0, y: 15 }, linearOrAngularPoint1: { x: 0, y: 0 },
+      linearOrAngularPoint2: { x: 180, y: 0 },
+    });
+    const graphics = handle => doc.blocks[entity(handle).block].entities;
+    const label = handle => graphics(handle).find(e => e.type === 'MTEXT').text;
+    expect(label('33')).toBe('180');
+    expect(label('68')).toBe('FIELD');
+    expect(label('48')).toBe('120');
+    expect(graphics('33').filter(e => e.type === 'INSERT')).toMatchObject([
+      { name: '_CLOSEDFILLED', xScale: 2.5, position: { x: 0, y: 15 } },
+      { name: '_CLOSEDFILLED', xScale: 2.5, position: { x: 180, y: 15 } },
+    ]);
+  });
+
+function checkCurvedDrawing(bytes, changed) {
+  const doc = new DxfParser().parseSync(bytes.toString('utf8'));
+  const entity = handle => doc.entities.find(e => e.handle === handle);
+  const graphics = (handle, type) => doc.blocks[entity(handle).block].entities.filter(e => e.type === type);
+  const angle = changed ? Math.PI / 3 : Math.PI / 2;
+  const radius = changed ? 30 : 20;
+  expect(doc.entities.filter(e => e.type === 'DIMENSION')).toHaveLength(4);
+  expect(Object.keys(doc.blocks).filter(name => name.startsWith('*D'))).toHaveLength(4);
+  expect(entity('34').vertices[1]).toMatchObject({ x: 0, y: 40 });
+  expect(entity('32').vertices[1].x).toBeCloseTo(40 * Math.cos(angle), 8);
+  expect(entity('32').vertices[1].y).toBeCloseTo(40 * Math.sin(angle), 8);
+  expect(entity('33').radius).toBe(radius);
+  for (const [handle, distance] of [['35', 25], ['4C', 13]]) {
+    const dim = entity(handle);
+    expect(dim.actualMeasurement).toBeCloseTo(angle, 8);
+    const arc = graphics(handle, 'ARC')[0];
+    expect(arc.radius).toBeCloseTo(Math.SQRT2 * Number(distance), 8);
+    expect(arc.startAngle + arc.endAngle).toBeCloseTo(angle, 8);
+    const arrows = graphics(handle, 'INSERT');
+    expect(arrows).toHaveLength(2);
+    expect(arrows[0].position.x).toBeCloseTo(arc.radius, 8);
+    expect(arrows[1].position.y).toBeCloseTo(arc.radius * Math.sin(angle), 8);
+    expect(arrows[1].position.x).toBeCloseTo(arc.radius * Math.cos(angle), 8);
+  }
+  expect(graphics('35', 'MTEXT')[0].text).toBe(changed ? '60°' : '90°');
+  expect(graphics('4C', 'MTEXT')[0].text).toBe('FIELD');
+  expect(graphics('5E', 'MTEXT')[0].text).toBe('R' + radius);
+  expect(graphics('6B', 'MTEXT')[0].text).toBe('%%c' + 2 * radius);
+  expect(entity('5E').actualMeasurement).toBe(radius);
+  expect(entity('6B').actualMeasurement).toBe(2 * radius);
+  expect(entity('5E').diameterOrRadiusPoint.x).toBe(90 + radius);
+  expect(graphics('5E', 'INSERT')[0].position.x).toBe(90 + radius);
+  expect(graphics('6B', 'INSERT').map(e => e.position.x)).toEqual([90 - radius / 2, 90 + radius / 2]);
+}
+
+for (const [name, units] of [['angles-mm', 'Millimeters'], ['angles-in', 'Inches']]) {
+  test(`review angular, radial and diameter edits in ${units} through retry and history`,
+    { tag: '@seeded-workstation' }, async ({ page }, info) => {
+      const sheet = path.resolve(import.meta.dirname, '../../../tests/fixtures/revision/dimensions', name + '.dxf');
+      const button = title => page.getByRole('button', { name: title, exact: true });
+      const response = route => page.waitForResponse(r => r.url().endsWith('/api/' + route));
+      const errors = [];
+      page.on('pageerror', e => errors.push(e.message));
+      await page.goto('/');
+      await page.getByTestId('file-upload-input').setInputFiles(sheet);
+      await expect(page.locator('.message--system').filter({ hasText: 'Loaded' })).toBeVisible({ timeout: 30000 });
+      await page.getByTestId('chat-textarea').fill(
+        'rotate 32 by -30 degrees about (0,0) then scale 33 by 1.5 about (90,0)');
+      await page.getByTestId('chat-send').click();
+      await button('Review Selected').click();
+      const panel = page.getByRole('region', { name: 'Dimension dependencies' });
+      await expect(panel.getByText('90° → 60° · Prints “60°”')).toBeVisible();
+      await expect(panel.getByText('90° → 60° · Prints “FIELD”')).toBeVisible();
+      await expect(panel.getByText(`20 → 30 ${units} · Prints “R30”`)).toBeVisible();
+      await expect(panel.getByText(`40 → 60 ${units} · Prints “Ø60”`)).toBeVisible();
+      await info.attach('Angle review', { body: await page.screenshot(), contentType: 'image/png' });
+      const review = page.waitForEvent('download');
+      await button('Save dimension review').click();
+      const file = info.outputPath(name + '.json');
+      await (await review).saveAs(file);
+      await info.attach(name + '.json', { path: file, contentType: 'application/json' });
+      const report = JSON.parse(await readFile(file, 'utf8'));
+      expect(report.edited).toEqual(['32', '33']);
+      expect(report.dimensions.map(row => row.associations[0].flags)).toEqual([15, 7, 2, 2]);
+
+      let first, body;
+      let approvals = 0;
+      page.on('request', r => { if (r.url().endsWith('/api/v2/approve')) approvals++; });
+      await page.route('**/api/v2/apply', async route => {
+        body = route.request().postDataJSON();
+        const applied = await route.fetch();
+        expect(applied.ok()).toBeTruthy();
+        first = await applied.json();
+        await route.abort('connectionreset');
+      }, { times: 1 });
+      await button('Approve & Apply').click();
+      const retry = response('v2/apply');
+      await button('Retry apply').click();
+      expect(await (await retry).json()).toEqual(first);
+      expect(approvals).toBe(1);
+      expect(first.data.dimension_updates.map(u => u.handle)).toEqual(['35', '4C', '5E', '6B']);
+      const download = page.waitForEvent('download');
+      await button('Download Edited DXF').click();
+      const dest = info.outputPath(name + '-approved.dxf');
+      await (await download).saveAs(dest);
+      await info.attach(name + '-approved.dxf', { path: dest, contentType: 'application/dxf' });
+      await checkReceipt(page, info, sheet, dest, first, ['32', '33']);
+      checkCurvedDrawing(await readFile(dest), true);
+      for (const action of ['Undo', 'Redo']) {
+        const restored = response(action.toLowerCase());
+        await button(action).click();
+        const result = await (await restored).json();
+        expect(result[action === 'Undo' ? 'undone' : 'redone']).toBe(true);
+        const active = await page.request.get('/api/dxf', { params: { session_id: body.session_id, type: 'edited' } });
+        expect(active.ok()).toBeTruthy();
+        const restoredBytes = await active.body();
+        const filename = name + '-' + action + '.dxf';
+        await info.attach(filename, { body: restoredBytes, contentType: 'application/dxf' });
+        checkCurvedDrawing(restoredBytes, action === 'Redo');
+        if (action === 'Undo') {
+          expect(result.can_undo).toBe(false);
+          const stale = await page.request.post('/api/v2/apply', { data: body });
+          expect([400, 409]).toContain(stale.status());
+        }
+      }
+      expect(errors).toEqual([]);
+    });
+}

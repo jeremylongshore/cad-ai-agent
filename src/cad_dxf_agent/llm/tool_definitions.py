@@ -397,7 +397,7 @@ _POINT_SCHEMA = {
     "required": ["x", "y"],
 }
 
-ADD_LINE = {
+ADD_LINE: dict[str, Any] = {
     "name": "add_line",
     "description": ("Draw a new line between two points. Cannot create on protected layers."),
     "parameters": {
@@ -708,7 +708,7 @@ BATCH_EDIT_TEXT = {
 # ---------------------------------------------------------------------------
 
 QUERY_TOOLS = [FIND_ENTITIES, GET_ENTITY, FIND_NEAREST, LIST_LAYERS, IS_PROTECTED]
-EDIT_TOOLS = [
+EDIT_TOOLS: list[dict[str, Any]] = [
     # V1
     MOVE_ENTITY,
     EDIT_TEXT,
@@ -732,7 +732,7 @@ EDIT_TOOLS = [
     BATCH_DELETE,
     BATCH_EDIT_TEXT,
 ]
-ALL_TOOLS = QUERY_TOOLS + EDIT_TOOLS
+ALL_TOOLS: list[dict[str, Any]] = QUERY_TOOLS + EDIT_TOOLS
 
 
 def get_tool_by_name(name: str) -> dict[str, Any] | None:

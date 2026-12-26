@@ -13,18 +13,6 @@ from .entity_index import EntityIndex
 
 tracer = get_tracer(__name__)
 
-# Operations that create new entities (no target_handle needed)
-_CREATION_OPS = frozenset(
-    {
-        OpType.ADD_BLOCK,
-        OpType.ADD_LINE,
-        OpType.ADD_POLYLINE,
-        OpType.ADD_CIRCLE,
-        OpType.ADD_ARC,
-        OpType.ADD_TEXT,
-    }
-)
-
 
 def validate_changeset(
     changeset: ChangeSet,
@@ -41,7 +29,9 @@ def validate_changeset(
 
         result = ValidationResult()
         index = context.index
-        protected_upper = [layer.upper() for layer in rules.protected_layers]
+        protected_upper = [
+            layer.upper() for layer in context.get_protected_layers(rules.protected_layers)
+        ]
 
         for i, op in enumerate(changeset.operations):
             _validate_operation(op, i, index, protected_upper, rules, result)
@@ -67,7 +57,7 @@ def _validate_operation(
         return
 
     # For creation ops, no target entity needed
-    if op.op_type in _CREATION_OPS:
+    if op.creation_layer is not None:
         _validate_creation_op(op, index_pos, protected_layers, rules, result)
         return
 
@@ -224,7 +214,9 @@ def _validate_scale(
         return
 
     if factor < 0:
-        result.add_warning("Negative scale factor will mirror the entity", index_pos)
+        result.add_warning(
+            "Negative scale factor reverses both planar offsets about the center", index_pos
+        )
 
 
 def _validate_mirror(
@@ -295,9 +287,10 @@ def _validate_add_block(
         result.add_blocker("add_block requires insert_point with x and y", index_pos)
         return
 
-    if op.target_layer and op.target_layer.upper() in protected_layers:
+    layer = op.creation_layer
+    if layer and layer.upper() in protected_layers:
         result.add_blocker(
-            f"Cannot insert block on protected layer: {op.target_layer}",
+            f"Cannot insert block on protected layer: {layer}",
             index_pos,
         )
 
@@ -434,7 +427,7 @@ def _check_creation_layer(
     result: ValidationResult,
 ) -> None:
     """Check that a creation op doesn't target a protected layer."""
-    layer = op.params.get("layer") or op.target_layer
+    layer = op.creation_layer
     if layer and layer.upper() in protected_layers:
         result.add_blocker(
             f"Cannot create entity on protected layer: {layer}",

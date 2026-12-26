@@ -1,0 +1,3 @@
+# Single-user API with the local SQLite library.
+-r requirements-pillow.txt
+.[convert,draw,web]

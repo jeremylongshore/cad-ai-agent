@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 from collections import defaultdict
+
+from ezdxf.math import arc_angle_span_deg
 
 from ...models.cad_schema import Point2D
 from ...models.comparison_schema import (
@@ -16,6 +19,10 @@ from ...models.comparison_schema import (
     ScoredMatch,
 )
 from ...otel import get_tracer
+from .annotation_width import annotation_width
+from .annotations import mtext_format_key
+from .ellipse import ellipse_fingerprint
+from .polyline import active_segments
 from .scorer import find_candidates, score_match
 
 tracer = get_tracer(__name__)
@@ -106,12 +113,12 @@ def _fingerprint(snap: GeometrySnapshot) -> str:
     SPLINE, POLYLINE, LEADER, HATCH) and sorted only for LINE where
     start/end are interchangeable.
     """
-    # Round points to avoid floating-point noise
+    # String hashing distinguishes -0.0 from 0.0, even though the coordinates coincide.
     rounded_pts = [
         (
-            round(p.x, 4),
-            round(p.y, 4),
-            round(p.z, 4) if p.z is not None else None,
+            round(p.x, 4) or 0.0,
+            round(p.y, 4) or 0.0,
+            (round(p.z, 4) or 0.0) if p.z is not None else None,
         )
         for p in snap.points
     ]
@@ -130,9 +137,39 @@ def _fingerprint(snap: GeometrySnapshot) -> str:
         snap.layer,
         str(rounded_pts),
         snap.text_content or "",
-        snap.block_name or "",
+        snap.matching_block_name or "",
         attrib_str,
     ]
+    if snap.text_geometry and snap.text_geometry.height is not None:
+        parts.append(f"height={snap.text_geometry.height:.12g}")
+    if record := snap.attributes.get("annotation"):
+        width = annotation_width(snap.entity_type.value, record)
+        parts.append(
+            str([format(v, ".12g") if isinstance(v, (float, int)) else v for v in width.values()])
+        )
+        if snap.entity_type.value == "MTEXT":
+            parts.append(json.dumps(mtext_format_key(record)))
+    if appearance := snap.attributes.get("appearance"):
+        parts.append(json.dumps(appearance, sort_keys=True))
+    if snap.entity_type.value == "ELLIPSE" and {"major_axis", "ratio"} <= snap.attributes.keys():
+        parts.append(str(ellipse_fingerprint(snap.attributes)))
+    if snap.entity_type.value in ("ARC", "CIRCLE"):
+        attrs = snap.attributes
+        normal = attrs.get("extrusion", (0, 0, 1))
+        dimensions = [attrs.get("radius", 0.0), attrs.get("thickness", 0.0), *normal]
+        if snap.entity_type.value == "ARC":
+            start, end = attrs.get("start_angle", 0.0), attrs.get("end_angle", 360.0)
+            dimensions.extend([round(start, 6) % 360, arc_angle_span_deg(start, end)])
+        parts.append(str(tuple(round(float(v), 6) or 0.0 for v in dimensions)))
+    if snap.entity_type.value == "LWPOLYLINE":
+        parts.extend(
+            [
+                str(snap.attributes.get("closed", False)),
+                str(round(float(snap.attributes.get("const_width", 0.0)), 9)),
+                str(tuple(round(v, 9) for v in snap.attributes.get("extrusion", (0.0, 0.0, 1.0)))),
+                str(active_segments(snap.attributes)),
+            ]
+        )
     raw = "|".join(parts)
     return hashlib.sha256(raw.encode()).hexdigest()
 

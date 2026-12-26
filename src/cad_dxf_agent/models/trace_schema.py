@@ -28,6 +28,28 @@ class AgentTurn(BaseModel):
     duration_ms: float = 0.0
 
 
+class PlannerTokenUsage(BaseModel):
+    """Provider-reported totals and the number of requests contributing to each."""
+
+    requests: int = 0
+    input_tokens: int | None = None
+    input_reports: int = 0
+    output_tokens: int | None = None
+    output_reports: int = 0
+
+    def record(self, usage: object) -> None:
+        if not isinstance(usage, dict):
+            return
+        incoming = usage.get("prompt_tokens")
+        outgoing = usage.get("completion_tokens")
+        if type(incoming) is int and incoming >= 0:
+            self.input_tokens = (self.input_tokens or 0) + incoming
+            self.input_reports += 1
+        if type(outgoing) is int and outgoing >= 0:
+            self.output_tokens = (self.output_tokens or 0) + outgoing
+            self.output_reports += 1
+
+
 class PlannerTrace(BaseModel):
     """Complete trace of a planner invocation."""
 
@@ -36,3 +58,4 @@ class PlannerTrace(BaseModel):
     total_duration_ms: float = 0.0
     turns: list[AgentTurn] = Field(default_factory=list)
     deterministic: bool = False
+    token_usage: PlannerTokenUsage | None = None

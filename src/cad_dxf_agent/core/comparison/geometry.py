@@ -5,9 +5,11 @@ from __future__ import annotations
 import logging
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import ezdxf
+from ezdxf.entities import Insert, MText, Text
+from ezdxf.math import Matrix44
 
 from ...models.cad_schema import EntityType, Point2D, TextGeometry
 from ...models.comparison_schema import (
@@ -18,6 +20,9 @@ from ...models.comparison_schema import (
 )
 from ...otel import get_tracer
 from ..dxf_reader import _elevation, _extract_mtext_geometry, _extract_text_geometry, _point
+from .annotations import capture_annotation, transform_annotations
+from .appearance import appearance_reader
+from .block_references import block_instance_properties
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
@@ -31,12 +36,16 @@ def extract_snapshots(
     config: ComparisonConfig | None = None,
     _profile_warnings: list[str] | None = None,
     _source: str = "",
+    _document: ezdxf.document.Drawing | None = None,
+    *,
+    unit_scale: float = 1.0,
 ) -> list[GeometrySnapshot]:
     """Extract GeometrySnapshot objects from all model-space entities in a DXF.
 
     Args:
         dxf_path: Path to the DXF file.
         config: Optional comparison config for layer/type filtering.
+        unit_scale: Convert native coordinates to comparison units before spatial filtering.
         _profile_warnings: If provided, profile warnings are appended to this list.
         _source: Label (e.g. "master") prepended to profile warnings.
 
@@ -52,7 +61,7 @@ def extract_snapshots(
         if not dxf_path.exists():
             raise FileNotFoundError(f"DXF file not found: {dxf_path}")
 
-        doc = ezdxf.readfile(str(dxf_path))
+        doc = _document if _document is not None else ezdxf.readfile(str(dxf_path))
         msp = doc.modelspace()
 
         ignored_upper = {layer.upper() for layer in config.ignored_layers}
@@ -62,6 +71,7 @@ def extract_snapshots(
 
         snapshots: list[GeometrySnapshot] = []
 
+        read_appearance = appearance_reader(doc, unit_scale)
         for entity in msp:
             dxf_type = entity.dxftype()
 
@@ -77,6 +87,7 @@ def extract_snapshots(
 
             snap = _extract_one(entity, dxf_type)
             if snap is not None:
+                snap.attributes["appearance"] = read_appearance(entity)
                 snapshots.append(snap)
 
         # Detect xrefs and dynamic blocks in INSERT entities
@@ -84,6 +95,7 @@ def extract_snapshots(
         if _profile_warnings is not None:
             _profile_warnings.extend(xref_warnings)
 
+        snapshots = scale_snapshots(snapshots, unit_scale)
         if config.profile:
             pre_profile_count = len(snapshots)
             snapshots = apply_profile(snapshots, config.profile)
@@ -106,11 +118,23 @@ def scale_snapshots(snapshots: list[GeometrySnapshot], factor: float) -> list[Ge
     if factor == 1.0:
         return snapshots
 
+    matrix = Matrix44.scale(factor)
     scaled: list[GeometrySnapshot] = []
     for snap in snapshots:
         attributes = dict(snap.attributes)
+        transform_annotations(attributes, matrix)
+        for spacing in ("row_spacing", "column_spacing", "thickness"):
+            if spacing in attributes:
+                attributes[spacing] *= factor
         if "radius" in attributes:
             attributes["radius"] = float(attributes["radius"]) * factor
+        if "const_width" in attributes:
+            attributes["const_width"] *= factor
+        if "vertex_shape" in attributes:
+            attributes["vertex_shape"] = [
+                (start * factor, end * factor, bulge)
+                for start, end, bulge in attributes["vertex_shape"]
+            ]
         if "major_axis" in attributes:
             axis = attributes["major_axis"]
             attributes["major_axis"] = tuple(float(value) * factor for value in axis)
@@ -299,9 +323,8 @@ def _detect_xrefs_and_dynblocks(
         if block_record is None:
             continue
 
-        # Check xref flag (bit 4 = 0x04 in block flags)
         flags = block_record.dxf.get("flags", 0)
-        if flags & 4:  # BLK_XREF
+        if flags & (4 | 8):  # BLK_XREF or BLK_XREF_OVERLAY
             xref_blocks.add(block_layout.name)
 
         # Check for dynamic block (ACAD_ENHANCEDBLOCK in extension dict)
@@ -353,21 +376,34 @@ def _extract_one(
             points = [_point(start), _point(end)]
 
         elif dxf_type == "LWPOLYLINE":
-            raw = list(entity.get_points(format="xy"))  # type: ignore[attr-defined]
+            raw = list(entity.get_points(format="xyseb"))  # type: ignore[attr-defined]
             elevation = _elevation(entity.dxf.get("elevation", None))
-            points = [_point(p, z=elevation) for p in raw]
+            points = [_point(p[:2], z=elevation) for p in raw]
+            normal = entity.dxf.extrusion.normalize()
+            if tuple(normal) != (0, 0, 1):
+                # Register world coordinates and retain the native plane for replay.
+                points = [_point(p) for p in entity.vertices_in_wcs()]  # type: ignore[attr-defined]
+                attributes["extrusion"] = tuple(normal)
+            attributes["closed"] = bool(entity.closed)  # type: ignore[attr-defined]
+            attributes["const_width"] = entity.dxf.get("const_width", 0.0)
+            if any(any(p[2:]) for p in raw):
+                attributes["vertex_shape"] = [tuple(p[2:]) for p in raw]
 
-        elif dxf_type == "TEXT":
-            insert = entity.dxf.insert
+        elif isinstance(entity, Text) and dxf_type == "TEXT":
+            attributes["annotation"] = capture_annotation(entity)
+            insert = entity.ocs().to_wcs(entity.dxf.insert)
             points = [_point(insert)]
             text_content = entity.dxf.text
             text_geometry = _extract_text_geometry(entity)
+            text_geometry.height = entity.dxf.height
 
-        elif dxf_type == "MTEXT":
+        elif isinstance(entity, MText) and dxf_type == "MTEXT":
+            attributes["annotation"] = capture_annotation(entity)
             insert = entity.dxf.insert
             points = [_point(insert)]
-            text_content = entity.plain_text()  # type: ignore[attr-defined]
+            text_content = cast(str, entity.all_columns_plain_text())
             text_geometry = _extract_mtext_geometry(entity)
+            text_geometry.height = text_geometry.char_height = entity.dxf.char_height
 
         elif dxf_type == "INSERT":
             insert = entity.dxf.insert
@@ -376,32 +412,18 @@ def _extract_one(
             attributes["insert_xscale"] = entity.dxf.get("xscale", 1.0)
             attributes["insert_yscale"] = entity.dxf.get("yscale", 1.0)
             attributes["insert_rotation"] = entity.dxf.get("rotation", 0.0) % 360.0
-            # Capture ATTRIB sub-entity text (door tags, room numbers, etc.)
-            try:
-                attribs = list(entity.attribs)  # type: ignore[attr-defined]
-                if attribs:
-                    attrib_dict = {}
-                    for attrib in attribs:
-                        tag = attrib.dxf.get("tag", "")
-                        val = attrib.dxf.get("text", "")
-                        if tag:
-                            attrib_dict[tag] = val
-                    if attrib_dict:
-                        attributes["attribs"] = attrib_dict
-            except Exception:
-                logger.debug("INSERT %s: attrib read failed", handle)
+            if isinstance(entity, Insert):
+                points = [_point(entity.ocs().to_wcs(insert))]
+                attributes.update(block_instance_properties(entity))
 
-        elif dxf_type == "CIRCLE":
-            center = entity.dxf.center
-            points = [_point(center)]
+        elif dxf_type in ("CIRCLE", "ARC"):
+            points = [_point(entity.ocs().to_wcs(entity.dxf.center))]
             attributes["radius"] = entity.dxf.radius
-
-        elif dxf_type == "ARC":
-            center = entity.dxf.center
-            points = [_point(center)]
-            attributes["radius"] = entity.dxf.radius
-            attributes["start_angle"] = entity.dxf.start_angle
-            attributes["end_angle"] = entity.dxf.end_angle
+            attributes["extrusion"] = tuple(entity.dxf.extrusion.normalize())
+            attributes["thickness"] = entity.dxf.get("thickness", 0.0)
+            if dxf_type == "ARC":
+                attributes["start_angle"] = entity.dxf.start_angle
+                attributes["end_angle"] = entity.dxf.end_angle
 
         elif dxf_type == "POLYLINE":
             try:
@@ -430,6 +452,10 @@ def _extract_one(
             attributes["ratio"] = entity.dxf.ratio
             major = entity.dxf.major_axis
             attributes["major_axis"] = (major.x, major.y, major.z)
+            normal = entity.dxf.extrusion
+            attributes["extrusion"] = tuple(normal if normal.is_null else normal.normalize())
+            attributes["start_param"] = entity.dxf.start_param
+            attributes["end_param"] = entity.dxf.end_param
 
         elif dxf_type == "SPLINE":
             try:

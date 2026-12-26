@@ -1,6 +1,6 @@
 {
   "name": "cad-dxf-agent",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Deterministic DXF drawing analysis from natural language — ADA/IBC screening, drawing health/QA, quantity takeoff, summaries, RFIs, zones, and revision comparison. No LLM or API key required at runtime.",
   "author": {
     "name": "Jeremy Longshore",

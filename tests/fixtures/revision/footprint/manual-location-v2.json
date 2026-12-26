@@ -1,0 +1,128 @@
+{
+  "schema_version": 2,
+  "frame": {
+    "source_sha256": "9091be8ba4bef9fc66b54a91fb474d2998b059027db0bbea9f11af1c57ea8d64",
+    "page": 1,
+    "coordinate_frame": "displayed PDF crop, top-left origin",
+    "width": 190.0,
+    "height": 300.0
+  },
+  "markup": {
+    "slot": 1,
+    "subtype": "Square",
+    "author": "",
+    "contents": "Move selected by (8, -3)",
+    "region": [
+      60.0,
+      80.0,
+      70.0,
+      90.0
+    ]
+  },
+  "drawing_sha256": "1b21bca1f3d468f1865477febe60ac2101f376bbbd12338b77b0bbc96c61dd41",
+  "model_unit": "millimeters",
+  "status": "located",
+  "controls": [
+    {
+      "page_xy": [
+        30.0,
+        40.0
+      ],
+      "model_xy": [
+        440.0,
+        1300.0
+      ],
+      "held_out_error_page_units": 1.4210854715202004e-14
+    },
+    {
+      "page_xy": [
+        30.0,
+        200.0
+      ],
+      "model_xy": [
+        760.0,
+        1780.0
+      ],
+      "held_out_error_page_units": 0.0
+    },
+    {
+      "page_xy": [
+        130.0,
+        200.0
+      ],
+      "model_xy": [
+        460.0,
+        1980.0
+      ],
+      "held_out_error_page_units": 1.4210854715202004e-14
+    },
+    {
+      "page_xy": [
+        130.0,
+        40.0
+      ],
+      "model_xy": [
+        140.0,
+        1500.0
+      ],
+      "held_out_error_page_units": 0.0
+    }
+  ],
+  "duplicate_labels": [],
+  "max_held_out_error_page_units": 1.4210854715202004e-14,
+  "model_corners": [
+    [
+      430.0,
+      1480.0
+    ],
+    [
+      400.0,
+      1500.0
+    ],
+    [
+      420.0,
+      1530.0
+    ],
+    [
+      450.0,
+      1510.0
+    ]
+  ],
+  "targets": [
+    {
+      "handle": "3E",
+      "entity_type": "LINE",
+      "layer": "Pipes",
+      "locked_layer": false,
+      "matched_by": "stroke",
+      "label": null
+    },
+    {
+      "handle": "3F",
+      "entity_type": "LINE",
+      "layer": "Survey",
+      "locked_layer": true,
+      "matched_by": "stroke",
+      "label": null
+    },
+    {
+      "handle": "40",
+      "entity_type": "CIRCLE",
+      "layer": "0",
+      "locked_layer": false,
+      "matched_by": "stroke",
+      "label": null
+    },
+    {
+      "handle": "41",
+      "entity_type": "TEXT",
+      "layer": "0",
+      "locked_layer": false,
+      "matched_by": "insertion_point",
+      "label": "VALVE"
+    }
+  ],
+  "unreadable_target_handles": [],
+  "message": "Comment corners mapped to model XY, clockwise from the displayed top left.",
+  "registration_method": "reviewer_points"
+}

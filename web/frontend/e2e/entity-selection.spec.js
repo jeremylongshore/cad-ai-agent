@@ -281,10 +281,8 @@ test.describe('Entity Selection — PDF', () => {
     await uploadAndWait(page, pdfFile);
 
     const viewer = page.locator('[data-testid="dxf-viewer"]');
-    if (!await viewer.isVisible({ timeout: VIEWER_TIMEOUT }).catch(() => false)) {
-      // PDF rendered as image — entity click not available
-      return;
-    }
+    await page.getByRole('tab', { name: 'Imported geometry' }).click();
+    await expect(viewer).toBeVisible({ timeout: VIEWER_TIMEOUT });
 
     await clickViewerCenter(page);
     await page.waitForResponse(resp => resp.url().includes('/api/') && resp.status() === 200).catch(() => {});

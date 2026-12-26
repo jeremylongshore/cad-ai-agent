@@ -1,5 +1,14 @@
 # 000-docs Index — cad-dxf-agent
 
+## Filing a report
+
+Use the [CAD after-action report template](000-AA-TMPL-after-action-report.md) for a
+planning decision, epic, phase or incident. New reports go in [000-aars/](000-aars/).
+Earlier reports keep their original links. Run `python scripts/check_docs_index.py`
+from the repository root before choosing the next number and again after updating
+both tables. All numbered files share a single sequence. The two historical 055
+entries keep their distinct names. The template is outside the numbered sequence.
+
 ## By Category
 
 ### AT — Architecture & Technical
@@ -30,12 +39,16 @@
 | 058 | ARCH | [058-AT-ARCH-v080-ui-ux-design-strategy.md](058-AT-ARCH-v080-ui-ux-design-strategy.md) |
 | 074 | ARCH | [074-AT-ARCH-adk-agent-engine-architecture.md](074-AT-ARCH-adk-agent-engine-architecture.md) |
 | 079 | ARCH | [079-AT-ARCH-cad-ai-agent-system-architecture.mmd](079-AT-ARCH-cad-ai-agent-system-architecture.mmd) |
+| 082 | ARCH | [082-AT-ARCH-cad-coordination-blueprint.md](082-AT-ARCH-cad-coordination-blueprint.md) |
+| 083 | ADEC | [083-AT-ADEC-bim-and-agent-boundaries.md](083-AT-ADEC-bim-and-agent-boundaries.md) |
 
 ### PP — Product & Planning
 | # | Type | File |
 |---|------|------|
 | 008 | PROD | [008-PP-PROD-prd-addendum.md](008-PP-PROD-prd-addendum.md) |
 | 021 | PROD | [021-PP-PROD-v2-prd-scope-expansion.md](021-PP-PROD-v2-prd-scope-expansion.md) |
+| 081 | PROD | [081-PP-PROD-cad-coordination-requirements.md](081-PP-PROD-cad-coordination-requirements.md) |
+| 085 | PLAN | [085-PP-PLAN-incremental-release-plan.md](085-PP-PLAN-incremental-release-plan.md) |
 
 ### PM — Project Management
 | # | Type | File |
@@ -74,6 +87,7 @@
 | 071 | TEST | [071-TQ-TEST-production-quality-proof-system.md](071-TQ-TEST-production-quality-proof-system.md) |
 | 072 | TEST | [072-TQ-TEST-realworld-user-profiles.md](072-TQ-TEST-realworld-user-profiles.md) |
 | 077 | TEST | [077-TQ-TEST-manual-qa-comparison-workflow.md](077-TQ-TEST-manual-qa-comparison-workflow.md) |
+| 084 | TEST | [084-TQ-TEST-evidence-and-model-evaluation.md](084-TQ-TEST-evidence-and-model-evaluation.md) |
 
 ### RL — Reports & Releases
 | # | Type | File |
@@ -84,6 +98,8 @@
 | 047 | REPT | [047-RL-REPT-release-v0.6.0.md](047-RL-REPT-release-v0.6.0.md) |
 | 054 | REPT | [054-RL-REPT-release-v0.7.0.md](054-RL-REPT-release-v0.7.0.md) |
 | 075 | REPT | [075-RL-REPT-release-v0.11.0.md](075-RL-REPT-release-v0.11.0.md) |
+| 078 | REPT | [078-RL-REPT-release-v0.12.0.md](078-RL-REPT-release-v0.12.0.md) |
+| 080 | REPT | [080-RL-REPT-release-v1.0.0.md](080-RL-REPT-release-v1.0.0.md) |
 
 ### BL — Business & Legal
 | # | Type | File |
@@ -103,6 +119,13 @@
 | 033 | AACR | [033-AA-AACR-release-v0.5.0.md](033-AA-AACR-release-v0.5.0.md) |
 | 059 | AUDT | [059-AA-AUDT-appaudit-devops-playbook.md](059-AA-AUDT-appaudit-devops-playbook.md) |
 | 073 | AUDT | [073-AA-AUDT-appaudit-devops-playbook.md](073-AA-AUDT-appaudit-devops-playbook.md) |
+| 076 | AUDT | [076-AA-AUDT-appaudit-devops-playbook.md](076-AA-AUDT-appaudit-devops-playbook.md) |
+
+### AA — Reports filed under 000-aars
+
+| # | Type | File |
+|---|------|------|
+| 086 | AACR | [CAD coordination planning review](000-aars/086-AA-AACR-planning-baseline.md) |
 
 ## Chronological Listing
 
@@ -173,11 +196,19 @@
 | 071 | TQ | TEST | Production quality proof system |
 | 072 | TQ | TEST | Real-world user profiles |
 | 073 | AA | AUDT | DevOps operator playbook (appaudit v0.10.1) |
-| 077 | TQ | TEST | Manual QA test plan for comparison workflow |
 | 074 | AT | ARCH | ADK Agent Engine architecture (EPIC-CAD-31) |
 | 075 | RL | REPT | Release v0.11.0 report |
 | 076 | AA | AUDT | DevOps operator playbook (appaudit v0.12.0) |
+| 077 | TQ | TEST | Manual QA test plan for comparison workflow |
 | 078 | RL | REPT | Release v0.12.0 report |
+| 079 | AT | ARCH | CAD AI Agent system architecture diagram |
+| 080 | RL | REPT | CAD workstation v1.0.0 release and installation verification |
+| 081 | PP | PROD | CAD coordination requirements |
+| 082 | AT | ARCH | CAD coordination architecture |
+| 083 | AT | ADEC | BIM and agent boundaries |
+| 084 | TQ | TEST | Evidence and model evaluation |
+| 085 | PP | PLAN | Incremental release plan |
+| 086 | AA | AACR | CAD coordination planning review |
 
 ## Quick Reference
 

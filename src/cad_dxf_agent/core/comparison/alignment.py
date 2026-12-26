@@ -14,8 +14,13 @@ import logging
 import math
 from collections import defaultdict
 from collections.abc import Callable
+from pathlib import Path
 
+import ezdxf
 import numpy as np
+from ezdxf.math import Matrix44, Vec3, arc_angle_span_deg
+from ezdxf.math.transformtools import OCSTransform
+from shapely import STRtree, points
 
 from ...models.cad_schema import EntityType, Point2D
 from ...models.comparison_schema import (
@@ -27,6 +32,9 @@ from ...models.comparison_schema import (
     GeometrySnapshot,
 )
 from ...otel import get_tracer
+from ..units import conversion_factor, drawing_unit_from_document
+from .annotations import transform_annotations
+from .geometry import extract_snapshots
 
 logger = logging.getLogger(__name__)
 tracer = get_tracer(__name__)
@@ -92,7 +100,7 @@ def _transform_point(point: Point2D, R: np.ndarray, t: np.ndarray) -> Point2D:
     """Apply rigid transform to a single point."""
     p = np.array([point.x, point.y])
     tp = R @ p + t
-    return Point2D(x=float(tp[0]), y=float(tp[1]))
+    return Point2D(x=float(tp[0]), y=float(tp[1]), z=point.z)
 
 
 def _transform_snapshots(
@@ -100,11 +108,46 @@ def _transform_snapshots(
     R: np.ndarray,
     t: np.ndarray,
 ) -> list[GeometrySnapshot]:
-    """Apply rigid transform to all points in a list of snapshots."""
+    """Register positions and directions in the master XY frame, retaining elevation."""
+    angle = _rotation_to_degrees(R)
+    matrix = Matrix44.z_rotate(math.radians(angle)) @ Matrix44.translate(t[0], t[1], 0)
     result = []
     for snap in snapshots:
         new_points = [_transform_point(p, R, t) for p in snap.points]
-        result.append(snap.model_copy(update={"points": new_points}))
+        attrs = snap.attributes.copy()
+        if angle or t[0] or t[1]:
+            transform_annotations(attrs, matrix)
+        text = snap.text_geometry
+        if angle:
+            if snap.entity_type == EntityType.ARC:
+                start = attrs.get("start_angle", 0.0)
+                end = attrs.get("end_angle", 360.0)
+                frame = OCSTransform(Vec3(attrs.get("extrusion", (0, 0, 1))), matrix)
+                attrs["extrusion"] = tuple(frame.new_extrusion)
+                # This registration is rigid and orientation preserving.
+                attrs["start_angle"] = frame.transform_deg_angle(start) % 360
+                attrs["end_angle"] = frame.transform_deg_angle(end) % 360
+                if arc_angle_span_deg(start, end) == 360.0:
+                    attrs["end_angle"] = attrs["start_angle"] + 360.0
+            elif snap.entity_type in (EntityType.ELLIPSE, EntityType.LWPOLYLINE, EntityType.CIRCLE):
+                for key in ("major_axis", "extrusion"):
+                    if key in attrs:
+                        x, y, *z = attrs[key]
+                        vector = R @ np.array([x, y])
+                        attrs[key] = (float(vector[0]), float(vector[1]), *z)
+            elif snap.entity_type == EntityType.INSERT:
+                frame = OCSTransform(Vec3(attrs.get("extrusion", (0, 0, 1))), matrix)
+                attrs["insert_rotation"] = (
+                    frame.transform_deg_angle(attrs.get("insert_rotation", 0.0)) % 360
+                )
+                attrs["extrusion"] = tuple(frame.new_extrusion)
+            if text is not None:
+                text = text.model_copy(update={"rotation": (text.rotation + angle) % 360})
+        result.append(
+            snap.model_copy(
+                update={"points": new_points, "attributes": attrs, "text_geometry": text}
+            )
+        )
     return result
 
 
@@ -145,24 +188,26 @@ def _overlap_ratio(
     t: np.ndarray,
     tolerance: float,
 ) -> float:
-    """Fraction of master centroids with a nearby revision centroid.
+    """Fraction of master centroids within tolerance of any aligned revision centroid."""
+    if not master_snaps or not revision_snaps:
+        return 0.0
 
-    Uses vectorized pairwise distance computation (O(M*N) memory but
-    fast via numpy broadcasting). For typical CAD drawings (<5K entities)
-    this is efficient without a k-d tree.
-    """
-    if not master_snaps:
+    def coordinates(snapshots: list[GeometrySnapshot]) -> np.ndarray:
+        centroids = (snap.centroid for snap in snapshots)
+        return np.array([(p.x, p.y) for p in centroids])
+
+    master = coordinates(master_snaps)
+    aligned = (R @ coordinates(revision_snaps).T).T + t
+    # A nonfinite master point stays in the denominator but cannot be a hit.
+    # Do not feed invalid geometry to GEOS.
+    valid_master = master[np.isfinite(master).all(axis=1)]
+    if not len(valid_master) or not np.isfinite(aligned).all():
         return 0.0
-    m_c = np.array([[s.centroid.x, s.centroid.y] for s in master_snaps])
-    r_c = np.array([[s.centroid.x, s.centroid.y] for s in revision_snaps])
-    if r_c.size == 0:
-        return 0.0
-    aligned_rev = (R @ r_c.T).T + t
-    # Vectorized: (M, 1, 2) - (1, N, 2) → (M, N) distances
-    diffs = m_c[:, np.newaxis, :] - aligned_rev[np.newaxis, :, :]
-    dists = np.linalg.norm(diffs, axis=2)  # (M, N)
-    matched = int(np.sum(dists.min(axis=1) <= tolerance))
-    return matched / len(m_c)
+    index = STRtree(points(aligned))
+    nearest = index.nearest(points(valid_master))
+    offsets = valid_master - aligned[nearest]
+    distances = np.linalg.norm(offsets, axis=1)
+    return float(np.count_nonzero(distances <= tolerance)) / len(master_snaps)
 
 
 def score_alignment(
@@ -223,8 +268,6 @@ def _try_identity(
     if not master_snaps or not revision_snaps:
         return None
 
-    m_pts = np.array([[s.centroid.x, s.centroid.y] for s in master_snaps])
-
     # Quick check: are centroid clouds roughly the same?
     overlap = _overlap_ratio(master_snaps, revision_snaps, R, t, tolerance)
     if overlap < config.confidence_threshold:
@@ -233,8 +276,8 @@ def _try_identity(
     diag = AlignmentDiagnostics(
         rms_residual=0.0,
         overlap_ratio=round(overlap, 4),
-        match_count=min(len(m_pts), len(revision_snaps)),
-        inlier_count=int(overlap * len(m_pts)),
+        match_count=min(len(master_snaps), len(revision_snaps)),
+        inlier_count=int(overlap * len(master_snaps)),
     )
     confidence = compute_confidence(diag, config.max_residual)
     if confidence < config.confidence_threshold:
@@ -542,6 +585,31 @@ def try_feature_alignment(
 # ---------------------------------------------------------------------------
 
 
+def _distinct_control_pairs(
+    pairs: list[tuple[tuple[float, float], tuple[float, float]]],
+) -> list[tuple[tuple[float, float], tuple[float, float]]]:
+    """Keep independent correspondences and identify conflicting picks by input order."""
+    original_indices: dict[tuple[float, float], int] = {}
+    revision_indices: dict[tuple[float, float], int] = {}
+    distinct = []
+    for index, (original, revision) in enumerate(pairs, start=1):
+        if not all(math.isfinite(value) for value in (*original, *revision)):
+            raise ValueError(f"Control pair {index} needs finite coordinates on both drawings.")
+        previous_original = original_indices.get(original)
+        previous_revision = revision_indices.get(revision)
+        if previous_original is not None and previous_original == previous_revision:
+            continue
+        for side, previous in (("original", previous_original), ("revision", previous_revision)):
+            if previous is not None:
+                raise ValueError(
+                    f"Control pairs {previous} and {index} reuse the same {side} point "
+                    f"with different partners. Correct pair {index}."
+                )
+        original_indices[original] = revision_indices[revision] = index
+        distinct.append((original, revision))
+    return distinct
+
+
 def try_manual_alignment(
     master_snaps: list[GeometrySnapshot],
     revision_snaps: list[GeometrySnapshot],
@@ -555,11 +623,11 @@ def try_manual_alignment(
         config: Alignment configuration (must have control_points set).
 
     Returns:
-        AlignmentResult with method=manual. Always returns a result
-        (user points are trusted); confidence reflects geometric quality.
+        AlignmentResult with method=manual. Confidence reflects geometric quality.
+        Non-finite or contradictory control pairs raise ValueError.
     """
     assert config.control_points is not None
-    pairs = config.control_points
+    pairs = _distinct_control_pairs(config.control_points)
 
     m_pts = np.array([mp for mp, _rp in pairs])
     r_pts = np.array([rp for _mp, rp in pairs])
@@ -618,10 +686,29 @@ _LADDER_STEPS: list[tuple[str, _AlignFn]] = [
 ]
 
 
+def align_sources(
+    master_path: str | Path, revision_path: str | Path, config: AlignmentConfig
+) -> AlignmentResult:
+    """Preview the revision-to-master transform in master drawing units."""
+    master = ezdxf.readfile(master_path)
+    revision = ezdxf.readfile(revision_path)
+    scale = conversion_factor(
+        drawing_unit_from_document(revision), drawing_unit_from_document(master)
+    )
+    return align_drawings(
+        extract_snapshots(master_path, _document=master),
+        extract_snapshots(revision_path, _document=revision, unit_scale=scale),
+        config,
+        revision_point_scale=scale,
+    )
+
+
 def align_drawings(
     master_snaps: list[GeometrySnapshot],
     revision_snaps: list[GeometrySnapshot],
     config: AlignmentConfig,
+    *,
+    revision_point_scale: float = 1.0,
 ) -> AlignmentResult:
     """Run the alignment ladder: identity → anchor → feature → fail.
 
@@ -630,7 +717,8 @@ def align_drawings(
 
     Args:
         master_snaps: Canonical snapshots from master DXF.
-        revision_snaps: Canonical snapshots from revision DXF.
+        revision_snaps: Revision snapshots already expressed in master units.
+        revision_point_scale: Multiplier for native revision control points.
         config: Alignment configuration.
 
     Returns:
@@ -643,6 +731,14 @@ def align_drawings(
         # Manual control points take priority over the automatic ladder
         if config.control_points:
             logger.info("Alignment: using %d manual control points", len(config.control_points))
+            if config.control_point_units == "native" and revision_point_scale != 1.0:
+                pairs = [
+                    (master, (x * revision_point_scale, y * revision_point_scale))
+                    for master, (x, y) in config.control_points
+                ]
+                config = config.model_copy(
+                    update={"control_points": pairs, "control_point_units": "master"}
+                )
             manual_result = try_manual_alignment(master_snaps, revision_snaps, config)
             attempts.append(
                 AlignmentAttempt(

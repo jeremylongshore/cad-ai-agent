@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from cad_dxf_agent.llm.intent_router import IntentResult
 from cad_dxf_agent.models.plan_schema import EditPlan
 from cad_dxf_agent.models.response_schema import (
     AuditMetadata,
@@ -20,6 +21,28 @@ from cad_dxf_agent.models.response_schema import (
 
 class ResponseBuilder:
     """Factory for typed PlatformResponse objects."""
+
+    @staticmethod
+    def routing_response(
+        intent: IntentResult, audit: AuditMetadata | None = None
+    ) -> PlatformResponse | None:
+        """Return the actual terminal response, or None when dispatch is still needed."""
+        if intent.refusal_message:
+            return PlatformResponse(
+                task_family=intent.family,
+                response_type=(
+                    ResponseType.UNSUPPORTED_OPERATION
+                    if intent.family == TaskFamily.UNSUPPORTED
+                    else ResponseType.NEEDS_CLARIFICATION
+                ),
+                message=intent.refusal_message,
+                audit=audit or AuditMetadata(),
+            )
+        if intent.family == TaskFamily.NEEDS_CLARIFICATION:
+            return ResponseBuilder.needs_clarification(audit=audit)
+        if intent.family == TaskFamily.UNSUPPORTED:
+            return ResponseBuilder.unsupported_operation(family=intent.family, audit=audit)
+        return None
 
     @staticmethod
     def plan_only(
@@ -355,11 +378,14 @@ class ResponseBuilder:
                 "description": a.get("description", ""),
                 "target_handle": a.get("target_handle"),
                 "target_layer": a.get("target_layer"),
+                "target_space": a.get("target_space", "Model"),
+                "params": a.get("params", {}),
                 "before_state": a.get("before_state", {}),
                 "after_state": a.get("after_state", {}),
                 "confidence": a.get("confidence"),
                 "risk_level": a.get("risk_level"),
                 "is_destructive": a.get("is_destructive", False),
+                "blockers": a.get("blockers", []),
                 "warnings": a.get("warnings", []),
             }
             for a in actions
@@ -372,9 +398,12 @@ class ResponseBuilder:
             risk_level=RiskLevel(preview_dict.get("risk_level", "low")),
             confidence=preview_dict.get("confidence"),
             data={
+                "dimension_updates": preview_dict.get("dimension_updates", []),
+                "dimension_report": preview_dict.get("dimension_report"),
                 "preview_id": preview_dict.get("preview_id"),
                 "plan_id": preview_dict.get("plan_id"),
                 "status": preview_dict.get("status"),
+                "selected_entity_handles": preview_dict.get("selected_entity_handles", []),
                 "total_actions": preview_dict.get("total_actions", 0),
                 "destructive_count": preview_dict.get("destructive_count", 0),
                 "blocked_count": preview_dict.get("blocked_count", 0),
@@ -411,13 +440,17 @@ class ResponseBuilder:
             operations=operations,
             risk_level=RiskLevel.NONE,
             data={
+                "dimension_drivers": result_dict.get("dimension_drivers", []),
+                "dimension_updates": result_dict.get("dimension_updates", []),
                 "apply_id": result_dict.get("apply_id"),
+                "preview_id": result_dict.get("preview_id"),
                 "plan_id": result_dict.get("plan_id"),
                 "status": result_dict.get("status"),
                 "success_count": result_dict.get("success_count", 0),
                 "failure_count": result_dict.get("failure_count", 0),
                 "output_path": result_dict.get("output_path"),
                 "revision_note": result_dict.get("revision_note"),
+                "warnings": result_dict.get("warnings", []),
             },
             audit=audit or AuditMetadata(),
         )

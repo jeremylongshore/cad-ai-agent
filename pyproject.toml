@@ -40,6 +40,14 @@ Repository = "https://github.com/jeremylongshore/cad-ai-agent"
 Documentation = "https://github.com/jeremylongshore/cad-ai-agent/tree/main/000-docs"
 
 [project.optional-dependencies]
+bim = ["ifcopenshell==0.9.0.post1"]
+bim-solids = ["ifcopenshell==0.9.0.post1", "cadquery-ocp-novtk==7.9.3.1.1"]
+web = [
+    "anyio>=3.6.2",
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "python-multipart>=0.0.12",
+]
 gui = [
     "PySide6>=6.6",
 ]
@@ -56,18 +64,20 @@ gcp-trace = [
 ]
 convert = [
     "pdfplumber>=0.10",
-    "Pillow>=10.0",
+    "pypdfium2>=4.18",
+    "Pillow>=13.1.0.dev0",
 ]
 convert-fallback = [
     "pdfplumber>=0.10",
-    "Pillow>=10.0",
+    "pypdfium2>=4.18",
+    "Pillow>=13.1.0.dev0",
 ]
 draw = [
     "matplotlib>=3.8",
-    "Pillow>=10.0",
+    "Pillow>=13.1.0.dev0",
 ]
 adk = [
-    "google-adk>=1.18.0,<2.10.0",
+    "google-adk>=1.18.0,<2.18.0",
 ]
 build = [
     "pyinstaller>=6.0",
@@ -77,7 +87,7 @@ dev = [
     "pytest-cov>=5.0",
     "pytest-benchmark>=5.0",
     "syrupy>=4.0",
-    "ruff>=0.5",
+    "ruff==0.17.8",
     "mypy>=1.10",
     "pre-commit>=3.7",
     "pip-audit>=2.7",
@@ -85,7 +95,8 @@ dev = [
     "opentelemetry-api>=1.21",
     "opentelemetry-sdk>=1.21",
     "pdfplumber>=0.10",
-    "Pillow>=10.0",
+    "pypdfium2>=4.18",
+    "Pillow>=13.1.0.dev0",
     "matplotlib>=3.8",
     "fpdf2>=2.7",
     "pyinstaller>=6.0",
@@ -110,15 +121,34 @@ path = "src/cad_dxf_agent/__init__.py"
 exclude = [
     "/web/frontend/node_modules",
     "/web/frontend/dist",
+    ".beads",
+    ".beads-credential-key",
+    ".import_linter_cache",
+    "uv.lock",
+    ".env",
+    ".env.*",
+    "!.env.example",
 ]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cad_dxf_agent"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"CHANGELOG.md" = "cad_dxf_agent/CHANGELOG.md"
+
+[tool.hatch.build.targets.sdist]
+include = ["/src", "/pyproject.toml", "/README.md", "/CHANGELOG.md", "/LICENSE", "/.env.example", "/web/backend/requirements-pillow.txt", "/scripts/verify_pillow.py", "/scripts/prepare_pillow.ps1"]
+
 [tool.ruff]
 target-version = "py311"
 src = ["src", "tests"]
 line-length = 100
+# The upstream harness is vendored and verified against .harness-hash in CI.
+extend-exclude = [".audit-harness"]
+
+[tool.ruff.format]
+# Historical specs and audit records preserve their original examples.
+exclude = ["000-docs/**/*.md"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "N", "UP", "S", "B", "A", "SIM"]
@@ -138,7 +168,7 @@ disallow_untyped_defs = false
 check_untyped_defs = true
 
 [[tool.mypy.overrides]]
-module = ["ezdxf.*", "PySide6.*", "opentelemetry.*", "pdfplumber.*", "fitz.*", "matplotlib.*", "fpdf.*", "google.*", "vertexai.*", "rtree.*", "shapely.*", "pyproj.*"]
+module = ["OCP.*", "ifcopenshell.*", "pypdfium2.*", "ezdxf.*", "PySide6.*", "opentelemetry.*", "pdfplumber.*", "fitz.*", "matplotlib.*", "fpdf.*", "google.*", "vertexai.*", "rtree.*", "shapely.*", "pyproj.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

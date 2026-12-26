@@ -1,3 +1,7 @@
+import ReferenceCheck, { SavedSet } from './ReferenceCheck';
+import DxfReviewPacket from './DxfReviewPacket';
+import PdfChanges from './PdfChanges';
+import SheetMatches from './SheetMatches';
 import DocumentCard from './DocumentCard';
 import DocumentUploadButton from './DocumentUploadButton';
 import StorageIndicator from './StorageIndicator';
@@ -22,6 +26,9 @@ import StorageIndicator from './StorageIndicator';
 
 export default function DocumentLibrary({
   documents,
+  listLoaded,
+  onRetryList,
+  onSetSaved,
   activeDocumentId,
   storageUsage,
   loading,
@@ -80,7 +87,7 @@ export default function DocumentLibrary({
 
       {/* Error banner */}
       {error && (
-        <div style={{
+        <div role="alert" style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
@@ -93,23 +100,29 @@ export default function DocumentLibrary({
           <span style={{ fontSize: 'var(--text-xs)', color: 'var(--accent-danger)', flex: 1 }}>
             {error}
           </span>
-          <button
-            className="btn btn--ghost btn--sm"
-            onClick={onClearError}
-            aria-label="Dismiss error"
-            style={{ padding: '1px 4px', color: 'var(--accent-danger)', cursor: 'pointer' }}
-          >
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-              strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
+          {onRetryList ? (
+            <button className="btn btn--ghost btn--sm" disabled={loading} onClick={onRetryList}>
+              Retry
+            </button>
+          ) : (
+            <button
+              className="btn btn--ghost btn--sm"
+              onClick={onClearError}
+              aria-label="Dismiss error"
+              style={{ padding: '1px 4px', color: 'var(--accent-danger)', cursor: 'pointer' }}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <line x1="18" y1="6" x2="6" y2="18" />
+                <line x1="6" y1="6" x2="18" y2="18" />
+              </svg>
+            </button>
+          )}
         </div>
       )}
 
       {/* Document list */}
-      <div style={{
+      <div className="document-library__list" style={{
         flex: 1,
         overflowY: 'auto',
         padding: 'var(--space-2) var(--space-2)',
@@ -117,7 +130,7 @@ export default function DocumentLibrary({
         flexDirection: 'column',
         gap: 'var(--space-1)',
       }}>
-        {documents.length === 0 && !loading && (
+        {listLoaded && documents.length === 0 && !loading && (
           <div style={{
             display: 'flex',
             flexDirection: 'column',
@@ -146,15 +159,22 @@ export default function DocumentLibrary({
         )}
 
         {documents.map((doc) => (
-          <DocumentCard
-            key={doc.doc_id}
-            doc={doc}
-            isActive={activeDocumentId === doc.doc_id}
-            onLoad={onLoad}
-            onDelete={onDelete}
-          />
+          <div key={doc.doc_id}>
+            <DocumentCard
+              doc={doc}
+              isActive={activeDocumentId === doc.doc_id}
+              onLoad={onLoad}
+              onDelete={onDelete}
+            />
+            {doc.metadata?.drawing_set_sha256 && <SavedSet doc={doc} />}
+          </div>
         ))}
       </div>
+
+      <ReferenceCheck onSetSaved={onSetSaved} />
+      <SheetMatches />
+      <PdfChanges />
+      <DxfReviewPacket />
 
       {/* Compare from library button (only visible when 2+ documents exist) */}
       {documents.length >= 2 && onCompareOpen && (

@@ -199,44 +199,162 @@ class TestV2PromptObjectiveWiring:
 
 
 class TestV2PromptSelectionBinding:
-    """Selection-to-edit binding: selected_regions flows into the planner prompt."""
-
-    def test_edit_plan_with_selection_returns_ops(self, client, upload_dxf):
-        session_id, _ = upload_dxf
-        resp = client.post(
-            "/api/v2/prompt",
-            json={
-                "session_id": session_id,
-                "prompt": "move the selected item 10 feet to the right",
-                "selected_regions": [{"handles": ["A1"]}],
-            },
-        )
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["task_family"] == "edit_plan"
-        assert data["response_type"] == "plan_only"
-        assert len(data.get("operations", [])) > 0
-
-    def test_edit_plan_selection_in_history_uses_original(self, client, upload_dxf, auth_user):
-        """Conversation history should store the original prompt, not the augmented one."""
-        session_id, _ = upload_dxf
-        original_prompt = "move the selected item 10 feet to the right"
-        client.post(
-            "/api/v2/prompt",
-            json={
-                "session_id": session_id,
-                "prompt": original_prompt,
-                "selected_regions": [{"handles": ["A1"]}],
-            },
-        )
-        # Check that session history has the original prompt, not augmented
+    @pytest.fixture
+    def session(self, upload_dxf, auth_user):
         from web.backend.main import session_mgr
 
-        session = session_mgr.get(session_id, user_id=auth_user["uid"])
-        user_entries = [e for e in session.conversation_history if e["role"] == "user"]
-        assert len(user_entries) == 1
-        assert user_entries[0]["text"] == original_prompt
-        assert "[ACTIVE SELECTION]" not in user_entries[0]["text"]
+        return session_mgr.get(upload_dxf[0], user_id=auth_user["uid"])
+
+    def test_selected_entities_beyond_cap_and_subset_review(self, client, session, monkeypatch):
+        from cad_dxf_agent.core import semantic_model
+
+        monkeypatch.setattr(semantic_model, "ENTITY_CAP", 1)
+        handles = [entity.handle for entity in session.context.entities[1:3]]
+        sid = {"session_id": session.session_id}
+        prompt = "Move selected by (-1.25, +2)"
+        response = client.post(
+            "/api/v2/prompt",
+            json={
+                **sid,
+                "prompt": prompt,
+                "selected_regions": [{"handles": [handles[0].lower()]}, {"handles": handles}],
+            },
+        )
+        ops = response.json()["operations"]
+        assert [op["target_handle"] for op in ops] == handles
+        assert all(op["params"] == {"dx": -1.25, "dy": 2} for op in ops)
+        assert session.conversation_history[0] == {"role": "user", "text": prompt}
+        preview = client.post("/api/v2/preview", json={**sid, "selected_ops": [1]}).json()
+        assert preview["data"]["selected_entity_handles"] == handles
+        assert len(preview["operations"]) == 1
+
+    def test_freeform_prompt_uses_selected_entity(self, client, session):
+        selected = next(e for e in session.context.entities if e.entity_type.value == "TEXT")
+        response = client.post(
+            "/api/v2/prompt",
+            json={
+                "session_id": session.session_id,
+                "prompt": "move the selected item 10 feet to the right",
+                "selected_regions": [{"handles": [selected.handle]}],
+            },
+        )
+        assert [op["target_handle"] for op in response.json()["operations"]] == [selected.handle]
+
+    @pytest.mark.parametrize("failure", ["missing", "explicit", "provider", "blank", "limit"])
+    def test_invalid_selection_invalidates_pending_edits(
+        self, failure, client, session, monkeypatch
+    ):
+        from cad_dxf_agent.llm import planner
+        from cad_dxf_agent.models.ops_schema import ChangeSet, EditOperation, OpType
+
+        selected, other = [e.handle for e in session.context.entities[:2]]
+        sid = {"session_id": session.session_id}
+
+        def propose(prompt, handles):
+            return client.post(
+                "/api/v2/prompt",
+                json={**sid, "prompt": prompt, "selected_regions": [{"handles": handles}]},
+            ).json()
+
+        assert propose("Move selected by (1, 0)", [selected])["response_type"] == "plan_only"
+        plan = client.post("/api/v2/preview", json=sid).json()["data"]["plan_id"]
+        client.post(
+            "/api/v2/approve", json={**sid, "plan_id": plan, "approved": True}
+        ).raise_for_status()
+        assert (
+            client.post("/api/v2/apply", json={**sid, "plan_id": plan}).json()["data"]["status"]
+            == "success"
+        )
+        delivered = client.get("/api/download", params=sid).content
+        assert propose("Delete selected", [selected])["response_type"] == "plan_only"
+
+        def wrong_target(**kwargs):
+            assert [e["handle"] for e in kwargs["drawing_context"]["entities"]] == [selected]
+            return ChangeSet(
+                operations=[EditOperation(op_type=OpType.DELETE_ENTITY, target_handle=other)]
+            )
+
+        monkeypatch.setattr(planner, "run_planner", wrong_target)
+        handles = {
+            "missing": [selected, "FFFFFFF"],
+            "blank": [" "],
+            "limit": [f"{i:X}" for i in range(51)],
+        }
+        prompt = f"delete entity {other}" if failure == "explicit" else "delete the selected item"
+        assert (
+            propose(prompt, handles.get(failure, [selected]))["response_type"]
+            == "needs_clarification"
+        )
+        for route in ("/api/v2/apply", "/api/v2/preview", "/api/apply"):
+            assert client.post(route, json=sid).status_code == 400
+        assert client.get("/api/download", params=sid).content == delivered
+
+    def test_picked_layout_reaches_native_download(self, client, sample_dxf, tmp_path):
+        import ezdxf
+
+        source = ezdxf.readfile(sample_dxf)
+        line = source.layouts.get("Layout1").add_line((1, 2), (3, 4))
+        handle = line.dxf.handle
+        source.saveas(sample_dxf)
+        original = sample_dxf.read_bytes()
+        sid = {
+            "session_id": client.post(
+                "/api/upload", files={"file": ("layout.dxf", original, "application/octet-stream")}
+            ).json()["session_id"]
+        }
+        result = client.post(
+            "/api/v2/prompt",
+            json={
+                **sid,
+                "prompt": "Move selected by (2, -1)",
+                "selected_regions": [{"handles": [handle]}],
+            },
+        ).json()
+        assert result["operations"][0]["target_space"] == "Layout1"
+        preview = client.post("/api/v2/preview", json=sid).json()
+        assert preview["operations"][0]["target_space"] == "Layout1"
+        plan = preview["data"]["plan_id"]
+        client.post(
+            "/api/v2/approve", json={**sid, "plan_id": plan, "approved": True}
+        ).raise_for_status()
+        assert (
+            client.post("/api/v2/apply", json={**sid, "plan_id": plan}).json()["data"]["status"]
+            == "success"
+        )
+        out = tmp_path / "approved-layout.dxf"
+        out.write_bytes(client.get("/api/download", params=sid).content)
+        reopened = ezdxf.readfile(out)
+        assert tuple(reopened.entitydb[handle].dxf.start) == (3, 1, 0)
+        assert tuple(reopened.entitydb[handle].dxf.end) == (5, 3, 0)
+        assert (
+            reopened.modelspace().query("LINE").first.dxf.end
+            == source.modelspace().query("LINE").first.dxf.end
+        )
+
+    def test_protected_pick_is_still_blocked(self, client, session):
+        handle = next(e.handle for e in session.context.entities if e.layer == "TITLE")
+        sid = {"session_id": session.session_id}
+        response = client.post(
+            "/api/v2/prompt",
+            json={
+                **sid,
+                "prompt": "Delete selected",
+                "selected_regions": [{"handles": [handle]}],
+            },
+        ).json()
+        assert response["validation"]["blockers"]
+        assert client.post("/api/v2/preview", json=sid).json()["data"]["status"] == "blocked"
+
+    def test_selected_command_without_a_pick_requests_selection(self, client, session):
+        response = client.post(
+            "/api/v2/prompt",
+            json={
+                "session_id": session.session_id,
+                "prompt": "Move selected by (1, 0)",
+            },
+        ).json()
+        assert not response["operations"]
+        assert "Select" in response["message"]
 
 
 class TestV2PromptNoFile:

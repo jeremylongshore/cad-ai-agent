@@ -1,0 +1,19 @@
+{
+  "frame": {
+    "source_sha256": "2165e7a607e2b8be7852b46251ccaed9732db2a21d7158b8f1fd698be2d1071a",
+    "page": 2,
+    "coordinate_frame": "displayed PDF crop, top-left origin",
+    "width": 440.0,
+    "height": 360.0
+  },
+  "region": [
+    27.0,
+    47.0,
+    56.0,
+    60.0
+  ],
+  "field": "sheet_number",
+  "schema_version": 1,
+  "status": "reviewed",
+  "text": "S-101"
+}

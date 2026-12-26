@@ -138,7 +138,6 @@ a = Analysis(
         "bandit",
         # Exclude unused stdlib modules to reduce bundle size
         "tkinter",
-        "unittest",
         "xmlrpc",
         "test",
     ],

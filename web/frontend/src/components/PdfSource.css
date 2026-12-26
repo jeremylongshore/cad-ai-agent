@@ -1,0 +1,38 @@
+.pdf-ruler { display:flex; flex:1; flex-direction:column; min-height:265px; min-width:0; gap:var(--space-2); }
+.pdf-ruler[hidden], .preview__image-wrap[hidden] { display:none; }
+.pdf-ruler nav, .pdf-ruler__actions, .pdf-ruler__inputs, .pdf-ruler__inputs form { display:flex; flex-wrap:wrap; gap:var(--space-2); align-items:center; }
+.pdf-ruler nav { justify-content:center; }
+.pdf-ruler__actions, .pdf-ruler__inputs { font-size:var(--text-sm); }
+.pdf-ruler__actions span { color:var(--text-secondary); }
+.pdf-ruler__inputs input { width:5.5rem; }
+.pdf-ruler__inputs input[type="text"] { width:min(22rem, 65vw); }
+.pdf-ruler__file { position:relative; cursor:pointer; text-decoration:underline; }
+.pdf-ruler__file:focus-within { outline:2px solid currentColor; }
+.pdf-ruler__file input { position:absolute; inset:0; width:100%; opacity:0; cursor:pointer; }
+.pdf-ruler__canvas { position:relative; overflow:auto; flex:1; min-width:0; min-height:200px; border:1px solid var(--border-default); border-radius:var(--radius-md); background:white; }
+.pdf-ruler__sheet { position:absolute; inset:0; width:100%; height:100%; }
+.pdf-ruler__sheet.is-picking { cursor:crosshair; }
+.pdf-ruler__viewport { fill:none; stroke:#2167a0; stroke-dasharray:5 3; vector-effect:non-scaling-stroke; }
+.pdf-ruler__line { stroke:#bd3c12; stroke-width:2; vector-effect:non-scaling-stroke; }
+.pdf-ruler__point { fill:white; stroke:#bd3c12; stroke-width:2; vector-effect:non-scaling-stroke; }
+.pdf-ruler__reference { stroke:#2167a0; stroke-width:2; vector-effect:non-scaling-stroke; }
+.pdf-ruler__scales summary { cursor:pointer; }
+.pdf-ruler__scales ul { max-height:7rem; overflow:auto; padding-inline-start:1.25rem; }
+
+.pdf-ruler__outline { fill:#2167a019; stroke:#2167a0; stroke-width:2; vector-effect:non-scaling-stroke; }
+.pdf-ruler__outline.is-opening { fill:#bd3c1222; stroke:#a53919; stroke-dasharray:6 3; }
+.pdf-ruler__outline.is-active { stroke-width:3; }
+.pdf-ruler__area-result { display:flex; align-items:baseline; flex-wrap:wrap; gap:var(--space-2); }
+.pdf-ruler__area-result ul { margin:0; padding-inline-start:1.25rem; }
+.pdf-ruler__point.is-selected { fill:#bd3c12; }
+.pdf-ruler__legs { max-height:8rem; overflow:auto; margin:0; padding-inline-start:1.5rem; }
+.pdf-ruler__markups ul { padding-inline-start:1.5rem; max-height:16rem; overflow:auto; }
+.pdf-ruler__markups li { margin-block:.5rem; overflow-wrap:anywhere; }
+.pdf-ruler__markups li p { white-space:pre-wrap; margin-block:.25rem; }
+.pdf-ruler__markup-region { fill:rgba(255,185,30,.24); stroke:#a44700; stroke-width:3; vector-effect:non-scaling-stroke; pointer-events:none; }
+
+.registration-picks { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap:var(--space-2); }
+.registration-picks > div { min-width:0; }
+.registration-sheet, .registration-picks .dxf-viewer { display:block; position:relative; width:100%; height:clamp(18rem, 45vh, 32rem); border:1px solid var(--border-default); }
+.registration-sheet { overflow:auto; background:white; }
+.registration-picks svg { display:block; cursor:crosshair; }

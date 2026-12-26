@@ -46,9 +46,9 @@ class RevisionReport(BaseModel):
         default_factory=list,
     )
     zone_deltas: list[ZoneDelta] = Field(default_factory=list)
-    old_total_area: float = 0.0
-    new_total_area: float = 0.0
-    area_change: float = 0.0
+    old_total_area: float | None = 0.0
+    new_total_area: float | None = 0.0
+    area_change: float | None = 0.0
     old_zone_count: int = 0
     new_zone_count: int = 0
     plain_summary: str = ""
@@ -87,7 +87,7 @@ def generate_revision_report(
 
     old_total = master_zones.total_area
     new_total = revision_zones.total_area
-    area_change = new_total - old_total
+    area_change = new_total - old_total if old_total is not None and new_total is not None else None
 
     # Build headline and summary
     headline = _build_headline(changelog, zone_deltas, area_change)
@@ -105,9 +105,9 @@ def generate_revision_report(
         total_changes=len(changelog.entries),
         change_categories=change_categories,
         zone_deltas=zone_deltas,
-        old_total_area=round(old_total, 1),
-        new_total_area=round(new_total, 1),
-        area_change=round(area_change, 1),
+        old_total_area=round(old_total, 1) if old_total is not None else None,
+        new_total_area=round(new_total, 1) if new_total is not None else None,
+        area_change=round(area_change, 1) if area_change is not None else None,
         old_zone_count=master_zones.zone_count,
         new_zone_count=revision_zones.zone_count,
         plain_summary=plain_summary,
@@ -233,7 +233,7 @@ def _compute_zone_deltas(
 def _build_headline(
     changelog: ChangeLog,
     zone_deltas: list[ZoneDelta],
-    area_change: float,
+    area_change: float | None,
 ) -> str:
     """Build a concise headline summarizing the revision."""
     parts: list[str] = []
@@ -254,7 +254,9 @@ def _build_headline(
     if delta_parts:
         parts.append(", ".join(delta_parts))
 
-    if abs(area_change) > 0.1:
+    if area_change is None:
+        parts.append("net area requires review")
+    elif abs(area_change) > 0.1:
         sign = "+" if area_change > 0 else ""
         parts.append(f"net area: {sign}{area_change:.0f} sq units")
 
@@ -265,7 +267,7 @@ def _build_plain_summary(
     changelog: ChangeLog,
     change_categories: list[ChangeCategorySummary],
     zone_deltas: list[ZoneDelta],
-    area_change: float,
+    area_change: float | None,
     master_context: DrawingContext,
     revision_context: DrawingContext,
 ) -> str:
@@ -297,7 +299,9 @@ def _build_plain_summary(
     if resized:
         sentences.append(f"{len(resized)} space(s) resized.")
 
-    if abs(area_change) > 0.1:
+    if area_change is None:
+        sentences.append("Review the floor-area totals before calculating a net change.")
+    elif abs(area_change) > 0.1:
         sign = "+" if area_change > 0 else ""
         sentences.append(f"Net area change: {sign}{area_change:.0f} square units.")
 

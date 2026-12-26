@@ -1334,7 +1334,7 @@ class TestMirrorPreview:
 
         desc = preview.items[0].description
         assert "Mirror" in desc
-        assert "x=0" in desc
+        assert "y=0" in desc
 
     def test_preview_mirror_y_description(self, sample_context):
         handle = _get_handle(sample_context, "LINE")
@@ -1344,7 +1344,7 @@ class TestMirrorPreview:
 
         desc = preview.items[0].description
         assert "Mirror" in desc
-        assert "y=50" in desc
+        assert "x=50" in desc
 
     def test_preview_mirror_includes_entity_label(self, sample_context):
         handle = _get_handle(sample_context, "LINE")
@@ -1382,7 +1382,7 @@ class TestMirrorRevisionNotes:
 
         assert note.startswith("REV 5")
         assert "Mirrored" in note
-        assert "x=0" in note
+        assert "y=0" in note
 
     def test_mirror_note_y_axis(self):
         config = RevisionNoteConfig(revision_number=2)
@@ -1397,7 +1397,7 @@ class TestMirrorRevisionNotes:
             )
         ]
         note = generate_note_text(changes, config)
-        assert "y=50" in note
+        assert "x=50" in note
 
     def test_mirror_failed_not_included_in_note(self):
         config = RevisionNoteConfig(revision_number=1)

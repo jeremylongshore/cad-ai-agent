@@ -1,6 +1,8 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import App from './App';
+import '@fontsource-variable/inter';
+import '@fontsource-variable/space-grotesk';
 import './styles/reset.css';
 import './styles/variables.css';
 import './styles/base.css';

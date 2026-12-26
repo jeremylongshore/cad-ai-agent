@@ -102,7 +102,7 @@ class TakeoffCandidateResult(BaseModel):
     items: list[TakeoffItem] = Field(default_factory=list)
     methodology: str = "entity_counting"
     total_items: int = 0
-    total_quantity_items: int = 0
+    total_quantity_items: int | None = 0
     aggregate_confidence: TakeoffConfidence = TakeoffConfidence.MEDIUM
     ambiguity_flags: list[str] = Field(default_factory=list)
     provenance_warnings: list[str] = Field(default_factory=list)

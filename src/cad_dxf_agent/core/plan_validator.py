@@ -17,6 +17,7 @@ import math
 
 from ..models.cad_schema import DrawingContext, EntityType
 from ..models.config_schema import RuleConfig
+from ..models.ops_schema import ChangeSet
 from ..models.plan_schema import (
     ActionValidationDetail,
     ApprovalRequirement,
@@ -25,6 +26,8 @@ from ..models.plan_schema import (
     EditPlan,
     PlanValidationStatus,
 )
+from .plan_converter import action_to_operation
+from .validators import validate_changeset
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +58,9 @@ class PlanValidator:
         self._context = context
         self._rules = rules or RuleConfig()
         self._index = context.index
-        self._protected_upper = [layer.upper() for layer in self._rules.protected_layers]
+        self._protected_upper = [
+            layer.upper() for layer in context.get_protected_layers(self._rules.protected_layers)
+        ]
 
     def validate(self, plan: EditPlan) -> EditPlan:
         """Validate all actions in a plan. Mutates and returns the plan.
@@ -100,11 +105,21 @@ class PlanValidator:
         blockers: list[str] = []
         warnings: list[str] = []
 
-        # ADD_BLOCK doesn't need existing entity validation
+        # Creation actions use a destination layer rather than an existing handle.
         if action.action_type == EditActionType.ADD_BLOCK:
             self._validate_add_block(action, blockers, warnings)
         elif action.action_type == EditActionType.REPLICATE_NOTE:
             self._validate_replicate(action, blockers, warnings)
+            target_layer = action.target_layer or "0"
+            if target_layer.upper() in self._protected_upper:
+                blockers.append(f"Cannot insert on protected layer: {target_layer}")
+        elif action.action_type.value.startswith("add_"):
+            operation = action_to_operation(action, self._context)
+            result = validate_changeset(
+                ChangeSet(operations=[operation]), self._context, self._rules
+            )
+            blockers.extend(issue.message for issue in result.blockers)
+            warnings.extend(issue.message for issue in result.warnings)
         else:
             # All other actions need a target entity
             if not action.target_handle:
@@ -205,8 +220,8 @@ class PlanValidator:
         if not action.params.get("block_name") and not action.params.get("insert_point"):
             warnings.append("Block name and insert point not fully specified")
 
-        target_layer = action.target_layer
-        if target_layer and target_layer.upper() in self._protected_upper:
+        target_layer = action.target_layer or "0"
+        if target_layer.upper() in self._protected_upper:
             blockers.append(f"Cannot insert on protected layer: {target_layer}")
 
     def _validate_replicate(

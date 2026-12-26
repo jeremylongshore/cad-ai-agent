@@ -69,7 +69,7 @@ class TestClassifyPdfPages:
                         self.width = w
                         self.height = h
 
-                self.rect = Rect(w, h)
+                self.cropbox = Rect(w, h)
                 self._drawings = drawings
                 self._images = images
                 self._text = text_dict
@@ -77,7 +77,7 @@ class TestClassifyPdfPages:
             def get_drawings(self):
                 return self._drawings
 
-            def get_images(self):
+            def get_image_info(self):
                 return self._images
 
             def get_text(self, mode, flags=0):

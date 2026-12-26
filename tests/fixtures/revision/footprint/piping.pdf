@@ -1,0 +1,60 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+2 0 obj
+<< /Type /Pages /Count 1 /Kids [3 0 R] >>
+endobj
+3 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 340 260] /CropBox [20 30 320 220] /Rotate 90 /Resources << /XObject << /Grid 6 0 R >> /Font << /F1 5 0 R >> >> /Annots [7 0 R 8 0 R] /Contents 4 0 R >>
+endobj
+4 0 obj
+<< /Length 701  >>
+stream
+98 95 m 112 95 l S 106 86 m 106 104 l S 106.5 95 m 106.5 95.828 105.828 96.5 105 96.5 c 104.172 96.5 103.5 95.828 103.5 95 c 103.5 94.172 104.172 93.5 105 93.5 c 105.828 93.5 106.5 94.172 106.5 95 c S BT /F1 1 Tf 1 0 0 1 104 97 Tm (VALVE) Tj ET
+60 60 m 220 60 l 220 160 l 60 160 l h S
+q 40 40 200 150 re W n
+BT /F1 7 Tf 1 0 0 1 60 60 Tm (Column A1) Tj ET
+BT /F1 7 Tf 1 0 0 1 220 60 Tm (Column C1) Tj ET
+BT /F1 7 Tf 1 0 0 1 220 160 Tm (Column C4) Tj ET
+BT /F1 7 Tf 1 0 0 1 90 110 Tm (OFFICE) Tj ET
+BT /F1 7 Tf 1 0 0 1 160 140 Tm (OFFICE) Tj ET
+Q
+q 20 20 5 5 re W n
+BT /F1 7 Tf 1 0 0 1 75 65 Tm (Column A1) Tj ET
+Q
+q BT /F1 7 Tf 3 Tr 1 0 0 1 80 130 Tm (Column C1) Tj ET Q
+q 1 0 0 1 50 150 cm /Grid Do Q
+endstream
+endobj
+5 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+6 0 obj
+<< /Length 47 /Type /XObject /Subtype /Form /BBox [0 0 100 40] /Resources << /Font << /F1 5 0 R >> >> >>
+stream
+BT /F1 7 Tf 1 0 0 1 10 10 Tm (Column A4) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Type /Annot /Subtype /Square /Rect [100 90 110 100] /Contents (Move selected by \(8, -3\)) >>
+endobj
+8 0 obj
+<< /Type /Annot /Subtype /Square /Rect [40 50 70 65] /Contents (Check outside footing) >>
+endobj
+xref
+0 9
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000326 00000 n 
+0000001078 00000 n 
+0000001148 00000 n 
+0000001332 00000 n 
+0000001445 00000 n 
+trailer
+<< /Size 9 /Root 1 0 R >>
+startxref
+1550
+%%EOF

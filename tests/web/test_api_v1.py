@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import ezdxf
 import pytest
 from fastapi.testclient import TestClient
 
@@ -218,6 +219,65 @@ class TestV1Zones:
             assert "centroid" in zone
             assert "x" in zone["centroid"]
             assert "y" in zone["centroid"]
+
+    def test_wall_measurement_basis_reaches_the_zone_response(self, client):
+        seeds = Path(__file__).parents[1] / "fixtures/revision/native_wall_area"
+        result = _upload(client, "/api/v1/zones?layout=Model", seeds / "revised.dxf")
+        assert result.status_code == 200
+        [room] = result.json()["zones"]
+        assert room["wall_geometry"] == "native"
+        assert room["source_handles"] == ["2F", "30", "31"]
+        assert room["area"] == pytest.approx(60000.02 * 10000.02)
+
+    def test_nested_classic_contours_withhold_the_combined_area(self, client):
+        drawing = Path(__file__).parents[1] / "fixtures/dxf_zoo/sourced/jscad-polylines.dxf"
+        response = _upload(client, "/api/v1/zones", drawing)
+        assert response.status_code == 200
+        data = response.json()
+        assert sorted(zone["area"] for zone in data["zones"]) == [73912, 89928]
+        assert data["total_area"] is None and "overlap" in data["warnings"][0]
+
+    def test_invalid_room_returns_native_source_evidence(self, client):
+        drawing = Path(__file__).parents[1] / "fixtures/revision/invalid_room/revised.dxf"
+        response = _upload(client, "/api/v1/zones", drawing)
+        assert response.status_code == 200
+        data = response.json()
+        assert data["total_area"] is None and data["zone_count"] == 0
+        assert data["unresolved_boundaries"] == [
+            {
+                "handle": "30",
+                "entity_type": "LWPOLYLINE",
+                "layout": "Model",
+                "elevation": 0,
+                "reason": "Self-intersecting outline",
+            }
+        ]
+
+    def test_inspect_layout_areas_and_evidence(self, client, tmp_path):
+        doc = ezdxf.new(units=2)
+        room = doc.modelspace().add_lwpolyline([(0, 0), (10, 0), (10, 10), (0, 10)], close=True)
+        label = doc.modelspace().add_text("OFFICE", dxfattribs={"insert": (5, 5)})
+        doc.layouts.new("Detail A").add_lwpolyline([(0, 0), (3, 0), (3, 4), (0, 4)], close=True)
+        doc.layouts.new("Unused")
+        path = tmp_path / "details.dxf"
+        doc.saveas(path)
+
+        both = _upload(client, "/api/v1/zones", path).json()
+        assert both["total_area"] is None and both["total_area_unit"] is None
+        assert len(both["zones"]) == 2 and "multiple layouts" in both["warnings"][0]
+        model = _upload(client, "/api/v1/zones?layout=model", path).json()
+        assert (model["total_area"], model["total_area_unit"]) == (100, "square feet")
+        [office] = model["zones"]
+        assert office["space"] == "Model" and office["centroid"]["z"] == 0
+        assert office["source_handles"] == [room.dxf.handle]
+        assert office["classification_basis"] == "label" and office["label_handles"] == [
+            label.dxf.handle
+        ]
+        paper = _upload(client, "/api/v1/zones?layout=detail%20a", path).json()
+        assert (paper["total_area"], paper["total_area_unit"]) == (12, "square layout units")
+        empty = _upload(client, "/api/v1/zones?layout=Unused", path).json()
+        assert empty["total_area"] == 0 and empty["warnings"] == []
+        assert _upload(client, "/api/v1/zones?layout=absent", path).status_code == 422
 
     def test_zones_empty_drawing(self, client, tmp_path):
         dxf = create_empty_dxf(tmp_path)
@@ -480,3 +540,94 @@ class TestV1RFI:
         dxf = create_empty_dxf(tmp_path)
         resp = _upload(client, "/api/v1/rfi", dxf)
         assert resp.status_code == 200
+
+
+def test_browser_reports_actual_array_quantities_for_whole_drawing_handles_and_areas(
+    client, tmp_path
+):
+    import ezdxf
+
+    doc = ezdxf.new()
+    doc.blocks.new("LIGHT").add_circle((0, 0), 1)
+    ref = doc.modelspace().add_blockref(
+        "LIGHT",
+        (100, 20),
+        dxfattribs={"column_count": 3, "column_spacing": 10, "row_count": 2, "row_spacing": 6},
+    )
+    doc.modelspace().add_blockref("LIGHT", (160, 0))
+    path = tmp_path / "array.dxf"
+    doc.saveas(path)
+    complete = _upload(client, "/api/v1/takeoff", path)
+    complete.raise_for_status()
+    assert complete.json()["items"][0]["quantity"] == 7
+    upload = _upload(client, "/api/upload", path)
+    upload.raise_for_status()
+    sid = upload.json()["session_id"]
+
+    def estimate(selection):
+        response = client.post(
+            "/api/v2/prompt",
+            json={
+                "session_id": sid,
+                "prompt": "estimate the quantity of lights",
+                "selected_regions": selection,
+            },
+        )
+        response.raise_for_status()
+        return response.json()
+
+    handles = estimate([{"handles": [ref.dxf.handle]}])
+    narrow = estimate(
+        [
+            {
+                "source_type": "box_select",
+                "bounds": {"min_x": 119, "max_x": 121, "min_y": 19, "max_y": 27},
+            }
+        ]
+    )
+    for answer, expected in [(handles, 6), (narrow, 2)]:
+        assert answer["task_family"] == "takeoff_estimate"
+        (item,) = answer["data"]["items"]
+        assert item["quantity"] == expected and item["entity_handles"] == [ref.dxf.handle]
+
+    bounds = {"min_x": 99, "max_x": 121, "min_y": 19, "max_y": 27}
+    for invalid in [
+        {"handles": ["DEAD"]},
+        {"bounds": []},
+        {"bounds": dict(bounds, min_x="NaN")},
+        {"source_type": "circle_select", "bounds": bounds},
+        {"source_type": "freehand_loop", "bounds": bounds},
+        {"coordinate_space": "viewport", "bounds": bounds},
+    ]:
+        assert estimate([invalid])["response_type"] == "needs_clarification"
+
+
+def test_measured_takeoff_uses_model_units_and_exposes_fit_only_evidence(client, tmp_path):
+    import ezdxf
+
+    doc = ezdxf.new(units=2)
+    model = doc.modelspace()
+    path = tmp_path / "pipes.dxf"
+    spline = model.add_open_spline([(0, 0, 0), (3, 0, 4), (3, 0, 16)], degree=1)
+    fit = model.add_spline([(0, 0), (4, 5), (6, 5), (10, 1)], dxfattribs={"layer": "RAIL"})
+    doc.layout().add_line((0, 0), (100, 0))
+    doc.saveas(path)
+    response = _upload(client, "/api/v1/takeoff/measure?unit=in", path)
+    assert response.status_code == 200
+    linear = {i["source_layer"]: i for i in response.json()["items"] if i["category"] == "linear"}
+    assert linear["0"]["quantity"] == 204 and linear["0"]["entity_handles"] == [spline.dxf.handle]
+    assert (
+        linear["RAIL"]["quantity"] is None
+        and linear["RAIL"]["unmeasured_paths"][0]["handle"] == fit.dxf.handle
+    )
+    assert _upload(client, "/api/v1/takeoff/measure?unit=unknown", path).status_code == 422
+
+
+@pytest.mark.parametrize("drawing", ["issued.dxf", "revised.dxf"])
+def test_measured_linear_takeoff_agrees_across_native_units(client, drawing):
+    path = Path(__file__).parents[1] / "fixtures/revision/linear_rounding_tie" / drawing
+    response = _upload(client, "/api/v1/takeoff/measure?unit=ft", path)
+    assert response.status_code == 200
+    (pipe,) = [item for item in response.json()["items"] if item["category"] == "linear"]
+    assert (pipe["source_layer"], pipe["quantity"], pipe["unit"]) == ("PIPE", 10, "ft")
+    assert pipe["entity_handles"] == [e.dxf.handle for e in ezdxf.readfile(path).modelspace()]

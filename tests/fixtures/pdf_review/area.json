@@ -1,0 +1,104 @@
+{
+  "vertices": [
+    [
+      100.0,
+      120.0
+    ],
+    [
+      300.0,
+      120.0
+    ],
+    [
+      300.0,
+      280.0
+    ],
+    [
+      100.0,
+      280.0
+    ]
+  ],
+  "physical_area": 109.62558720000003,
+  "frame": {
+    "source_sha256": "2165e7a607e2b8be7852b46251ccaed9732db2a21d7158b8f1fd698be2d1071a",
+    "page": 2,
+    "coordinate_frame": "displayed PDF crop, top-left origin",
+    "width": 440.0,
+    "height": 360.0
+  },
+  "gross_area": 118.91589120000003,
+  "deducted_area": 9.290304000000003,
+  "openings": [
+    {
+      "vertices": [
+        [
+          125.0,
+          140.0
+        ],
+        [
+          165.0,
+          140.0
+        ],
+        [
+          165.0,
+          190.0
+        ],
+        [
+          125.0,
+          190.0
+        ]
+      ],
+      "physical_area": 7.432243200000002
+    },
+    {
+      "vertices": [
+        [
+          240.0,
+          220.0
+        ],
+        [
+          260.0,
+          220.0
+        ],
+        [
+          260.0,
+          245.0
+        ],
+        [
+          240.0,
+          245.0
+        ]
+      ],
+      "physical_area": 1.8580608000000005
+    }
+  ],
+  "unit": "m2",
+  "calibrations": [
+    {
+      "frame": {
+        "source_sha256": "2165e7a607e2b8be7852b46251ccaed9732db2a21d7158b8f1fd698be2d1071a",
+        "page": 2,
+        "coordinate_frame": "displayed PDF crop, top-left origin",
+        "width": 440.0,
+        "height": 360.0
+      },
+      "viewport": [
+        80.0,
+        80.0,
+        320.0,
+        300.0
+      ],
+      "reference": [
+        [
+          100.0,
+          94.0
+        ],
+        [
+          300.0,
+          94.0
+        ]
+      ],
+      "distance": 40.0,
+      "unit": "ft"
+    }
+  ]
+}

@@ -81,16 +81,21 @@ class TestInvalidInputs:
 
 
 class TestDwgConversion:
-    """DWG conversion tests — skip if ODA not installed."""
+    """DWG converter discovery and error reporting."""
 
-    def test_dwg_without_oda_returns_error(self, tmp_path: Path):
+    def test_dwg_without_oda_returns_error(self, tmp_path: Path, monkeypatch):
         """Without ODA installed, should return a helpful error."""
+        from ezdxf.addons import odafc
+
+        monkeypatch.setattr(odafc, "is_installed", lambda: False)
         fake_dwg = tmp_path / "drawing.dwg"
         fake_dwg.write_bytes(b"\x00" * 100)  # fake DWG file
 
         result = convert_to_dxf(fake_dwg, output_dir=tmp_path)
         assert result.success is False
         assert "ODA File Converter not installed" in (result.error or "")
+        assert "EZDXF_CONFIG_FILE" in (result.error or "")
+        assert result.backend_available is False
 
 
 class TestPdfConversion:
@@ -569,53 +574,38 @@ class TestArcFittingEdgeCases:
         assert result is None
 
 
+class _PlumberPageFrame:
+    height = 792.0
+
+    def point2coord(self, point):
+        return (point[0], self.height - point[1])
+
+
 class TestPdfplumberFallback:
     """Tests for the pdfplumber extraction path."""
 
-    def test_pdfplumber_page_extraction(self, tmp_path, monkeypatch):
+    def test_pdfplumber_page_extraction(self):
         """pdfplumber path extracts lines, rects, and text."""
-        import sys
-        import types
-
         import ezdxf
 
-        # Build a minimal pdfplumber mock
-        class MockWord:
-            x0, top, bottom = 5.0, 10.0, 20.0
-            text = "Label"
+        from cad_dxf_agent.core.converter import _extract_pdf_page_plumber
 
-        class MockPage:
-            height = 792.0
-            lines = [{"x0": 0.0, "top": 0.0, "x1": 100.0, "bottom": 10.0}]
+        class MockPage(_PlumberPageFrame):
+            lines = [{"pts": [(0.0, 0.0), (100.0, 10.0)]}]
             rects = [{"x0": 10.0, "top": 20.0, "x1": 50.0, "bottom": 60.0}]
 
             def extract_words(self):
                 return [{"x0": 5.0, "top": 10.0, "bottom": 20.0, "text": "Label"}]
 
-        class MockPdf:
-            pages = [MockPage()]
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *a):
-                pass
-
-        plumber_mod = types.ModuleType("pdfplumber")
-        plumber_mod.open = lambda path: MockPdf()
-
-        # Block fitz so pdfplumber branch is taken
-        monkeypatch.setitem(sys.modules, "fitz", None)
-        monkeypatch.setitem(sys.modules, "pdfplumber", plumber_mod)
-
-        # Re-import just the function to pick up the patched modules
-        from cad_dxf_agent.core.converter import _extract_pdf_page_plumber
-
         doc = ezdxf.new()
         msp = doc.modelspace()
         count = _extract_pdf_page_plumber(msp, MockPage(), 0)
-        # 1 line + 1 rect + 1 word = 3
         assert count == 3
+        assert len(msp.query("LINE")) == 1
+        assert msp.query("LWPOLYLINE").first.closed
+        (label,) = msp.query("TEXT")
+        assert label.dxf.text == "Label"
+        assert label.dxf.insert == (5, 782, 0)
 
     def test_pdfplumber_empty_page_no_entities(self, tmp_path):
         """A pdfplumber page with no lines/rects/words returns 0."""
@@ -623,8 +613,7 @@ class TestPdfplumberFallback:
 
         from cad_dxf_agent.core.converter import _extract_pdf_page_plumber
 
-        class EmptyPage:
-            height = 792.0
+        class EmptyPage(_PlumberPageFrame):
             lines = []
             rects = []
 
@@ -642,9 +631,8 @@ class TestPdfplumberFallback:
 
         from cad_dxf_agent.core.converter import _extract_pdf_page_plumber
 
-        class SingleLinePage:
-            height = 792.0
-            lines = [{"x0": 0.0, "top": 0.0, "x1": 50.0, "bottom": 0.0}]
+        class SingleLinePage(_PlumberPageFrame):
+            lines = [{"pts": [(0.0, 0.0), (50.0, 0.0)]}]
             rects = []
 
             def extract_words(self):
@@ -676,7 +664,9 @@ class TestNoLibraryInstalled:
 
         result = _convert_pdf(pdf_path, tmp_path)
         assert result.success is False
-        assert "No PDF library installed" in (result.error or "")
+        assert result.error and "No PDF library installed" in result.error
+        assert 'install -r web/backend/requirements-pillow.txt ".[convert]"' in result.error
+        assert "python scripts/verify_pillow.py" in result.error
 
 
 class TestDwgConversionWithOda:
@@ -886,9 +876,8 @@ class TestPdfEntityColors:
 
         from cad_dxf_agent.core.converter import _extract_pdf_page_plumber
 
-        class SingleLinePage:
-            height = 792.0
-            lines = [{"x0": 0.0, "top": 0.0, "x1": 50.0, "bottom": 0.0}]
+        class SingleLinePage(_PlumberPageFrame):
+            lines = [{"pts": [(0.0, 0.0), (50.0, 0.0)]}]
             rects = []
 
             def extract_words(self):

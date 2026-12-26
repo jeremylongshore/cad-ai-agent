@@ -6,12 +6,14 @@
 | ------- | ------------------ |
 | 0.1.x   | :white_check_mark: |
 
+Include the installed version or Git commit when reporting an issue on any version. [Project releases](https://github.com/jeremylongshore/cad-ai-agent/releases)
+
 ## Reporting a Vulnerability
 
 If you discover a security vulnerability, please report it responsibly:
 
 1. **Do not** open a public GitHub issue.
-2. Email the maintainer directly with:
+2. Use the public email on the [maintainer profile](https://github.com/jeremylongshore) to send these details privately.
    - Description of the vulnerability
    - Steps to reproduce
    - Potential impact
@@ -19,17 +21,12 @@ If you discover a security vulnerability, please report it responsibly:
 
 ## Security Design Principles
 
-This tool follows these security principles:
+The deterministic CLI reads and processes files on the machine running the command. The local browser sends uploads to its loopback API. Its development identity is intended for a single user on that machine. [Local browser setup](../README.md#run-the-browser-app-locally)
 
-- **Local-first**: DXF processing happens entirely on the user's machine.
-- **No raw DXF editing by LLM**: The LLM planner returns structured operation JSON only. All edits are applied by deterministic local code.
-- **Protected layers/blocks**: Configurable layers (default: `TITLE`, `TITLEBLOCK`, `SEAL`, `REVISION`) cannot be modified by any operation.
-- **Save-as workflow**: Original DXF files are never overwritten.
-- **No hardcoded secrets**: API keys are loaded from environment variables only.
-- **Safe logging**: API keys and sensitive data are never written to logs.
+A team deployment sends uploads to the operator’s API. The shared configuration uses Firebase Authentication, Firestore user records and the configured Google Cloud Storage bucket for documents. Enabling an external LLM provider sends the configured request context to that provider. [Team deployment](../README.md#host-the-browser-app-for-a-team)
+
+The edit planner returns structured operations. The application validates them, enforces protected layers and writes the result to a new drawing.
 
 ## Dependency Security
 
-- Dependencies are audited via `pip-audit` in CI.
-- Static analysis via `bandit` runs on every PR.
-- Dependency review via GitHub's `dependency-review-action` on PRs.
+Pull requests targeting `main` run Bandit on Python source, pip-audit on the development dependencies, and Trivy on the backend container configuration and the repository. The workflow records the scan thresholds and exclusions. [Security workflow](../.github/workflows/security.yml)

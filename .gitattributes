@@ -1,5 +1,6 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+*.sh text eol=lf
 
 # Python
 *.py text diff=python
@@ -7,6 +8,7 @@
 
 # Binary
 *.dxf binary
+*.pdf binary
 *.png binary
 *.ico binary
 *.exe binary

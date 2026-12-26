@@ -5,18 +5,25 @@
 1. Fork the repository
 2. Clone your fork
 3. Create a virtual environment: `python -m venv .venv && source .venv/bin/activate`
-4. Install in development mode: `pip install -e ".[dev]"`
-5. Install pre-commit hooks: `pre-commit install`
+4. [Prepare the native image build dependencies](README.md#install-the-patched-image-dependency) for your platform.
+5. In the activated environment, update pip, install the development dependencies with the pinned image build, and verify it from the repository root.
+
+   ```bash
+   python -m pip install --upgrade pip
+   python -m pip install -r web/backend/requirements-pillow.txt -e ".[dev]"
+   python scripts/verify_pillow.py
+   pre-commit install
+   ```
 
 ## Development Workflow
 
-1. Create a feature branch from `main`
+1. Record the module plan and acceptance criteria in Beads, then create a feature branch from the intended PR base.
 2. Make your changes
-3. Run linting: `ruff check src/ tests/`
+3. Run linting: `make lint format-check`
 4. Run type checks: `mypy src/`
 5. Run tests: `pytest`
-6. Commit with clear messages (see commit conventions below)
-7. Open a PR against `main`
+6. Commit with a subject describing the change and a body explaining the reason and verification.
+7. Run repo-sweep after completing the module. Open a PR against the intended base with the user-visible change, test evidence, limitations and Beads issue. [Agent workflow](AGENTS.md)
 
 ## Commit Message Convention
 
@@ -52,3 +59,5 @@ Scope is optional but encouraged: `feat(core):`, `fix(llm):`, `test(validator):`
 - Formatting/linting: `ruff`
 - Type hints: use them, checked by `mypy`
 - Pydantic v2 for all schemas
+
+See the [code of conduct](CODE_OF_CONDUCT.md) for community concerns and the [security policy](SECURITY.md) for private vulnerability reports.

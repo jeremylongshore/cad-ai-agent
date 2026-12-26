@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import ezdxf
 import pytest
 
@@ -12,7 +14,8 @@ def _extract_dxf_summary(path: str) -> dict:
     """Extract entity counts, INSERT positions, and TEXT values from a DXF file."""
     doc = ezdxf.readfile(path)
     msp = doc.modelspace()
-    entities = list(msp)
+    notes = list(msp.query('MTEXT[layer=="AI_REV_NOTES"]'))
+    entities = [entity for entity in msp if entity not in notes]
     inserts = []
     texts = []
     for e in entities:
@@ -24,6 +27,7 @@ def _extract_dxf_summary(path: str) -> dict:
             texts.append(t)
     return {
         "count": len(entities),
+        "notes": [note.plain_text() for note in notes],
         "inserts": inserts,
         "insert_count": len(inserts),
         "texts": texts,
@@ -159,6 +163,8 @@ class TestGuiSemanticValidation:
 
         orig = _extract_dxf_summary(str(sample_dxf))
         edited = _extract_dxf_summary(output_path)
+        assert len(edited["notes"]) == len(orig["notes"]) + 1
+        assert edited["notes"][-1].strip()
 
         # Move preserves entity and INSERT counts
         assert edited["count"] == orig["count"]
@@ -181,6 +187,8 @@ class TestGuiSemanticValidation:
 
         orig = _extract_dxf_summary(str(sample_dxf))
         edited = _extract_dxf_summary(output_path)
+        assert len(edited["notes"]) == len(orig["notes"]) + 1
+        assert edited["notes"][-1].strip()
 
         assert edited["count"] < orig["count"]
         fewer_inserts = edited["insert_count"] < orig["insert_count"]
@@ -200,6 +208,8 @@ class TestGuiSemanticValidation:
 
         orig = _extract_dxf_summary(str(sample_dxf))
         edited = _extract_dxf_summary(output_path)
+        assert len(edited["notes"]) == len(orig["notes"]) + 1
+        assert edited["notes"][-1].strip()
 
         # edit_text doesn't add or delete entities
         assert edited["count"] == orig["count"]
@@ -211,3 +221,36 @@ class TestGuiSemanticValidation:
         assert any("UPDATED" in t.upper() for t in edited["texts"]), (
             'Edited text should contain "UPDATED"'
         )
+
+
+@pytest.mark.gui
+def test_survey_selection_recovers_after_blocked_plan(qapp, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    from cad_dxf_agent.ui.main_window import MainWindow
+
+    source = Path(__file__).parents[1] / "fixtures/revision/locked-survey.dxf"
+    window = MainWindow()
+    window.open_drawing(source)
+    window.txt_prompt.setPlainText("move 31 by (8,0) then move 32 by (8,0)")
+    window.btn_plan.click()
+    assert window._worker.wait(WORKER_TIMEOUT_MS)
+    qapp.processEvents()
+    locked, editable = window._op_checkboxes
+    assert not window.btn_apply.isEnabled()
+    locked.setChecked(False)
+    assert window.btn_apply.isEnabled()
+    editable.setChecked(False)
+    assert not window.btn_apply.isEnabled()
+    editable.setChecked(True)
+    output = tmp_path / "reviewed.dxf"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(output), ""))
+    monkeypatch.setattr(QMessageBox, "information", lambda *args: QMessageBox.Ok)
+    window.btn_apply.click()
+    assert window._worker.wait(WORKER_TIMEOUT_MS)
+    qapp.processEvents()
+    doc = ezdxf.readfile(output)
+    assert doc.layers.get("Survey Control").is_locked()
+    assert doc.entitydb["31"].dxf.start.x == 0
+    assert doc.entitydb["32"].dxf.start.x == 8
+    window.close()

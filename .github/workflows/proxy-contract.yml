@@ -1,0 +1,25 @@
+name: Gemini proxy contract
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ['proxy/**', '.github/workflows/proxy-contract.yml']
+  push:
+    branches: [main]
+    paths: ['proxy/**', '.github/workflows/proxy-contract.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  proxy-contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - name: Install standalone service and contract client
+        run: python -m pip install -r proxy/requirements-test.txt
+      - name: Exercise the proxy against a local Vertex fixture
+        run: python -m unittest discover -v -s proxy -p test_contract.py

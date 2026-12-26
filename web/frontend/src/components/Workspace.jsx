@@ -8,15 +8,18 @@ import PreviewPanel from './PreviewPanel';
 import DocumentLibrary from './DocumentLibrary';
 import ActiveDrawingBadge from './ActiveDrawingBadge';
 import CompareFromLibrary from './CompareFromLibrary';
+import RevisionTable from './RevisionTable';
 
 export default function Workspace({ user, onSignOut }) {
   const session = useSession();
   const { fileInfo, sessionId, messages, operations, selectedOps, previewUrls, dxfUrls, comparisonResult, loading, loadingStartTime, error } = session;
   const replaceInputRef = useRef(null);
   const entityClickTimerRef = useRef(null);
+  const pickSequence = useRef(0);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [compareLibraryOpen, setCompareLibraryOpen] = useState(false);
   const [selectedEntities, setSelectedEntities] = useState([]);
+  const [pickChoices, setPickChoices] = useState(null);
   const [textToInsert, setTextToInsert] = useState(null);
 
   const isAuthenticated = !!user;
@@ -46,12 +49,17 @@ export default function Workspace({ user, onSignOut }) {
   // Clear entity selection when session changes (new file, reset, library load)
   useEffect(() => {
     setSelectedEntities([]);
-  }, [sessionId]);
+    setPickChoices(null);
+    return () => {
+      clearTimeout(entityClickTimerRef.current);
+      pickSequence.current += 1;
+    };
+  }, [sessionId, dxfUrls.edited]);
 
   // Auto-collapse sidebar when file is uploaded (compact bar already shows info)
   useEffect(() => {
-    if (fileInfo) setSidebarCollapsed(true);
-  }, [fileInfo]);
+    if (sessionId) setSidebarCollapsed(true);
+  }, [sessionId]);
 
   // Load a document from the library into the active session
   const handleLibraryLoad = useCallback(async (docId) => {
@@ -63,43 +71,44 @@ export default function Workspace({ user, onSignOut }) {
     }
   }, [library, session]);
 
-  // Compare two library documents (result flows into session's comparisonResult)
-  const handleLibraryCompare = useCallback(async (masterDocId, revisionDocId, profile) => {
-    const data = await library.compareDocuments(masterDocId, revisionDocId, profile);
-    // Surface the result in the session's comparison UI
-    session.compareRevision && console.info('[cad] Library compare result:', data);
-    return data;
-  }, [library, session]);
+  const selectEntity = useCallback((entity, extend) => {
+    setPickChoices(null);
+    if (extend && selectedEntities.some(item => item.handle === entity.handle)) {
+      setSelectedEntities(selectedEntities.filter(item => item.handle !== entity.handle));
+      return;
+    }
+    setSelectedEntities(extend ? [...selectedEntities, entity] : [entity]);
+    setTextToInsert({ text: entity.label, ts: Date.now() });
+  }, [selectedEntities]);
 
   // Entity selection via viewer click
-  const handleEntityClick = useCallback(async (position, ctrlKey) => {
+  const handleEntityClick = useCallback(async (position, ctrlKey, radius) => {
     if (!sessionId || loading) return;
 
     // Debounce rapid clicks (150ms) to avoid hammering the API on quick multi-clicks
+    const sequence = ++pickSequence.current;
     clearTimeout(entityClickTimerRef.current);
     entityClickTimerRef.current = setTimeout(async () => {
       try {
-        const res = await entitiesNear(sessionId, position.x, position.y);
-        if (!res.entities?.length) return;
-        const entity = res.entities[0];
-
-        if (ctrlKey) {
-          setSelectedEntities(prev => {
-            const exists = prev.find(e => e.handle === entity.handle);
-            if (exists) return prev.filter(e => e.handle !== entity.handle);
-            // Entity added — insert label into prompt
-            setTextToInsert({ text: entity.label, ts: Date.now() });
-            return [...prev, entity];
-          });
+        const res = await entitiesNear(sessionId, position.x, position.y, radius);
+        if (sequence !== pickSequence.current) return;
+        const [first] = res.entities;
+        if (!first) {
+          setPickChoices(null);
+          return;
+        }
+        // Points less than one screen pixel apart need a human choice.
+        const tied = res.entities.filter(hit => hit.distance - first.distance <= radius / 8);
+        if (tied.length > 1) {
+          setPickChoices({ entities: tied, extend: ctrlKey });
         } else {
-          setSelectedEntities([entity]);
-          setTextToInsert({ text: entity.label, ts: Date.now() });
+          selectEntity(first, ctrlKey);
         }
       } catch (err) {
         console.error('Entity pick failed:', err);
       }
     }, 150);
-  }, [sessionId, loading]);
+  }, [sessionId, loading, selectEntity]);
 
   const handleRemoveEntity = useCallback((handle) => {
     setSelectedEntities(prev => prev.filter(e => e.handle !== handle));
@@ -110,12 +119,12 @@ export default function Workspace({ user, onSignOut }) {
   }, []);
 
   return (
-    <div className="page" style={{ height: '100vh', overflow: 'hidden' }}>
+    <div className="page workstation">
       <header className="site-header">
         <div className="container--wide site-header__inner" style={{ paddingInline: 'var(--space-4)' }}>
           <div className="site-header__logo">
             <div className="site-header__logo-icon" aria-hidden="true">I</div>
-            <span className="hide-mobile">IntentCAD</span>
+            <span>IntentCAD</span>
           </div>
           <div className="flex items-center gap-3">
             {sessionId && (
@@ -131,11 +140,13 @@ export default function Workspace({ user, onSignOut }) {
               </button>
             )}
             <span className="text-sm text-secondary hide-mobile">
-              {user.email}
+              {user.email || user.displayName}
             </span>
-            <button className="btn btn--ghost btn--sm" onClick={onSignOut}>
-              Sign Out
-            </button>
+            {onSignOut && (
+              <button className="btn btn--ghost btn--sm" onClick={onSignOut}>
+                Sign Out
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -168,23 +179,30 @@ export default function Workspace({ user, onSignOut }) {
       )}
 
       {!sessionId ? (
-        <div style={{ display: 'flex', flex: 1, overflow: 'hidden', height: 'calc(100vh - 57px)' }}>
-          {/* Library sidebar on the empty state too */}
-          <aside
-            style={{
-              width: 240,
-              borderRight: '1px solid var(--border-default)',
-              background: 'var(--bg-primary)',
-              flexShrink: 0,
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-            }}
-            aria-label="Document library"
-          >
+        <div className="workstation-start">
+          <main className="workstation-start__drawing">
+            <div className="container container--narrow">
+              <h2 style={{ textAlign: 'center', marginBottom: 'var(--space-5)' }}>
+                Upload a drawing for this session
+              </h2>
+              <FileUpload onUpload={session.upload} loading={loading} />
+              <div className="workstation-start__example">
+                <button className="btn btn--secondary" onClick={session.openExample} disabled={loading}>
+                  Open example office plan
+                </button>
+              </div>
+              <p className="text-sm text-secondary" style={{ textAlign: 'center' }}>
+                To keep a DXF in your library, use Upload under Documents.
+              </p>
+            </div>
+          </main>
+          <aside className="workstation-start__library" aria-label="Document library">
             <DocumentLibrary
               documents={library.documents}
-              activeDocumentId={library.activeDocumentId}
+              listLoaded={library.listLoaded}
+              onRetryList={library.retryList}
+              onSetSaved={library.refreshLibrary}
+              activeDocumentId={session.documentId}
               storageUsage={library.storageUsage}
               loading={library.libraryLoading}
               error={library.libraryError}
@@ -195,15 +213,6 @@ export default function Workspace({ user, onSignOut }) {
               onCompareOpen={library.documents.length >= 2 ? () => setCompareLibraryOpen(true) : null}
             />
           </aside>
-
-          <main className="flex items-center justify-center" style={{ flex: 1 }}>
-            <div className="container container--narrow">
-              <h2 style={{ textAlign: 'center', marginBottom: 'var(--space-5)' }}>
-                Upload a drawing to get started
-              </h2>
-              <FileUpload onUpload={session.upload} loading={loading} />
-            </div>
-          </main>
         </div>
       ) : (
         <div className={`workspace${sidebarCollapsed ? ' workspace--sidebar-collapsed' : ''}`}>
@@ -219,6 +228,8 @@ export default function Workspace({ user, onSignOut }) {
                   <ActiveDrawingBadge filename={fileInfo.filename} />
                 )}
                 <button
+                  aria-expanded={!sidebarCollapsed}
+                  aria-controls="workspace-info"
                   className="btn btn--ghost btn--sm"
                   onClick={() => setSidebarCollapsed((c) => !c)}
                   title={sidebarCollapsed ? 'Show file info' : 'Hide file info'}
@@ -251,22 +262,14 @@ export default function Workspace({ user, onSignOut }) {
             )}
           </div>
 
-          <aside className="workspace__sidebar" aria-label="Document library and file information">
-            {/* Document library always visible in the sidebar.
-                Negative margins cancel the sidebar's padding so the library
-                can own its full-bleed layout (header border, scroll area, footer). */}
-            <div style={{
-              height: fileInfo ? '50%' : '100%',
-              minHeight: 0,
-              display: 'flex',
-              flexDirection: 'column',
-              overflow: 'hidden',
-              margin: 'calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) 0',
-              borderBottom: fileInfo ? '1px solid var(--border-default)' : 'none',
-            }}>
+          <aside id="workspace-info" className="workspace__sidebar" aria-label="Document library and file information">
+            <div className={fileInfo ? 'workspace__library workspace__library--with-info' : 'workspace__library'}>
               <DocumentLibrary
                 documents={library.documents}
-                activeDocumentId={library.activeDocumentId}
+                listLoaded={library.listLoaded}
+                onRetryList={library.retryList}
+                onSetSaved={library.refreshLibrary}
+                activeDocumentId={session.documentId}
                 storageUsage={library.storageUsage}
                 loading={library.libraryLoading}
                 error={library.libraryError}
@@ -292,20 +295,31 @@ export default function Workspace({ user, onSignOut }) {
                   <span>Layers</span>
                   <span className="file-info__stat-value">{fileInfo.layer_count}</span>
                 </div>
+                {fileInfo.drawing_units && (
+                  <div className="file-info__stat">
+                    <span>Drawing units</span>
+                    <span className="file-info__stat-value">{fileInfo.drawing_units.replaceAll('_', ' ')}</span>
+                  </div>
+                )}
+                {sessionId && !fileInfo.pdf_import_scope && (
+                  <RevisionTable key={sessionId} sessionId={sessionId} result={session.revisionApplyResult} />
+                )}
+                {fileInfo.pdf_import_scope && (
+                  <p>Whole-drawing takeoff requires a review of the source PDF.</p>
+                )}
                 {fileInfo.page_classifications && (
                   <div style={{ marginTop: 'var(--space-3)' }}>
                     <p className="text-xs text-tertiary" style={{ marginBottom: 'var(--space-1)' }}>Pages</p>
-                    <div className="flex gap-1" style={{ flexWrap: 'wrap' }}>
+                    <ul>
                       {fileInfo.page_classifications.map((c) => (
-                        <span
-                          key={c.page}
-                          className={`badge ${c.type === 'vector_layout' ? 'badge--success' : c.type === 'raster_scanned' ? 'badge--warning' : ''}`}
-                          title={`${c.vectors} vectors, ${c.text} text`}
-                        >
-                          P{c.page}: {c.type.replace('_', ' ')}
-                        </span>
+                        <li key={c.page}>
+                          <strong>Page {c.page} · {c.type.replaceAll('_', ' ')}</strong>
+                          {c.confidence && <span> · {c.confidence} classification confidence</span>}
+                          <div>{c.vectors} source vectors{c.imported_geometry != null && ` · ${c.imported_geometry} imported geometry entities`}</div>
+                          {c.review?.map((note) => <div key={note}>{note}</div>)}
+                        </li>
                       ))}
-                    </div>
+                    </ul>
                   </div>
                 )}
                 {fileInfo.layers && (
@@ -324,6 +338,10 @@ export default function Workspace({ user, onSignOut }) {
 
           <section className="workspace__main" aria-label="Drawing preview">
             <PreviewPanel
+              key={sessionId}
+              sessionId={sessionId}
+              fileInfo={fileInfo}
+              isPdf={fileInfo?.filename?.toLowerCase().endsWith('.pdf')}
               previewUrls={previewUrls}
               dxfUrls={dxfUrls}
               operations={operations}
@@ -331,6 +349,8 @@ export default function Workspace({ user, onSignOut }) {
               onToggleOp={session.toggleOp}
               onApply={() => session.apply()}
               onDownload={session.download}
+              history={session.history}
+              onMoveInHistory={session.moveInHistory}
               onCompare={session.compareRevision}
               comparisonResult={comparisonResult}
               loading={loading}
@@ -347,7 +367,9 @@ export default function Workspace({ user, onSignOut }) {
               onRevisionApply={session.handleRevisionApply}
               onBundleDownload={session.handleBundleDownload}
               onRealign={session.handleRealign}
+              onLoadRevisionForPicking={session.loadRevisionForPicking}
               editPreview={session.editPreview}
+              editApproval={session.editApproval}
               editApplyResult={session.editApplyResult}
               onPreviewPlan={session.previewPlan}
               onApprovePlan={session.approvePlan}
@@ -359,6 +381,18 @@ export default function Workspace({ user, onSignOut }) {
           </section>
 
           <aside className="workspace__chat" aria-label="Chat">
+            {pickChoices && (
+              <div className="preview__controls" role="group" aria-label="Choose an overlapping entity">
+                <strong>Choose an overlapping entity</strong>
+                {pickChoices.entities.map(entity => (
+                  <button key={entity.handle} className="btn btn--secondary" disabled={loading}
+                    onClick={() => selectEntity(entity, pickChoices.extend)}>
+                    {entity.label} · {entity.space} · {entity.layer} · {entity.handle}
+                  </button>
+                ))}
+                <button className="btn btn--ghost" onClick={() => setPickChoices(null)}>Cancel</button>
+              </div>
+            )}
             <ChatPanel
               messages={messages}
               onSend={session.sendPrompt}
@@ -383,7 +417,7 @@ export default function Workspace({ user, onSignOut }) {
       {compareLibraryOpen && (
         <CompareFromLibrary
           documents={library.documents}
-          onCompare={handleLibraryCompare}
+          onCompare={library.compareDocuments}
           onClose={() => setCompareLibraryOpen(false)}
         />
       )}

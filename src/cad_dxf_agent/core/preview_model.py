@@ -5,6 +5,7 @@ from __future__ import annotations
 from ..models.cad_schema import DrawingContext
 from ..models.changes_schema import ValidationResult
 from ..models.ops_schema import ChangeSet, OpType
+from .transform_description import PLANAR_TRANSFORMS, describe_transform
 
 
 class PreviewItem:
@@ -60,20 +61,8 @@ class PreviewModel:
             block = op.params.get("block_name", "?")
             pt = op.params.get("insert_point", {})
             return f"Add block {block} at ({pt.get('x', 0)}, {pt.get('y', 0)})"
-        elif op.op_type == OpType.ROTATE_ENTITY:
-            angle = op.params.get("angle", 0)
-            return f"Rotate{entity_label} by {angle}\u00b0"
-        elif op.op_type == OpType.COPY_ENTITY:
-            dx = op.params.get("dx", 0)
-            dy = op.params.get("dy", 0)
-            return f"Copy{entity_label} with offset ({dx}, {dy})"
-        elif op.op_type == OpType.SCALE_ENTITY:
-            factor = op.params.get("factor", 1.0)
-            return f"Scale{entity_label} by {factor}x"
-        elif op.op_type == OpType.MIRROR_ENTITY:
-            axis = op.params.get("axis", "x")
-            value = op.params.get("value", 0)
-            return f"Mirror{entity_label} across {axis}={value}"
+        elif op.op_type in PLANAR_TRANSFORMS:
+            return describe_transform(op, entity_label.strip() or "entity")
         elif op.op_type == OpType.ADD_LINE:
             start = op.params.get("start", {})
             end = op.params.get("end", {})

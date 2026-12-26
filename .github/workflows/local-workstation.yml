@@ -1,0 +1,288 @@
+name: Local CAD workstation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - compose.yaml
+      - Dockerfile
+      - pyproject.toml
+      - src/**
+      - web/**
+      - .github/workflows/local-workstation.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  workstation:
+    # The locked Playwright Chromium build supports Ubuntu 24.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Prepare evidence directory
+        run: mkdir -p "$RUNNER_TEMP/workstation-evidence"
+      - name: Build and start the loopback workspace
+        shell: bash
+        run: docker compose up -d --build --wait 2>&1 | tee "$RUNNER_TEMP/workstation-evidence/startup.log"
+      - name: Verify offline defaults and operator-supplied model settings
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker compose exec -T api python -c '
+          from cad_dxf_agent.settings import settings
+          assert settings.llm_provider == "mock" and settings.llm_job_output_tokens is None'
+          config=$(mktemp)
+          trap 'rm -f "$config"' EXIT
+          cat > "$config" <<'EOF'
+          CAD_LLM_PROVIDER=chat-completions
+          CAD_LLM_BASE_URL=http://cad-model:11434/v1
+          CAD_LLM_MODEL=env-file-model
+          CAD_LLM_API_KEY=synthetic-workstation-test
+          CAD_LLM_MAX_OUTPUT_TOKENS=500
+          CAD_LLM_JOB_OUTPUT_TOKENS=0
+          CAD_LLM_TEMPERATURE=0.25
+          CAD_LLM_TOP_P=0.9
+          CAD_PLANNER_TIMEOUT=90
+          CAD_PLANNER_MAX_RETRIES=0
+          CAD_PLANNER_RETRY_DELAY=0.5
+          CAD_PLANNER_MAX_VALIDATION_RETRIES=1
+          EOF
+          export CAD_LLM_MODEL=shell-model
+          docker compose --env-file "$config" run --rm -T --no-deps api python -c '
+          from cad_dxf_agent.settings import settings as s
+          assert (s.llm_provider, s.llm_model) == ("chat-completions", "shell-model")
+          assert s.llm_base_url == "http://cad-model:11434/v1" and s.llm_api_key == "synthetic-workstation-test"
+          assert (s.llm_max_output_tokens, s.llm_job_output_tokens) == (500, 0)
+          assert (s.llm_temperature, s.llm_top_p) == (0.25, 0.9)
+          assert (s.planner_timeout, s.planner_max_retries, s.planner_retry_delay, s.planner_max_validation_retries) == (90, 0, 0.5, 1)'
+          docker compose --env-file "$config" config --format json | jq -e '
+            .services.browser | [(.environment // {}), (.build.args // {})] |
+            all(.[] | keys[]; test("^CAD_(LLM|PLANNER)_") | not)'
+      - name: Open the packaged example without populating the library
+        run: |
+          base=http://127.0.0.1:3000
+          session=$(curl -fsS -X POST "$base/api/examples/office" | jq -er .session_id)
+          curl -fsS "$base/api/dxf?type=original&session_id=$session" -o "$RUNNER_TEMP/office.dxf"
+          cmp src/cad_dxf_agent/examples/office/issued.dxf "$RUNNER_TEMP/office.dxf"
+          curl -fsS "$base/api/documents" | jq -e '.documents | length == 0'
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/frontend/package-lock.json
+      - name: Verify compiled workstation and hosted sign-in builds
+        working-directory: web/frontend
+        shell: bash
+        run: |
+          set -eu
+          npm ci
+          VITE_DEV_AUTH=1 npm run build
+          grep -rlF 'Missing Firebase config' dist/assets --include='*.js' >/dev/null
+          if grep -rlF 'dev-token' dist/assets --include='*.js'; then exit 1; fi
+          docker compose exec -T browser sh -ec '
+            test "$(id -u)" != 0
+            if command -v node; then exit 1; fi
+            grep -q "/assets/" /srv/workstation/index.html
+            if grep -rlF "Missing Firebase config" /srv/workstation/assets; then exit 1; fi
+          '
+          npx playwright install --with-deps chromium
+          TARGET=workstation npx playwright test --grep @seeded-workstation --fail-on-flaky-tests \
+            2>&1 | tee "$RUNNER_TEMP/workstation-evidence/playwright.log"
+      - name: Reconcile native-unit alignment with the installed CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          seeds=tests/fixtures/revision/mixed_units_alignment
+          for name in issued-inches revised-mm; do
+            docker compose cp "$seeds/$name.dxf" "api:/tmp/$name.dxf"
+          done
+          output="$RUNNER_TEMP/workstation-evidence"
+          args=(/tmp/issued-inches.dxf /tmp/revised-mm.dxf --control-points 0,0:50.8,0 10,0:304.8,0)
+          docker compose exec -T api cad-revision --json align "${args[@]}" > "$output/native-align.json"
+          docker compose exec -T api cad-revision --json diff "${args[@]}" > "$output/native-diff.json"
+          mapfile -t reports < <(find web/frontend/test-results -name mixed-unit-alignment.json -type f)
+          test "${#reports[@]}" -eq 1
+          jq -e --slurpfile align "$output/native-align.json" --slurpfile diff "$output/native-diff.json" '
+            .exact.translation == $align[0].translation and .summary == $diff[0].summary
+            and .summary.unchanged == 3 and $diff[0].total_changes == 0' "${reports[0]}"
+      - name: Verify the sheet number created on the original PDF
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t labels < <(find web/frontend/test-results -type f -name browser-sheet-number.json)
+          test "${#labels[@]}" -eq 1
+          docker compose exec -T api sh -ec '
+            label=$(mktemp)
+            trap "rm -f -- \"$label\"" EXIT
+            cat > "$label"
+            cad-analyze manifest src/cad_dxf_agent/examples/slab/addendum.pdf --label "$label" --json
+          ' < "${labels[0]}" > "$RUNNER_TEMP/workstation-evidence/browser-label-manifest.json"
+          jq -e '.sheets[1].sheet_number == "S-101" and (.sheets[1].reviewed_labels | length == 1)' \
+            "$RUNNER_TEMP/workstation-evidence/browser-label-manifest.json"
+      - name: Replay the reviewed PDF labels from the browser sheet report
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t reports < <(find web/frontend/test-results -name reviewed-label-matches.json -type f)
+          test "${#reports[@]}" -eq 1
+          docker compose exec -T api sh -ec '
+            dir=$(mktemp -d)
+            trap "rm -rf -- \"$dir\"" EXIT
+            cat > "$dir/report.json"
+            cad-analyze match-sheets src/cad_dxf_agent/examples/slab/slab.pdf \
+              src/cad_dxf_agent/examples/slab/addendum.pdf --resume "$dir/report.json" --output "$dir/replay.json"
+            cmp "$dir/report.json" "$dir/replay.json"
+          ' < "${reports[0]}" | tee "$RUNNER_TEMP/workstation-evidence/reviewed-label-replay.log"
+      - name: Verify the browser quantity packets with the installed CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in quantity-review mixed-wall-review native-wall-review; do
+            log=${name%-review}-verification.log
+            mapfile -t packets < <(find web/frontend/test-results -name "$name.zip" -type f)
+            test "${#packets[@]}" -eq 1
+            docker compose cp "${packets[0]}" "api:/tmp/$name.zip"
+            docker compose exec -T api cad-analyze review-takeoff "/tmp/$name.zip" --verify \
+              2>&1 | tee "$RUNNER_TEMP/workstation-evidence/$log"
+          done
+      - name: Replay the browser PDF measurements with the installed CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          replay_pdf() {
+            local measurement=$1 calibration=$2 example=$3 expected=$4 logfile=$5
+            local -a downloads
+            mapfile -t downloads < <(find web/frontend/test-results -type f -name "$measurement")
+            test "${#downloads[@]}" -eq 1
+            tar -cf - -C "$(dirname "${downloads[0]}")" "$measurement" "$calibration" |
+              docker compose exec -T api sh -ec '
+                work=$(mktemp -d)
+                trap "rm -rf -- \"$work\"" EXIT
+                cd "$work"
+                tar -xf - "$1" "$2"
+                cad-analyze example "$3" source.pdf
+                cad-analyze review-pdf-measurement "$1" --source source.pdf --calibration "$2"
+              ' sh "$measurement" "$calibration" "$example" | tee "$RUNNER_TEMP/workstation-evidence/$logfile"
+            grep -F "$expected" "$RUNNER_TEMP/workstation-evidence/$logfile"
+          }
+          replay_pdf pdf-ruler-length.json pdf-ruler-calibration.json --pdf-addendum \
+            'Verified 32 ft on page 2' pdf-length-verification.log
+          replay_pdf pdf-area-measurement.json pdf-area-calibration.json --pdf-sheet \
+            'Verified 1120 ft2 net (1200 gross, 80 deducted) on page 1' pdf-area-verification.log
+          replay_pdf pdf-route-measurement.json pdf-route-calibration.json --pdf-sheet \
+            'Verified 70 ft across 2 segments on page 1' pdf-route-verification.log
+          replay_pdf pdf-reviewed-measurement.json pdf-reviewed-calibration.json --pdf-addendum \
+            'Verified 32 ft on page 2' pdf-reopened-verification.log
+      - name: Inspect the marked PDF downloaded from the browser
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t marked < <(find web/frontend/test-results -type f -name pdf-marked-review.pdf)
+          test "${#marked[@]}" -eq 1
+          docker compose exec -T api python -c '
+          import hashlib, sys
+          from contextlib import closing
+          from importlib.resources import files
+          import pypdfium2 as pdfium
+          source = files("cad_dxf_agent").joinpath("examples/slab/addendum.pdf")
+          digest = hashlib.sha256(source.read_bytes()).hexdigest()
+          with pdfium.PdfDocument(sys.stdin.buffer.read()) as doc:
+              assert len(doc) == 2
+              for i, title in enumerate(("Measurement review", "Trace detail")):
+                  with closing(doc[i]) as page, closing(page.get_textpage()) as text:
+                      content = text.get_text_bounded()
+                  assert all(expected in content for expected in (title, "32 ft", "addendum.pdf", "Page 2", digest))
+                  print(f"{title} verified on source page 2 at 32 ft, SHA-256 {digest}")
+          ' < "${marked[0]}" | tee "$RUNNER_TEMP/workstation-evidence/marked-pdf-verification.log"
+      - name: Replay the browser PDF change and reconcile its CSV
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t changes < <(find web/frontend/test-results -type f -name pdf-change.json)
+          test "${#changes[@]}" -eq 1
+          tar -cf - -C "$(dirname "${changes[0]}")" pdf-change.json pdf-change.csv \
+            -C "$GITHUB_WORKSPACE/tests/fixtures/pdf_review" issued-calibration.json calibration.json |
+            docker compose exec -T api sh -ec '
+              work=$(mktemp -d)
+              trap "rm -rf -- \"$work\"" EXIT
+              cd "$work"
+              tar -xf -
+              cad-analyze example --pdf-sheet slab.pdf
+              cad-analyze example --pdf-addendum addendum.pdf
+              cad-analyze review-pdf-change pdf-change.json --before-source slab.pdf --after-source addendum.pdf \
+                --before-calibration issued-calibration.json --after-calibration calibration.json --output replay.csv
+              cmp pdf-change.csv replay.csv
+            ' | tee "$RUNNER_TEMP/workstation-evidence/pdf-change-verification.log"
+          grep -F 'Verified 1120.00 -> 1180.00 ft2 (change +60.00 ft2)' "$RUNNER_TEMP/workstation-evidence/pdf-change-verification.log"
+      - name: Replay the unopened PDF change packet offline
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t packets < <(find web/frontend/test-results -type f -name pdf-change.zip)
+          test "${#packets[@]}" -eq 1
+          dir=$(mktemp -d)
+          unzip -q "${packets[0]}" -d "$dir"
+          cmp "$dir/change.csv" "$(dirname "${packets[0]}")/pdf-change.csv"
+          cmp "$dir/before/source/slab.pdf" src/cad_dxf_agent/examples/slab/slab.pdf
+          cmp "$dir/after/source/addendum.pdf" src/cad_dxf_agent/examples/slab/addendum.pdf
+          cmp "$dir/before/calibration.json" tests/fixtures/pdf_review/issued-calibration.json
+          cmp "$dir/after/calibration.json" tests/fixtures/pdf_review/calibration.json
+          docker compose cp "${packets[0]}" api:/tmp/pdf-change.zip
+          docker compose exec -T api cad-analyze review-pdf-change /tmp/pdf-change.zip --output /tmp/replay.csv \
+            | tee "$RUNNER_TEMP/workstation-evidence/pdf-packet-replay.log"
+          docker compose cp api:/tmp/replay.csv "$dir/replay.csv"
+          cmp "$dir/change.csv" "$dir/replay.csv"
+      - name: Reopen a library DXF after replacing both containers
+        run: |
+          base=http://127.0.0.1:3000
+          source=tests/fixtures/revision/clean/master.dxf
+          docker compose exec -T api python -c "from importlib.util import find_spec; assert find_spec('firebase_admin') is None"
+          curl -fsS "$base/" | grep -F '<title>IntentCAD</title>'
+          direct=$(curl -fsS -F "file=@$source" "$base/api/upload" | jq -er .session_id)
+          curl -fsS "$base/api/render?type=original&session_id=$direct" -o "$RUNNER_TEMP/reference.png"
+          curl -fsS -F "file=@$source" "$base/api/documents" > "$RUNNER_TEMP/seed-document.json"
+          record=$(jq -er .document.doc_id "$RUNNER_TEMP/seed-document.json")
+          owner=$(jq -er .document.user_id "$RUNNER_TEMP/seed-document.json")
+          backup="$RUNNER_TEMP/workstation-evidence/library.tgz"
+          docker compose exec -T api cad-analyze backup-library --output - > "$backup"
+          curl -fsS "$base/api/health" > "$RUNNER_TEMP/workstation-evidence/health-after-backup.json"
+          docker compose run --rm --no-deps -T -e DOC="$record" -e OWNER="$owner" api sh -ec '
+            mkdir -m 700 /tmp/recovery
+            tar xzf - -C /tmp/recovery
+            exec "$@"
+          ' sh python -c '
+          import os, sys
+          from pathlib import Path
+          from cad_dxf_agent.core.local_document_store import LocalDocumentStore
+          db = LocalDocumentStore(Path("/tmp/recovery/library"))
+          sys.stdout.buffer.write(db.get_file_data(os.environ["OWNER"], os.environ["DOC"]))
+          ' < "$backup" > "$RUNNER_TEMP/from-backup.dxf"
+          cmp "$source" "$RUNNER_TEMP/from-backup.dxf"
+          docker compose logs --no-color > "$RUNNER_TEMP/workstation-evidence/before-restart.log"
+          docker compose down
+          export CAD_BROWSER_PORT=8300
+          docker compose up -d --wait
+          test "$(docker compose port browser 3000)" = "127.0.0.1:$CAD_BROWSER_PORT"
+          base=http://127.0.0.1:$CAD_BROWSER_PORT
+          session=$(curl -fsS -X POST "$base/api/documents/$record/load" | jq -er .session_id)
+          curl -fsS "$base/api/dxf?type=original&session_id=$session" -o "$RUNNER_TEMP/reopened.dxf"
+          preview="$RUNNER_TEMP/workstation-evidence/reopened-library.png"
+          curl -fsS "$base/api/render?type=original&session_id=$session" -o "$preview"
+          cmp "$RUNNER_TEMP/reference.png" "$preview"
+          cmp "$source" "$RUNNER_TEMP/reopened.dxf"
+          sha256sum "$source" "$RUNNER_TEMP/reopened.dxf" > "$RUNNER_TEMP/workstation-evidence/reopened.sha256"
+      - name: Save workstation service logs
+        if: always()
+        run: docker compose logs --no-color > "$RUNNER_TEMP/workstation-evidence/services.log"
+      - name: Retain seeded workstation evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: seeded-workstation-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/workstation-evidence/
+            web/frontend/playwright-report/
+          retention-days: 14

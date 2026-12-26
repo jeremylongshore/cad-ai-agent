@@ -243,7 +243,7 @@ Controls the deterministic revision note insertion.
 |-------|------|----------|---------|-------------|
 | `enabled` | `bool` | no | `True` | Whether to insert revision notes after edits |
 | `layer_name` | `str` | no | `"AI_REV_NOTES"` | Target layer for notes |
-| `anchor_point` | `Point2D` | no | `(0.0, -50.0)` | Where to place the note text |
+| `anchor_point` | `Point2D \| None` | no | `None` | Explicit note position. In model space the automatic position is two text heights below the lower-left drawing bounds, excluding the notes layer. Paper space and empty bounds use `(0, -50)`. |
 | `text_height` | `float` | no | `2.5` | Text height in drawing units |
 | `prefix` | `str` | no | `"REV"` | Prefix for revision labels |
 | `revision_number` | `int` | no | `1` | Current revision counter |

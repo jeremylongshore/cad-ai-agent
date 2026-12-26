@@ -15,33 +15,19 @@ ENV DISPLAY=:99
 ENV XDG_RUNTIME_DIR=/tmp/runtime-root
 
 # ─── System dependencies + ODA File Converter (optional) ─────────────
-# libglib2.0-0: required by pymupdf (PDF → DXF fallback converter).
-# libfontconfig1: font rendering for matplotlib previews.
-# xvfb + Qt6/X11 libs: virtual display for ODA's Qt6 GUI.
-#
-# ODA enables DWG → DXF conversion.  DXF and PDF uploads work without it.
-# The backend returns HTTP 422 if a user uploads a DWG and ODA is missing.
-#
-# The .deb is self-hosted in GCS (ODA's download page requires SSO).
-# CI downloads it with authenticated gcloud before `docker build`, placing
-# it at ./oda.deb in the build context.
-#
-# Guard: if oda.deb is missing or tiny (<1MB), we skip with a warning.
-COPY oda.deb* /tmp/
+# For optional DWG support, supply your licensed oda.deb at the repository root.
+# Including the requirements file gives COPY a source on builds without ODA.
+COPY web/backend/requirements.txt oda.deb* /tmp/
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        libglib2.0-0 libfontconfig1 libspatialindex-dev \
+        libfontconfig1 libspatialindex-dev \
         xvfb libstdc++6 libxkbcommon0 libxkbcommon-x11-0 \
         libxcb-icccm4 libxcb-image0 libxcb-keysyms1 \
         libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 \
         libxcb-cursor0 libxcb-xkb1 \
-    && ODA_SIZE=$(stat -c%s /tmp/oda.deb 2>/dev/null || echo 0) \
-    && if [ "$ODA_SIZE" -gt 1000000 ]; then \
-         echo "ODA package looks valid (${ODA_SIZE} bytes) — installing..." \
-         && (dpkg -i /tmp/oda.deb || apt-get install -f -y) \
-         && echo "ODA File Converter installed successfully"; \
-       else \
-         echo "WARNING: oda.deb missing or only ${ODA_SIZE} bytes (expected ~60MB)." \
-         && echo "Skipping ODA install — DWG uploads will return HTTP 422."; \
+    && if [ -f /tmp/oda.deb ]; then \
+         apt-get install -y --no-install-recommends \
+             libopengl0 libegl1 libglib2.0-0 libdbus-1-3 /tmp/oda.deb \
+         && command -v ODAFileConverter; \
        fi \
     && rm -f /tmp/oda.deb \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
@@ -51,15 +37,19 @@ RUN groupadd --system app && useradd --system --gid app --create-home --home-dir
 
 # ─── Python dependencies ─────────────────────────────────────────────
 # Single pip install layer for cacheability.
-COPY web/backend/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
-
-# ─── Application source ──────────────────────────────────────────────
-# Pipeline modules (models, core, llm, settings, etc.)
+COPY pyproject.toml README.md CHANGELOG.md LICENSE ./
+COPY web/backend/requirements.txt web/backend/requirements-pillow.txt ./
 COPY src/ ./src/
+# Build the pinned upstream Pillow fix, keeping only runtime libraries.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        build-essential libjpeg-dev zlib1g-dev libfreetype6-dev \
+        libjpeg62-turbo zlib1g libfreetype6 \
+    && pip install --no-cache-dir -r requirements.txt \
+    && apt-get purge -y --auto-remove build-essential libjpeg-dev zlib1g-dev libfreetype6-dev \
+    && rm -rf /var/lib/apt/lists/*
 
-# FastAPI web backend (routes, middleware, auth)
 COPY web/backend/ ./web/backend/
+COPY scripts/verify_oda_install.py scripts/verify_pillow.py ./scripts/
 
 # ─── Runtime ──────────────────────────────────────────────────────────
 # Create XDG_RUNTIME_DIR so Qt6 doesn't emit stderr warnings
@@ -69,9 +59,11 @@ RUN mkdir -p /tmp/runtime-root \
     && chmod 700 /tmp/runtime-root
 
 USER app
+RUN python scripts/verify_pillow.py
+RUN if command -v ODAFileConverter >/dev/null; then python scripts/verify_oda_install.py; fi
 
 ENV PORT=8080
 EXPOSE 8080
 
-# Uvicorn with info-level logging.  Cloud Run injects $PORT at runtime.
+# Uvicorn with info-level logging.  Serve the API on the container port.
 CMD ["uvicorn", "web.backend.main:app", "--host", "0.0.0.0", "--port", "8080", "--log-level", "info"]

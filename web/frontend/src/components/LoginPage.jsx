@@ -1,34 +1,10 @@
 import { Link } from 'react-router-dom';
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 
 export default function LoginPage({ onSignInWithGoogle, onSignInWithEmail, onSignUpWithEmail, error, clearError }) {
-  const gistRef = useRef(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isSignUp, setIsSignUp] = useState(false);
-
-  useEffect(() => {
-    if (!gistRef.current) return;
-    const iframe = document.createElement('iframe');
-    iframe.style.width = '100%';
-    iframe.style.border = 'none';
-    iframe.style.minHeight = '200px';
-    const doc = `
-      <html><head><base target="_blank"></head>
-      <body style="margin:0">
-        <script src="https://gist.github.com/jeremylongshore/0303189683f9547c79e1fc1fc68be711.js"></script>
-      </body></html>`;
-    gistRef.current.innerHTML = '';
-    gistRef.current.appendChild(iframe);
-    iframe.contentDocument.open();
-    iframe.contentDocument.write(doc);
-    iframe.contentDocument.close();
-    const resize = () => {
-      try { iframe.style.height = iframe.contentDocument.body.scrollHeight + 'px'; } catch {}
-    };
-    iframe.onload = resize;
-    setTimeout(resize, 2000);
-  }, []);
 
   return (
     <div className="page" style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: '100vh' }}>
@@ -145,12 +121,10 @@ export default function LoginPage({ onSignInWithGoogle, onSignInWithEmail, onSig
           </button>
         </p>
 
-        <details style={{ marginTop: 'var(--space-5)', textAlign: 'left' }}>
-          <summary className="text-sm text-muted" style={{ cursor: 'pointer', textAlign: 'center' }}>
-            View App Audit
-          </summary>
-          <div ref={gistRef} style={{ marginTop: 'var(--space-3)', maxHeight: 400, overflow: 'auto', borderRadius: 'var(--radius-sm)' }} />
-        </details>
+        <p style={{ marginTop: 'var(--space-5)' }}>
+          <a href="https://gist.github.com/jeremylongshore/0303189683f9547c79e1fc1fc68be711"
+             className="text-sm" target="_blank" rel="noopener noreferrer">View app audit on GitHub</a>
+        </p>
 
         <p className="text-muted" style={{ marginTop: 'var(--space-6)', fontSize: '0.8rem' }}>
           by Intent Solutions

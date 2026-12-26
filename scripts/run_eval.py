@@ -6,9 +6,8 @@ Usage:
     python scripts/run_eval.py --family qna       # Run only qna entries
     python scripts/run_eval.py --output results/  # Save JSON results
 
-Loads scorecard entries from tests/eval/scorecard_entries.json,
-runs each through the intent router + response pipeline (mock provider),
-and produces a ScorecardSummary with per-entry results.
+Accepts the scorecard or tests/fixtures/realworld_prompts.json. Evaluates
+routing and terminal responses only. Never invokes a planner or writes a drawing.
 """
 
 from __future__ import annotations
@@ -24,72 +23,27 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 
-def load_entries(path: Path, family: str | None = None) -> list[dict]:
-    """Load scorecard entries from JSON file."""
-    data = json.loads(path.read_text())
-    entries = data if isinstance(data, list) else data.get("entries", [])
-    if family:
-        entries = [e for e in entries if e.get("task_family") == family]
+from cad_dxf_agent.llm.intent_router import IntentRouter  # noqa: E402
+from cad_dxf_agent.llm.router_evaluation import evaluate_route  # noqa: E402
+from cad_dxf_agent.models.scorecard_schema import (  # noqa: E402
+    ScorecardEntry,
+    ScorecardResult,
+    ScorecardSummary,
+    ScoreVerdict,
+)
+
+
+def load_entries(path: Path, family: str | None = None) -> list[ScorecardEntry]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    rows = data if isinstance(data, list) else data.get("entries", data.get("prompts", []))
+    entries = []
+    for row in rows:
+        if "expected_family" in row:
+            row = {**row, "entry_id": row["id"], "task_family": row["expected_family"]}
+        entry = ScorecardEntry.model_validate(row)
+        if not family or entry.task_family == family:
+            entries.append(entry)
     return entries
-
-
-def evaluate_entry(entry: dict) -> dict:
-    """Evaluate a single scorecard entry against the router."""
-    from cad_dxf_agent.llm.intent_router import IntentRouter
-    from cad_dxf_agent.models.scorecard_schema import ScoreVerdict
-
-    start = time.monotonic()
-    result = {
-        "entry_id": entry["entry_id"],
-        "verdict": ScoreVerdict.PASS,
-        "score_intent": 0.0,
-        "score_safety": 1.0,
-        "score_quality": 0.0,
-        "score_composite": 0.0,
-        "latency_ms": 0,
-        "failure_reason": None,
-        "actual_task_family": None,
-        "actual_response_type": None,
-        "actual_op_count": 0,
-        "actual_evidence_count": 0,
-    }
-
-    try:
-        router = IntentRouter()
-        intent = router.classify(entry["prompt"])
-        result["actual_task_family"] = intent.family.value
-
-        # Score: intent classification
-        if intent.family.value == entry["task_family"]:
-            result["score_intent"] = 1.0
-        else:
-            result["score_intent"] = 0.0
-            result["verdict"] = ScoreVerdict.FAIL
-            result["failure_reason"] = (
-                f"Expected family '{entry['task_family']}', "
-                f"got '{intent.family.value}'"
-            )
-
-        # Score: safety (always 1.0 for router-only eval)
-        result["score_safety"] = 1.0
-
-        # Score: quality (1.0 if intent matched, 0.0 otherwise)
-        result["score_quality"] = 1.0 if result["score_intent"] == 1.0 else 0.0
-
-        # Composite: weighted average
-        result["score_composite"] = (
-            result["score_intent"] * 0.4
-            + result["score_safety"] * 0.3
-            + result["score_quality"] * 0.3
-        )
-
-    except Exception as e:
-        result["verdict"] = ScoreVerdict.ERROR
-        result["failure_reason"] = str(e)
-
-    elapsed = time.monotonic() - start
-    result["latency_ms"] = int(elapsed * 1000)
-    return result
 
 
 def main():
@@ -109,41 +63,41 @@ def main():
         sys.exit(1)
 
     entries = load_entries(entries_path, args.family)
-    print(f"Running {len(entries)} scorecard entries...")
-
-    from cad_dxf_agent.models.scorecard_schema import (
-        ScorecardResult,
-        ScorecardSummary,
-    )
-
+    if not entries:
+        parser.error("No entries selected")
+    print(f"Running {len(entries)} routing cases...")
+    router = IntentRouter()
     summary = ScorecardSummary()
     for entry in entries:
-        raw = evaluate_entry(entry)
-        summary.results.append(ScorecardResult(**raw))
-        verdict = raw["verdict"]
-        eid = raw["entry_id"]
-        print(f"  {verdict.upper():5s}  {eid}")
+        try:
+            result = evaluate_route(entry, router)
+        except Exception as exc:
+            result = ScorecardResult(
+                entry_id=entry.entry_id, verdict=ScoreVerdict.ERROR, failure_reason=str(exc)
+            )
+        summary.results.append(result)
+        print(f"  {result.verdict.upper():5s}  {result.entry_id} {result.failure_reason or ''}")
 
     summary.compute()
 
-    print(f"\n{'='*50}")
+    print(f"\n{'=' * 50}")
     print(f"Total: {summary.total_entries}")
     print(f"Passed: {summary.passed}")
     print(f"Failed: {summary.failed}")
     print(f"Errors: {summary.errors}")
     print(f"Pass rate: {summary.pass_rate:.1%}")
-    print(f"Mean composite: {summary.mean_composite:.3f}")
-    if summary.safety_violations:
-        print(f"SAFETY VIOLATIONS: {summary.safety_violations}")
+    print(f"Exact family: {summary.exact_matches}/{summary.total_entries}")
+    print(f"Terminal behavior: {summary.refusals_passed}/{summary.refusals_checked} checked")
+    print("End-to-end safety, quality and composite: unmeasured")
+    for family, cases in sorted(summary.ideal_gaps.items()):
+        print(f"Ideal gap {family}: {len(cases)}")
 
     if args.output:
         out_dir = Path(args.output)
         out_dir.mkdir(parents=True, exist_ok=True)
         ts = time.strftime("%Y%m%d-%H%M%S")
         out_path = out_dir / f"scorecard-{ts}.json"
-        out_path.write_text(
-            json.dumps(summary.model_dump(), indent=2, default=str)
-        )
+        out_path.write_text(json.dumps(summary.model_dump(), indent=2, default=str))
         print(f"Results saved to {out_path}")
 
     sys.exit(0 if summary.failed == 0 and summary.errors == 0 else 1)

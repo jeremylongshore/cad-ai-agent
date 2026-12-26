@@ -8,8 +8,11 @@ export to CSV/spreadsheet formats.
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Literal
 
 from pydantic import BaseModel, Field
+
+from .cad_schema import EntityType
 
 
 class TakeoffCategory(StrEnum):
@@ -22,12 +25,12 @@ class TakeoffCategory(StrEnum):
     TEXT_DERIVED = "text_derived"
 
 
-class TakeoffReportItem(BaseModel):
+class _TakeoffItem(BaseModel):
     """A single takeoff line item with category and evidence."""
 
     name: str
     category: TakeoffCategory
-    quantity: float
+    quantity: float | None
     unit: str
     source_layer: str | None = None
     zone_id: str | None = None
@@ -35,18 +38,40 @@ class TakeoffReportItem(BaseModel):
     notes: str = ""
 
 
+class TakeoffReportItem(_TakeoffItem):
+    quantity: float
+
+
+class UnmeasuredPath(BaseModel):
+    handle: str
+    entity_type: EntityType
+    layer: str
+
+
+class IncompleteLinearTakeoff(_TakeoffItem):
+    category: Literal[TakeoffCategory.LINEAR] = TakeoffCategory.LINEAR
+    quantity: None = None
+    source_layer: str
+    measured_items: list[TakeoffReportItem]
+    unmeasured_paths: list[UnmeasuredPath]
+
+
+TakeoffItem = TakeoffReportItem | IncompleteLinearTakeoff
+
+
 class TakeoffReport(BaseModel):
     """Aggregate takeoff report with categorized items."""
 
-    items: list[TakeoffReportItem] = Field(default_factory=list)
+    items: list[TakeoffItem] = Field(default_factory=list)
+    warnings: list[str] = Field(default_factory=list)
     total_items: int = 0
     zone_count: int = 0
     entity_count: int = 0
 
     @property
-    def by_category(self) -> dict[str, list[TakeoffReportItem]]:
+    def by_category(self) -> dict[str, list[TakeoffItem]]:
         """Group items by category."""
-        result: dict[str, list[TakeoffReportItem]] = {}
+        result: dict[str, list[TakeoffItem]] = {}
         for item in self.items:
             result.setdefault(item.category.value, []).append(item)
         return result
@@ -61,9 +86,7 @@ class TakeoffReport(BaseModel):
                 [
                     item.category.value,
                     item.name,
-                    f"{item.quantity:.2f}"
-                    if isinstance(item.quantity, float)
-                    else str(item.quantity),
+                    f"{item.quantity:.2f}" if item.quantity is not None else "",
                     item.unit,
                     item.source_layer or "",
                     item.zone_id or "",

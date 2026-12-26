@@ -10,15 +10,16 @@ from shapely.geometry import LineString, Point, Polygon
 from shapely.geometry.base import BaseGeometry
 
 from ..models.cad_schema import EntityRef, GeometryKind, Point2D
+from .polyline_geometry import polyline_boundary
 
 
-def _legacy_point(value: Any) -> Point2D:
+def _legacy_point(value: Any, elevation: float | None = None) -> Point2D:
     """Decode a legacy coordinate tuple without discarding an optional Z."""
     coordinates = list(value)
     return Point2D(
         x=float(coordinates[0]),
         y=float(coordinates[1]),
-        z=float(coordinates[2]) if len(coordinates) > 2 else None,
+        z=float(coordinates[2]) if len(coordinates) > 2 else elevation,
     )
 
 
@@ -29,10 +30,14 @@ def entity_points(entity: EntityRef) -> list[Point2D]:
     if entity.entity_type.value == "LINE" and entity.insert_point is not None:
         end = entity.attributes.get("end_point")
         if end is not None:
-            return [entity.insert_point, _legacy_point(end)]
+            return [entity.insert_point, _legacy_point(end, entity.attributes.get("end_z"))]
     if "vertices" in entity.attributes:
         vertices = entity.attributes["vertices"]
-        return [_legacy_point(v) for v in vertices]
+        elevations = entity.attributes.get("vertex_elevations", [])
+        return [
+            _legacy_point(v, elevations[i] if i < len(elevations) else None)
+            for i, v in enumerate(vertices)
+        ]
     return [entity.insert_point] if entity.insert_point is not None else []
 
 
@@ -55,6 +60,11 @@ def to_shapely(entity: EntityRef) -> BaseGeometry | None:
     if geometry.kind is GeometryKind.LINE:
         return LineString(coords)
     if geometry.kind in {GeometryKind.POLYLINE, GeometryKind.SPLINE}:
+        if geometry.kind is GeometryKind.POLYLINE and entity.attributes.get("bulges"):
+            boundary = polyline_boundary(
+                geometry.points, entity.attributes["bulges"], geometry.closed
+            )
+            coords = [(p.x, p.y) for p in boundary]
         if geometry.closed and len(coords) >= 3:
             return Polygon(coords)
         return LineString(coords) if len(coords) >= 2 else Point(coords[0])

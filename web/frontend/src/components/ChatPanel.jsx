@@ -10,6 +10,13 @@ const SUGGESTIONS = [
   'Add a column mark at grid B3',
 ];
 
+const TRANSFORM_TEMPLATES = {
+  Copy: 'copy selected by (10, 0)',
+  Rotate: 'rotate selected by 90 degrees about (0, 0)',
+  Scale: 'scale selected by 2 about (0, 0)',
+  Mirror: 'mirror selected across x=0',
+};
+
 /** Phased text shown during LLM wait */
 const LOADING_PHASES = [
   { after: 0, text: 'Analyzing drawing...' },
@@ -18,6 +25,12 @@ const LOADING_PHASES = [
   { after: 30, text: 'Still working (complex edit)...' },
   { after: 60, text: 'Almost there...' },
 ];
+
+function formatTokenCount(count, reports, requests, label) {
+  if (count == null) return `${label} tokens unreported`;
+  const coverage = reports < requests ? ` (${reports} of ${requests} requests reported)` : '';
+  return `${count.toLocaleString()} ${label} ${count === 1 ? 'token' : 'tokens'}${coverage}`;
+}
 
 function getLoadingPhase(elapsedSec) {
   let phase = LOADING_PHASES[0].text;
@@ -287,6 +300,13 @@ export default function ChatPanel({
                     {msg.text}
                   </div>
                 )}
+                {msg.tokenUsage && (
+                  <div className="message-meta">
+                    {msg.tokenUsage.requests} model {msg.tokenUsage.requests === 1 ? 'request' : 'requests'}
+                    {' · '}{formatTokenCount(msg.tokenUsage.input_tokens, msg.tokenUsage.input_reports, msg.tokenUsage.requests, 'input')}
+                    {' · '}{formatTokenCount(msg.tokenUsage.output_tokens, msg.tokenUsage.output_reports, msg.tokenUsage.requests, 'output')}
+                  </div>
+                )}
                 {/* Actions row for AI/error messages */}
                 {(msg.role === 'ai' || msg.role === 'error') && (
                   <div className="message-actions">
@@ -348,6 +368,21 @@ export default function ChatPanel({
           {selectedEntities.length > 8 && (
             <span className="entity-tag entity-tag--overflow" data-testid="entity-tag-overflow">+{selectedEntities.length - 8} more</span>
           )}
+          <select
+            aria-label="Use a transform template for the selection"
+            className="btn btn--secondary btn--xs"
+            disabled={loading || disabled}
+            value=""
+            onChange={event => {
+              setInput(event.target.value);
+              textareaRef.current?.focus();
+            }}
+          >
+            <option value="" disabled>Transform selection…</option>
+            {Object.entries(TRANSFORM_TEMPLATES).map(([name, command]) => (
+              <option key={name} value={command}>{name}</option>
+            ))}
+          </select>
           <button type="button" className="btn btn--ghost btn--xs" data-testid="clear-selection" onClick={onClearSelection}>Clear</button>
         </div>
       )}

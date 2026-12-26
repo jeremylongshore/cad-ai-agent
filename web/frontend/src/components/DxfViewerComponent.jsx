@@ -16,7 +16,7 @@ import { SELECTION_COLORS } from '../lib/selectionColors';
  *   focusOnBounds({ minX, minY, maxX, maxY }) — pan/zoom to bounds with highlight ring
  */
 const DxfViewerComponent = forwardRef(function DxfViewerComponent(
-  { dxfUrl, onPointClick, onEntityClick, className, pickingMode, selectedEntities },
+  { dxfUrl, onPointClick, onEntityClick, className, pickingMode, selectedEntities, controlPoints, controlSide },
   ref,
 ) {
   const containerRef = useRef(null);
@@ -36,33 +36,24 @@ const DxfViewerComponent = forwardRef(function DxfViewerComponent(
   // Detect dark mode
   const isDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
 
+  const toPixel = useCallback((x, y) => {
+    const viewer = viewerRef.current;
+    const cam = viewer?.GetCamera();
+    const origin = viewer?.GetOrigin();
+    if (!cam || !origin) return null;
+    const canvas = viewer.GetCanvas();
+    const point = new Vector3(x - origin.x, y - origin.y, 0).project(cam);
+    return {
+      px: ((point.x + 1) / 2) * canvas.clientWidth,
+      py: ((1 - point.y) / 2) * canvas.clientHeight,
+    };
+  }, []);
+
   /** Convert model-space bounds to pixel rect relative to the canvas container. */
   const computeScreenRect = useCallback((bounds) => {
-    const viewer = viewerRef.current;
-    const container = containerRef.current;
-    if (!viewer || !container) return null;
-
-    const cam = viewer.GetCamera?.();
-    if (!cam) return null;
-
-    const origin = viewer.GetOrigin();
-    const canvas = container.querySelector('canvas');
-    if (!canvas) return null;
-    const cw = canvas.clientWidth;
-    const ch = canvas.clientHeight;
-
-    // Project world corner to NDC via Three.js, then to pixels
-    const toPixel = (wx, wy) => {
-      const point = new Vector3(wx - origin.x, wy - origin.y, 0);
-      point.project(cam);
-      return {
-        px: ((point.x + 1) / 2) * cw,
-        py: ((-point.y + 1) / 2) * ch,
-      };
-    };
-
     const topLeft = toPixel(bounds.minX, bounds.maxY);
     const bottomRight = toPixel(bounds.maxX, bounds.minY);
+    if (!topLeft || !bottomRight) return null;
 
     const left = Math.min(topLeft.px, bottomRight.px);
     const top = Math.min(topLeft.py, bottomRight.py);
@@ -188,6 +179,7 @@ const DxfViewerComponent = forwardRef(function DxfViewerComponent(
     setLoadProgress(0);
     setError(null);
 
+    let active = true;
     let viewer;
     try {
       viewer = new DxfViewer(container, {
@@ -212,21 +204,6 @@ const DxfViewerComponent = forwardRef(function DxfViewerComponent(
 
     viewerRef.current = viewer;
 
-    // Pointer down for control point picking + entity selection
-    const handlePointerDown = (e) => {
-      if (onPointClick && e.detail?.position) {
-        onPointClick({ x: e.detail.position.x, y: e.detail.position.y });
-      }
-      if (onEntityClick && e.detail?.position) {
-        const domEvent = e.detail.domEvent;
-        onEntityClick(
-          { x: e.detail.position.x, y: e.detail.position.y },
-          domEvent?.ctrlKey || domEvent?.metaKey || false,
-        );
-      }
-    };
-    viewer.Subscribe('pointerdown', handlePointerDown);
-
     // Dismiss focus-highlight and bump view version so selection overlays recompute
     const handleViewChanged = () => {
       clearHighlight();
@@ -235,6 +212,7 @@ const DxfViewerComponent = forwardRef(function DxfViewerComponent(
     viewer.Subscribe('viewChanged', handleViewChanged);
 
     const progressCbk = (phase, processedSize, totalSize) => {
+      if (!active) return;
       const labels = { font: 'Loading fonts', fetch: 'Downloading', parse: 'Parsing', prepare: 'Preparing' };
       setLoadPhase(labels[phase] || phase);
       if (phase === 'fetch' && totalSize > 0) {
@@ -250,6 +228,7 @@ const DxfViewerComponent = forwardRef(function DxfViewerComponent(
     viewer
       .Load({ url: dxfUrl, fonts: ['/fonts/NotoSans-Regular.ttf'], progressCbk, workerFactory })
       .then(() => {
+        if (!active) return;
         setLoading(false);
         // Auto fit after load
         const bounds = viewer.GetBounds();
@@ -265,19 +244,51 @@ const DxfViewerComponent = forwardRef(function DxfViewerComponent(
         }
       })
       .catch((err) => {
+        if (!active) return;
         console.error('[DxfViewer] Load failed:', err);
         setError('Failed to load DXF');
         setLoading(false);
       });
 
     return () => {
+      active = false;
       if (zoomAnimRef.current) cancelAnimationFrame(zoomAnimRef.current);
-      viewer.Unsubscribe('pointerdown', handlePointerDown);
       viewer.Unsubscribe('viewChanged', handleViewChanged);
+      const canvas = viewer.GetCanvas();
       viewer.Destroy();
+      canvas.remove();
       viewerRef.current = null;
     };
   }, [dxfUrl]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || !dxfUrl) return;
+    const pick = ({ detail }) => {
+      const origin = viewer.GetOrigin();
+      const cam = viewer.GetCamera();
+      const event = detail?.domEvent;
+      const canvas = event?.target;
+      if (!origin || !cam || !canvas?.clientWidth || !canvas.clientHeight || event.button !== 0) return;
+
+      // Canvas-local CSS pixels also account for rotation of the containing DOM element.
+      const scene = new Vector3(
+        2 * event.offsetX / canvas.clientWidth - 1,
+        1 - 2 * event.offsetY / canvas.clientHeight,
+        1,
+      ).unproject(cam);
+      const position = { x: scene.x + origin.x, y: scene.y + origin.y };
+      if (pickingMode) onPointClick?.(position);
+      if (onEntityClick) {
+        const unitsPerPixel = (cam.right - cam.left) / (cam.zoom * canvas.clientWidth);
+        onEntityClick(position, event.ctrlKey || event.metaKey, 8 * unitsPerPixel);
+      }
+    };
+    viewer.Subscribe('pointerdown', pick);
+    return () => {
+      if (viewerRef.current === viewer) viewer.Unsubscribe('pointerdown', pick);
+    };
+  }, [dxfUrl, onEntityClick, onPointClick, pickingMode]);
 
   // Clean up timer on unmount
   useEffect(() => {
@@ -333,6 +344,12 @@ const DxfViewerComponent = forwardRef(function DxfViewerComponent(
 
       {/* viewVersion state changes on pan/zoom force a re-render so
           computeScreenRect recalculates overlay positions with the updated camera. */}
+      {controlPoints?.map((pair, i) => {
+        const point = pair[controlSide];
+        const pos = point && toPixel(point.x, point.y);
+        return pos && <div key={i} className={`control-point-marker control-point-marker--${controlSide}`}
+          style={{ left: pos.px, top: pos.py }} title={`Point ${i + 1}`}>{i + 1}</div>;
+      })}
       {selectedEntities?.map((entity, index) => {
         if (!entity.bounds) return null;
         const rect = computeScreenRect(entity.bounds);

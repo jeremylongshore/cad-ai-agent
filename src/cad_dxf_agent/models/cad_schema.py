@@ -268,6 +268,13 @@ class EntityRef(BaseModel):
     attributes: dict[str, Any] = Field(default_factory=dict)
     text_geometry: TextGeometry | None = None
 
+    @property
+    def world_insert_point(self) -> Point2D | None:
+        """Return the anchor in the world coordinate system used by the viewer."""
+        if world := self.attributes.get("world_insert"):
+            return Point2D(x=world[0], y=world[1], z=world[2])
+        return self.insert_point
+
 
 class LayerRule(BaseModel):
     """Rule associated with a drawing layer."""
@@ -276,6 +283,7 @@ class LayerRule(BaseModel):
     protected: bool = False
     visible: bool = True
     frozen: bool = False
+    locked: bool = False
     color: int | None = None
 
 
@@ -337,5 +345,12 @@ class DrawingContext(BaseModel):
                 return entity
         return None
 
-    def get_protected_layers(self) -> list[str]:
-        return [layer.name for layer in self.layers if layer.protected]
+    def get_protected_layers(self, configured: list[str] | None = None) -> list[str]:
+        """Apply the current name policy while always retaining native DXF locks."""
+        if configured is None:
+            return [layer.name for layer in self.layers if layer.protected or layer.locked]
+        named = {name.upper() for name in configured}
+        locked = [
+            layer.name for layer in self.layers if layer.locked and layer.name.upper() not in named
+        ]
+        return [*configured, *locked]

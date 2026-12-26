@@ -1,0 +1,94 @@
+name: Analyst wheel installation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  scope:
+    runs-on: ubuntu-latest
+    outputs:
+      scope: ${{ steps.select.outputs.scope }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: select
+        name: Classify changes against the event base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || (github.event_name == 'push' && github.event.before) || '' }}
+        run: python3 scripts/ci/check_scope.py >> "$GITHUB_OUTPUT"
+
+  installed-example:
+    needs: scope
+    if: needs.scope.outputs.scope != 'guides'
+    name: Installed analyst example (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          cache: pip
+          cache-dependency-path: pyproject.toml
+          python-version: "3.12"
+      - name: Build the analyst wheel from the source distribution
+        run: |
+          python -m pip install build
+          python -m build
+          python scripts/verify_dist.py dist
+      - name: Install and exercise the wheel outside the checkout
+        shell: bash
+        run: |
+          python -m pip install dist/*.whl
+          cd "$RUNNER_TEMP"
+          python -I "$GITHUB_WORKSPACE/tests/smoke/test_installed_example.py"
+      - name: Install Qt graphics libraries on Ubuntu
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1
+      - uses: ./.github/actions/pillow-build
+      - name: Open, edit and export with the installed desktop app
+        shell: bash
+        run: |
+          wheels=(dist/*.whl)
+          python -m pip install -r web/backend/requirements-pillow.txt "${wheels[0]}[gui,draw,convert]"
+          python -I scripts/verify_pillow.py
+          cd "$RUNNER_TEMP"
+          python -I "$GITHUB_WORKSPACE/scripts/smoke_desktop_drawing.py"
+      - name: Save and review PDF measurements from the installed wheel
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          python -I "$GITHUB_WORKSPACE/scripts/smoke_pdf_measurements.py" pdf-measurement-trial
+      - name: Retain the seeded PDF measurements and command results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pdf-measurements-${{ matrix.os }}
+          path: ${{ runner.temp }}/pdf-measurement-trial/
+          if-no-files-found: warn
+
+  wheel-summary:
+    if: always()
+    needs: [scope, installed-example]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Require every selected check
+        env:
+          CHECKS: ${{ toJSON(needs) }}
+        run: python3 scripts/ci/check_scope.py wheel

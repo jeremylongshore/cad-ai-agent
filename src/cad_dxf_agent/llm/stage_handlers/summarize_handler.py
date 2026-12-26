@@ -11,7 +11,8 @@ from typing import Any
 from cad_dxf_agent.core.drawing_summarizer import summarize_drawing
 from cad_dxf_agent.models.cad_schema import DrawingContext
 from cad_dxf_agent.models.objective_schema import ObjectiveClassification
-from cad_dxf_agent.models.zone_schema import ZoneDetectionResult
+
+from .detect_zones_handler import zones_from_stage_context
 
 
 class SummarizeHandler:
@@ -31,11 +32,7 @@ class SummarizeHandler:
         if not isinstance(drawing_context, DrawingContext):
             drawing_context = DrawingContext(**drawing_context)
 
-        # Use pre-computed zones if available from upstream stage
-        zones = context.get("zones")
-        if zones is not None and not isinstance(zones, ZoneDetectionResult):
-            zones = ZoneDetectionResult(**zones)
-
+        zones = zones_from_stage_context(context)
         result = summarize_drawing(drawing_context, zones=zones)
 
         return {
@@ -45,6 +42,7 @@ class SummarizeHandler:
             "entity_count": result.entity_count,
             "layer_count": result.layer_count,
             "total_area": result.total_area,
+            "zone_warnings": result.zone_warnings,
             "room_count": result.room_count,
             "rooms": [r.model_dump() for r in result.rooms],
             "key_features": result.key_features,

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import ezdxf
+from ezdxf.document import Drawing
 
-from ..models.cad_schema import DrawingUnit
+from ..models.cad_schema import DrawingContext, DrawingUnit
 
 # Inches represented by one source drawing unit. Survey units use the exact
 # US survey-foot definition (1200 / 3937 metres).
@@ -44,11 +46,18 @@ class DrawingUnitMismatchError(ValueError):
 
 def read_drawing_unit(path: str | Path) -> DrawingUnit:
     """Read ``$INSUNITS`` from a DXF, treating invalid values as unitless."""
-    doc = ezdxf.readfile(str(path))
-    raw = int(doc.header.get("$INSUNITS", 0) or 0)
+    return drawing_unit_from_document(ezdxf.readfile(str(path)))
+
+
+def drawing_unit_from_document(doc: Drawing) -> DrawingUnit:
+    """Resolve model-space units from an open document without reading it again."""
+    raw = doc.header.get("$INSUNITS", 0)
     try:
         return DrawingUnit(raw)
-    except ValueError:
+    except (TypeError, ValueError):
+        logging.getLogger(__name__).warning(
+            "Invalid $INSUNITS value %s; treating drawing as unitless", raw
+        )
         return DrawingUnit.UNITLESS
 
 
@@ -69,3 +78,13 @@ def inches_to_drawing_units(unit: DrawingUnit) -> float:
     if unit == DrawingUnit.UNITLESS:
         return 1.0
     return 1.0 / _INCHES_PER_UNIT[unit]
+
+
+def zone_area_unit(context: DrawingContext, space: str) -> str:
+    if space.casefold() != "model":
+        return "square layout units"
+    if context.metadata.get("pdf_import_scope"):
+        return "square page units"
+    if context.drawing_unit == DrawingUnit.UNITLESS:
+        return "square drawing units"
+    return "square " + context.drawing_unit.name.lower().replace("_", " ")

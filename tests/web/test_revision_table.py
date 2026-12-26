@@ -1,0 +1,270 @@
+"""Only the owner can inspect the active revision of a drawing."""
+
+from hashlib import sha256
+from pathlib import Path
+
+import pytest
+
+SHEET = Path(__file__).parents[1] / "fixtures/revision/title_blocks/sheets.dxf"
+URL = "/api/revision-table"
+
+
+@pytest.fixture
+def opened_sheet(client):
+    response = client.post(
+        "/api/upload",
+        files={"file": ("sheets.dxf", SHEET.read_bytes(), "application/octet-stream")},
+    )
+    assert response.status_code == 200
+    return {"session_id": response.json()["session_id"]}
+
+
+def test_inventory_requires_authentication(unauth_client):
+    assert unauth_client.post(URL, json={"session_id": "missing"}).status_code == 401
+
+
+def test_inventory_hides_another_users_session(client, opened_sheet, auth_user, monkeypatch):
+    monkeypatch.setitem(auth_user, "uid", "different-user")
+    assert client.post(URL, json=opened_sheet).status_code == 404
+
+
+def test_preview_tracks_working_dxf_without_edits(client, opened_sheet, auth_user, tmp_path):
+    from web.backend.main import session_mgr
+
+    session = session_mgr.get(opened_sheet["session_id"], auth_user["uid"])
+    original = session.original_path.read_bytes()
+    working = session.working_path
+    assert working.read_bytes() == original
+    inventory = client.post(URL, json=opened_sheet).json()
+    assert inventory["source_sha256"] == sha256(original).hexdigest()
+    table = next(t for t in inventory["tables"] if t["target"] == "5C")
+    selection = {
+        "layout": "A-102",
+        "target": "5C",
+        "rows": table["suggested_rows"],
+        "entry": {"revision": "C", "date": "2026-12-25", "description": "Pipe", "initials": "KP"},
+    }
+    payload = {**opened_sheet, "selection": selection}
+    assert client.post(URL, json=payload).status_code == 422
+    payload["source_sha256"] = inventory["source_sha256"]
+    result = client.post(URL, json=payload).json()
+    assert result["destination"] == 3
+    assert session.working_path == working and working.read_bytes() == original
+    selection["entry"]["revision"] = "B"
+    refusal = client.post(URL, json=payload).json()
+    assert refusal["destination"] is None
+    assert "Duplicate revision" in refusal["problems"][0]
+    changed = SHEET.with_name("unsupported.dxf").read_bytes()
+    session.working_path = tmp_path / "active.dxf"
+    session.working_path.write_bytes(changed)
+    assert client.post(URL, json=payload).status_code == 409
+    refreshed = client.post(URL, json=opened_sheet).json()
+    assert refreshed["source_sha256"] == sha256(changed).hexdigest()
+    assert {t["kind"] for t in refreshed["tables"]} == {"external", "native"}
+    assert session.original_path.read_bytes() == original == SHEET.read_bytes()
+    assert session.working_path.read_bytes() == changed
+
+
+def _request(client, body, grid=False):
+    inventory = client.post(URL, json=body)
+    assert inventory.status_code == 200, inventory.text
+    data = inventory.json()
+    target = "text" if grid else "5C"
+    table = next(
+        t for t in data["tables"] if t["target"] == target and (not grid or t["layout"] == "Grid")
+    )
+    selection = {
+        "layout": table["layout"],
+        "target": target,
+        "rows": [["7C", "7D", "7E", "7F"], ["80", "81", "82", "83"]]
+        if grid
+        else table["suggested_rows"],
+        "entry": {
+            "revision": "C",
+            "date": "2026-12-25",
+            "description": "Coordination update",
+            "initials": "JD",
+        },
+    }
+    preview = client.post(
+        URL, json={**body, "source_sha256": data["source_sha256"], "selection": selection}
+    )
+    assert preview.status_code == 200 and preview.json()["destination"] == (2 if grid else 3)
+    return {
+        **body,
+        "preview_json": preview.text,
+        "approval": {
+            "preview_sha256": sha256(preview.content).hexdigest(),
+            "reviewer": "Seeded operator",
+        },
+    }
+
+
+@pytest.mark.parametrize("grid", [False, True])
+def test_owner_issues_exact_working_snapshot(client, opened_sheet, auth_user, tmp_path, grid):
+    import io
+    from zipfile import ZipFile
+
+    from web.backend.main import session_mgr
+
+    from cad_dxf_agent.core.issue_revision import verify_issue
+
+    session = session_mgr.get(opened_sheet["session_id"], auth_user["uid"])
+    original = session.original_path.read_bytes()
+    changed = original.replace(b"Issued for review", b"Review submitted")
+    session.working_path = tmp_path / "working.dxf"
+    session.working_path.write_bytes(changed)
+    body = _request(client, opened_sheet, grid)
+    url = URL + "/issue"
+    response = client.post(url, json=body)
+    assert response.status_code == 200 and response.headers["content-type"] == "application/zip"
+    assert client.post(url, json=body).content == response.content
+    with ZipFile(io.BytesIO(response.content)) as archive:
+        assert archive.namelist() == [
+            "source.dxf",
+            "issue/issued.dxf",
+            "issue/preview.json",
+            "issue/receipt.json",
+        ]
+        assert archive.read("source.dxf") == changed
+        assert archive.read("issue/preview.json").decode() == body["preview_json"]
+        archive.extractall(tmp_path)
+    receipt = verify_issue(tmp_path / "source.dxf", tmp_path / "issue")
+    assert receipt.row == (2 if grid else 3)
+    assert [c.after for c in receipt.changes] == ["C", "2026-12-25", "Coordination update", "JD"]
+    assert session.working_path.read_bytes() == changed
+    assert session.original_path.read_bytes() == original
+    assert session.edited_path is None
+    session.working_path.write_bytes(original)
+    assert client.post(url, json=body).status_code == 409
+    assert session.working_path.read_bytes() == original
+
+
+def test_issue_rejects_foreign_or_changed_approval(client, opened_sheet, auth_user, monkeypatch):
+    url = URL + "/issue"
+    body = _request(client, opened_sheet)
+    assert client.post(url, json=opened_sheet).status_code == 422
+    assert (
+        client.post(url, json={**body, "preview_json": body["preview_json"] + " "}).status_code
+        == 409
+    )
+    changed = body["preview_json"].replace("Coordination update", "A different entry")
+    # Altering the destination handle without changing the source must fail even when re-hashed.
+    changed = changed.replace('"handle":"60"', '"handle":"61"')
+    assert '"handle":"61"' in changed
+    assert (
+        client.post(
+            url,
+            json={
+                **body,
+                "preview_json": changed,
+                "approval": {
+                    "reviewer": "JD",
+                    "preview_sha256": sha256(changed.encode()).hexdigest(),
+                },
+            },
+        ).status_code
+        == 409
+    )
+    monkeypatch.setitem(auth_user, "uid", "someone-else")
+    assert client.post(url, json=body).status_code == 404
+
+
+def test_issue_requires_authentication(unauth_client):
+    assert unauth_client.post(URL + "/issue", json={}).status_code == 401
+
+
+def test_issue_uses_sealed_partial_output_and_refuses_changed_archive(
+    client, opened_sheet, auth_user, tmp_path
+):
+    import io
+    import json
+    from zipfile import ZipFile
+
+    import ezdxf
+    from web.backend.main import session_mgr
+
+    doc = ezdxf.readfile(SHEET)
+    doc.blocks.new("UNBOUND", dxfattribs={"flags": 4, "xref_path": "unavailable.dxf"})
+    doc.modelspace().add_blockref("UNBOUND", (90, 80))
+    doc.modelspace().add_line((50, 60, -3), (64, 60, 10), dxfattribs={"layer": "NEW-LINES"})
+    revision = tmp_path / "revised.dxf"
+    doc.saveas(revision)
+    assert (
+        client.post(
+            "/api/revision/upload",
+            params=opened_sheet,
+            files={"file": (revision.name, revision.read_bytes())},
+        ).status_code
+        == 200
+    )
+    ops = client.post("/api/revision/diff", json=opened_sheet).json()["ops"]
+    changes = [{"op_id": op["op_id"], "action": "approve"} for op in ops]
+    assert (
+        client.post(
+            "/api/revision/approve", json={**opened_sheet, "approvals": changes}
+        ).status_code
+        == 200
+    )
+    run = client.post(
+        "/api/revision/apply", json=opened_sheet, headers={"Idempotency-Key": "issue-partial"}
+    ).json()
+    assert run["apply_outcome"] == "partial"
+    source = {**opened_sheet, "run": {k: run[k] for k in ("run_id", "bundle_sha256")}}
+    body = _request(client, source, True)
+    url = URL + "/issue"
+    delivered = client.post(url, json=body)
+    assert delivered.status_code == 200, delivered.text[:200]
+    session = session_mgr.get(opened_sheet["session_id"], auth_user["uid"])
+    sealed = session.bundle_dir / "revision_bundle.zip"
+    with ZipFile(io.BytesIO(delivered.content)) as archive, ZipFile(sealed) as bundle:
+        report = json.loads(archive.read("revision-run.json"))
+        assert report["outcome"] == "partial" and report["run_id"] == run["run_id"]
+        assert sorted(op["success"] for op in report["operations"]) == [False, True]
+        assert "output_path" not in report
+        assert archive.read("source.dxf") == bundle.read(f"master.partial.{run['run_id']}.dxf")
+        assert report["source_sha256"] == sha256(archive.read("source.dxf")).hexdigest()
+        path = tmp_path / "issued.dxf"
+        path.write_bytes(archive.read("issue/issued.dxf"))
+        output = ezdxf.readfile(path)
+        assert tuple(output.modelspace().query('LINE[layer=="NEW-LINES"]').first.dxf.end) == (
+            64,
+            60,
+            10,
+        )
+        assert output.entitydb["80"].dxf.text == "C"
+    assert sha256(sealed.read_bytes()).hexdigest() == run["bundle_sha256"]
+    assert session.working_path.read_bytes() == SHEET.read_bytes()
+    wrong = {
+        **body,
+        "run": {**body["run"], "run_id": "ffffffff" if run["run_id"] != "ffffffff" else "eeeeeeee"},
+    }
+    assert client.post(url, json=wrong).status_code == 409
+    sealed.write_bytes(sealed.read_bytes() + b" ")
+    assert client.post(url, json=body).status_code == 409
+
+
+def test_issue_rechecks_drawing_set_owner_and_saved_bytes(client, monkeypatch, auth_user):
+    from web.backend import main
+
+    from cad_dxf_agent.core.document_store import InMemoryDocumentStore
+    from tests.web.test_xref_delivery import digest, upload
+
+    store = InMemoryDocumentStore()
+    monkeypatch.setattr(main, "_document_store", store)
+    data = {"host": "host.dxf"}
+    data["reviewed"] = digest(client.post("/api/xrefs", files=upload("combined.zip"), data=data))
+    result = client.post("/api/xrefs/save", files=upload("combined.zip"), data=data)
+    assert result.status_code == 200, result.text
+    key = result.json()["document"]["doc_id"]
+    session = client.post(f"/api/documents/{key}/load").json()["session_id"]
+    request = _request(client, {"session_id": session})
+    route = URL + "/issue"
+    with monkeypatch.context() as other:
+        other.setitem(auth_user, "uid", "different-user")
+        assert client.post(route, json=request).status_code == 404
+    original = store._file_data[key]
+    store._file_data[key] = b"changed"
+    assert client.post(route, json=request).status_code == 409
+    store._file_data[key] = original
+    assert client.post(route, json=request).status_code == 200

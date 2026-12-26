@@ -1,7 +1,6 @@
 # Capability reference — `cad-analyze` JSON shapes
 
-Each subcommand prints one JSON object on stdout under `--json`. Lead your
-summary with the **headline** field, then surface the **list** entries. All
+Use `--json` after each `cad-analyze` subcommand. For `cad-revision` place the global flag before `diff`. Summarize the fields listed for the selected command. All
 fields come straight from the drawing — never invent them.
 
 ## compliance — `cad-analyze compliance <file> [--profile ada|ibc-2021|residential]`
@@ -51,7 +50,21 @@ Report: the score, then the issues grouped by severity.
 { "items": [ { "name": "Door", "category": "...", "quantity": 12, "unit": "ea",
               "source_layer": "DOORS", "zone_id": null, "entity_handles": [...], "notes": "" } ] }
 ```
-Report: the quantities table (name / quantity / unit), grouped by category.
+Report the quantities table grouped by category. For physical quantities, pass
+`--unit mm|cm|m|in|ft|yd`. This uses model space and requires known DXF
+`$INSUNITS`. Omit the option for native all-layout quantities. Use `--csv` to
+export the seven-column takeoff table, or `--json` to include entity handles.
+
+## Signed quantities across revisions
+
+Run `cad-analyze compare-takeoff BEFORE AFTER --unit ft --json`. Each row includes the quantity
+before and after, signed delta, unit, status and supporting items. Resolve each item’s handles
+against its own source SHA-256 and model space. Inspect unmeasured types and room warnings.
+Use `--csv` for spreadsheet output and `--join-mm` to set a common physical join tolerance.
+
+## Estimator review
+
+Run `cad-analyze review-takeoff evidence.json --json` on the schedule saved by `compare-takeoff --output evidence.json`. The returned object contains `schedule`, `schedule_sha256` and `actions`. The last action for each `row_id` supplies its current decision. A row with no action or a final reopening is pending. Pending and RFI rows have blank reviewed quantities in CSV. Use the recorded measurements alongside the reviewer's correction.
 
 ## summary — `cad-analyze summary <file>`
 
@@ -87,19 +100,22 @@ resolution. Treat generated questions as review aids, not verified defects.
 ```jsonc
 {
   "zones": [{ "zone_id": "...", "boundary": [{ "x": 0.0, "y": 0.0 }],
-    "area": 240.0, "perimeter": 64.0,
+    "space": "Model", "holes": [], "area": 240.0, "perimeter": 64.0,
     "centroid": { "x": 8.0, "y": 8.0 }, "inferred_type": "office",
     "source_handles": ["2A"], "confidence": 0.8 }],
   "total_area": 240.0, "zone_count": 1, "confidence": 0.8,
   "method": "polyline_and_line_tracing", "warnings": []
 }
 ```
+LINE walls form bounded faces within each layout. Shared walls bound both adjacent
+rooms. Interior rings appear in `holes` and their area is deducted from the enclosing
+face. A warning identifies any layout skipped for excessive wall crossings.
 Report detected areas, inference confidence, method, warnings, and source
 handles. Increasing `--tolerance` changes topology and must be user-directed;
 do not silently tune it until a desired answer appears.
 
-## compare — `cad-revision diff <master> <revision> [--json]`
+## compare — `cad-revision --json diff <master> <revision>`
 
-Separate CLI. Exit codes: `0` = no changes, `1` = changes found, `2` = error.
+Read `total_changes` and the category counts in `summary`. Exit codes: `0` = no changes, `1` = changes found, `2` = error.
 This skill uses `diff` only. `apply` and `bundle` write output files and are
 outside its read-only scope.

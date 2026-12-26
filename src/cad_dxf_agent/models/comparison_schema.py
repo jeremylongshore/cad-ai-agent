@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, computed_field, model_validator
 
 from .cad_schema import EntityType, Point2D, TextGeometry
+from .dimensions import DimensionUpdate
 
 # --- Filter profile schemas ---
 
@@ -130,11 +131,15 @@ class AlignmentConfig(BaseModel):
         default_factory=lambda: ["GRID*", "COLUMN*", "AXIS*"],
         description="Layer name glob patterns to search for anchor blocks",
     )
+    control_point_units: Literal["master", "native"] = Field(
+        default="master",
+        description="Units of revision control points. CLI and workstation picks use native units.",
+    )
     control_points: list[tuple[tuple[float, float], tuple[float, float]]] | None = Field(
         default=None,
         description=(
             "User-supplied control point pairs for manual alignment. "
-            "Each entry is (master_xy, revision_xy). "
+            "Each entry is (master_xy, revision_xy) using control_point_units. "
             "1 point = translation only, 2+ = rigid via Kabsch."
         ),
     )
@@ -200,6 +205,10 @@ class GeometrySnapshot(BaseModel):
         default=None,
         description="Geometry-based stable ID (assigned by assign_stable_ids)",
     )
+
+    @property
+    def matching_block_name(self) -> str | None:
+        return self.attributes.get("block_family_id", self.block_name)
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -379,6 +388,10 @@ class DiffSummaryData(BaseModel):
 class ComparisonResult(BaseModel):
     """Full result of comparing two DXF files."""
 
+    source_sha256: tuple[str, str] | None = Field(
+        default=None, description="SHA-256 of the master and revision used for comparison, in order"
+    )
+
     changes: list[EntityChange] = Field(default_factory=list)
     summary: dict[str, int] = Field(
         default_factory=lambda: {
@@ -467,6 +480,13 @@ class ApprovalStatus(StrEnum):
     FORCE_APPROVED = "force_approved"
 
 
+class RevisionReviewer(BaseModel, frozen=True):
+    """Source and identifier supplied when a revision decision was made."""
+
+    source: Literal["browser_session", "cli_label"]
+    identifier: str = Field(min_length=1)
+
+
 class ApprovalDecision(BaseModel):
     """A user or system decision on a single RevisionOp."""
 
@@ -474,6 +494,7 @@ class ApprovalDecision(BaseModel):
     status: ApprovalStatus = ApprovalStatus.PENDING
     reason: str = ""
     decided_at: str | None = Field(default=None, description="ISO-8601 timestamp")
+    reviewer: RevisionReviewer | None = None
 
 
 class ApprovalConfig(BaseModel):
@@ -542,6 +563,7 @@ class ApplyResult(BaseModel):
     """Result of applying a batch of revision ops to a master DXF."""
 
     run_id: str = Field(description="Unique run identifier")
+    dimension_updates: list[DimensionUpdate] = Field(default_factory=list)
     applied: list[AppliedRevisionOp] = Field(default_factory=list)
     skipped_count: int = 0
     rejected_count: int = 0

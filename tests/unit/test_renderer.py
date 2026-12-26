@@ -226,3 +226,48 @@ class TestRenderQualityGuard:
         result = render_dxf_to_png(sample_dxf, output_path=output)
         assert result.success is True
         assert isinstance(result.quality_warnings, list)
+
+
+@pytest.mark.parametrize("name", ["issued.dxf", "addendum.dxf"])
+def test_bundled_office_preview_has_sparse_visible_geometry(tmp_path, name):
+    from importlib.resources import as_file, files
+
+    from PIL import Image, ImageChops
+
+    plan = files("cad_dxf_agent").joinpath("examples", "office", name)
+    with as_file(plan) as source:
+        result = render_dxf_to_png(source, tmp_path / "plan.png")
+    assert result.success and result.quality_warnings == []
+    with Image.open(result.output_path) as image:
+        ink = ImageChops.difference(image.convert("RGB"), Image.new("RGB", image.size, "white"))
+        bounds = ink.getbbox()
+        assert bounds is not None
+        assert bounds[2] - bounds[0] > image.width * 0.8
+        assert bounds[3] - bounds[1] > image.height * 0.8
+
+
+@pytest.mark.parametrize("back,stroke", [(4, 245), (253, 20)])
+def test_quality_distinguishes_sparse_stroke_from_stray_pixel(tmp_path, back, stroke):
+    from PIL import Image, ImageDraw
+
+    path = tmp_path / "contrast.png"
+    frame = Image.new("L", (512, 512), back)
+    frame.putpixel((5, 5), stroke)
+    frame.save(path)
+    assert _check_render_quality(path)
+    ImageDraw.Draw(frame).line(((10, 10), (260, 10)), fill=stroke)
+    frame.save(path)
+    assert _check_render_quality(path) == []
+
+
+@pytest.mark.parametrize("ink", ["white", "black"])
+def test_alpha_distinguishes_visible_strokes_from_hidden_rgb(tmp_path, ink):
+    from PIL import Image, ImageDraw
+
+    path = tmp_path / "alpha.png"
+    frame = Image.new("RGBA", (100, 100), (50, 100, 150, 0))
+    frame.save(path)
+    assert "fully transparent" in _check_render_quality(path)[0]
+    ImageDraw.Draw(frame).line(((5, 10), (90, 10)), fill=ink)
+    frame.save(path)
+    assert _check_render_quality(path) == []

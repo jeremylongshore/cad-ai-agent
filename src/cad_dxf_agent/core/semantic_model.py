@@ -25,7 +25,9 @@ valve for the verbose context path only.
 """
 
 
-def build_planner_context(context: DrawingContext) -> dict:
+def build_planner_context(
+    context: DrawingContext, *, selected_entities: list[EntityRef] | None = None
+) -> dict:
     """Build a JSON-serializable summary of the drawing for the LLM planner.
 
     This is the information the planner sees to make targeting decisions.
@@ -48,8 +50,8 @@ def build_planner_context(context: DrawingContext) -> dict:
             for layer in context.layers
         ]
 
-        entities = context.entities
-        truncated = len(entities) > ENTITY_CAP
+        entities = context.entities if selected_entities is None else selected_entities
+        truncated = selected_entities is None and len(entities) > ENTITY_CAP
         if truncated:
             entities = entities[:ENTITY_CAP]
 
@@ -61,6 +63,7 @@ def build_planner_context(context: DrawingContext) -> dict:
 
         result = {
             "file_path": context.file_path,
+            "drawing_unit": context.drawing_unit.name.lower(),
             "entity_count": context.entity_count,
             "layers": layer_summary,
             "entities": entity_summary,
@@ -69,6 +72,8 @@ def build_planner_context(context: DrawingContext) -> dict:
             "unsupported_types": context.unsupported_entity_types,
         }
 
+        if selected_entities is not None:
+            result["selected_handles"] = [entity.handle for entity in selected_entities]
         if truncated:
             result["entities_truncated"] = True
             result["total_entity_count"] = context.entity_count
