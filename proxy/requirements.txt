@@ -1,4 +1,4 @@
 fastapi>=0.115.0
 uvicorn[standard]>=0.54.0
-google-genai>=2.34.0,<3
+google-genai>=3.12.0,<4
 pydantic>=2.13.4

@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
-      - name: Install standalone service
-        run: python -m pip install -r proxy/requirements.txt
+      - name: Install standalone service and contract client
+        run: python -m pip install -r proxy/requirements-test.txt
       - name: Exercise the proxy against a local Vertex fixture
         run: python -m unittest discover -v -s proxy -p test_contract.py
