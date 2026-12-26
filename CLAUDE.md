@@ -26,7 +26,7 @@ The baseline (`cad-dxf-agent-bnf`) covers documentation, evaluation, dependency 
 | Priced estimates and RFIs | `39m` | Trace workbook and memo amounts to reviewed quantities, source revisions and a dated price book. |
 | Engineering checks | `1n8` | Replay [PDF project limits](README.md#check-a-measured-quantity-against-project-rules) with `review-pdf-measurement --rules`. Use [measure-dxf](README.md#measure-dxf-spans-routes-and-area-ratios) for selected spans, connected paths and ratios. See `core/engineering_rules.py` for the four outcomes. Trace [single-floor routes](README.md#trace-a-route-to-a-designated-exit) with `core/egress.py`. Use [review-engineering](README.md#reconcile-a-second-calculation) and `core/hand_check.py` to reconcile a second calculation. Proximity alone requires review. |
 | Scan assistance | `jz6` | Compare suggestions with manual review on held-out sheets and preserve manual recovery. |
-| Model evaluation | `tzq` | Separate intent, safe refusal and verified edits. Start offline. Live trials require approved data, provider and spend ceiling. |
+| Model evaluation | `tzq` | Use the [native edit scorer](tests/fixtures/revision/README.md#score-a-native-edit-run) after joint intake. Separate intent, safe refusal and verified edits. Start offline. Live trials require approved data, provider and spend ceiling. |
 
 Use [the evaluation intake](tests/fixtures/revision/README.md#freeze-ifc-scan-and-edit-inputs)
 to check shared project splits before tuning. Run `python -m scripts.check_evaluation_corpus --help`

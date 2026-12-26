@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Score offline edit trials against independently prepared DXFs. Check exact handles, recorded approvals and untouched geometry, then reproduce the result from a private receipt.
 - Share a DXF or calibrated PDF project check as a ZIP with the source and an offline overlay. Use `review-engineering` to replay it and compare a second calculation while preserving the original findings.
 - Trace a route through selected DXF rooms and opening midpoints to a designated exit. Reopen each segment and obstacle detour with `measure-dxf --verify`. The proximity screen now requires review even when a door or window block is nearby.
 

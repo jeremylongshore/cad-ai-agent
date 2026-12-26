@@ -11,6 +11,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Annotated, Literal
 
+import ezdxf
 from pydantic import Field, StrictBool, ValidationError
 from scripts.check_revision_corpus import (
     Artifact,
@@ -29,6 +30,7 @@ from scripts.check_revision_corpus import (
     smoke_inventory,
     unique_fields,
 )
+from scripts.edit_rubric import Rubric, check_reference, snapshot
 
 # This is a measurement contract, not a score. A change requires a new freeze.
 METRICS = {
@@ -80,6 +82,7 @@ class EditCase(Case):
     kind: Literal["edit"]
     drawing: Drawing
     prompt: Artifact
+    reference: Artifact | None = None
 
 
 class Project(Record):
@@ -110,6 +113,7 @@ class Labels(Record):
     tolerance: float = Field(strict=True, ge=0, allow_inf_nan=False)
     locations: list[Text] = Field(min_length=1)
     expected: Text
+    edit: Rubric | None = None
 
 
 def inspect_case(case: Case, files: EvidenceFiles, errors: list[str]) -> dict[str, str]:
@@ -148,7 +152,15 @@ def inspect_case(case: Case, files: EvidenceFiles, errors: list[str]) -> dict[st
     return inputs
 
 
-def check_labels(path: Path, project: Project, case: Case, inputs: dict, errors: list[str]) -> None:
+def check_labels(
+    path: Path,
+    project: Project,
+    case: Case,
+    inputs: dict,
+    errors: list[str],
+    drawing: Path | None,
+    reference: Path | None,
+) -> None:
     try:
         data = path.read_bytes()
         if case.reconciled is None or hashlib.sha256(data).hexdigest() != case.reconciled.sha256:
@@ -166,6 +178,36 @@ def check_labels(path: Path, project: Project, case: Case, inputs: dict, errors:
         inputs,
     ):
         errors.append("reconciled labels do not identify this case and its inputs")
+        return
+    if not labels.edit:
+        if reference:
+            errors.append("reference DXF requires an edit rubric")
+        return
+    if not isinstance(case, EditCase) or not drawing:
+        errors.append("edit rubric requires an edit case")
+        return
+    try:
+        source = snapshot(drawing, inputs["drawing"])
+        if source.unit != labels.unit:
+            raise ValueError("Wrong native unit.")
+        if labels.edit.reference_sha256:
+            if not reference:
+                raise ValueError("Missing edited DXF.")
+            expected = snapshot(reference, labels.edit.reference_sha256)
+            check_reference(drawing, source, expected, labels.edit)
+        elif reference:
+            raise ValueError("Refusal has no edited DXF.")
+    except (
+        OSError,
+        ValueError,
+        ezdxf.DXFError,
+        IndexError,
+        KeyError,
+        OverflowError,
+        TypeError,
+        AttributeError,
+    ):
+        errors.append("invalid edit reference, target, unit or drawing")
 
 
 def audit(manifest: Evaluation, directory: Path, freeze_to: Path | None) -> dict:
@@ -237,6 +279,7 @@ def assess_cases(manifest: Evaluation, files: EvidenceFiles, index: RevisionInde
             cases[key] = project, case
             problems = issues[key]
             problems.extend(shared)
+            drawing = files.directory / case.drawing.path if isinstance(case, EditCase) else None
             inputs = inspect_case(case, files, problems)
             input_hashes.append(
                 {"project": project.id, "case": case.id, "kind": case.kind, "inputs": inputs}
@@ -249,12 +292,21 @@ def assess_cases(manifest: Evaluation, files: EvidenceFiles, index: RevisionInde
             if receipt and files.hashes[receipt] in inputs.values():
                 problems.append("permission reused as input")
             label_path = files.directory / case.reconciled.path if case.reconciled else None
-            for actual in files.reviews(case.reviews, case.reconciled, problems):
+            observations = files.reviews(case.reviews, case.reconciled, problems)
+            reference = None
+            if isinstance(case, EditCase) and case.reference:
+                reference = files.verify(case.reference, "edit reference", problems)
+                if reference:
+                    ref_hash = files.hashes[reference]
+                    if ref_hash in observations:
+                        problems.append("edit reference repeats reviewer evidence")
+                    observations.add(ref_hash)
+            for actual in observations:
                 evidence[actual].add(key)
                 if receipt and actual == files.hashes[receipt]:
                     problems.append("permission reused as evidence")
             if label_path and not problems:
-                check_labels(label_path, project, case, inputs, problems)
+                check_labels(label_path, project, case, inputs, problems, drawing, reference)
 
     for keys in tasks.values():
         if len(keys) > 1:

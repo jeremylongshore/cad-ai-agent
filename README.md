@@ -1308,6 +1308,8 @@ make smoke
 
 To inventory the published CAD revision fixtures, run `python scripts/check_revision_corpus.py --smoke`. For independently reviewed projects, the same tool can freeze private inputs and check for overlap between tuning and blind drawings. Score timed workflow and baseline observations against the frozen labels to see missed material changes, wrong units, source-location errors, and review time by project and drawing format. Add `--baseline-run` to compare seconds saved on the same correctly reviewed drawing pairs. [Corpus intake](tests/fixtures/revision/README.md#inventory-and-private-benchmarks) · [Freeze IFC, scan and edit inputs](tests/fixtures/revision/README.md#freeze-ifc-scan-and-edit-inputs) · [Score a reviewed revision run](tests/fixtures/revision/README.md#score-a-reviewed-revision-run)
 
+For [offline edit scoring](tests/fixtures/revision/README.md#score-a-native-edit-run), compare the observed proposal and approval with the intended handles. Reopen the delivered DXF against an independent reference and check that unrelated entities stayed intact. Refusals and routing results have separate scores.
+
 ### Export a quantity takeoff
 
 ```bash

@@ -50,6 +50,10 @@ for regression and the [CI contract](../tests/TESTING.md) for gate selection.
 
 ## Compare model-assisted edits
 
+Use the [native edit rubric](../tests/fixtures/revision/README.md#score-a-native-edit-run)
+for recorded observations. Preserve the independent reference DXF outside
+the planner workspace and check the private receipt against the original run.
+
 Start with mock, deterministic and authorized recorded responses. Measure routing
 accuracy, refusal behavior, proposal correctness and reopened geometry separately.
 A classified prompt alone supplies no edit score. Freeze prompts, context limits,
