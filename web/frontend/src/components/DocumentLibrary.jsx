@@ -1,3 +1,4 @@
+import ReferenceCheck, { SavedSet } from './ReferenceCheck';
 import DxfReviewPacket from './DxfReviewPacket';
 import PdfChanges from './PdfChanges';
 import SheetMatches from './SheetMatches';
@@ -27,6 +28,7 @@ export default function DocumentLibrary({
   documents,
   listLoaded,
   onRetryList,
+  onSetSaved,
   activeDocumentId,
   storageUsage,
   loading,
@@ -157,16 +159,19 @@ export default function DocumentLibrary({
         )}
 
         {documents.map((doc) => (
-          <DocumentCard
-            key={doc.doc_id}
-            doc={doc}
-            isActive={activeDocumentId === doc.doc_id}
-            onLoad={onLoad}
-            onDelete={onDelete}
-          />
+          <div key={doc.doc_id}>
+            <DocumentCard
+              doc={doc}
+              isActive={activeDocumentId === doc.doc_id}
+              onLoad={onLoad}
+              onDelete={onDelete}
+            />
+            {doc.metadata?.drawing_set_sha256 && <SavedSet doc={doc} />}
+          </div>
         ))}
       </div>
 
+      <ReferenceCheck onSetSaved={onSetSaved} />
       <SheetMatches />
       <PdfChanges />
       <DxfReviewPacket />

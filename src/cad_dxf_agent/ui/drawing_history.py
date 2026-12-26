@@ -8,13 +8,16 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from ..core.dxf_reader import load_dxf
+from ..core.plan_converter import drawing_digest
 from ..models.cad_schema import DrawingContext
+from ..models.dimensions import DimensionReceipt
 
 
 @dataclass
 class _Version:
     directory: TemporaryDirectory[str]
     path: Path
+    receipt: DimensionReceipt | None
 
 
 class DrawingHistory:
@@ -35,11 +38,21 @@ class DrawingHistory:
     def can_redo(self) -> bool:
         return self._cursor + 1 < len(self._versions)
 
-    def record(self, drawing: Path) -> DrawingContext:
+    @property
+    def receipt(self) -> DimensionReceipt | None:
+        return self._versions[self._cursor].receipt
+
+    def record(self, drawing: Path, receipt: DimensionReceipt | None = None) -> DrawingContext:
         directory = TemporaryDirectory(prefix="cad-desktop-")
         target = Path(directory.name) / drawing.name
         try:
             shutil.copyfile(drawing, target)
+            if receipt and (
+                not self._versions
+                or receipt.source_sha256 != drawing_digest(self.path)
+                or receipt.output_sha256 != drawing_digest(target)
+            ):
+                raise ValueError("The saved drawing pair differs from the dimension receipt.")
             projection = (self.path if self._versions else drawing).with_suffix(".prj")
             if projection.is_file():
                 shutil.copyfile(projection, target.with_suffix(".prj"))
@@ -49,7 +62,7 @@ class DrawingHistory:
             raise
 
         discarded = self._versions[self._cursor + 1 :]
-        self._versions[self._cursor + 1 :] = [_Version(directory, target)]
+        self._versions[self._cursor + 1 :] = [_Version(directory, target, receipt)]
         if self._max_edits > 0 and len(self._versions) > self._max_edits + 1:
             discarded.append(self._versions.pop(0))
         self._cursor = len(self._versions) - 1

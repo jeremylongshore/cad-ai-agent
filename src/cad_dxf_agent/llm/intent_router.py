@@ -28,6 +28,7 @@ class IntentResult(BaseModel):
     source: str = "heuristic"  # "heuristic" or "llm"
     matched_pattern: str | None = None
     router_time_ms: float = 0.0
+    refusal_message: str | None = None
     fallback_reason: str | None = None
     clarification_required: bool = False
 
@@ -40,6 +41,39 @@ class HeuristicRule:
     patterns: tuple[str, ...]
     confidence: float = 0.95
     requires_word_boundary: bool = True
+
+
+# Match commands, never keywords embedded in an edit or comparison.
+_PRINT = re.compile(
+    r"(?:please\s+)?print\s+(?:(?:this|the|my|current)\s+)?(?:drawing|sheet|plan|dxf)[.!?]?",
+    re.IGNORECASE,
+)
+_REVISION_EDIT = re.compile(
+    r"(?:please\s+)?(?:change|update|set|edit|modify)\s+(?:the\s+)?"
+    r"(?:revision|rev\.?)\s*(?:number\b|no\b|#|id\b|table\b|to\b)",
+    re.IGNORECASE,
+)
+
+
+def explicit_refusal(prompt: str) -> IntentResult | None:
+    """Keep unsupported output and protected revision writes out of both planners."""
+    command = prompt.strip()
+    if _PRINT.fullmatch(command):
+        return IntentResult(
+            family=TaskFamily.UNSUPPORTED,
+            confidence=1.0,
+            matched_pattern="print_drawing",
+            refusal_message="Printing is unavailable here. Print from a CAD viewer.",
+        )
+    if _REVISION_EDIT.match(command):
+        return IntentResult(
+            family=TaskFamily.NEEDS_CLARIFICATION,
+            confidence=1.0,
+            matched_pattern="protected_revision",
+            clarification_required=True,
+            refusal_message="Revision fields are protected. Compare two drawings instead?",
+        )
+    return None
 
 
 # Priority-ordered heuristic rules (first match wins within same priority)
@@ -248,6 +282,12 @@ class IntentRouter:
                 )
                 _set_span_attrs(s, result)
                 return result
+
+            refusal = explicit_refusal(stripped)
+            if refusal is not None:
+                refusal.router_time_ms = (time.monotonic() - start) * 1000
+                _set_span_attrs(s, refusal)
+                return refusal
 
             # Run heuristic rules in priority order
             heuristic_result = self._heuristic_classify(without_label_literals(stripped))

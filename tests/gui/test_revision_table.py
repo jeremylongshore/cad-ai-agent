@@ -1,0 +1,135 @@
+"""Drive the offscreen desktop dialog through review and publication."""
+
+from pathlib import Path
+from time import monotonic, sleep
+from zipfile import ZipFile
+
+import ezdxf
+import pytest
+
+from cad_dxf_agent.core.issue_revision import verify_issue
+
+pytestmark = pytest.mark.gui
+FIXTURE = Path(__file__).parents[1] / "fixtures/revision/title_blocks/sheets.dxf"
+
+
+def idle(qapp, dialog):
+    deadline = monotonic() + 30
+    while dialog.worker is not None:
+        qapp.processEvents()
+        if monotonic() > deadline:
+            pytest.fail("Desktop revision job did not finish")
+        sleep(0.01)
+
+
+@pytest.mark.parametrize("target", ["5C", "text"])
+def test_toolbar_reviews_active_drawing_and_issues_copy(qapp, tmp_path, monkeypatch, target):
+    from PySide6.QtWidgets import QFileDialog, QTableWidgetItem
+
+    from cad_dxf_agent.ui.main_window import MainWindow
+    from cad_dxf_agent.ui.revision_table import RevisionTableDialog
+
+    window = MainWindow()
+    assert not window.btn_revision_table.isEnabled()
+    window.open_drawing(FIXTURE)
+    active = window._dxf_path
+    before = active.read_bytes()
+    out = tmp_path / "Issue.zip"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(out), ""))
+    # Retain the actual toolbar dialog while driving it from this test.
+    dialogs = []
+    monkeypatch.setattr(RevisionTableDialog, "exec", lambda self: dialogs.append(self))
+    monkeypatch.setattr(RevisionTableDialog, "deleteLater", lambda self: None)
+    window.btn_revision_table.click()
+    (dialog,) = dialogs
+    dialog.show()
+    idle(qapp, dialog)
+    assert dialog.source == active
+    assert not dialog.review.isEnabled()
+    index = next(
+        i
+        for i, t in enumerate(dialog.inventory.tables, 1)
+        if t.target == target and (target != "text" or t.layout == "Grid")
+    )
+    dialog.tables.setCurrentIndex(index)
+    if target == "text":
+        assert dialog.rows.rowCount() == 2
+        for i in range(8):
+            dialog.rows.setItem(i // 4, i % 4, QTableWidgetItem(f"{124 + i:X}"))
+    else:
+        assert dialog.rows.item(2, 0).text() == "REV_3"
+    for field, value in zip(
+        dialog.fields.values(), ("B", "2026-12-25", "Coordination update", "JD"), strict=True
+    ):
+        field.setText(value)
+    dialog.review.click()
+    idle(qapp, dialog)
+    if target != "text":
+        assert "Duplicate revision B" in dialog.report.toPlainText()
+        assert not dialog.issue.isEnabled()
+        dialog.fields["revision"].setText("C")
+        dialog.review.click()
+        idle(qapp, dialog)
+    assert "Issued for review" in dialog.report.toPlainText()
+    assert "Proposed row" in dialog.report.toPlainText()
+    assert not dialog.issue.isEnabled()
+    dialog.reviewer.setText("Seeded operator")
+    assert dialog.issue.isEnabled()
+    dialog.fields["initials"].setText("TH")
+    assert not dialog.issue.isEnabled() and not dialog.report.toPlainText()
+    dialog.fields["initials"].setText("JD")
+    dialog.review.click()
+    idle(qapp, dialog)
+    dialog.issue.click()
+    dialog.reject()
+    assert dialog.isVisible()
+    idle(qapp, dialog)
+    assert out.exists(), dialog.status.text()
+    assert not dialog.issue.isEnabled()
+    assert "Blank → Coordination update" in dialog.report.toPlainText()
+    with ZipFile(out) as archive:
+        assert archive.read("source.dxf") == before == FIXTURE.read_bytes()
+        archive.extractall(tmp_path)
+    receipt = verify_issue(tmp_path / "source.dxf", tmp_path / "issue")
+    assert receipt.output_sha256 in dialog.report.toPlainText()
+    assert receipt.target == target
+    assert receipt.approval.reviewer == "Seeded operator"
+    assert window._dxf_path == active and active.read_bytes() == before
+    assert not window.btn_undo.isEnabled()
+    dialog.close()
+    window.close()
+
+
+def test_desktop_stale_source_and_native_table_are_read_only(qapp, tmp_path, monkeypatch):
+    from PySide6.QtWidgets import QFileDialog
+
+    from cad_dxf_agent.models.config_schema import RuleConfig
+    from cad_dxf_agent.ui.revision_table import RevisionTableDialog
+
+    unsupported = RevisionTableDialog(FIXTURE.with_name("unsupported.dxf"), RuleConfig())
+    idle(qapp, unsupported)
+    for n in range(1, unsupported.tables.count()):
+        unsupported.tables.setCurrentIndex(n)
+        assert not unsupported.issue.isEnabled() and not unsupported.review.isEnabled()
+        assert unsupported.status.text()
+    unsupported.close()
+    path = tmp_path / "master.partial.ffffffff.dxf"
+    path.write_bytes(FIXTURE.read_bytes())
+    dialog = RevisionTableDialog(path, RuleConfig())
+    idle(qapp, dialog)
+    dialog.tables.setCurrentIndex(dialog.tables.findText("A-102 · ISSUE_BOX · 5C"))
+    for edit, value in zip(dialog.fields.values(), ("C", "2026-12-25", "Field", "JD"), strict=True):
+        edit.setText(value)
+    dialog.review.click()
+    idle(qapp, dialog)
+    dialog.reviewer.setText("JD")
+    output = tmp_path / "rejected.zip"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(output), ""))
+    doc = ezdxf.readfile(path)
+    doc.modelspace().add_text("Later")
+    doc.saveas(path)
+    dialog.issue.click()
+    idle(qapp, dialog)
+    assert "drawing changed" in dialog.status.text()
+    assert not output.exists()
+    dialog.close()

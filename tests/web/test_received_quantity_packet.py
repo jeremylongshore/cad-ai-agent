@@ -48,6 +48,27 @@ def test_received_packet_checks_csv_and_original_bytes(client, member, detail):
     assert detail in res.json()["detail"]
 
 
+def test_review_rejects_altered_highlight_before_returning_data(client, tmp_path):
+    from cad_dxf_agent.cli.packet import publish_packet
+
+    issued = client.post(
+        "/api/quantity-packets/packet?with_manifest=true",
+        files={"packet": ("sender.zip", PACKET.read_bytes())},
+    )
+    assert issued.status_code == 200
+    with ZipFile(io.BytesIO(issued.content)) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    assert "manifest.json" in files
+    files["changes.pdf"] += b"altered"
+    altered = tmp_path / "altered.zip"
+    publish_packet(altered, files)
+    response = client.post(
+        "/api/quantity-packets/review", files={"packet": ("altered.zip", altered.read_bytes())}
+    )
+    assert response.status_code == 422
+    assert "manifest" in response.json()["detail"]
+
+
 def test_required_evidence_member_size_limit(client, monkeypatch):
     from web.backend import quantity_packets
 

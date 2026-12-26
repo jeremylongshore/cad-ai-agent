@@ -94,12 +94,14 @@ def write_review_csv(review: QuantityReview, stream: TextIO) -> None:
 
 @contextmanager
 def open_quantity_packet(
-    path: Path, *, max_member_bytes: int | None = None
+    path: Path, *, require_manifest: bool = False, max_member_bytes: int | None = None
 ) -> Iterator[tuple[QuantityReview, Path, Path]]:
     """Stage only the quantity evidence and reconcile the delivered spreadsheet."""
     with TemporaryDirectory() as directory:
         root = Path(directory)
-        with read_packet(path) as archive:
+        with read_packet(
+            path, "dxf-review", require_manifest=require_manifest, max_member_bytes=max_member_bytes
+        ) as archive:
             linked = "quantities.html" in archive.namelist()
             if linked:
                 if archive.namelist().count("changes.pdf") != 1:
@@ -159,7 +161,9 @@ decisions appear separately. Pending rows and RFIs have blank reviewed quantitie
 """
 
 
-def export_review_packet(review: QuantityReview, before: Path, after: Path, output: Path) -> None:
+def export_review_packet(
+    review: QuantityReview, before: Path, after: Path, output: Path, *, with_manifest: bool = False
+) -> None:
     from ..core.takeoff_highlights import render_source_highlights
 
     if output.suffix.lower() != ".zip":
@@ -190,4 +194,5 @@ def export_review_packet(review: QuantityReview, before: Path, after: Path, outp
                 "review.json": (review.model_dump_json(indent=2) + "\n").encode(),
                 "README.txt": _PACKET_GUIDE.encode(),
             },
+            manifest="dxf-review" if with_manifest else None,
         )

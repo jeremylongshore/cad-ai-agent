@@ -6,7 +6,111 @@ Use this guide for architecture, planner behavior, and test commands. Follow the
 
 ## What This Project Is
 
-Drawing Intelligence Platform built on DXF. Started as a local-first DXF layout editor with LLM-assisted planning; now a multi-capability platform that handles edits, compliance checks, quantity takeoffs, health reports, drawing summaries, RFI generation, and zone detection — all via natural-language prompts. The LLM returns structured JSON operations (never raw DXF) which are validated and applied deterministically. Original files are never modified (save-as workflow).
+The CLI, desktop editor and browser workstation help people inspect DXF drawings, compare revisions, measure quantities and review proposed edits. The browser and CLI also support calibrated PDF measurements. The planner proposes structured operations. Validators and the edit engine enforce permissions and write an approved copy. Keep the original drawing, physical units and source handles traceable through every export.
+
+Start with [supported features and limitations](README.md#scope). The single-user workstation runs at `http://localhost:3000` with a local SQLite library and needs neither a domain nor Firebase. [Shared hosting](README.md#host-the-browser-app-for-a-team) uses operator-managed Firebase and cloud storage.
+
+## Coordination plan
+
+Read the [seven requirements](000-docs/081-PP-PROD-cad-coordination-requirements.md) and the [acceptance map](000-docs/085-PP-PLAN-incremental-release-plan.md) for the proposed design.
+
+Read [the startup procedure](AGENTS.md#start-here) before claiming work. The shared tracker holds current status, acceptance criteria and owners. Use `bd show cad-dxf-agent-bnf` for the program index, `bd list --all --label cad-plan-26 --limit 0` for all mapped items and `bd ready --label cad-plan-26 --type task --limit 0` for executable work. The [epic registry](#epic-registry) describes earlier development.
+
+The baseline (`cad-dxf-agent-bnf`) covers documentation, evaluation, dependency checks, CI and release qualification. The shared contracts (`cad-dxf-agent-7y4`) cover identity, physical units, evidence, review packets and independent test data. The following outcomes are **proposed**. Use the full ID by prefixing each suffix with `cad-dxf-agent-`.
+
+| Outcome | Epic suffix | Evidence needed |
+| --- | --- | --- |
+| IFC4 coordination | `f29` | After the specification, start with `f29.1`. Reproduce a clash between two models and run the base CLI without BIM extras. |
+| Local Model Context Protocol (MCP) tools | `7xr` | Two clients agree with the CLI. The host controls approval and destination. |
+| Complete 2D drawing sets | `6lb`, `loo`, `502` | Resolve nested xrefs, regenerate associated dimensions and approve one revision row. Reopen the set under `1kw.12` and verify locked layers. |
+| Priced estimates and RFIs | `39m` | Trace workbook and memo amounts to reviewed quantities, source revisions and a dated price book. |
+| Engineering checks | `1n8` | Reproduce a versioned calculation and withhold a pass when evidence is missing. |
+| Scan assistance | `jz6` | Compare suggestions with manual review on held-out sheets and preserve manual recovery. |
+| Model evaluation | `tzq` | Separate intent, safe refusal and verified edits. Start offline. Live trials require approved data, provider and spend ceiling. |
+
+Release qualification lives under `cad-dxf-agent-cyp`. Distinguish the source revision, installable artifact and observed deployment. Keep the [changelog](CHANGELOG.md) limited to actual changes.
+
+## Engineering map
+
+Run commands from the repository root in the active development environment. Use the [module-specific checks](AGENTS.md#working-on-a-module) for the behavior you change.
+
+| Question | Where to look | First check |
+| --- | --- | --- |
+| What changed between drawings? | [Comparison](src/cad_dxf_agent/core/comparison/), [reviewed takeoff](src/cad_dxf_agent/core/takeoff_review.py), [revision fixtures](tests/fixtures/revision/README.md) | `cad-analyze example` should report +20 ft of partitions and one added outlet. |
+| Can this edit be applied? | [Validators](src/cad_dxf_agent/core/validators.py), [edit engine](src/cad_dxf_agent/core/edit_engine.py), [revision notes](src/cad_dxf_agent/core/revision_notes.py) | `python -m pytest tests/unit/test_validators.py -q`, then reopen the approved copy and compare untouched handles. |
+| Why did a prompt route this way? | [Intent router](src/cad_dxf_agent/llm/intent_router.py), [evaluation cases](tests/eval/), [standalone scorer](scripts/run_eval.py) | Run `make scorecard` and `python scripts/run_eval.py` separately. Record exact mismatches and expected failures. |
+| Does the workstation work offline? | [API](web/backend/), [browser scenarios](web/frontend/e2e/), [local setup](README.md#run-the-browser-app-locally) | Start `docker compose up --build`. In `web/frontend` with Playwright installed, run `TARGET=workstation npm run e2e -- office-example.spec.js local-data-boundary.spec.js`. |
+| What can a new user install? | [Packaging verifier](scripts/verify_dist.py), [plugin](plugin/README.md), [quickstart](README.md#quickstart) | Install with `python -m pip install .` in a clean environment. Run `cad-analyze example` outside the checkout. |
+
+## Milestone handoff
+
+Follow the [AAR filing and privacy rules](AGENTS.md#after-action-reports-and-public-milestones). The optional `cad-journey` helper belongs to the operator workstation. The CAD app, CI jobs and contributor machines need no mail credentials.
+
+Use the [CAD report template](000-docs/000-AA-TMPL-after-action-report.md). Run `python scripts/check_docs_index.py` before choosing a number and after adding the report. Check open PRs for competing numbers.
+
+The local timer checks GitHub every 20 minutes while the workstation is available. New numbered AARs qualify when submitted for review in a non-draft PR from a maintainer or collaborator in this repository, or when added directly to main. Published stable version releases and merged PRs titled with `feat:` or `perf:` (including scopes) qualify automatically. A merged PR with the `newsworthy` label also qualifies. For another significant public result, use its merged PR number below. Report submission, merge and release are distinct facts.
+
+```bash
+# Inspect the last scan and delivery outcomes. Preview new events without sending.
+~/.local/bin/cad-journey status
+~/.local/bin/cad-journey check
+systemctl --user status cad-journey.timer --no-pager
+
+# For a verified milestone outside automatic detection, replace PR_NUMBER.
+~/.local/bin/cad-journey milestone PR_NUMBER
+~/.local/bin/cad-journey milestone PR_NUMBER --send
+```
+
+The timer and manual commands share a private delivery record. Use `systemctl --user stop cad-journey.timer` to pause checks and `systemctl --user start cad-journey.timer` to resume. Check for an existing receipt before acting. A pending or uncertain send needs reconciliation against the sender's Sent folder before retrying. Record only the public URL and handoff status on the Bead. The email asks Grok to draft an X post for review. It grants no posting authority.
+
+## Shared drawing review
+
+Use `core/review_drawings.py` for DXF quantity comparisons and sheet matches, `core/review_measure.py` for calibration and traces, `core/review_pdf_change.py` for verified deltas and `llm/review_redline.py` for native proposals and replay. Keep geometry and historical readers in the existing engines. A redline that still needs review is a valid result. Only replay of an exact approved preview may write a new DXF.
+
+The workstation stages uploads and constructs a `ReviewJob` in `core/review_jobs.py`. Only the server chooses paths. `web/backend/review_worker.py` starts `cli/review_worker.py` with a bounded JSON message for sheets, PDF changes or redlines. The worker writes files in a fresh private workspace. Keep PDF and sheet jobs within 180 seconds and redlines within 120 seconds. Translate `ReviewError.reason` at the boundary and keep private paths and parser diagnostics out of responses. CLI formatting belongs to the command adapters.
+
+Run `python -m pytest tests/unit/test_review_operations.py tests/web/test_{review_worker,pdf_changes,pdf_redline,pdf_ruler,sheet_matches,document_compare}.py` in Bash. Replay the seeded workstation sheet, slab, redline and quantity cases. Compare the downloaded report or approved DXF with the installed CLI.
+
+## Title-block revision review
+
+`core/revision_table.py` inventories top-level INSERT attributes, sheet text and unsupported tables. Keep the reusable template identity separate from the exact source hash of a preview. Both `cli/revision_table.py` and the authenticated `/api/revision-table` route use the same resolver. The workstation reads the current working DXF under the session lock. The preview endpoint never writes. Automatic AI notes remain independent.
+
+The Qt dialog in `ui/revision_table.py` and the authenticated `POST /api/revision-table/issue` route call `core/issue_packet.py`. Require a named approval bound to the exact preview bytes. Package the active snapshot with its replayable delivery without changing session history. Resolve a browser run only from the owner’s verified archive, including partial results. Preserve the previous ZIP if another attempt fails. Exercise the desktop and browser checks in AGENTS.md and compare the extracted receipt with the installed CLI.
+
+`core/issue_revision.py` qualifies the three-row ISSUE_BOX template after replaying the approved preview. For a text grid, `core/revision_grid.py` checks the two mapped rows against the sheet headers, nine ruling lines and original native records. Check every cell and rule for protection before writing. Keep the snapshot, raw DXF value substitution and dimension readback inside the same staging operation. Only publish a complete directory. On retry or verification compare every delivered file with the reproduced result. The reviewer string records the operator's claim.
+
+For a referenced host, `core/revision_table.py` binds the preview to a verified portable set. The browser retrieves the original from the session owner's library. The review worker packages the current host before checking the row. `core/issue_revision.py` rechecks the set and delivers the stamped host with unchanged children. Use [the combined fixture](tests/fixtures/revision/README.md#issue-a-referenced-sheet) to check missing and circular references, stale approvals and recipient replay.
+
+Run `python -m pytest tests/unit/test_issue_set.py tests/unit/test_issue_revision.py tests/unit/test_revision_table.py tests/web/test_revision_table.py`. From `web/frontend`, run `TARGET=workstation npx playwright test revision-tables.spec.js` against the running workstation and follow the [CLI replay](README.md#preview-a-title-block-revision).
+
+## Native dimension review
+
+`core/dimension_links.py` reads the AcDbDimAssoc subclass separately from reactor and owner tags. `core/dimensions.py` traces the pre-edit source, including model and paper layouts. The CLI and `EditPreviewBuilder` use the same read-only report. `DimensionReview.jsx` shows the result before approval. Never derive a source handle from geometry alone. `core/dimension_graphics.py` must render an unbound copy into a separate document. Use `tests/unit/test_dimension_graphics.py` for issued styles that differ from the actual arrows and text. Run `python -m pytest tests/unit/test_dimension_dependencies.py` and `TARGET=workstation npx playwright test dimensions.spec.js` from the frontend for the browser test. [Installed replay and mapping](README.md#check-dimensions-before-an-edit)
+
+`core/dimension_regeneration.py` resolves endpoints after the entire approved batch. Keep pre-edit `dimension_report` evidence separate from proposed or delivered `dimension_updates`. Both `EditEngine` and `RevisionApplier` must verify the staged DXF, including any optional revision note, before publishing it. Run `python -m pytest tests/unit/test_dimension_regeneration.py --no-cov` from the root. In the seeded browser replay, check a blocked style mismatch on shop.dxf and independently read the approved 180 mm copy from styled.dxf. Detached or unsupported annotations still need review.
+
+For a saved dimension receipt, `core/dimension_delivery.py` rebuilds the expected
+changes from the actual DXF pair. The desktop worker rehearses a frozen selection
+via `EditPreviewBuilder`. `DrawingHistory` keeps the receipt with its saved copy.
+The browser exports the successful Apply result separately from its dependency
+preview. Run `python -m pytest tests/unit/test_dimension_delivery.py tests/gui/test_dimension_review.py --no-cov`
+with PySide6 and `QT_QPA_PLATFORM=offscreen`, then run the workstation dimension
+tests above. Check the [installed replay](README.md#check-dimensions-before-an-edit)
+against both original files.
+
+`core/dimension_forms.py` resolves the angular sector from the issued arc point and rays. The native measurement and renderer use radians, while reviewer values use degrees. Check ARC primitives and both arrow positions. Circle size changes arrive in `RevisionApplier` as attribute operations. Keep them in dependency discovery and the successful edit set. For center snaps, verify the forward handle, source reactor and circle geometry together. Use [the two-unit replay](tests/fixtures/revision/README.md#turn-a-line-and-resize-a-circle).
+
+## External DXF references
+
+`core/xref_files.py` confines lookups to an indexed directory or ZIP. Never resolve a drawing-supplied name against the process working directory. `core/xref_graph.py` caches sources separately from the active insertion ancestry. Apply native INSERT scales once, use the child's insertion base, and retain repeated placements. A cycle affects only its active path. `models/xrefs.py` defines the report and layout-specific gaps.
+
+The CLI takes an explicit root or archive. `core/xref_package.py` stages the reachable native members with a v1 manifest. `core/xref_delivery.py` rebuilds the reviewed working revision. `web/backend/drawing_sets.py` uses the existing user-scoped store. A set record stores ZIP bytes. Verify its digest and call `original_host` before using a single-DXF reader. The saved working bytes are a DXF. Keep original and saved progress separate. [Delivery replay](tests/fixtures/revision/README.md#reopen-a-portable-set)
+
+The authenticated `/api/xrefs` route accepts only a staged archive and runs the same resolver in a disposable worker. See `ReferenceCheck.jsx` for the review controls. Run `python -m pytest tests/unit/test_xrefs.py tests/web/test_xrefs.py` and replay [the seeded checks](tests/fixtures/revision/README.md#check-a-relocated-drawing-set). For placed paths, `core/xref_geometry.py` visits the graph during resolution. `core/xref_paths.py` measures native XYZ lengths independently of the sampled XY display in `ReferenceGeometry.jsx`. Keep source handles scoped to their drawing and placement. Use `cad-analyze xrefs` with `--geometry` or `--compare-archive` and replay the download with `--verify`. Single-file editing and takeoff remain separate.
+
+## Quantity ZIP integrity
+
+`core/packet_manifest.py` defines the v1 inventory. `cli/packet.py` checks the archive before replay and publishes with an exclusive link. Keep the browser PDF reader in `web/frontend/src/lib/pdfChangePacket.js` aligned with the canonical UTF-8 JSON, sorted keys and members, compact separators and one final LF. DXF receipts use the Python reader. Check `python -m pytest tests/unit/test_packet_manifest.py tests/unit/test_pdf_quantity_change.py -k manifest` and the seeded DXF recipient and PDF slab Playwright journeys. [Handoff commands](README.md#check-every-file-in-a-quantity-packet)
 
 ## Commands
 
@@ -33,7 +137,8 @@ pytest tests/unit/test_validators.py -v
 pytest tests/unit/test_validators.py::TestProtectedLayerBlocking::test_blocks_edit_on_protected_layer -v
 
 # Eval scorecard (intent classification accuracy)
-make scorecard          # mock mode
+make scorecard          # pytest evaluation cases
+python scripts/run_eval.py  # standalone exact-family scorecard
 
 # Launch desktop app (requires PySide6: pip install -e ".[gui]")
 make run           # python -m cad_dxf_agent.app
@@ -86,7 +191,7 @@ can run locally even if the plugin is unavailable. [Custom provider contract](RE
 
 ## Architecture
 
-### Request Flow (v0.10.1)
+### Request Flow
 
 ```
 User Prompt
@@ -147,6 +252,38 @@ Tool definitions in `llm/tool_definitions.py` — 20+ tools split into query (re
 - **Revision notes are deterministic** — generated from operation metadata, never from freeform LLM output.
 - **Supported entity types** are defined canonically by `EntityType` in `models/cad_schema.py`: LINE, LWPOLYLINE, TEXT, MTEXT, INSERT, CIRCLE, ARC, DIMENSION, HATCH, SPLINE, POLYLINE, ELLIPSE, SOLID, and LEADER. Types outside that enum are recorded and skipped during load; do not maintain a shorter hand-copied subset here.
 - **Response contracts** — every API response wraps in `PlatformResponse` with `TaskFamily` (11 categories), `ResponseType` (7 kinds), and `AuditMetadata` for traceability.
+
+### Read-only IFC4 inventory
+
+`cad-analyze ifc-inventory` calls `bim.inventory.inventory` with one file.
+The CLI checks the typed report before publishing a new JSON file. Only the
+isolated `bim/inventory_worker.py` process loads IfcOpenShell. Keep the input
+hash bound to the bytes sent to that worker. Placement matrices use project
+units and the reported origin uses local metres. Preserve review reasons
+when consuming a row. [Limits and fixture walkthrough](README.md#inspect-an-ifc4-project)
+
+Install with `python -m pip install ".[dev,bim]"` and run
+`python -m pytest -k "ifc or bcf" --no-cov`. The installed wheel matrix in
+`.github/workflows/ifc-example.yml` also exercises the base installation.
+
+`ifc-federate` reuses the inventory worker to transform Body vertices in
+metres. The parent checks the ordered alignment preview and uses a 3D
+spatial index for candidate selection. Preserve null totals on review.
+[Federation walkthrough](README.md#align-two-ifc4-models-and-screen-their-bounding-boxes)
+
+For `ifc-clashes`, install `python -m pip install ".[dev,bim-solids]"`.
+`bim/solids.py` checks the reviewed frame and verifies candidate coverage.
+`bim/solid_worker.py` loads native closed solids and measures overlap and
+distance in isolation. Run `python -m pytest -k "ifc or bcf" --no-cov`.
+[Solid evidence and contact policy](README.md#check-ifc4-solids-and-required-clearance)
+
+`bim/bcf.py` creates BCF XML 2.1 topics only from confirmed solid results.
+The pair determines topic identity. The camera and selection determine
+the viewpoint ID. Replay rebuilds the files without extracting supplied
+archive paths. Run `python -m pytest tests/unit/test_ifc_bcf.py` with
+the solids extra. Set `BCF_SCHEMA_DIR` to the buildingSMART `Schemas`
+directory and install `lxml` for XSD validation. The IFC workflow pins
+the 2.1 schema revision for Linux and Windows.
 
 ### Source Layout
 
@@ -303,7 +440,7 @@ make test-integration  # Integration tests only
 make test-web          # Web backend API tests only
 make test-e2e          # E2E tests (need scripts/download_e2e_fixtures.sh first)
 make test-cov          # All tests with coverage report
-make scorecard         # Eval scorecard (mock mode)
+make scorecard         # pytest evaluation cases
 ```
 
 - Pytest markers: `@pytest.mark.smoke`, `@pytest.mark.slow`, `@pytest.mark.integration`, `@pytest.mark.web`, `@pytest.mark.e2e`, `@pytest.mark.benchmark`, `@pytest.mark.property`, `@pytest.mark.gui`
@@ -322,6 +459,8 @@ Use the repository PR template. Include the Beads reference, the commands a revi
 For earlier engineering decisions, see the [project documentation index](000-docs/000-INDEX.md).
 
 ### Epic Registry
+
+This is a historical reference. Use the [coordination plan](#coordination-plan) and live Beads records for current work.
 
 | Epic | Bead | Title | Phase | Status |
 |------|------|-------|-------|--------|

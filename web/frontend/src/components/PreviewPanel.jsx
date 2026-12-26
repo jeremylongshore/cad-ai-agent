@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { fetchProfiles } from '../lib/api';
+import DimensionReview, { DimensionReceipt } from './DimensionReview';
 import PdfSource from './PdfSource';
 import DxfViewerComponent from './DxfViewerComponent';
 
@@ -754,6 +755,11 @@ export default function PreviewPanel({
             {editPreview.data?.selected_entity_handles?.length > 0 && (
               <p className="text-xs text-secondary">Source selection {editPreview.data.selected_entity_handles.join(', ')}</p>
             )}
+            <DimensionReview
+              report={editPreview.data?.dimension_report}
+              updates={editPreview.data?.dimension_updates}
+              blocked={editPreview.data?.status === 'blocked'}
+            />
             {editPreview.operations?.map((op, i) => (
               <div key={op.action_id || i} className="revision-op-item" data-testid="edit-op-item" style={{ cursor: 'pointer' }} onClick={() => handleFocusEditOp(op)}>
                 <div className="revision-op-item__header">
@@ -820,6 +826,7 @@ export default function PreviewPanel({
               {structuredApplyResult.data?.warnings?.map((warning) => (
                 <p key={warning} role="status">{warning}</p>
               ))}
+              <DimensionReceipt result={structuredApplyResult.data} />
               {structuredApplyResult.data?.output_path && <EditedDownloads loading={loading} onDownload={onDownload} />}
             </div>
           )}

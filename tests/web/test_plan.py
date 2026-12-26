@@ -279,3 +279,48 @@ def test_unresolved_named_rename_clears_previous_review(client, upload_dxf, auth
         == 400
     )
     assert session.original_path.read_bytes() == before
+
+
+@pytest.mark.parametrize("endpoint", ["/api/plan", "/api/v2/prompt"])
+@pytest.mark.parametrize(
+    ("prompt", "family", "response_type", "fragment"),
+    [
+        ("Print this drawing", "unsupported", "unsupported_operation", "Printing"),
+        (
+            "Change the revision number to REV Z",
+            "needs_clarification",
+            "needs_clarification",
+            "protected",
+        ),
+    ],
+)
+def test_refusal_invalidates_previous_proposal_without_calling_planner(
+    client, upload_dxf, auth_user, monkeypatch, endpoint, prompt, family, response_type, fragment
+):
+    from web.backend.main import session_mgr
+
+    sid, _ = upload_dxf
+    session = session_mgr.get(sid, auth_user["uid"])
+    before = session.original_path.read_bytes()
+    previous = client.post(
+        "/api/plan", json={"session_id": sid, "prompt": "move the first line east 24 units"}
+    )
+    assert previous.status_code == 200 and session.changeset is not None
+
+    def unexpected_planner(**kwargs):
+        pytest.fail("Refused requests must not reach the planner")
+
+    monkeypatch.setattr("cad_dxf_agent.llm.planner.run_planner", unexpected_planner)
+    response = client.post(endpoint, json={"session_id": sid, "prompt": prompt})
+    assert response.status_code == 200
+    body = response.json()
+    assert fragment in body["message"]
+    assert body["operations"] == []
+    if endpoint == "/api/v2/prompt":
+        assert body["task_family"] == family
+        assert body["response_type"] == response_type
+        assert body["audit"]["llm_time_ms"] is None
+    else:
+        assert body["validation"]["is_valid"] is False
+    assert session.changeset is None and session.edit_plan is None
+    assert session.edited_path is None and session.original_path.read_bytes() == before

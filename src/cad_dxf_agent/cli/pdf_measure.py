@@ -14,12 +14,10 @@ from ..core.pdf_measure import (
     CalibrationSet,
     Measurement,
     ViewportCalibration,
-    measure_area,
-    measure_length,
-    measure_path,
     open_pdf_page,
     parse_reference_distance,
 )
+from ..core.review_measure import area, document_calibration, length, path_length
 from ..core.sheet_manifest import save_sidecar
 from ..models.pdf_page import Point
 from .formatters import model_json
@@ -146,7 +144,7 @@ def _trace_area(args, page, frame, records, regions) -> AreaMeasurement:
         if len(coords) < 6 or len(coords) % 2:
             raise ValueError(f"opening {number} needs at least three complete X Y pairs")
         openings.append(list(zip(coords[::2], coords[1::2], strict=True)))
-    return measure_area(frame, vertices, records, args.unit, openings=openings)
+    return area(frame, vertices, records, args.unit, openings=openings)
 
 
 def _quantity_summary(report: Measurement) -> str:
@@ -180,13 +178,15 @@ def cmd_pdf_measure(args: Namespace) -> int:
                     distance=distance,
                     unit=args.unit,
                 )
-                existing = CalibrationSet.read(args.extend, frame).viewports if args.extend else []
+                existing = (
+                    document_calibration(args.extend, frame, page).viewports if args.extend else []
+                )
                 save_sidecar(
                     CalibrationSet(schema_version=1, viewports=[*existing, record]), args.output
                 )
                 print(f"Saved calibration to {args.output}")
             else:
-                records = CalibrationSet.read(args.calibration, frame).viewports
+                records = document_calibration(args.calibration, frame, page).viewports
                 regions = [r.viewport for r in records if r.frame == frame]
                 if not regions:
                     raise ValueError("this page has no confirmed viewport")
@@ -195,12 +195,12 @@ def cmd_pdf_measure(args: Namespace) -> int:
                     report = _trace_area(args, page, frame, records, regions)
                 elif args.command == "measure-path-pdf":
                     vertices = _trace_vertices(args, page, frame, regions, open_path=True)
-                    report = measure_path(frame, vertices, records, args.unit)
+                    report = path_length(frame, vertices, records, args.unit)
                 else:
                     x0, y0, x1, y1 = args.line or pick_pdf_points(
                         page, frame, "Select the line to measure", regions
                     )
-                    report = measure_length(frame, ((x0, y0), (x1, y1)), records, args.unit)
+                    report = length(frame, ((x0, y0), (x1, y1)), records, args.unit)
                 if args.output:
                     save_sidecar(report, args.output)
                 print(model_json(report) if args.json else _quantity_summary(report))
@@ -220,7 +220,14 @@ def add_pdf_measure_commands(sub):
     review.add_argument("report", type=Path, help="JSON from a PDF measurement command")
     review.add_argument("--source", type=Path, required=True, help="Original PDF drawing")
     review.add_argument("--calibration", type=Path, required=True, help="Full calibration JSON")
-    review.add_argument("--pdf", type=Path, help="Save a new marked sheet and trace detail")
+    output = review.add_mutually_exclusive_group()
+    output.add_argument("--pdf", type=Path, help="Save a new marked sheet and trace detail")
+    output.add_argument(
+        "--export-evidence", type=Path, help="Save the verified coordination result as new JSON"
+    )
+    output.add_argument(
+        "--check-evidence", type=Path, help="Replay a coordination result against these inputs"
+    )
     review.set_defaults(handler=cmd_review_pdf)
     calibrate = sub.add_parser(
         "calibrate-pdf", help="Confirm a two-point scale inside a PDF viewport"

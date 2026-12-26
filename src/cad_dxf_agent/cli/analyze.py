@@ -284,12 +284,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     from .backup_library import run_backup_library
     from .compare_takeoff import add_compare_takeoff_command
+    from .dimensions import add_dimensions_command
     from .example import run_example
+    from .ifc_example import run_ifc_example
+    from .ifc_federation import add_federation_command
+    from .ifc_inventory import run_ifc_inventory
     from .match_sheets import add_match_sheets_command
     from .pdf_measure import add_pdf_measure_commands
     from .review_redline import add_redline_command
     from .review_takeoff import add_review_takeoff_command
+    from .revision_table import add_revision_table_command
     from .sheet_label import add_sheet_label_command
+    from .xrefs import add_xrefs_command
 
     backup = sub.add_parser(
         "backup-library", help="Back up the running local SQLite drawing library"
@@ -313,6 +319,20 @@ def build_parser() -> argparse.ArgumentParser:
     exports.add_argument("--pdf-sheet", type=Path, help="Save the dimensioned slab as a new PDF")
     example.set_defaults(handler=run_example)
 
+    ifc = sub.add_parser("ifc-example", help="Verify the bundled IFC4 beam and duct (BIM extra)")
+    ifc.add_argument(
+        "--output", type=Path, help="Save all three models and verified JSON in a new ZIP"
+    )
+    ifc.set_defaults(handler=run_ifc_example)
+
+    inventory = sub.add_parser(
+        "ifc-inventory", help="List IFC4 elements, properties and local placements (BIM extra)"
+    )
+    inventory.add_argument("source", type=Path, help="IFC4 STEP file up to 32 MiB")
+    inventory.add_argument("--output", type=Path, help="Write a new JSON file instead of stdout")
+    inventory.set_defaults(handler=run_ifc_inventory)
+    add_federation_command(sub)
+
     markups = sub.add_parser("pdf-markups", help="Read native PDF review comments as JSON")
     markups.add_argument("source", type=Path)
     markups.add_argument("--page", type=int, required=True)
@@ -323,7 +343,10 @@ def build_parser() -> argparse.ArgumentParser:
     add_pdf_measure_commands(sub)
     add_redline_command(sub)
     add_review_takeoff_command(sub)
+    add_revision_table_command(sub)
     add_sheet_label_command(sub)
+    add_dimensions_command(sub)
+    add_xrefs_command(sub)
     return parser
 
 

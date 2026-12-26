@@ -326,10 +326,16 @@ def test_clear_progress_reopens_original_and_keeps_old_download(
             raise OSError("disk unavailable")
 
         patch.setattr(store, "clear_work_progress", unavailable)
-        assert client.delete(route + "/work-progress").status_code == 503
-    assert client.post(route + "/load").json()["session_id"] == sid["session_id"]
-    client.delete(route + "/work-progress").raise_for_status()
-    assert client.post(route + "/save-progress").status_code == 404
+        failed_clear = client.delete(route + "/work-progress")
+    assert failed_clear.status_code == 503 and "retry" in failed_clear.json()["detail"]
+    assert store.get_working_dxf(uid, doc.doc_id) == edited
+    resumed = client.post(route + "/load")
+    assert resumed.json()["session_id"] == sid["session_id"]
+    retry = client.delete(route + "/work-progress")
+    retry.raise_for_status()
+    assert retry.json() == {"status": "cleared", "doc_id": doc.doc_id}
+    stale_save = client.post(route + "/save-progress")
+    assert stale_save.status_code == 404
     assert store.get_work_snapshot(uid, doc.doc_id) == (None, None)
     original_session = main.session_mgr.get(sid["session_id"], uid)
     assert original_session.document_id == ""

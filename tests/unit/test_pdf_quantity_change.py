@@ -405,3 +405,36 @@ def test_pdf_change_packet_rejects_inconsistent_evidence_before_output(traces, t
     delivered.write_bytes(b"not a ZIP")
     assert main(["review-pdf-change", str(delivered)]) == 2
     assert "Cannot read quantity packet" in capsys.readouterr().err
+
+
+def test_pdf_manifest_covers_both_traces_and_calibrations(traces, tmp_path):
+    from zipfile import ZipFile
+
+    from cad_dxf_agent.cli.packet import publish_packet
+
+    reports, sources = traces
+    packet = tmp_path / "change.zip"
+    args = ["compare-pdf-measurements", *reports, *sources, "--scope", "Duct", "--unit", "ft"]
+    assert main([*args, "--output", str(packet), "--with-manifest"]) == 0
+    with ZipFile(packet) as archive:
+        files = {name: archive.read(name) for name in archive.namelist()}
+    manifest = json.loads(files["manifest.json"])
+    assert manifest["kind"] == "pdf-change"
+    assert len(manifest["artifacts"]) == 9
+    marked = next(a for a in manifest["artifacts"] if a["member"] == "after/marked.pdf")
+    assert marked["sources"] == ["after/source/addendum.pdf", "after/calibration.json"]
+    replay = ["review-pdf-change", str(packet), "--require-manifest"]
+    out = tmp_path / "verified.csv"
+    assert main([*replay, "--output", str(out)]) == 0
+    assert out.read_bytes() == files["change.csv"]
+    assert main([*replay, "--with-manifest", "--output", str(tmp_path / "invalid.csv")]) == 2
+    for name in ("after/marked.pdf", "before/calibration.json", "change.json", "change.csv"):
+        bad = tmp_path / (Path(name).name + ".zip")
+        publish_packet(bad, {**files, name: files[name] + b" "})
+        assert main(["review-pdf-change", str(bad), "--output", str(tmp_path / "bad.csv")]) == 2
+        assert not (tmp_path / "bad.csv").exists()
+    del files["manifest.json"]
+    stripped = tmp_path / "legacy.zip"
+    publish_packet(stripped, files)
+    assert main(["review-pdf-change", str(stripped), "--require-manifest"]) == 2
+    assert main(["review-pdf-change", str(stripped)]) == 0

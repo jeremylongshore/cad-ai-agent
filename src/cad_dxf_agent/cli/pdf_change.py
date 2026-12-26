@@ -9,16 +9,11 @@ import sys
 from argparse import Namespace
 from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
-from typing import cast
 
-from ..core.pdf_measure import (
-    UNITS,
-    Unit,
-    read_evidence_json,
-    read_measurement,
-    verified_measurement,
-)
-from ..core.pdf_quantity_change import PdfQuantityChange, compare_pdf_measurements
+from ..core.pdf_measure import UNITS, verified_measurement
+from ..core.pdf_quantity_change import PdfQuantityChange
+from ..core.review import MAX_EVIDENCE, MAX_SOURCE
+from ..core.review_pdf_change import PdfChangeRequest, verify_change
 from ..core.sheet_manifest import new_text_output, save_sidecar
 from .formatters import model_json, spreadsheet_text
 from .packet import copy_packet_member, publish_packet, read_packet
@@ -104,10 +99,15 @@ def _portable_source_name(name: str) -> bool:
 
 def _packet_inputs(args: Namespace, root: Path) -> Namespace:
     inputs = vars(args).copy()
-    with read_packet(args.change) as archive:
+    with read_packet(
+        args.change,
+        "pdf-change",
+        require_manifest=args.require_manifest,
+        max_member_bytes=MAX_SOURCE,
+    ) as archive:
         inputs["change"] = root / "change.json"
         for name in ("change.json", "change.csv"):
-            copy_packet_member(archive, name, root / name)
+            copy_packet_member(archive, name, root / name, max_bytes=MAX_EVIDENCE)
         for side in ("before", "after"):
             prefix = f"{side}/source/"
             names = [
@@ -125,17 +125,18 @@ def _packet_inputs(args: Namespace, root: Path) -> Namespace:
             source = folder / "source" / names[0]
             source.parent.mkdir(parents=True)
             scale = folder / "calibration.json"
-            copy_packet_member(archive, prefix + source.name, source)
-            copy_packet_member(archive, f"{side}/calibration.json", scale)
+            copy_packet_member(archive, prefix + source.name, source, max_bytes=MAX_SOURCE)
+            copy_packet_member(archive, f"{side}/calibration.json", scale, max_bytes=MAX_EVIDENCE)
             inputs[side + "_source"] = source
             inputs[side + "_calibration"] = scale
     return Namespace(**inputs)
 
 
-def _export_packet(change: PdfQuantityChange, args: Namespace) -> None:
+def _export_packet(
+    change: PdfQuantityChange, args: PdfChangeRequest, output: Path, *, with_manifest: bool
+) -> None:
     from ..core.pdf_measure_highlights import export_review
 
-    output = args.output
     if output.exists():
         raise FileExistsError(f"Output already exists: {output}")
     with TemporaryDirectory(dir=output.parent) as directory:
@@ -164,46 +165,37 @@ def _export_packet(change: PdfQuantityChange, args: Namespace) -> None:
             path.relative_to(root).as_posix(): path for path in root.rglob("*") if path.is_file()
         }
         members["README.txt"] = _PACKET_GUIDE.encode()
-        publish_packet(output, members)
+        publish_packet(output, members, manifest="pdf-change" if with_manifest else None)
 
 
 def _compare_and_export(args: Namespace, delivered_csv: Path | None = None) -> None:
-    saved = None
-    if args.command == "review-pdf-change":
-        saved = PdfQuantityChange.model_validate(read_evidence_json(args.change))
-        unit = saved.unit.removesuffix("2")
-        if unit not in UNITS:
-            raise ValueError("unknown comparison unit")
-        before, after, scope, decimals = saved.before, saved.after, saved.scope, saved.decimals
-    else:
-        before, after = read_measurement(args.before), read_measurement(args.after)
-        scope, decimals, unit = args.scope, args.decimals, args.unit
-    change = compare_pdf_measurements(
-        before,
-        after,
+    saved = args.command == "review-pdf-change"
+    request = PdfChangeRequest(
         before_source=args.before_source,
         after_source=args.after_source,
         before_calibration=args.before_calibration,
         after_calibration=args.after_calibration,
-        unit=cast(Unit, unit),
-        scope=scope,
-        decimals=decimals,
+        change=args.change if saved else None,
+        before=None if saved else args.before,
+        after=None if saved else args.after,
+        unit=None if saved else args.unit,
+        scope=None if saved else args.scope,
+        decimals=None if saved else args.decimals,
     )
-    if saved is not None and saved != change:
-        raise ValueError("saved quantity change differs from the source-verified comparison")
+    change = verify_change(request)
     if delivered_csv is not None:
         reproduced = delivered_csv.with_name("reproduced.csv")
         _save_change(change, reproduced, args.before_source, args.after_source)
         if not filecmp.cmp(reproduced, delivered_csv, shallow=False):
             raise ValueError("Delivered change.csv differs from the source-verified PDF quantities")
     if args.output and args.output.suffix.lower() == ".zip":
-        _export_packet(change, args)
+        _export_packet(change, request, args.output, with_manifest=args.with_manifest)
     elif args.output:
         _save_change(change, args.output, args.before_source, args.after_source)
     if args.json:
         print(model_json(change))
     else:
-        prefix = "Verified " if saved is not None else ""
+        prefix = "Verified " if saved else ""
         print(
             f"{prefix}{change.before_quantity} -> {change.after_quantity} {change.unit} "
             f"(change {change.delta:+f} {change.unit})"
@@ -212,7 +204,11 @@ def _compare_and_export(args: Namespace, delivered_csv: Path | None = None) -> N
 
 def cmd_pdf_change(args: Namespace) -> int:
     try:
+        if args.with_manifest and (not args.output or args.output.suffix.lower() != ".zip"):
+            raise ValueError("--with-manifest requires a .zip output")
         if args.command == "review-pdf-change":
+            if args.require_manifest and args.change.suffix.lower() != ".zip":
+                raise ValueError("--require-manifest requires an input ZIP")
             sources = (
                 args.before_source,
                 args.before_calibration,
@@ -268,7 +264,17 @@ def add_pdf_change_commands(sub):
     review.add_argument(
         "change", type=Path, help="Saved comparison JSON or PDF quantity change ZIP"
     )
+    review.add_argument(
+        "--require-manifest",
+        action="store_true",
+        help="Reject an input ZIP without a v1 file inventory",
+    )
     for parser in (compare, review):
+        parser.add_argument(
+            "--with-manifest",
+            action="store_true",
+            help="Include a v1 file inventory in a .zip output",
+        )
         for side in ("before", "after"):
             parser.add_argument(
                 f"--{side}-source",

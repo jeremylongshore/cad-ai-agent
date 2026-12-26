@@ -873,6 +873,7 @@ test('receive a DXF review ZIP, inspect its sources and return an RFI', { tag: '
   await editor.getByLabel('Minutes spent (optional)').fill('4');
   await editor.getByRole('button', { name: 'Record decision' }).click();
   await expect(review).toHaveText('rfi');
+  await dialog.getByLabel('Include a file manifest for integrity checks').check();
   for (const [button, name] of [['Download verified CSV', 'recipient-dxf.csv'], ['Download review packet', 'recipient-dxf.zip']]) {
     const downloading = page.waitForEvent('download');
     await dialog.getByRole('button', { name: button }).click();
@@ -881,6 +882,9 @@ test('receive a DXF review ZIP, inspect its sources and return an RFI', { tag: '
     await info.attach(name, { path: target, contentType: name.endsWith('.csv') ? 'text/csv' : 'application/zip' });
   }
   const packet = info.outputPath('recipient-dxf.zip');
+  const inventory = JSON.parse(execFileSync('unzip', ['-p', packet, 'manifest.json'], { encoding: 'utf8' }));
+  expect(inventory).toMatchObject({ schema_version: 1, kind: 'dxf-review' });
+  expect(inventory.artifacts).toHaveLength(7);
   const result = JSON.parse(execFileSync('unzip', ['-p', packet, 'review.json'], { encoding: 'utf8' }));
   expect(result.schedule).toEqual(issued.schedule);
   expect(result.actions).toHaveLength(2);

@@ -1,0 +1,303 @@
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { issueRevisionTable, reviewRevisionTable, saveBlob } from '../lib/api';
+import './SheetMatches.css';
+import './RevisionTable.css';
+
+const fields = ['Revision', 'Issue date', 'Description', 'Initials'];
+const blank = () => ['', '', '', ''];
+
+function download(data, name) {
+  saveBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), name);
+}
+
+function Approval({ preview, sessionId, run, issuing, setIssuing, onIssued }) {
+  const [reviewer, setReviewer] = useState('');
+  const [error, setError] = useState('');
+  async function issue(event) {
+    event.preventDefault();
+    if (!reviewer.trim() || issuing) return;
+    setError('');
+    setIssuing(true);
+    try {
+      const delivery = await issueRevisionTable(sessionId, preview, reviewer.trim(), run);
+      onIssued(delivery);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setIssuing(false);
+    }
+  }
+  return <form onSubmit={issue}>
+    <fieldset disabled={issuing}>
+      <legend>Approve a separate copy</legend>
+      <p>Check the four blank fields above. The ZIP includes the source DXF, issued DXF, preview and receipt.</p>
+      {preview.drawing_set && <details open>
+        <summary>Verified set · {preview.drawing_set.resolved} resolved · {preview.drawing_set.excluded_overlays} nested overlays excluded</summary>
+        <p>The issue ZIP includes both sets. Send the issued drawing set to keep the references with the sheet.</p>
+        <ul>{Object.entries(preview.drawing_set.drawings).map(([file, digest]) =>
+          <li key={file}>{file}{file === preview.drawing_set.host ? ' (host)' : ''} · <code>{digest.slice(0, 12)}</code></li>)}</ul>
+      </details>}
+      <label>Reviewer name
+        <input required maxLength={255} value={reviewer} onChange={e => setReviewer(e.target.value)} />
+      </label>
+      <button type="submit" className="btn btn--primary" disabled={!reviewer.trim() || issuing}>
+        {issuing ? 'Verifying copy…' : 'Approve and issue copy'}
+      </button>
+      {error && <p role="alert">{error}</p>}
+    </fieldset>
+  </form>;
+}
+
+function Delivery({ delivery }) {
+  const { receipt, packet, drawing, run, issuedSet } = delivery;
+  const id = receipt.output_sha256.slice(0, 12);
+  const name = (run?.outcome === 'partial' ? 'partial-' : '') + 'issue-' + id;
+  const heading = useRef(null);
+  useEffect(() => { heading.current?.focus(); }, [delivery]);
+  return <section className="revision-table__delivery" aria-label="Last issued copy">
+    <span className="text-xs text-tertiary">Last issued copy</span>
+    <h3 tabIndex={-1} ref={heading}>Issued {receipt.layout} · Row {receipt.row}</h3>
+    <p>{receipt.approval.reviewer} · {receipt.dimensions_checked} dimensions checked</p>
+    {run && <p>Run {run.run_id} · {run.outcome === 'partial' ? 'Partial drawing' : 'Applied drawing'}</p>}
+    <ul>{receipt.changes.map(change => <li key={change.handle}>
+      <span><code>{change.handle}</code> · {change.tag}</span>
+      <span>{change.before || 'Blank'} → <strong>{change.after}</strong></span>
+    </li>)}</ul>
+    <details><summary>Drawing hashes</summary>
+      <p>Source SHA-256 <code>{receipt.source_sha256}</code></p>
+      <p>Issued SHA-256 <code>{receipt.output_sha256}</code></p>
+    </details>
+    <div className="revision-table__actions">
+      <button className="btn btn--primary" onClick={() => saveBlob(packet, name + '.zip')}>Download issue ZIP</button>
+      {issuedSet
+        ? <button className="btn btn--secondary" onClick={() => saveBlob(issuedSet, name + '-set.zip')}>Download issued drawing set</button>
+        : <button className="btn btn--secondary" onClick={() => saveBlob(drawing, name + '.dxf')}>Download issued DXF</button>}
+    </div>
+  </section>;
+}
+
+function RunDetails({ run }) {
+  const failed = run.operations.filter(op => !op.success).length;
+  return <section>
+    <p><strong>{run.outcome === 'partial' ? 'Partial drawing' : 'Applied drawing'}</strong> · Run {run.run_id} · {run.operations.length - failed} applied · {failed} failed</p>
+    {failed > 0 && <p>Issuing a row preserves the partial result. Failed edits stay unapplied.</p>}
+    <details><summary>Revision operations</summary>
+      <ul>{run.operations.map(op => <li key={op.op_id}>
+        {op.success ? 'Applied' : 'Failed'} · {op.op_type} · {op.op_id} {op.entity_handle && '· ' + op.entity_handle}
+      </li>)}</ul>
+    </details>
+  </section>;
+}
+
+function Mapping({ table, sessionId, digest, run, issuing, setIssuing, onIssued }) {
+  const listId = useId();
+  const [rows, setRows] = useState(table.suggested_rows.length ? table.suggested_rows : [blank()]);
+  const [template, setTemplate] = useState(null);
+  const [preview, setPreview] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const isGrid = table.kind === 'text';
+  const byKey = new Map(table.cells.map(cell => [cell.key, cell]));
+
+  function update(next) {
+    setPreview(null);
+    setError('');
+    setRows(next);
+  }
+
+  async function importTemplate(file) {
+    if (!file) return;
+    setBusy(true);
+    setPreview(null);
+    setError('');
+    try {
+      if (file.size > 1024 * 1024) throw new Error('Choose a mapping smaller than 1 MB.');
+      const data = JSON.parse(await file.text());
+      if (data.version !== 1 || data.kind !== table.kind || !/^[a-f0-9]{64}$/.test(data.identity)
+          || !Array.isArray(data.rows) || !data.rows.length || data.rows.length > 100
+          || !data.rows.every(row => Array.isArray(row) && row.length === 4 && row.every(v => typeof v === 'string'))) {
+        throw new Error('Choose a matching revision template.');
+      }
+      setTemplate(data);
+      update(data.rows);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function review(event) {
+    event.preventDefault();
+    const entry = Object.fromEntries(new FormData(event.currentTarget));
+    setBusy(true);
+    setPreview(null);
+    setError('');
+    try {
+      setPreview(await reviewRevisionTable(sessionId, {
+        layout: table.layout, target: table.target, rows, entry, template_identity: template?.identity,
+      }, digest, run));
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (table.problems.length) return <p role="alert">{table.problems.join(' · ')}</p>;
+  const result = preview?.selection.entry;
+  return (
+    <>
+    <form onSubmit={review} onChange={() => setPreview(null)}>
+      <fieldset disabled={busy || issuing}>
+        <legend>Row mapping</legend>
+        <p>{template ? 'Saved mapping loaded. Preview checks its identity against this drawing.'
+          : table.suggested_rows.length ? 'Check the suggested fields and their issue order before previewing.'
+            : isGrid ? 'Use the text handles on this sheet. List every row in issue order.'
+              : 'No complete numbered rows detected. Map the attribute tags in issue order.'}</p>
+        <details>
+          <summary>Available cells ({table.cells.length})</summary>
+          <ul className="revision-table__cells">
+            {table.cells.map(cell => <li key={cell.handle}>
+              <code>{cell.key}</code> · {cell.entity} {cell.handle} · {cell.text || 'Blank'} · {cell.layer}
+              {' · '}({cell.position.slice(0, 2).join(', ')}) {cell.problems.join(' · ')}
+            </li>)}
+          </ul>
+        </details>
+        <datalist id={listId}>
+          {table.cells.map(c => <option key={c.handle} value={c.key}>
+            {c.text || 'Blank'} · {c.handle} · ({c.position.slice(0, 2).join(', ')})
+          </option>)}
+        </datalist>
+        {rows.map((row, i) => (
+          <div className="revision-table__row" key={i}>
+            <strong>Row {i + 1}</strong>
+            {row.map((key, j) => <label key={j}>
+              {fields[j]}
+              <input aria-label={`Row ${i + 1} ${fields[j]}`} required list={listId} value={key}
+                readOnly={!!template} onChange={event => update(rows.map((r, n) => n === i
+                  ? r.map((v, k) => k === j ? event.target.value : v) : r))} />
+              <span>{byKey.get(key)?.text || (byKey.has(key) ? 'Blank' : '—')}</span>
+            </label>)}
+          </div>
+        ))}
+        <div className="revision-table__actions">
+          {template ? <button type="button" className="btn btn--secondary btn--sm"
+            onClick={() => { setTemplate(null); update(table.suggested_rows.length ? table.suggested_rows : [blank()]); }}>
+            Clear template
+          </button> : <>
+            <button type="button" className="btn btn--secondary btn--sm" disabled={rows.length >= 100}
+              onClick={() => update([...rows, blank()])}>Add row</button>
+            {rows.length > 1 && <>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => update(rows.slice(0, -1))}>Remove last row</button>
+              <button type="button" className="btn btn--ghost btn--sm" onClick={() => update([...rows].reverse())}>Reverse order</button>
+            </>}
+          </>}
+        </div>
+        <label>Load template
+          <input type="file" accept=".json,application/json" onChange={event => {
+            importTemplate(event.target.files?.[0]);
+            event.target.value = '';
+          }} />
+        </label>
+      </fieldset>
+      <fieldset disabled={busy || issuing}>
+        <legend>Proposed entry</legend>
+        <div className="revision-table__entry">
+          <label>Revision<input name="revision" required maxLength={255} /></label>
+          <label>Issue date<input name="date" type="date" required /></label>
+          <label>Description<input name="description" required maxLength={255} /></label>
+          <label>Initials<input name="initials" required maxLength={255} /></label>
+        </div>
+      </fieldset>
+      <button className="btn btn--primary" disabled={busy || issuing}>{busy ? 'Checking…' : 'Preview row'}</button>
+      {error && <p role="alert">{error}</p>}
+      {preview && <section className="revision-table__result" aria-label="Row preview">
+        {preview.destination ? <>
+          <h3 role="status">{table.layout} · Row {preview.destination}</h3>
+          <p>{result.revision} · {result.date} · {result.description} · {result.initials}</p>
+          <p>Blank cells {preview.current[preview.destination - 1].map(c => c.handle).join(', ')}</p>
+        </> : <ul role="alert">{preview.problems.map(message => <li key={message}>{message}</li>)}</ul>}
+        <div className="revision-table__actions">
+          <button type="button" className="btn btn--secondary" onClick={() => download(preview, 'revision-preview.json')}>Save preview</button>
+          {preview.template && <button type="button" className="btn btn--secondary"
+            onClick={() => download(preview.template, 'revision-template.json')}>Save template</button>}
+        </div>
+      </section>}
+    </form>
+    {preview?.destination && <Approval sessionId={sessionId} preview={preview} run={run}
+      issuing={issuing} setIssuing={setIssuing} onIssued={onIssued} />}
+    </>
+  );
+}
+
+function TableDialog({ sessionId, close, result, delivery, onIssued }) {
+  const [published, setPublished] = useState(false);
+  const [issuing, setIssuing] = useState(false);
+  const run = useMemo(() => published
+    ? { run_id: result.run_id, bundle_sha256: result.bundle_sha256 } : undefined,
+  [published, result]);
+  const dialog = useRef(null);
+  const title = useId();
+  const [inventory, setInventory] = useState(null);
+  const [selected, setSelected] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => {
+    let live = true;
+    reviewRevisionTable(sessionId, undefined, undefined, run).then(data => {
+      if (live) setInventory(data);
+    }).catch(err => { if (live) setError(err.message); });
+    return () => { live = false; };
+  }, [sessionId, run]);
+  useEffect(() => {
+    const node = dialog.current;
+    node.showModal();
+    return () => node.close();
+  }, []);
+  const table = inventory?.tables[selected];
+  return (
+    <dialog ref={dialog} className="sheet-review revision-table" aria-labelledby={title}
+      onCancel={event => { event.preventDefault(); if (!issuing) close(); }}>
+      <header><h2 id={title}>Revision table</h2>
+        <button className="btn btn--ghost" disabled={issuing} onClick={close}>Close</button>
+      </header>
+      <p>Issue one row in a new DXF. The open drawing and its edit history stay unchanged.</p>
+      {result?.bundle_sha256 && result.success_count > 0 && <label>Drawing to issue
+        <select disabled={issuing} value={published ? 'run' : 'working'} onChange={event => {
+          setSelected(''); setError(''); setInventory(null); setPublished(event.target.value === 'run');
+        }}>
+          <option value="working">Current working drawing</option>
+          <option value="run">Run {result.run_id} · {result.failure_count ? 'Partial drawing' : 'Applied drawing'}</option>
+        </select>
+      </label>}
+      {inventory?.run && <RunDetails run={inventory.run} />}
+      {error ? <p role="alert">{error}</p> : !inventory ? <p role="status">Reading layouts…</p>
+        : !inventory.tables.length ? <p>No attributed blocks, tables or sheet text found.</p>
+          : <label>Sheet and revision source
+            <select disabled={issuing} value={selected} onChange={event => setSelected(event.target.value)}>
+              <option value="">Choose a layout and source</option>
+              {inventory.tables.map((t, i) => <option key={i} value={i}>
+                {t.layout} · {t.block || (t.kind === 'text' ? 'Sheet text' : 'Native table')} · {t.target}
+              </option>)}
+            </select>
+          </label>}
+      {table && <Mapping key={selected} table={table} sessionId={sessionId} digest={inventory.source_sha256}
+        run={run} issuing={issuing} setIssuing={setIssuing}
+        onIssued={files => onIssued({ ...files, run: inventory.run })} />}
+      {delivery && <Delivery delivery={delivery} />}
+    </dialog>
+  );
+}
+
+export default function RevisionTable({ sessionId, result }) {
+  const [delivery, setDelivery] = useState(null);
+  const [open, setOpen] = useState(false);
+  const trigger = useRef(null);
+  return <>
+    <button ref={trigger} className="btn btn--secondary btn--sm" onClick={() => setOpen(true)}>Revision table</button>
+    {open && <TableDialog key={result?.run_id} sessionId={sessionId} result={result} delivery={delivery} onIssued={setDelivery} close={() => {
+      setOpen(false);
+      requestAnimationFrame(() => trigger.current?.focus());
+    }} />}
+  </>;
+}

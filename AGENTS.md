@@ -1,8 +1,43 @@
 # Agent Instructions
 
-Run `make lint format-check` from the repository root to check first-party Python, including the web backend, proxy and scripts. The vendored audit harness has its own integrity check, `bash scripts/audit-harness verify`.
+## Start here
 
-This project uses **bd** (beads) for issue tracking. Run `bd prime` to load the current workflow and `bd ready` to see available work.
+[Plan](CLAUDE.md#coordination-plan) · [Module workflow](#working-on-a-module) · [AAR and milestone handoff](#after-action-reports-and-public-milestones) · [Run locally](#running-the-tool) · [Session handoff](#session-handoff)
+
+We are building a local-first CAD review tool. An estimator should be able to trace a changed quantity to both drawings. A reviewer should be able to reopen an approved edit, verify the affected handles and recover the originals. Use [Scope](README.md#scope) for supported behavior, [the engineering guide](CLAUDE.md#engineering-map) for code and tests, and [the documentation index](000-docs/000-INDEX.md) for past decisions.
+
+Work from the primary checkout for the shared Beads tracker. In a linked worktree, use [the primary tracker](.beads/README.md). Check for pending local work and confirm the configured remote before pulling.
+
+```bash
+git status -sb
+bd prime
+bd dolt remote list
+bd dolt pull
+bd show cad-dxf-agent-bnf
+bd ready --label cad-plan-26 --type task --limit 0
+bd list --status in_progress --limit 0
+bd memories cad-plan-26
+```
+
+The [coordination plan](CLAUDE.md#coordination-plan) covers seven proposed outcomes. Start with the planning documents and contracts. The first new capability to prove is optional, read-only IFC4 coordination. Dependency fixes, router evaluation and CI measurement can proceed independently. Check `bd ready` for work outside the program too. Use `bd show` and `bd dep list` on the selected ID before claiming it.
+
+The three 2D gaps already have dedicated epics. Reuse the xref (`cad-dxf-agent-6lb`), dimension (`cad-dxf-agent-loo`) and title-block revision (`cad-dxf-agent-502`) epics. Qualify the complete drawing set under `cad-dxf-agent-1kw.12`. A circular drawing reference must terminate with an explicit incomplete result. Two valid placements of one file must both count.
+
+## Verification by change
+
+Run `make lint format-check` from the repository root to check first-party Python, including the web backend, proxy and scripts. The vendored audit harness has its own integrity check, `bash scripts/audit-harness verify`. Choose the [checks for the affected workflow](CLAUDE.md#engineering-map). Use the relevant seeded scenarios below and record any skipped checks and why.
+
+For dimension dependencies, use the [coincident source control](tests/fixtures/revision/README.md#check-coincident-dimension-sources). Compare the workstation export with `cad-analyze dimensions` against the original file and selected handle. Check the locked neighbor, manual text, detached detail, aligned deletion, bad mapping and mismatched report. Verify that a move on shop.dxf blocks approval on style drift. On styled.dxf, scale 31 by 1.5 about the origin, approve and reopen the download in the independent workstation parser. Check 180 mm, FIELD, the two arrows and the locked 120 mm survey control. Run `python -m pytest tests/unit/test_dimension_regeneration.py --no-cov` for the rotated aligned dimension, inch and metric controls and rollback during a second render.
+
+For angular and circular dimensions, run `python -m pytest tests/unit/test_dimension_curves.py --no-cov` and the [inch and metric browser replay](tests/fixtures/revision/README.md#turn-a-line-and-resize-a-circle). Reopen each delivery and both history states. Verify the angle sector and arrows, R30, Ø60, FIELD, the unchanged survey and the stored radians. Include a revision with only a radius change and a circle whose association names another source.
+
+For dimension delivery, review the 120 to 180 mm change on the styled shop sheet in
+desktop and workstation. Deselect the circle on the angle fixture, review again
+and verify both saved history states. Reopen each DXF and replay the exported
+receipt with `cad-analyze dimensions SOURCE --issued EDITED --verify RECEIPT`.
+Compare `cad-revision dry-run MASTER REVISION --dimensions` with the approved
+copy in an independent CAD application. Check stale approvals, dropped responses,
+duplicate blocks, missing handles and the literal FIELD label.
 
 For drawing picks, upload an approved mirrored DXF, click the visible endpoint and check the old object-coordinate location misses. Check a tilted native arc against the rendered pixels, partial-ellipse bounds and a paper-space bulged path.
 
@@ -20,12 +55,53 @@ For manual registration, use `piping-scan.pdf` in `tests/fixtures/revision/footp
 
 When testing a saved manual registration, reopen the location in a new session on another comment. Verify the original PDF frame and native DXF hash, rejected mismatches, recalculated targets and independent approval of the new edit.
 
+For a referenced issue, use [the combined set](tests/fixtures/revision/README.md#issue-a-referenced-sheet). Scale line 84 by two and check dimension 8B, A-102 row 3, both copies of the nested rail and the locked survey. Replay both receipts from a fresh directory. Test a missing rail, a return link to the host and a changed child under the same filename. Require a fresh review after repair.
+
 ## Working on a module
+
+For IFC4 inventory, run `python -m pytest -k "ifc or bcf" --no-cov` with the
+installed BIM extra. Compare both plant fixtures in `tests/fixtures/ifc` with
+an independent viewer. Check two elements, the source hash and GlobalIds,
+the rotated Level 2 beam at (9, −2, 4.5) m and duct at (11, −3, 5) m.
+Verify missing support, duplicate identities and cyclic placement refusals.
+
+For IFC4 federation, follow the [plant alignment example](README.md#align-two-ifc4-models-and-screen-their-bounding-boxes).
+Compare the transformed mesh bounds with an independent geometry reader.
+Check the B1 and D1 candidate, a stale confirmation, missing Body geometry,
+touching faces and the raised duct. Keep solid decisions separate.
+
+For [BCF deliveries](README.md#share-ifc4-clashes-with-a-bcf-viewer), export
+the bundled beam and duct in both orders. Compare the topic GUID, replay
+with `--verify-bcf`, and change a viewpoint to check refusal. Open the two
+originals in an independent viewer, check the selected GlobalIds and confirm
+the camera aims at the measured witnesses in the reviewed frame.
+
+For [IFC4 solid checks](README.md#check-ifc4-solids-and-required-clearance),
+install the BIM solids extra. Check 0.016 m³ overlap on the bundled pair,
+0.2 m separation after raising the duct and 0.05 m through the sleeve in
+`tests/fixtures/ifc/sleeved-beam.ifc`. Compare the independent geometry,
+reverse the model order and check both pair identity and missing coverage.
 
 Record the design, dependencies and acceptance checks in Beads before changing a module.
 Implement on a feature branch. Explain the user-visible change, rationale and verification
 in the commit and PR. Run repo-sweep after each module, record its findings in Beads, and
 verify the pushed branch. Use [the Claude guide](CLAUDE.md) for architecture and test commands and [the Gemini guide](GEMINI.md) for review priorities.
+
+For [external DXF references](README.md#check-external-dxf-references), run `python -m pytest -k "xref or dimension or revision" --no-cov` and the seeded `web/frontend/e2e/xrefs.spec.js` against the workstation. Replay the circular, remapped, repaired and unloaded browser downloads with the installed CLI from another directory. Verify both steel placements, the separate locked survey, the excluded nested overlay and the exact return edges. A partial report must stay incomplete on replay.
+
+For [portable drawing sets](README.md#save-and-reissue-a-drawing-set), verify the directory and ZIP with `cad-analyze xrefs`. Run `tests/unit/test_xref_delivery.py`, `tests/web/test_xref_delivery.py` and the seeded xrefs browser spec. Restart the API, relocate the library and open an original and a saved edit. Compare host 3E and every unchanged sidecar, confirm the survey lock, reject missing or changed members, stale previews and unrelated files, and reopen a legacy DXF.
+
+For linked path measurements, compare repaired.zip with extended.zip in Documents and the installed CLI. Check the two changed paths, +6 mm total, unchanged host and survey hashes, and preserved lock. Switch to circular.zip and verify a withheld model delta and an unaffected paper layout. [Linked geometry checks](tests/fixtures/revision/README.md#compare-linked-paths)
+
+For client approval, run `python -m pytest tests/gui/test_revision_table.py tests/web/test_revision_table.py tests/unit/test_revision_issue_packet.py` with PySide6 and `QT_QPA_PLATFORM=offscreen`. Check clean process exit. Run `TARGET=workstation npx playwright test revision-tables.spec.js` in the frontend. Compare both ZIPs from each client with `cad-analyze issue-revision source.dxf --verify issue` after extraction and `node web/frontend/e2e/verify-issued-row.js DIRECTORY/issue DIRECTORY/source.dxf` from the checkout. Check the partial run ID, applied line, failed reference, unchanged open drawing and the previous download after a failed retry.
+
+For revision tables, use [the two-sheet fixture](README.md#preview-a-title-block-revision). Save a template on A-101 and load it on A-102. Check rows 2 and 3, duplicate B, locked cells, manual Grid handles and the native table and xref refusals. Replay both workstation previews with the installed CLI. Check changed input and altered results, then compare both original and working DXF bytes.
+
+For [approved title-block rows](README.md#issue-an-approved-title-block-row), issue the A-101 and A-102 previews separately with the installed CLI. Reopen each directory with `issue-revision --verify` and run `node web/frontend/e2e/verify-issued-row.js DIRECTORY` from the checkout. Compare histories, repeated delivery hashes, linked dimensions and the four changed value lines. Verify refusal of a modified receipt and an incomplete write. Issue the Grid preview from the browser with the installed CLI. Check TEXT handles 80, 81 and 83 and MTEXT 82 in both DXF readers. Verify unchanged history 7C–7F and both ISSUE_BOX instances. Reject a missing rule, duplicate cell, split MTEXT and a protected header.
+
+Use `bd dep add WAITING_ID PREREQUISITE_ID` for a real gate. For a review that feeds findings back to an earlier step, use `bd dep relate FIRST_ID SECOND_ID` and describe the replay condition on both records. Record a concrete defect with `discovered-from`. Check `bd dep cycles` and the ready queue after wiring dependencies. Keep one native parent per task.
+
+Keep sanitized commands, fixture IDs, expected and observed results, failures, fixes and retests on the Bead. Store raw logs, traces, screenshots, customer files and mail receipts in private storage. Reopen exported artifacts independently before claiming a workflow works. A passing classifier test alone cannot verify an edit.
 
 For revision benchmark changes, run the scorer on seeded DXF and PDF observations. Compare two runs in different pair orders, then introduce a wrong unit and a missing observation. Verify the correct-job timing count and both individual error reports. [Benchmark comparison](tests/fixtures/revision/README.md#compare-two-workflows-on-the-same-drawing-pairs)
 
@@ -84,6 +160,8 @@ For PDF label editing, exercise the local OCR suggestion on the original page, c
 
 For reviewed PDF labels, match S-101 from page 1 of the slab to page 2 of the addendum. Check the title change, reject a label from the other revision, and reopen the downloaded report with the CLI.
 
+For shared review operations, run `python -m pytest tests/unit/test_review_operations.py tests/web/test_review_worker.py` with the web and conversion dependencies installed. Exercise a changed original, an invalid calibration on a second page, explicit pair clearing, and redline approval after replay. Check that a crashed or timed-out worker produces HTTP 503 without a download. [Review boundaries](CLAUDE.md#shared-drawing-review)
+
 For sheet-review changes, verify an exported report against both originals with `match-sheets --resume`. Reopen the same report in the workstation, test a wrong revision, undo a restored pair and compare the download with the CLI output.
 
 For invalid room boundaries, test zero and nonzero signed-area crossings, confirm the source handle in the exported review, and replay a version 10 schedule.
@@ -106,6 +184,8 @@ For historical DXF reviews, load the table_names issued and revised fixtures int
 
 For browser review changes, record a correction, download the review JSON, open it on a freshly measured pair and reconcile the corrected CSV against the original measured delta.
 
+For packet manifests, reissue the archived version 13 review and slab comparison with `--with-manifest`. Reopen both in the workstation and run the installed CLI with `--require-manifest`. Compare the CSV after repacking and reject a changed marked sheet, duplicate entry, removed manifest and rehashed wrong original. [Packet checks](README.md#check-every-file-in-a-quantity-packet)
+
 For a quantity handoff, run the installed CLI on the unopened ZIP from a fresh directory. Compare its exported CSV with the delivery, check that modifying the spreadsheet prevents output, and reconcile reviewed rows with the indexed PDF.
 
 For quantity PDF exports, check the page references in the change index against both source pages. Include an unchanged row with a decision, a pending change and a schedule with no changes. Verify both source hashes in the exported document.
@@ -113,6 +193,16 @@ For quantity PDF exports, check the page references in the change index against 
 For symbol takeoff changes, compare the drawing summary, browser estimate and signed schedule
 on a DXF block array. Check one handle for the whole array, then select an area that
 contains only the far column. Verify both quantities against native insertion positions.
+
+## After-action reports and public milestones
+
+At planning, epic or phase close, or after an incident, write an after-action report (AAR). Record what changed for the operator, evidence at the tested revision, failures and remediation, remaining limitations and rollback. Use the next available global document number across `000-docs/` and `000-docs/000-aars/`. File new reports as `000-docs/000-aars/NNN-AA-AACR-short-name.md`, update both sections of the [index](000-docs/000-INDEX.md), and link the PR and Bead. Preserve historical filenames. Mark a submitted report as awaiting review until the actual outcome is recorded.
+
+Use the [CAD report template](000-docs/000-AA-TMPL-after-action-report.md). Run `python scripts/check_docs_index.py` before choosing a number and after adding the report. Check open PRs for competing numbers.
+
+For each submitted AAR or newsworthy CAD result, use the operator service to email the configured Grok Bot one public evidence link and a request for an X draft. The private operator service checks public report submissions, releases and qualifying merges. Follow the [handoff commands](CLAUDE.md#milestone-handoff) after submission and flag other significant results there. Examples include an independently reproduced geometry fix, a measured benchmark improvement or a failed experiment that changed our design. Skip routine maintenance.
+
+Keep the recipient, credentials and delivery records outside Git and shared Beads. Never forward raw reports, private drawings, customer identifiers or internal logs. Request a draft only. Publication on X requires a separate decision. If the operator service is unavailable, record the public event and pending handoff on the Bead. Do not send a second copy from another account.
 
 ## Running the tool
 
@@ -124,7 +214,7 @@ SQLite library when `CAD_LOCAL_LIBRARY_DIR` is set. Both local browser setups wo
 
 For model-backed edit proposals, configure the desktop or API server with the [chat endpoint settings](README.md#plan-edits-with-a-local-model). Review the proposed operations against the drawing before applying. For viewer selections, check the proposed handles and reopen the downloaded DXF to verify that only the approved geometry changed. After a browser edit, verify the next preview and download against the active revision. For a dropped Apply response, retry with the same plan ID and verify the returned apply ID, downloaded SHA-256 and single undo step. Use Undo and Redo to check the restored geometry.
 
-For the optional Gemini HTTP proxy, install `proxy/requirements.txt` into a separate environment and run `python -m unittest discover -s proxy -p test_contract.py`. This exercises the running proxy and a loopback Vertex fixture, including nested CAD tool messages, authorization, rate limiting and recovery after a failed upstream call.
+For the optional Gemini HTTP proxy contract tests, install `proxy/requirements-test.txt` into a separate environment and run `python -m unittest discover -s proxy -p test_contract.py`. This exercises the running proxy and a loopback Vertex fixture, including nested CAD tool messages, authorization, rate limiting and recovery after a failed upstream call.
 
 For Compose model configuration, verify the API receives the operator’s settings, the browser receives none of them, and an approved model-backed label edit reopens in the downloaded DXF.
 
@@ -299,6 +389,7 @@ For packaging changes, build the wheel from its source archive and run `python s
 3. Open or update the pull request. Explain the user-visible change, rationale, reproducible checks and any remaining limitations.
 4. Close completed issues. Run `bd dolt commit -m "Describe the completed work"` for pending changes, then `bd dolt pull` and `bd dolt push` from the configured tracker.
 5. Fetch and verify the remote branch contains the intended commit, check the PR status, and report any remaining work. Preserve other contributors' worktrees, branches and stashes.
+6. For a [submitted AAR or public milestone](#after-action-reports-and-public-milestones), check handoff status. Record the public URL and outcome on the Bead. Keep the private receipt with the operator.
 
 For linked worktrees, use the configured tracker in the primary checkout. [Beads setup](.beads/README.md)
 
