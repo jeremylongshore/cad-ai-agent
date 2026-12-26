@@ -13,7 +13,7 @@ from ..models.coordination import Artifact
 
 MANIFEST = "manifest.json"
 MAX_MANIFEST = 64 * 1024
-PacketKind = Literal["dxf-review", "pdf-change"]
+PacketKind = Literal["dxf-review", "pdf-change", "estimate"]
 
 
 class Member(NamedTuple):
@@ -36,6 +36,16 @@ def _inventory(kind: PacketKind, names: list[str]) -> dict[str, Member]:
         items["quantities.csv"] = Member("spreadsheet", "text/csv", sources)
         items["quantities.html"] = Member("table", "text/html", sources)
         items["changes.pdf"] = Member("highlights", "application/pdf", sources)
+    elif kind == "estimate":
+        items["before.dxf"] = Member("before", "image/vnd.dxf")
+        items["after.dxf"] = Member("after", "image/vnd.dxf")
+        sources = ("before.dxf", "after.dxf")
+        items["estimate.json"] = Member("estimate", "application/json", sources)
+        ooxml = "application/vnd.openxmlformats-officedocument."
+        evidence = ("estimate.json", *sources)
+        items["estimate.xlsx"] = Member("workbook", ooxml + "spreadsheetml.sheet", evidence)
+        items["memo.docx"] = Member("memo", ooxml + "wordprocessingml.document", evidence)
+        items["changes.pdf"] = Member("highlights", "application/pdf", evidence)
     elif kind == "pdf-change":
         inputs = []
         for side in ("before", "after"):

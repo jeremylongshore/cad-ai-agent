@@ -119,6 +119,12 @@ Run `python -m pytest -k "takeoff or price or workbook or rfi" --no-cov`.
 Use [the fictional office prices](tests/fixtures/revision/pricing/office-book.json)
 for tests. Keep real quotes out of the repository.
 
+For [estimate handoffs](README.md#send-an-estimate-for-review), `cli/estimate_packet.py`
+replays selected quotes from the pinned ZIP. The independent check needs the original
+book and map. Keep Office dependencies optional and document bytes reproducible.
+Use `tests/unit/test_estimate_workbook.py` and a second reader to check cached amounts,
+page links, editable questions and withheld totals. Keep renderer versions fixed on reissue.
+
 ## Quantity ZIP integrity
 
 `core/packet_manifest.py` defines the v1 inventory. `cli/packet.py` checks the archive before replay and publishes with an exclusive link. Keep the browser PDF reader in `web/frontend/src/lib/pdfChangePacket.js` aligned with the canonical UTF-8 JSON, sorted keys and members, compact separators and one final LF. DXF receipts use the Python reader. Check `python -m pytest tests/unit/test_packet_manifest.py tests/unit/test_pdf_quantity_change.py -k manifest` and the seeded DXF recipient and PDF slab Playwright journeys. [Handoff commands](README.md#check-every-file-in-a-quantity-packet)

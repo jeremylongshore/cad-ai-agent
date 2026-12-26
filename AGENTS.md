@@ -57,6 +57,12 @@ When testing a saved manual registration, reopen the location in a new session o
 
 For a referenced issue, use [the combined set](tests/fixtures/revision/README.md#issue-a-referenced-sheet). Scale line 84 by two and check dimension 8B, A-102 row 3, both copies of the nested rail and the locked survey. Replay both receipts from a fresh directory. Test a missing rail, a return link to the host and a changed child under the same filename. Require a fresh review after repair.
 
+For [estimate handoffs](README.md#send-an-estimate-for-review), run the fictional office
+pair through the installed CLI. Recalculate the workbook without caches in a second reader,
+render a long RFI draft to PDF and verify the ZIP from another directory. Check the
+partition handles and corrected quantities. Reject a changed rate, edited workbook and
+wrong receipt before reissue. Keep the full book private.
+
 ## Working on a module
 
 For [IFC coordination](README.md#review-ifc4-models-in-the-workstation), run

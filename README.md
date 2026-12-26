@@ -1426,6 +1426,52 @@ before and USD 1,640.04 after, a USD 360.04 increase. Change the date to
 2027-01-01 and use a new output path. The partition rate has expired, so
 only the USD 40.00 change in the priced subtotal remains.
 
+### Send an estimate for review
+
+Install the spreadsheet and memo writers with `python -m pip install '.[office]'`.
+For a ZIP with source highlights, use the [patched image dependency](#install-the-patched-image-dependency)
+and the drawing extra. From the checkout, continue the fictional office example above.
+
+```bash
+python -m pip install -r web/backend/requirements-pillow.txt '.[office,draw]'
+cad-analyze price-takeoff office-review.json --before "$office/issued.dxf" --after "$office/addendum.dxf" \
+  --mapping "$rates/office-map.json" --book "$rates/office-book.json" --as-of 2026-06-30 \
+  --verify office-estimate.json --packet bid.zip
+```
+
+For a single file, replace `--packet bid.zip` with `--workbook costs.xlsx` or
+`--memo questions.docx`. Choose new output paths. Keep the canonical JSON for
+quantities outside spreadsheet precision. The ZIP includes both original DXFs,
+the reviewed estimate with its history and selected quotes, the two Office files,
+a PDF, a guide and a manifest. Check permission to share these files and notes.
+The full price book stays with the sender.
+
+Send the printed ZIP SHA-256 through a separate trusted channel. As the recipient,
+replace `DIGEST` below with that value. Keep the unopened original.
+
+```bash
+cad-analyze review-estimate bid.zip --sha256 DIGEST
+cad-analyze review-estimate bid.zip --sha256 DIGEST --book book.json --mapping map.json --reissue checked.zip
+```
+
+The first command checks every member against the pinned delivery, remeasures
+the drawings and recomputes the amounts from the included quotes. Only the
+original book and map can independently confirm quote selection and unavailable
+rates. Supply both for that check. A digest from the same untrusted source as
+the ZIP cannot establish who sent it.
+
+`--reissue` also regenerates the workbook, memo and PDF and requires matching
+bytes before copying the original. Use the sender's software and renderer
+versions. A difference in fonts or renderer versions can prevent reissue.
+Each uncompressed member is limited to 256 MiB.
+
+To audit the partition, open **Lines** in `estimate.xlsx`. Follow the source
+link for PARTITIONS to the full row ID, handle 43 and pages 6–7 of
+`changes.pdf`. Follow the quote and cost links to reconcile 6.096 m at USD
+52.50/m to USD 320.04 before allowances. Check **Exclusions** for gaps.
+Record responses in a copy of `memo.docx`. A reviewer must still update the
+source review and reprice it for the answer to change the estimate.
+
 ### Run All Quality Checks
 
 ```bash
