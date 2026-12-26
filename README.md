@@ -1514,6 +1514,41 @@ authentication. Use HTTPS for remote servers. `CAD_LLM_MAX_OUTPUT_TOKENS` limits
 
 The workstation shows provider-reported input and output tokens beneath each Chat Completions edit proposal. Counts include retries and validation corrections for that edit. If only some requests report a count, the display gives their subtotal and coverage. An unreported count stays unknown. The structured API returns these values in `audit.token_usage`, and the legacy plan endpoint returns `token_usage`. Local deterministic edits do not call the model. The output-token budget still uses its reservation when a provider omits usage.
 
+To limit **one Chat Completions edit** in USD, configure the following settings
+on the desktop or API. Compose forwards them to the API only. The example rates
+are hypothetical. Use upper bounds for your endpoint and model.
+
+```dotenv
+CAD_LLM_JOB_MAX_USD=0.05
+CAD_LLM_ENDPOINT_MAX_INPUT_TOKENS=8000
+CAD_LLM_INPUT_USD_PER_MILLION=2
+CAD_LLM_OUTPUT_USD_PER_MILLION=10
+```
+
+The endpoint must enforce the maximum billable input on every request, including
+history, schema and corrections. It must honor `max_tokens` and report honest
+counts. This adapter has no portable way to enforce the server's input limit.
+Use this control only when the two rates cover all billable tokens and there
+are no other fees. It applies per edit across retries, with a separate allowance
+for each simultaneous edit. Other providers, separate edits and account-wide
+spending are outside its scope.
+
+At these rates, reserving 8,000 input tokens costs $0.016. The first request can
+ask for up to 3,400 output tokens, subject to both token limits. Only valid
+reported counts release the corresponding unused allowance. Unknown usage
+keeps its full reservation. A count above a configured ceiling stops the edit
+and requires checking the provider's billing. A breach can already have incurred
+cost. No further request runs when the remaining allowance cannot cover the
+input ceiling and one output token.
+
+Use plain decimal USD amounts with up to six fractional digits and positive
+rates. Set only `CAD_LLM_JOB_MAX_USD=0` to disable paid completions. Explicit
+handle edits remain available. Leave all four settings unset to disable monetary
+accounting. Incomplete or malformed settings stop startup. Chat receipts show
+the upper bound and limit in USD as decimal strings in `cost_upper_bound_usd`
+and `cost_limit_usd` alongside reported tokens. Reconcile actual charges with
+the provider.
+
 `CAD_PLANNER_TIMEOUT` gives the whole model planning job one time budget in seconds (default 60). Waiting for a provider slot, loading the configured provider, retry delays, and validation corrections all use that budget. An explicit handle-based command such as `move A1 by (10, 5)` uses the local planner when the drawing contains that handle, even if the configured model plugin is unavailable. If planning times out, your existing drawing stays available and you can submit another request. If the model plugin exits during an edit, the browser reports a provider error (HTTP 502). You can retry in the same session or move a known handle directly. On CPU-only machines,
 a cold model may need a longer timeout. The browser waits for the API to finish planning. If you run a reverse proxy in front of the API, allow enough time for planning in its upstream read timeout. The desktop reports why an endpoint call failed.
 [Ollama API compatibility](https://docs.ollama.com/api/openai-compatibility)

@@ -235,6 +235,8 @@ def test_correction_uses_remaining_completion_tokens(
     )
     assert result.operations == []
     assert result.planner_trace.token_usage.model_dump() == {
+        "cost_limit_usd": None,
+        "cost_upper_bound_usd": None,
         "requests": 2,
         "input_tokens": 81,
         "input_reports": 1,
@@ -322,6 +324,8 @@ def test_usage_recovers_after_unusable_reply_and_resets_between_edits(post, monk
     first = run_planner("Review this office", {}, get_provider())
     second = run_planner("Review this office", {}, get_provider())
     assert first.planner_trace.token_usage.model_dump() == {
+        "cost_limit_usd": None,
+        "cost_upper_bound_usd": None,
         "requests": 2,
         "input_tokens": 46,
         "input_reports": 2,
@@ -329,6 +333,8 @@ def test_usage_recovers_after_unusable_reply_and_resets_between_edits(post, monk
         "output_reports": 1,
     }
     assert second.planner_trace.token_usage.model_dump() == {
+        "cost_limit_usd": None,
+        "cost_upper_bound_usd": None,
         "requests": 1,
         "input_tokens": None,
         "input_reports": 0,
@@ -421,3 +427,166 @@ def test_other_rename_requests_use_the_regular_planner(post, prompt):
     post.return_value = _completion([])
     run_planner(prompt, {})
     post.assert_called_once()
+
+
+@pytest.fixture
+def priced(monkeypatch, post):
+    from cad_dxf_agent.settings import CostPolicy
+
+    # Reserve $0.000100 for 100 input tokens, then $0.000002 per output token.
+    monkeypatch.setenv("CAD_LLM_JOB_MAX_USD", "0.000301")
+    monkeypatch.setenv("CAD_LLM_ENDPOINT_MAX_INPUT_TOKENS", "100")
+    monkeypatch.setenv("CAD_LLM_INPUT_USD_PER_MILLION", "1")
+    monkeypatch.setenv("CAD_LLM_OUTPUT_USD_PER_MILLION", "2")
+    monkeypatch.setattr(settings, "llm_cost_policy", CostPolicy.from_env())
+    monkeypatch.setattr(settings, "planner_retry_delay", 0)
+    monkeypatch.setattr(settings, "llm_max_output_tokens", 50)
+    return post
+
+
+@pytest.mark.parametrize(
+    ("counts", "next_request", "upper"),
+    [
+        ({"prompt_tokens": 81, "completion_tokens": 37}, 23, "0.000155"),
+        ({"prompt_tokens": 81}, 10, "0.000181"),
+        ({"prompt_tokens": True, "completion_tokens": 37}, 13, "0.000174"),
+        ({"prompt_tokens": 0, "completion_tokens": 0}, 50, "0"),
+    ],
+)
+def test_cost_released_only_for_known_usage(priced, counts, next_request, upper):
+    priced.side_effect = [
+        _completion([{"op_type": "unknown"}], counts),
+        _completion([], {"prompt_tokens": 0, "completion_tokens": 0}),
+        _completion([]),
+    ]
+    provider = get_provider()
+    first = run_planner("Redesign the office entrance", {}, provider=provider)
+    second = run_planner("Redesign the office entrance", {}, provider=provider)
+    assert [call.kwargs["json"]["max_tokens"] for call in priced.call_args_list] == [
+        50,
+        next_request,
+        50,
+    ]
+    assert first.planner_trace.token_usage.cost_upper_bound_usd == upper
+    assert first.planner_trace.token_usage.cost_limit_usd == "0.000301"
+    assert second.planner_trace.token_usage.cost_upper_bound_usd == "0.0002"
+
+
+@pytest.mark.parametrize("failure", ["transport", "bad-reply", "no-counters"])
+def test_unreported_cost_prevents_unaffordable_retry(priced, failure):
+    from cad_dxf_agent.llm.errors import PlannerCostBudgetError
+
+    priced.side_effect = [
+        {
+            "transport": httpx.ConnectError("private provider"),
+            "bad-reply": httpx.Response(200, text="not json"),
+            "no-counters": _completion([{"op_type": "unknown"}]),
+        }[failure]
+    ]
+    with pytest.raises(PlannerCostBudgetError):
+        run_planner("Redesign the office entrance", {})
+    assert priced.call_count == 1
+
+
+@pytest.mark.parametrize("counts", [{"prompt_tokens": 101}, {"completion_tokens": 51}])
+def test_contract_breach_is_terminal(priced, counts):
+    from cad_dxf_agent.llm.errors import PlannerUsageError
+
+    priced.return_value = _completion([], counts)
+    with pytest.raises(PlannerUsageError):
+        run_planner("Redesign the office entrance", {})
+    assert priced.call_count == 1
+
+
+def test_cost_correction_obeys_both_limits(priced, sample_context, rule_config, monkeypatch):
+    monkeypatch.setattr(settings, "llm_job_output_tokens", 70)
+    priced.side_effect = [
+        _completion(
+            [{"op_type": "delete_entity", "target_handle": "NOT_IN_DRAWING"}],
+            {"prompt_tokens": 81, "completion_tokens": 37},
+        ),
+        _completion([]),
+    ]
+    result = run_planner(
+        "Redesign the office entrance", {}, context=sample_context, rule_config=rule_config
+    )
+    assert priced.call_args.kwargs["json"]["max_tokens"] == 23
+    assert result.planner_trace.token_usage.cost_upper_bound_usd == "0.000301"
+
+
+def test_cost_concurrent_jobs_have_separate_reservations(priced):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    barrier = Barrier(2)
+
+    def reply(*args, **kwargs):
+        barrier.wait(timeout=4)
+        return _completion([])
+
+    priced.side_effect = reply
+    provider = get_provider()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [
+            pool.submit(run_planner, "Redesign the office entrance", {}, provider) for _ in range(2)
+        ]
+        for job in jobs:
+            assert job.result().planner_trace.token_usage.cost_upper_bound_usd == "0.0002"
+    assert priced.call_count == 2
+
+
+def test_exact_cost_in_subcent_units(priced, monkeypatch):
+    from cad_dxf_agent.settings import CostPolicy
+
+    monkeypatch.setenv("CAD_LLM_JOB_MAX_USD", "0.000001")
+    monkeypatch.setenv("CAD_LLM_INPUT_USD_PER_MILLION", "0.000001")
+    monkeypatch.setenv("CAD_LLM_OUTPUT_USD_PER_MILLION", "0.333301")
+    monkeypatch.setattr(settings, "llm_cost_policy", CostPolicy.from_env())
+    priced.return_value = _completion([])
+    result = run_planner("Redesign the office entrance", {})
+    assert priced.call_args.kwargs["json"]["max_tokens"] == 2
+    assert result.planner_trace.token_usage.cost_upper_bound_usd == "0.000000666702"
+
+
+@pytest.mark.parametrize("invalid", ["", "-1", "nan", "1e-6", "0.0000001", "1,000", "Inf"])
+def test_invalid_budget_cannot_disable_enforcement(priced, monkeypatch, invalid):
+    from cad_dxf_agent.settings import CostPolicy
+
+    monkeypatch.setenv("CAD_LLM_JOB_MAX_USD", invalid)
+    with pytest.raises(ValueError, match="CAD_LLM_JOB_MAX_USD"):
+        CostPolicy.from_env()
+
+
+def test_missing_ceiling_or_zero_rate_rejected(priced, monkeypatch):
+    from cad_dxf_agent.settings import CostPolicy
+
+    monkeypatch.setenv("CAD_LLM_OUTPUT_USD_PER_MILLION", "0")
+    with pytest.raises(ValueError, match="positive"):
+        CostPolicy.from_env()
+    monkeypatch.delenv("CAD_LLM_ENDPOINT_MAX_INPUT_TOKENS")
+    with pytest.raises(ValueError, match="CAD_LLM_ENDPOINT_MAX_INPUT_TOKENS"):
+        CostPolicy.from_env()
+
+
+def test_zero_cost_keeps_explicit_moves_offline(post, sample_dxf, monkeypatch):
+    from cad_dxf_agent.settings import CostPolicy
+
+    monkeypatch.setenv("CAD_LLM_JOB_MAX_USD", "0")
+    monkeypatch.setattr(settings, "llm_cost_policy", CostPolicy.from_env())
+    drawing = build_planner_context(load_dxf(sample_dxf))
+    handle = drawing["entities"][0]["handle"]
+    plan = run_planner(f"move {handle} by (10, 5)", drawing)
+    assert plan.planner_trace.deterministic
+    assert plan.operations[0].target_handle == handle
+    post.assert_not_called()
+
+
+def test_truncated_last_request_reports_the_cost_limit(priced, monkeypatch):
+    from cad_dxf_agent.llm.errors import PlannerCostBudgetError
+
+    monkeypatch.setattr(settings, "planner_max_retries", 1)
+    choice = {"finish_reason": "length", "message": {"content": "{"}}
+    priced.return_value = httpx.Response(200, json={"choices": [choice]})
+    with pytest.raises(PlannerCostBudgetError):
+        run_planner("Redesign the office entrance", {})
+    assert priced.call_count == 1

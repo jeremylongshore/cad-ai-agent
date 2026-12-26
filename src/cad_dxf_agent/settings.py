@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import os
+import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -11,6 +13,46 @@ from dotenv import load_dotenv
 load_dotenv()
 
 logger = logging.getLogger(__name__)
+
+
+# Prices in microdollars per million tokens equal picodollars per token.
+_MILLION = 1_000_000
+
+
+def _micros(key: str, value: str) -> int:
+    if not re.fullmatch(r"[0-9]{1,12}(?:\.[0-9]{1,6})?", value):
+        raise ValueError(f"{key} requires a nonnegative USD amount with up to six decimals.")
+    whole, _, fraction = value.partition(".")
+    return int(whole) * _MILLION + int(fraction.ljust(6, "0"))
+
+
+@dataclass(frozen=True)
+class CostPolicy:
+    limit: int
+    input_ceiling: int
+    input_rate: int
+    output_rate: int
+
+    @classmethod
+    def from_env(cls) -> CostPolicy | None:
+        keys = (
+            "CAD_LLM_JOB_MAX_USD",
+            "CAD_LLM_ENDPOINT_MAX_INPUT_TOKENS",
+            "CAD_LLM_INPUT_USD_PER_MILLION",
+            "CAD_LLM_OUTPUT_USD_PER_MILLION",
+        )
+        limit, ceiling, incoming, outgoing = (os.getenv(key) for key in keys)
+        if all(value is None for value in (limit, ceiling, incoming, outgoing)):
+            return None
+        cap = _micros(keys[0], limit or "") * _MILLION
+        if cap == 0 and all(v is None for v in (ceiling, incoming, outgoing)):
+            return cls(0, 0, 0, 0)
+        if ceiling is None or not re.fullmatch(r"[1-9][0-9]{0,11}", ceiling):
+            raise ValueError(f"{keys[1]} requires a positive endpoint-enforced token limit.")
+        rates = _micros(keys[2], incoming or ""), _micros(keys[3], outgoing or "")
+        if not all(rates):
+            raise ValueError("Chat input and output prices must be positive.")
+        return cls(cap, int(ceiling), *rates)
 
 
 class Settings:
@@ -68,6 +110,7 @@ class Settings:
         self.llm_top_k: int | None = int(v) if (v := os.getenv("CAD_LLM_TOP_K")) else None
         self.llm_max_output_tokens: int = int(os.getenv("CAD_LLM_MAX_OUTPUT_TOKENS", "4096"))
 
+        self.llm_cost_policy = CostPolicy.from_env()
         limit = os.getenv("CAD_LLM_JOB_OUTPUT_TOKENS")
         self.llm_job_output_tokens: int | None = int(limit) if limit else None
         if self.llm_job_output_tokens is not None and self.llm_job_output_tokens < 0:

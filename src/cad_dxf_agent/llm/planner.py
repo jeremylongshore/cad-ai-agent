@@ -18,10 +18,13 @@ from ..models.trace_schema import PlannerTokenUsage, PlannerTrace
 from ..otel import get_tracer
 from ..settings import settings
 from .chat_provider import ChatCompletionsProvider, job_token_usage, remaining_job_tokens
+from .cost import EditBudget, job_cost
 from .errors import (
+    PlannerCostBudgetError,
     PlannerOutputBudgetError,
     PlannerRetryExhaustedError,
     PlannerTimeoutError,
+    PlannerUsageError,
     PlannerWorkerStoppedError,
 )
 from .mock_provider import MockProvider
@@ -280,6 +283,12 @@ def run_planner(
             active_provider = provider
             if active_provider is None:
                 active_provider = get_provider(image_path=image_path, request_class=request_class)
+            policy = settings.llm_cost_policy
+            job_cost.set(
+                EditBudget(policy)
+                if policy and isinstance(active_provider, ChatCompletionsProvider)
+                else None
+            )
             job_token_usage.set(
                 PlannerTokenUsage()
                 if isinstance(active_provider, ChatCompletionsProvider)
@@ -354,7 +363,12 @@ def run_planner(
                             )
                     span.set_attribute("cad.ops.count", changeset.op_count)
                     return changeset
-                except (PlannerTimeoutError, PlannerOutputBudgetError):
+                except (
+                    PlannerTimeoutError,
+                    PlannerOutputBudgetError,
+                    PlannerCostBudgetError,
+                    PlannerUsageError,
+                ):
                     raise
                 except Exception as exc:
                     _remaining_seconds(deadline, timeout)
@@ -363,6 +377,8 @@ def run_planner(
                     if attempt < max_retries:
                         if remaining_job_tokens.get() == 0:
                             raise PlannerOutputBudgetError() from exc
+                        if budget := job_cost.get():
+                            budget.affordable_output()
                         delay = retry_delay * (2 ** (attempt - 1))
                         logger.info("Retrying in %.1fs...", delay)
                         time.sleep(min(delay, _remaining_seconds(deadline, timeout)))

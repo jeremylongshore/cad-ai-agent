@@ -305,6 +305,9 @@ export default function ChatPanel({
                     {msg.tokenUsage.requests} model {msg.tokenUsage.requests === 1 ? 'request' : 'requests'}
                     {' · '}{formatTokenCount(msg.tokenUsage.input_tokens, msg.tokenUsage.input_reports, msg.tokenUsage.requests, 'input')}
                     {' · '}{formatTokenCount(msg.tokenUsage.output_tokens, msg.tokenUsage.output_reports, msg.tokenUsage.requests, 'output')}
+                    {msg.tokenUsage.cost_upper_bound_usd != null && (
+                      <> · At most ${msg.tokenUsage.cost_upper_bound_usd} of ${msg.tokenUsage.cost_limit_usd} USD</>
+                    )}
                   </div>
                 )}
                 {/* Actions row for AI/error messages */}

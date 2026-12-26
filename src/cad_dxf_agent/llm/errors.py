@@ -35,3 +35,22 @@ class PlannerRetryExhaustedError(Exception):
         if last_error:
             msg += f": {last_error}"
         super().__init__(msg)
+
+
+class PlannerCostBudgetError(Exception):
+    """Insufficient allowance for the endpoint's input ceiling and one output token."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The edit reached its model cost limit. Use an explicit handle edit or "
+            "ask the operator to review CAD_LLM_JOB_MAX_USD."
+        )
+
+
+class PlannerUsageError(Exception):
+    """Usage exceeded the endpoint contract. Further requests would be unsafe."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "The model exceeded its configured token ceiling. Check endpoint limits and billing."
+        )
