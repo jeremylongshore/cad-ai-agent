@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "measurement_sha256": "d3d235ccb3877943d49bee723cb2f80e09d33159e701ab5ef27cfd655db71ae0",
+  "level": "Ground",
+  "rules": [
+    {
+      "rule_id": "SLAB-NET",
+      "version": "1",
+      "basis": "project",
+      "project_spec": "Fictional slab example",
+      "section": "A.2",
+      "review_status": "reviewed",
+      "reviewer": "Example reviewer",
+      "applicable_levels": ["Ground"],
+      "operation": "pdf.net_area",
+      "unit": "ft2",
+      "formula": "minimum",
+      "threshold": 1120,
+      "tolerance": 0
+    }
+  ]
+}

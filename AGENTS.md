@@ -146,6 +146,8 @@ counts separate from generated test results.
 
 For revision benchmark changes, run the scorer on seeded DXF and PDF observations. Compare two runs in different pair orders, then introduce a wrong unit and a missing observation. Verify the correct-job timing count and both individual error reports. [Benchmark comparison](tests/fixtures/revision/README.md#compare-two-workflows-on-the-same-drawing-pairs)
 
+For [project rules](README.md#check-a-measured-quantity-against-project-rules), run `python -m pytest tests/unit/test_engineering_rules.py --no-cov`. Recheck the 1,120 ft² slab with the installed CLI. Verify the threshold, an excluded floor and a missing reviewer. Change the rule version or saved finding and confirm replay fails.
+
 For compliance profile changes, run the same labeled rooms, corridor and door in feet, inches and millimeters through CLI and HTTP. Check a paper-only detail, unknown units, a PDF-derived drawing and an opening on another floor.
 
 For corridor screening, rotate a narrow corridor drawn as a closed polyline and as separate LINE walls. Check the same width, length and source handles in both reports. Include a subdivided threshold-width corridor, a bent outline and a wall gap that closes only after snapping.

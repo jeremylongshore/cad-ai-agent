@@ -2,6 +2,9 @@
 * text=auto
 *.sh text eol=lf
 
+# This trace is pinned by SHA-256 in project-rules.json.
+tests/fixtures/pdf_review/issued-area.json text eol=lf
+
 # Python
 *.py text diff=python
 *.pyx text diff=python
