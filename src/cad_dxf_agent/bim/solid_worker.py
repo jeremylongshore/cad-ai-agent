@@ -81,11 +81,18 @@ def read_body(element, settings, transform):
         body = geom.create_shape(settings, element)
     finally:
         diagnostics = ifcopenshell.get_log().lower()
-    if body is None or body.guid != element.GlobalId or body.id != element.id():
+    if (
+        not isinstance(body, ifcopenshell_wrapper.serialized_element)
+        or body.guid != element.GlobalId
+        or body.id != element.id()
+    ):
         raise ValueError("Missing or mismatched Body")
     if "[error]" in diagnostics or "failed" in diagnostics:
         raise ValueError("Incomplete Body construction")
-    data = body.geometry.brep_data.encode("ascii")
+    geometry = body.geometry
+    if not isinstance(geometry, ifcopenshell_wrapper.serialization):
+        raise ValueError("Expected a serialized Body")
+    data = geometry.brep_data.encode("ascii")
     if len(data) > MAX_BREP_BYTES:
         raise ValueError("Oversize Body")
     shape = TopoDS_Shape()
@@ -138,7 +145,7 @@ def load(data, request, matrix):
     if model.schema_identifier != "IFC4" or ifcopenshell.get_log():
         raise ValueError("Invalid IFC input")
     settings = geom.settings()
-    settings.set(settings.USE_WORLD_COORDS, True)
+    settings.set("use-world-coords", True)
     settings.set("context-identifiers", ["Body"])
     settings.set("iterator-output", ifcopenshell_wrapper.SERIALIZED)
     transform = None

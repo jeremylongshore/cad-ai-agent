@@ -204,6 +204,19 @@ def test_ifc_opening_is_subtracted_and_clearance_expands_native_bounds(kernel, m
     assert kernel.evaluate(beam, duct, 0, None) is None
 
 
+def test_ifc_unexpected_mesh_is_excluded_without_reading_solid_bytes(kernel, monkeypatch):
+    # The default iterator returns a triangulation with a valid product identity.
+    create_shape = kernel.geom.create_shape
+    monkeypatch.setattr(
+        kernel.geom,
+        "create_shape",
+        lambda settings, element: create_shape(kernel.geom.settings(), element),
+    )
+    data = BEAM.read_bytes()
+    request = {"sha256": hashlib.sha256(data).hexdigest(), "ids": [A.global_id]}
+    assert kernel.load(data, request, None) == ({}, [A.global_id])
+
+
 def test_ifc_rejects_non_solid_shape(kernel):
     from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
     from OCP.gp import gp_Pnt
