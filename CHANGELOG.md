@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- The PDF ruler and saved measurement review now parse calibration JSON through a dedicated in-memory reader. CLI measurements still accept local calibration files.
+
 - Builds from Git source archives now keep the project's own ignore files. Parent folders can no longer supply ignore rules that hide sample drawings or end up in the source package.
 
 - Reject stale Pillow imports and changed image modules even when the package metadata reports the patched build. Both API images now check the runtime installation during the build.
@@ -161,6 +163,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Match a reviewed PDF sheet title to an explicit DXF `SHEET_TITLE` attribute, even when a sheet was renumbered. The sheet inventory displays native titles and the matcher flags duplicate or conflicting titles for review.
 
 ### Fixed
+
+- The workstation hides the DXF revision table on source PDFs, including vector sheets that imported without warnings.
 
 - The revision workstation waits for saved decisions before enabling Apply. Clicking Approve All on already eligible rows could otherwise submit an outdated review and trigger a conflict.
 

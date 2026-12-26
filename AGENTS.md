@@ -201,6 +201,11 @@ For metric PDF calibration, enter the printed 2 400 mm span with meters selected
 
 For printed calibration dimensions, use `tests/fixtures/test_pdfs/architectural_opening.pdf`. Confirm the 12′-6 1/2″ reference as 150.5 in, measure the left opening as 1911.35 mm, and replay the exported measurement against the original PDF with the installed CLI.
 
+For calibration input changes, run `python -m pytest tests/web/test_pdf_ruler.py --no-cov`.
+Exercise the same calibration as inline browser JSON and as a local CLI file.
+Run the seeded revision table test across a replacement DXF, vector PDF and scan.
+The prior delivery stays with its drawing. Only the scan shows the incomplete import warning.
+
 For the browser PDF ruler, open page 2 of the slab addendum, verify picks after rotating the view, measure the printed 32 ft depth and replay the downloaded evidence using the installed CLI. Check page reload, wrong-source calibration and conflicting viewports.
 
 For saved browser PDF evidence, start on page 1 of the addendum, reopen the CLI calibration and length, then inspect the 32 ft trace on page 2. Check both pages of the marked PDF for the original filename, page, quantity and source hash.
