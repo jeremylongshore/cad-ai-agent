@@ -289,6 +289,7 @@ def build_parser() -> argparse.ArgumentParser:
     from .ifc_example import run_ifc_example
     from .ifc_federation import add_federation_command
     from .ifc_inventory import run_ifc_inventory
+    from .ifc_review import add_review_command
     from .match_sheets import add_match_sheets_command
     from .pdf_measure import add_pdf_measure_commands
     from .review_redline import add_redline_command
@@ -332,6 +333,7 @@ def build_parser() -> argparse.ArgumentParser:
     inventory.add_argument("--output", type=Path, help="Write a new JSON file instead of stdout")
     inventory.set_defaults(handler=run_ifc_inventory)
     add_federation_command(sub)
+    add_review_command(sub)
 
     markups = sub.add_parser("pdf-markups", help="Read native PDF review comments as JSON")
     markups.add_argument("source", type=Path)
