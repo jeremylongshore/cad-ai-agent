@@ -182,3 +182,20 @@ def test_unused_definition_does_not_block_but_missing_insertion_does(tmp_path):
     doc.modelspace().add_blockref("GONE", (5, 10))
     doc.saveas(source)
     assert review_table(source, ROW).destination is None
+
+
+def test_complete_set_cannot_override_nonprinting_host_field(host, tmp_path):
+    doc = ezdxf.readfile(host)
+    doc.layers.new("Draft").dxf.plot = 0
+    doc.entitydb["50"].dxf.layer = "Draft"
+    doc.saveas(host)
+    modified = tmp_path / "modified.zip"
+    with ZipFile(COMBINED) as original, ZipFile(modified, "x") as changed:
+        for name in original.namelist():
+            changed.writestr(name, host.read_bytes() if name == host.name else original.read(name))
+    archive = package(modified, tmp_path / "reviewed.zip")
+    before = archive.read_bytes()
+    out = tmp_path / "delivery"
+    with pytest.raises(ReviewError, match="Layer Draft does not plot"):
+        issue_revision(host, *approve(host, archive), out, drawing_set=archive)
+    assert not out.exists() and archive.read_bytes() == before

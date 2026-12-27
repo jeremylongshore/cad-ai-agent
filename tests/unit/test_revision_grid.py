@@ -113,6 +113,7 @@ def test_translated_grid_with_new_handles_outside_label_and_reversed_lines(tmp_p
         "off",
         "locked",
         "nonplot",
+        "defpoints",
         "protected",
         "xref",
         "style",
@@ -162,6 +163,9 @@ def test_unqualified_grid_leaves_only_original(tmp_path, case):
         doc.layers.get("Sheet").off()
     elif case == "locked":
         doc.layers.get("Sheet").lock()
+    elif case == "defpoints":
+        doc.layers.get("Defpoints").dxf.plot = 1
+        db["78"].dxf.layer = "Defpoints"
     elif case == "nonplot":
         doc.layers.get("Sheet").dxf.plot = 0
     elif case == "protected":

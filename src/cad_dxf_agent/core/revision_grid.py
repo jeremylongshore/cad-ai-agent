@@ -12,6 +12,7 @@ from ezdxf.lldxf.tags import group_tags
 from ezdxf.math import BoundingBox2d, Vec3
 
 from ..models.revision_table import Cell, Preview, Row
+from .revision_visibility import entity_plot_problem
 
 HEADERS = ("REV", "DATE", "DESC", "BY")
 _SUBCLASSES = {
@@ -183,16 +184,11 @@ def _grid(layout, header: Vec3) -> tuple[list[Row], list]:
             if bounds.has_data and not area.has_overlap(BoundingBox2d(bounds)):
                 continue
             raise ValueError(f"Ambiguous or overlapping grid geometry at {dxf.handle}.")
-        layer = layout.doc.layers.get(dxf.layer) if dxf.layer in layout.doc.layers else None
         if (
             dxf.owner != layout.block_record_handle
             or not dxf.paperspace
-            or dxf.invisible
             or "|" in dxf.layer
-            or layer is None
-            or layer.is_frozen()
-            or layer.is_off()
-            or not layer.dxf.plot
+            or entity_plot_problem(entity)
         ):
             raise ValueError(f"Check grid ownership and visibility at {dxf.handle}.")
         entities.append(entity)

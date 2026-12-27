@@ -154,7 +154,7 @@ def test_desktop_stale_source_and_native_table_are_read_only(qapp, tmp_path, mon
     dialog.close()
 
 
-@pytest.mark.parametrize("sample", ["format", "revised", "linked", "rotated"])
+@pytest.mark.parametrize("sample", ["format", "revised", "linked", "rotated", "nonplot"])
 def test_native_grid_is_read_only_and_separate_from_issue_controls(qapp, sample, tmp_path):
     from PySide6.QtWidgets import QAbstractItemView
 
@@ -168,6 +168,11 @@ def test_native_grid_is_read_only_and_separate_from_issue_controls(qapp, sample,
 
         source = tmp_path / "angled.dxf"
         rotated(33).saveas(source)
+    if sample == "nonplot":
+        source = tmp_path / "nonprint.dxf"
+        doc = ezdxf.readfile(FIXTURE.with_name("native-issued.dxf"))
+        doc.entitydb["3C"].dxf.layer = "Defpoints"
+        doc.saveas(source)
     before = source.read_bytes()
     dialog = RevisionTableDialog(source, RuleConfig())
     dialog.show()
@@ -190,6 +195,9 @@ def test_native_grid_is_read_only_and_separate_from_issue_controls(qapp, sample,
         assert grid.item(0, 1).text() == "[merged]"
         if sample == "rotated":
             assert "Table rotation 33°" in dialog.graphics.toPlainText()
+            assert grid.item(2, 2).text() == "Issued for review"
+        elif sample == "nonplot":
+            assert "Layer Defpoints does not plot (MTEXT 3C)" in dialog.graphics.toPlainText()
             assert grid.item(2, 2).text() == "Issued for review"
         elif formatted:
             assert grid.item(2, 2).text() == (

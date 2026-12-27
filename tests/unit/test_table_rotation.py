@@ -113,7 +113,7 @@ def test_rotated_comparison_and_archived_snapshot(tmp_path, capsys):
     out = capsys.readouterr().out
     assert "Table rotation 90°" in out and "Withdrawn" in out
     data = json.loads(saved.read_bytes())
-    assert data["version"] == 5 and data["original_graphics"]["rotation_degrees"] == 0
+    assert data["version"] == 6 and data["original_graphics"]["rotation_degrees"] == 0
     data["graphics"]["rotation_degrees"] = 0
     saved.write_text(json.dumps(data))
     assert main([*pair, "--verify", str(saved)]) == 2

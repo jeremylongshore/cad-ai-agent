@@ -19,7 +19,7 @@ def read(doc):
 
 def test_true_layer_merged_title_and_blank_slots():
     snapshot = table(ISSUED)
-    assert snapshot.version == 5
+    assert snapshot.version == 6
     graphics = snapshot.graphics
     assert graphics.layer == "Revisions" and graphics.locked
     assert graphics.block.checked == 17
@@ -154,7 +154,37 @@ def test_replay_old_evidence_and_reject_tampered_graphics(tmp_path, capsys):
     assert "Withdrawn" in capsys.readouterr().out
     assert main([*args, "--verify", str(saved)]) == 0
     evidence = json.loads(saved.read_bytes())
-    assert evidence["version"] == 5
+    assert evidence["version"] == 6
     evidence["graphics"]["block"]["mismatches"] = []
     saved.write_text(json.dumps(evidence))
     assert main([*args, "--verify", str(saved)]) == 2
+
+
+def test_plot_warning_is_independent_of_text_and_retains_v5_replay(tmp_path, capsys):
+    from hashlib import sha256
+
+    doc = ezdxf.readfile(ISSUED)
+    doc.layers.new("Nonprinting").dxf.plot = 0
+    doc.entitydb["3C"].dxf.layer = "Nonprinting"
+    source = tmp_path / "nonprinting.dxf"
+    doc.saveas(source)
+    old = read_native_table(
+        doc.entitydb["34"], "A-301", sha256(source.read_bytes()).hexdigest(), version=5
+    )
+    assert "plot_issue" not in old.graphics.model_dump()
+    saved = tmp_path / "report.json"
+    saved.write_text(old.model_dump_json())
+    cmd = ["revision-table", str(source)]
+    assert main([*cmd, "--verify", str(saved)]) == 0
+    assert "predates layer plot checks" in capsys.readouterr().out
+    pair = [*cmd, "--original", str(ISSUED)]
+    saved.unlink()
+    assert main([*pair, *NATIVE, "--output", str(saved)]) == 0
+    assert main([*pair, "--verify", str(saved)]) == 0
+    report = json.loads(saved.read_bytes())
+    assert "plot_issue" not in report["original_graphics"]
+    assert report["graphics"]["block"] == report["original_graphics"]["block"]
+    assert report["graphics"].pop("plot_issue") == "Layer Nonprinting does not plot (MTEXT 3C)"
+    assert "Layer Nonprinting does not plot" in capsys.readouterr().out
+    saved.write_text(json.dumps(report))
+    assert main([*pair, "--verify", str(saved)]) != 0

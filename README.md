@@ -2340,6 +2340,15 @@ the same rotation and insertion point. A conflicting angle, tilted plane, nested
 transform or incomplete record can leave a check unavailable. Review warnings
 even when the difference count is zero.
 
+**Check plot visibility** in a version 6 report. A matching label can disappear
+from a print. For example, putting MTEXT handle `3C` on a nonprinting layer
+leaves all 17 cell checks intact but can remove “Issued for review” from A-301.
+The report names the first exclusion it finds on the table or its block lines
+and labels. Desktop and browser DWG export stop if either the source or the
+reopened drawing has this problem. Check the layer in CAD, correct the drawing
+and run a fresh review. Replaying versions 1–5 keeps the original checks.
+Always inspect the actual plot before distribution.
+
 **Check the second copy of the table.** The visible labels can match the embedded
 cells even when another grid inside the DXF contains an old revision. Since version 4,
 **Linked content** identifies the local TABLECONTENT object and compares its
@@ -2481,6 +2490,12 @@ The three-row ISSUE_BOX uses millimetres. See the example in
 `tests/fixtures/revision/title_blocks/sheets.dxf`. It needs an ordinary unscaled, unrotated
 paper-space INSERT in an R2007 or newer text DXF, the original field positions and Standard
 text style, and four empty attributes on the destination row. Map rows 1 through 3 in order.
+
+If a layer warning appears, locate the reported handle in CAD. Check the block
+reference, its attribute definitions and the fields on that sheet, including
+earlier rows. Use visible, thawed layers with plotting enabled. Keep revision
+fields off Defpoints. Correct the source and make a fresh preview before approving.
+A saved preview that no longer passes these checks cannot be reissued.
 
 For the **Grid** example, review `grid.json` and check revision A in row 1 and the four
 empty handles 80, 81, 82 and 83 in row 2. Approve that preview's own hash.

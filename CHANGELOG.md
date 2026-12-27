@@ -194,6 +194,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Stop a title-block revision from being issued on a hidden or nonprinting layer. Native table reports now identify a plot exclusion even when every stored label matches. Desktop and browser DWG exports stop if the source or reopened drawing has this problem. Earlier native reports still replay with their original checks.
+
 - Review and export native tables rotated in the sheet plane. Version 5 reports the angle, checks the block and cached text against the same cells and preserves earlier snapshot replay. DWG export stops when the table direction and block rotation disagree.
 
 - Desktop and browser DWG exports now check top-level native tables before and after conversion. Conflicting labels or changed cell values stop delivery. You can still save the edited DXF, and a failed export preserves any existing desktop file.

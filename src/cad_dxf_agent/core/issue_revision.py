@@ -30,6 +30,7 @@ from .plan_converter import drawing_digest
 from .review import MAX_EVIDENCE, MAX_SOURCE, ReviewError, check_files, operation
 from .revision_grid import HEADERS, cell_text, grid_entities
 from .revision_table import replay_table
+from .revision_visibility import entity_plot_problem
 from .save_as import check_save_path
 from .xref_delivery import package_working_set
 from .xref_files import MAX_TOTAL
@@ -52,6 +53,8 @@ def _check_layer(doc, entity, protected: set[str]) -> None:
         raise ValueError(f"Protected layer {layer}")
     if layer not in doc.layers or doc.layers.get(layer).is_locked():
         raise ValueError(f"Missing or locked layer {layer}")
+    if problem := entity_plot_problem(entity):
+        raise ValueError(problem)
 
 
 def _plain_cell(entity, point) -> bool:

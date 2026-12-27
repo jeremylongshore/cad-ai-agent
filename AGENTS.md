@@ -373,6 +373,8 @@ For hosted DWG builds, verify a supplied ODA package as the API user and run the
 
 For DWG changes, exercise the configured converter using an absolute path with spaces and a fresh process. From one applied browser edit, request two DWG downloads, check the source geometry and test recovery to DXF when ODA is unavailable. Identify any adapter stand-in in the evidence. [DWG setup](README.md#optional-dwg-support)
 
+For revision layer visibility, move A-101 attribute 50 to a nonprinting layer in a copy of `sheets.dxf`. Check that A-101 stops and A-102 still offers row 3. In a copy of `native-issued.dxf`, move MTEXT 3C to Defpoints. Verify the version 6 warning alongside 17 matching cells, blocked DWG export and retained DXF. Replay a version 5 report with its original inputs.
+
 For native tables in a DWG export, run `python -m pytest tests/unit/test_dwg_export.py tests/gui/test_revision_table.py tests/web/test_download.py`. Upload `native-linked.dxf` from the title block fixtures, move handle 30, and verify that R3C3 blocks DWG delivery while the edited DXF stays available. Check that a failed desktop export preserves an existing file. Reopen two valid downloads with an independent reader and compare the grid, labels, layer lock and moved endpoints.
 
 For rotated native tables, run `python -m pytest tests/unit/test_table_rotation.py`. In the workstation compare the stale 90° A-301 with the upright original. Check R3C3, handle 3C and both angles in the download. Replay an archived version 4 snapshot with its own DXF. With ODA, check the rotation and insertion in a second DWG reader and test refusal when the block and table disagree.

@@ -469,7 +469,7 @@ for (const angle of [0, 90]) test(`find stale block text on a ${angle}° native 
     await expect(comparison.getByText(/Withdrawn.*3C/)).toBeVisible();
     const report = await download(page, next, 'Save cell comparison', 'reconciled.json', info);
     const diff = JSON.parse(await readFile(report, 'utf8'));
-    expect(diff.version).toBe(5);
+    expect(diff.version).toBe(6);
     expect(diff.original_graphics).toEqual(saved.graphics);
     expect(diff.original_graphics.rotation_degrees).toBe(angle);
     expect(diff.graphics.rotation_degrees).toBe(0);
@@ -505,7 +505,7 @@ test('separate a verified uppercase display from conflicts and empty numeric cel
     await info.attach('Native value and format', { body: await page.screenshot(), contentType: 'image/png' });
     const snapshot = await download(page, dialog, 'Save table snapshot', 'format.json', info);
     const saved = JSON.parse(await readFile(snapshot, 'utf8'));
-    expect(saved.version).toBe(5);
+    expect(saved.version).toBe(6);
     expect(saved.rows[2][2].record.raw).toBe('Issued for review');
     expect(saved.rows[4][0].record.empty).toBe(false);
     expect(saved.rows[4][1].record.empty).toBe(true);
@@ -626,3 +626,50 @@ test('a stale native revision table stops DWG delivery and preserves the approve
     const original = await page.request.get('/api/dxf', { params: { session_id, type: 'original' } });
     expect((await original.body()).equals(await readFile(source))).toBe(true);
   });
+
+test('a nonprinting revision field blocks only its sheet', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const original = (await readFile(sheet, 'utf8')).replaceAll('\r\n', '\n');
+  const field = 'ATTRIB\n  5\n50\n330\n1B\n100\nAcDbEntity\n 67\n1\n  8\n';
+  const buffer = Buffer.from(original.replace(field + '0\n', field + 'Defpoints\n'));
+  const { dialog, session_id } = await openTable(page, {
+    name: 'nonprinting.dxf', mimeType: 'application/octet-stream', buffer,
+  });
+  const source = dialog.getByLabel('Sheet and revision source');
+  await source.selectOption({ label: 'A-101 · ISSUE_BOX · 4D' });
+  await entry(dialog, 'C');
+  await expect(dialog.getByRole('alert')).toContainText('Layer Defpoints does not plot (ATTRIB 50)');
+  await expect(dialog.getByRole('button', { name: 'Approve and issue copy' })).toHaveCount(0);
+  await info.attach('Nonprinting field', { body: await page.screenshot(), contentType: 'image/png' });
+  const response = await page.request.get('/api/dxf', { params: { session_id, type: 'original' } });
+  expect((await response.body()).equals(buffer)).toBe(true);
+  await source.selectOption({ label: 'A-102 · ISSUE_BOX · 5C' });
+  await entry(dialog, 'C');
+  await expect(dialog.getByRole('status')).toHaveText('A-102 · Row 3');
+});
+
+test('native text can match even when the label will not plot', { tag: '@seeded-workstation' }, async ({ page }, info) => {
+  const original = (await readFile(path.join(path.dirname(sheet), 'native-issued.dxf'), 'utf8')).replaceAll('\r\n', '\n');
+  const label = 'MTEXT\n  5\n3C\n330\n31\n100\nAcDbEntity\n  8\n';
+  const buffer = Buffer.from(original.replace(label + '0\n', label + 'Defpoints\n'));
+  const { dialog } = await openTable(page, {
+    name: 'nonprinting-table.dxf', mimeType: 'application/octet-stream', buffer,
+  });
+  await dialog.getByLabel('Sheet and revision source').selectOption({ label: 'A-301 · Native table · 34' });
+  const current = dialog.getByRole('region', { name: 'Current drawing' });
+  await expect(current.getByRole('alert')).toContainText('Layer Defpoints does not plot (MTEXT 3C)');
+  await expect(current.getByText('Block · 17 cells checked · 0 differences')).toBeVisible();
+  await info.attach('Source DXF', { body: buffer, contentType: 'application/octet-stream' });
+  await info.attach('Plot warning', { body: await page.screenshot(), contentType: 'image/png' });
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await page.getByTestId('chat-textarea').fill('move 30 by (2,3)');
+  await page.getByTestId('chat-send').click();
+  await page.getByRole('button', { name: 'Review Selected' }).click();
+  await page.getByRole('button', { name: 'Approve & Apply' }).click();
+  const rejected = page.waitForResponse(r => new URL(r.url()).searchParams.get('format') === 'dwg');
+  await page.getByRole('button', { name: 'Download Edited DWG' }).click();
+  expect((await rejected).status()).toBe(422);
+  await expect(page.getByText(/Defpoints does not plot.*Download the edited DXF/)).toBeVisible();
+  const dxf = await download(page, page, 'Download Edited DXF', 'edited.dxf', info);
+  const line = new DxfParser().parseSync(await readFile(dxf, 'utf8')).entities.find(e => e.handle === '30');
+  expect(line.vertices.map(({ x, y }) => [x, y])).toEqual([[2, 3], [142, 3]]);
+});

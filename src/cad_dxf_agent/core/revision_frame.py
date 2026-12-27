@@ -11,6 +11,7 @@ from ezdxf.math import BoundingBox2d
 
 from ..models.revision_table import Cell, RevisionEntry, Table
 from ..settings import settings
+from .revision_visibility import entity_plot_problem
 
 _HEADERS = ("REV", "DATE", "DESCRIPTION", "BY")
 _LIMITS = (6, 10, 24, 6)
@@ -127,17 +128,14 @@ def _eligible(layout, entities):
             d.owner != layout.block_record_handle
             or layout.doc.entitydb.get(d.handle) is not e
             or bool(d.paperspace) != layout.is_any_paperspace
-            or d.invisible
+            or entity_plot_problem(e)
             or e.has_extension_dict
             or e.get_reactors()
             or e.xdata
-            or d.layer.upper() == "DEFPOINTS"
             or not _NAME.fullmatch(d.layer)
         ):
             raise ValueError
         layer = layout.doc.layers.get(d.layer)
-        if layer.is_off() or layer.is_frozen() or not layer.dxf.plot:
-            raise ValueError
         if layer.is_locked() or d.layer.upper() in settings.protected_layers:
             problems.append(f"Locked or protected revision frame layer {d.layer}")
     return list(dict.fromkeys(problems))

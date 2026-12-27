@@ -29,6 +29,7 @@ function GraphicsCheck({ graphics, title }) {
     <h4>{title}</h4>
     <p>Layer {layer || '(unknown)'}{locked && ' · locked'}</p>
     {graphics.rotation_degrees != null && <p>Table rotation {graphics.rotation_degrees}°</p>}
+    {graphics.plot_issue && <p role="alert">Check plot visibility · {graphics.plot_issue}</p>}
     {warnings.map(note => <p key={note}>{note}</p>)}
     {[['Block', block], ['Proxy', proxy], ['Linked content', linked]].map(([name, check]) => check &&
       <div key={name} className={check.mismatches.length ? 'native-table__differences' : undefined}>
@@ -98,6 +99,7 @@ function NativeTable({ snapshot, sessionId, run }) {
       <h3>Cell comparison</h3>
       <p>Verify the saved comparison with both original DXFs before relying on the earlier values.</p>
       {comparison.version === 2 && <p>Version 2 predates typed cell inspection. Save a new snapshot to include formats.</p>}
+      {comparison.version < 6 && <p>Save a new snapshot to check layer plot settings.</p>}
       {comparison.version < 4 && <p>Save a new snapshot to compare linked content.</p>}
       {comparison.original_graphics
         ? <GraphicsCheck graphics={comparison.original_graphics} title="Earlier snapshot · unverified" />

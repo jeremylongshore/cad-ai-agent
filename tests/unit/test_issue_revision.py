@@ -367,3 +367,53 @@ def test_legacy_console_can_report_completed_issue_and_unicode_receipt(tmp_path,
     stream.truncate()
     assert main([*cmd, "--verify", str(out), "--json"]) == 0
     assert json.loads(stream.getvalue())["approval"]["reviewer"] == "測定"
+
+
+@pytest.mark.parametrize(
+    "part,restriction,reason",
+    [
+        ("reference", "nonplot", "Layer Scratch does not plot"),
+        ("definition", "off", "Layer Scratch is off"),
+        ("prior", "frozen", "Layer Scratch is frozen"),
+        ("destination", "nonplot", "Layer Scratch does not plot"),
+        ("destination", "defpoints", "does not plot"),
+        ("destination", "hidden", "Hidden entity"),
+    ],
+)
+def test_plot_exclusions_block_approval_before_any_write(tmp_path, part, restriction, reason):
+    doc = ezdxf.readfile(SHEET)
+    item = {
+        "reference": doc.entitydb["4D"],
+        "definition": doc.blocks["ISSUE_BOX"].get_attdef("REV_2"),
+        "prior": doc.entitydb["4F"],
+        "destination": doc.entitydb["50"],
+    }[part]
+    layer = doc.layers.new("Scratch")
+    item.dxf.layer = "Scratch"
+    if restriction == "off":
+        layer.off()
+    elif restriction == "frozen":
+        layer.freeze()
+    elif restriction == "defpoints":
+        doc.layers.get("Defpoints").dxf.plot = 1
+        item.dxf.layer = "dEfPoInTs"
+    elif restriction == "hidden":
+        item.dxf.invisible = 1
+    else:
+        layer.dxf.plot = 0
+    path = tmp_path / "multi.dxf"
+    doc.saveas(path)
+    before = path.read_bytes()
+    raw, approval = approved(path)
+    proposal = json.loads(raw)
+    assert proposal["destination"] is None and proposal["template"] is None
+    assert any(reason in msg and item.dxf.handle in msg for msg in proposal["problems"])
+    out = tmp_path / "issue"
+    with pytest.raises(ReviewError, match=reason):
+        issue_revision(path, raw, approval, out)
+    assert not out.exists() and path.read_bytes() == before
+    if part == "destination":
+        # This layer belongs to just one instance of the shared block.
+        other = approved(path, layout="A-102", target="5C")
+        assert issue_revision(path, *other, out).row == 3
+        assert ezdxf.readfile(out / "issued.dxf").entitydb["50"].dxf.text == ""
