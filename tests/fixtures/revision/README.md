@@ -733,7 +733,10 @@ In `title_blocks/native-linked.dxf`, A-301 table 34 and its block agree with
 at R3C3, displayed “Prior route” at R4C3 and “C” at R5C1. The fixture models
 local TABLECONTENT inspection. It carries no plot or save qualification.
 Use the unchanged file with `native-linked-v3.json`, exported by the CLI at
-`fe38e56`. A fresh version 4 snapshot adds three linked differences.
+`fe38e56`. Version 4 added three linked differences. The version 5 rotation tests turn the
+A-301 block reference and table direction together. The stale block label stays
+at R3C3 on both the upright and 90° sheet. Changing just one angle must leave
+the block check unavailable.
 Regenerating the DXF changes its hash and invalidates this archived example.
 
 [Compare native cells](../../../README.md#compare-native-table-cells) using `title_blocks/native-issued.dxf` and `title_blocks/native-revised.dxf`. The synthetic R2013 pair from `build_native.py` has a locked revision layer on A-301. Table 34 has five rows and four columns. Check the three merged positions in the first row, changed issue wording in R3C3, missing KP in R4C4 and new issue C in row 5. The table and block agree on all 17 plain positions. The workstation test changes only the first occurrence of “Issued for review” in a copy, which is MTEXT 3C in block *T1. Check that R3C3 shows the discrepancy while the embedded history stays the same. The two archived files `native-v1.json` and `native-comparison-v1.json` cover embedded values only. Use the issued DXF to verify the first file and both DXFs for the second. Use the checked-in files for hash replay.

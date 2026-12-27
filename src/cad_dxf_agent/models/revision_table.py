@@ -178,16 +178,21 @@ class NativeGraphics(Record):
     block: TextCheck
     proxy: TextCheck | None
     linked: LinkedTextCheck | None = None
+    rotation_degrees: float | None = Field(default=None, ge=0, lt=360)
 
     @model_serializer(mode="wrap")
     def serialize(self, handler):
         data = handler(self)
         if self.linked is None:
             data.pop("linked", None)
+        if self.rotation_degrees is None:
+            data.pop("rotation_degrees", None)
         return data
 
     def lines(self):
         yield f"Layer {self.layer or '(unknown)'}" + (" · locked" if self.locked else "")
+        if self.rotation_degrees is not None:
+            yield f"Table rotation {self.rotation_degrees:.12g}°"
         yield from self.warnings
         linked = "Linked content"
         if self.linked and self.linked.handle:
@@ -245,7 +250,7 @@ class NativeTableV1(NativeTable):
     version: Literal[1] = 1
 
 
-NativeVersion = Literal[2, 3, 4]
+NativeVersion = Literal[2, 3, 4, 5]
 
 
 def native_version(value: object) -> NativeVersion:
@@ -257,6 +262,8 @@ def native_version(value: object) -> NativeVersion:
             return 3
         if value == 4:
             return 4
+        if value == 5:
+            return 5
     raise ValueError("Unknown native table report version.")
 
 
@@ -265,7 +272,9 @@ class NativeTableWithGraphics(NativeTable):
     graphics: NativeGraphics
 
     @model_validator(mode="after")
-    def linked_version(self):
+    def graphics_version(self):
+        if self.version < 5 and self.graphics.rotation_degrees is not None:
+            raise ValueError("Table rotation requires version 5.")
         if self.version < 4 and self.graphics.linked is not None:
             raise ValueError("Linked content requires version 4.")
         return self

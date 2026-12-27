@@ -154,8 +154,8 @@ def test_desktop_stale_source_and_native_table_are_read_only(qapp, tmp_path, mon
     dialog.close()
 
 
-@pytest.mark.parametrize("sample", ["format", "revised", "linked"])
-def test_native_grid_is_read_only_and_separate_from_issue_controls(qapp, sample):
+@pytest.mark.parametrize("sample", ["format", "revised", "linked", "rotated"])
+def test_native_grid_is_read_only_and_separate_from_issue_controls(qapp, sample, tmp_path):
     from PySide6.QtWidgets import QAbstractItemView
 
     from cad_dxf_agent.models.config_schema import RuleConfig
@@ -163,6 +163,11 @@ def test_native_grid_is_read_only_and_separate_from_issue_controls(qapp, sample)
 
     formatted = sample == "format"
     source = FIXTURE.with_name(f"native-{sample}.dxf")
+    if sample == "rotated":
+        from tests.unit.test_table_rotation import rotated
+
+        source = tmp_path / "angled.dxf"
+        rotated(33).saveas(source)
     before = source.read_bytes()
     dialog = RevisionTableDialog(source, RuleConfig())
     dialog.show()
@@ -183,7 +188,10 @@ def test_native_grid_is_read_only_and_separate_from_issue_controls(qapp, sample)
         assert grid.editTriggers() == QAbstractItemView.EditTrigger.NoEditTriggers
         assert (grid.rowCount(), grid.columnCount()) == (5, 4)
         assert grid.item(0, 1).text() == "[merged]"
-        if formatted:
+        if sample == "rotated":
+            assert "Table rotation 33°" in dialog.graphics.toPlainText()
+            assert grid.item(2, 2).text() == "Issued for review"
+        elif formatted:
             assert grid.item(2, 2).text() == (
                 "[formatted] ISSUED FOR REVIEW · stored 'Issued for review' · format '%tc1'"
             )

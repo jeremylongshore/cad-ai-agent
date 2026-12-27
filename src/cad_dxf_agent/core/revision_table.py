@@ -116,7 +116,7 @@ def _insert(doc, layout, ref) -> Table | None:
     )
 
 
-def _tables(doc, digest: str | None = None, *, version: NativeVersion = 4):
+def _tables(doc, digest: str | None = None, *, version: NativeVersion = 5):
     for layout in doc.layouts:
         text = []
         for entity in layout:
@@ -285,7 +285,7 @@ def review_table(
     expected: str | None = None,
     *,
     drawing_set: Path | None = None,
-    native_version: NativeVersion = 4,
+    native_version: NativeVersion = 5,
 ) -> Inventory | Preview:
     check_files(source, limit=MAX_SOURCE)
     digest = drawing_digest(source)

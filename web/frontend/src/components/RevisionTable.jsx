@@ -28,6 +28,7 @@ function GraphicsCheck({ graphics, title }) {
   return <section aria-label={title} className="native-table__check">
     <h4>{title}</h4>
     <p>Layer {layer || '(unknown)'}{locked && ' · locked'}</p>
+    {graphics.rotation_degrees != null && <p>Table rotation {graphics.rotation_degrees}°</p>}
     {warnings.map(note => <p key={note}>{note}</p>)}
     {[['Block', block], ['Proxy', proxy], ['Linked content', linked]].map(([name, check]) => check &&
       <div key={name} className={check.mismatches.length ? 'native-table__differences' : undefined}>

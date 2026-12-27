@@ -137,3 +137,25 @@ def test_date_display_must_survive_with_the_typed_value(converter, monkeypatch, 
     tags[-2] = DXFTag(302, "11/14/2024 18:00")
     with pytest.raises(TableExportError, match="R5C4"):
         export_dwg(source, tmp_path / "shift.dwg")
+
+
+@pytest.mark.parametrize("change", ["none", "rotated again", "wrong proxy", "wrong direction"])
+def test_rotated_delivery_requires_consistent_placement(change, converter, monkeypatch, tmp_path):
+    from tests.unit.test_table_rotation import proxy, rotated
+
+    source = tmp_path / "turned.dxf"
+    doc = rotated(90)
+    if change == "wrong direction":
+        doc.entitydb["34"].xtags.get_subclass("AcDbBlockReference").pop()
+    doc.saveas(source)
+    reopened = rotated(180 if change == "rotated again" else 90)
+    if change == "wrong proxy":
+        proxy(reopened, 0)
+    monkeypatch.setattr(odafc, "readfile", lambda name: reopened)
+    target = tmp_path / "result.dwg"
+    if change == "none":
+        export_dwg(source, target)
+    else:
+        with pytest.raises(TableExportError, match="native table|Native table"):
+            export_dwg(source, target)
+    assert converter == ([] if change == "wrong direction" else [target])

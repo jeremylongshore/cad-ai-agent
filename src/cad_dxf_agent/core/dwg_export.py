@@ -11,7 +11,7 @@ from ezdxf.addons import odafc
 from ..models.revision_table import NativeCell, NativeTableWithGraphics
 from .native_table import read_native_table
 from .plan_converter import drawing_digest
-from .table_graphics import HIDDEN_TABLE
+from .table_graphics import HIDDEN_TABLE, single_tag
 
 
 class TableExportError(ValueError):
@@ -28,6 +28,10 @@ class _Table:
 
 def _check_copies(table: NativeTableWithGraphics) -> None:
     graphics = table.graphics
+    if graphics.rotation_degrees is None:
+        raise TableExportError("Could not verify the native table placement or rotation.")
+    if graphics.rotation_degrees and graphics.proxy is not None and not graphics.proxy.checked:
+        raise TableExportError("Could not verify the rotated native table graphics.")
     if graphics.locked is None or any(c.kind == "conflict" for row in table.rows for c in row):
         raise TableExportError("The native table layer or stored cell values need review.")
     for check in (graphics.block, graphics.proxy, graphics.linked):
@@ -60,10 +64,13 @@ def _tables(doc, path: Path) -> dict[tuple[str, str], _Table]:
                 raise TableExportError("Duplicate native table identity.")
             tags = entity.xtags.get_subclass("AcDbTable")
             header = tags[: tags.tag_index(171)]
+            # Compare the same native tags used for graphics verification.
+            # The entity namespace can retain a different, cached direction.
+            reference = entity.xtags.get_subclass("AcDbBlockReference")
             placement = (
                 doc.units,
-                tuple(entity.dxf.insert),
-                tuple(entity.dxf.horizontal_direction),
+                tuple(single_tag(reference, 10)),
+                tuple(single_tag(header, 11)),
                 tuple((k, v) for k, v in header if k in (141, 142)),
             )
             spans = tuple((k, v) for k, v in tags if k in (173, 175, 176))
