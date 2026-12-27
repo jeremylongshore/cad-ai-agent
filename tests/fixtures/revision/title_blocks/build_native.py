@@ -34,10 +34,23 @@ EXAMPLES = {
 }
 
 
-def drawing(revised=False, *, formats=False):
+def drawing(revised=False, *, formats=False, history=None, title=True):
     doc = ezdxf.new("R2013", units=4)
     doc.layouts.rename("Layout1", "A-301")
-    doc.layers.new("Revisions").lock()
+    layer = doc.layers.new("Revisions")
+    if history is None:
+        layer.lock()
+    rows = [("REVISIONS", "", "", "")] if title else []
+    rows.extend(
+        history
+        if history is not None
+        else [
+            ("REV", "DATE", "DESCRIPTION", "BY"),
+            ("A", "2026-10-05", "Issued for bid" if revised else "Issued for review", "JD"),
+            ("B", "2026-11-14", "Pipe clearance", "" if revised else "KP"),
+            ("C", "2026-12-26", "Valve relocated", "TH") if revised else ("",) * 4,
+        ]
+    )
     doc.modelspace().add_line((0, 0), (140, 0))
     sheet = doc.layout()
     block = doc.blocks.new("*T1")
@@ -59,26 +72,19 @@ def drawing(revised=False, *, formats=False):
         (21, 0),
         (31, 0),
         (90, 22),
-        (91, 5),
+        (91, len(rows)),
         (92, 4),
         (93, 0),
         (94, 0),
         (95, 0),
         (96, 0),
-        *[(141, 10)] * 5,
+        *[(141, 10)] * len(rows),
         *[(142, 50)] * 4,
-    ]
-    rows = [
-        ("REVISIONS", "", "", ""),
-        ("REV", "DATE", "DESCRIPTION", "BY"),
-        ("A", "2026-10-05", "Issued for bid" if revised else "Issued for review", "JD"),
-        ("B", "2026-11-14", "Pipe clearance", "" if revised else "KP"),
-        ("C", "2026-12-26", "Valve relocated", "TH") if revised else ("",) * 4,
     ]
     for i, row in enumerate(rows):
         for j, text in enumerate(row):
-            fields = list(cell(text, merged=i == 0 and j > 0))
-            if i == j == 0:
+            fields = list(cell(text, merged=title and i == 0 and j > 0))
+            if title and i == j == 0:
                 fields[4] = (175, 4)
             if formats and (i, j) in EXAMPLES:
                 flags, storage, payload, fmt, text = EXAMPLES[i, j]
@@ -96,10 +102,10 @@ def drawing(revised=False, *, formats=False):
                 block.add_mtext(
                     text, dxfattribs={"insert": (j * 50 + 2, -i * 10 - 5), "char_height": 2}
                 )
-    for i in range(6):
+    for i in range(len(rows) + 1):
         block.add_line((0, -i * 10), (200, -i * 10))
     for j in range(5):
-        block.add_line((j * 50, 0 if j in (0, 4) else -10), (j * 50, -50))
+        block.add_line((j * 50, 0 if not title or j in (0, 4) else -10), (j * 50, -10 * len(rows)))
     table = factory.load(ExtendedTags.from_text("".join(f"{k}\n{v}\n" for k, v in data)), doc)
     doc.entitydb.add(table)
     sheet.add_entity(table)
@@ -192,7 +198,23 @@ def linked_drawing():
     return doc
 
 
+def row_example(returned=False):
+    # A different office uses initials before date and leaves two rows available.
+    blank = ("",) * 4
+    return drawing(
+        history=[
+            ("REV", "BY", "DATE", "DESCRIPTION"),
+            ("A", "JD", "2026-10-05", "Issued for review"),
+            ("B", "KP", "2026-11-14", "Pipe clearance"),
+            ("C", "TH", "2026-12-26", "Valve relocated") if returned else blank,
+            blank,
+        ]
+    )
+
+
 if __name__ == "__main__":
+    row_example().saveas(ROOT / "native-before.dxf")
+    row_example(True).saveas(ROOT / "native-return.dxf")
     linked_drawing().saveas(ROOT / "native-linked.dxf")
     drawing(formats=True).saveas(ROOT / "native-format.dxf")
     for state in ("issued", "revised"):

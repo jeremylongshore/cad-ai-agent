@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Plan a native revision row in the CLI and [check a separate DXF returned from CAD](README.md#check-a-native-revision-row-returned-from-cad). The check maps the actual header order and rejects a wrong field, changed history or stale table graphics. Replay the saved result with both drawings and the reviewed plan digest.
+
 - Issue a revision in a supported empty frame from the browser, desktop or CLI. Review four positions before approval, then use the new text handles in the receipt to check the issued DXF.
 
 - Find stale text in a native table’s second value grid, even when the drawing

@@ -74,7 +74,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
 | [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) · [Save a drawing set](#save-and-reissue-a-drawing-set) · [Issue a host revision with its references](#issue-a-referenced-sheet) | Editing externally owned entities through the host |
 | Compliance screening (ADA, IBC 2021, residential), [single-floor exit routes](#trace-a-route-to-a-designated-exit) and [reviewed PDF project limits](#check-a-measured-quantity-against-project-rules) | Regulatory sign-off |
-| [Preview title-block rows](#preview-a-title-block-revision), [compare native table cells](#compare-native-table-cells) and [issue an approved ISSUE_BOX or ruled text grid row](#issue-an-approved-title-block-row), including [frames without placeholders](#fill-an-empty-revision-frame) | Native writes to other templates and ACAD_TABLE entities |
+| [Preview title-block rows](#preview-a-title-block-revision), [compare native table cells](#compare-native-table-cells), [check a row returned from CAD](#check-a-native-revision-row-returned-from-cad) and [issue an approved ISSUE_BOX or ruled text grid row](#issue-an-approved-title-block-row), including [frames without placeholders](#fill-an-empty-revision-frame) | Native writes to other templates and ACAD_TABLE entities |
 | Health reports + quality metrics | |
 | Automated quantity takeoff and [selected DXF spans, routes and area ratios](#measure-dxf-spans-routes-and-area-ratios) | |
 | Plain-English drawing summaries | |
@@ -2269,7 +2269,7 @@ native handles and earlier entries. In the browser, **Save preview** exports JSO
 **Save template** exports a field mapping that you can load on another instance.
 The preview leaves the DXF unchanged. You can [issue a copy](#issue-an-approved-title-block-row)
 for the qualified ISSUE_BOX and ruled text grid templates. For other templates, keep the
-browser preview and enter the revision in CAD. For ACAD_TABLE, [inspect the embedded values](#compare-native-table-cells).
+browser preview and enter the revision in CAD. For ACAD_TABLE, [inspect the embedded values](#compare-native-table-cells) or [plan and check a row](#check-a-native-revision-row-returned-from-cad).
 
 Try the two sheets in this checkout with the installed CLI. Use a fresh output directory.
 
@@ -2409,6 +2409,64 @@ and unknown records need review even if their stored labels match. Check linked 
 and displayed graphics in CAD. The reader never runs formulas, refreshes links or
 writes to the table. Verification checks the saved report against the source files.
 It does not certify the drawing or approve a revision.
+
+### Check a native revision row returned from CAD
+
+Use this CLI workflow when a drafter will fill a native `ACAD_TABLE` in a separate
+CAD editor. It plans four cells and checks the returned DXF against that plan.
+Both DXFs stay unchanged. The example files are generated controls.
+
+**1. Plan the row on the original DXF.** From the repository root, use a fresh
+output filename. Supply the revision, date, description and initials in that order.
+
+```bash
+samples=tests/fixtures/revision/title_blocks
+before="$samples/native-before.dxf"
+cad-analyze revision-table "$before" --native --layout A-301 --target 34 \
+  --entry C 2026-12-26 "Valve relocated" TH --output plan.json
+cad-analyze revision-table "$before" --verify plan.json
+```
+
+Check the original history and these four addresses. The sheet puts initials
+before the date. Row 6 must stay blank.
+
+| Address | Printed header | Intended value |
+| --- | --- | --- |
+| R5C1 | REV | C |
+| R5C2 | BY | TH |
+| R5C3 | DATE | 2026-12-26 |
+| R5C4 | DESCRIPTION | Valve relocated |
+
+Record the displayed **Plan SHA-256** with the approval. Give the drafter the
+reviewed instructions and keep the original DXF. The digest identifies the exact
+plan bytes. It cannot establish who approved them.
+
+**2. Check the returned copy.** For the example, use the supplied return below.
+Replace the placeholder with the digest recorded during review. Use that same
+digest when replaying the saved result.
+
+```bash
+returned="$samples/native-return.dxf"
+approved="<reviewed plan SHA-256>"
+cad-analyze revision-table "$returned" --original "$before" \
+  --check-row plan.json --approve "$approved" --output checked.json
+cad-analyze revision-table "$returned" --original "$before" \
+  --check-row plan.json --approve "$approved" --verify checked.json
+```
+
+A successful check finds exactly the four planned values on the same layout
+and table handle. It checks the remaining cells, table position, grid lines,
+existing label anchors and supported style records. Block labels and any supported
+cached and linked values must agree. Keep both DXFs, both JSON files and the
+approval record. Inspect the rest of the drawing and the actual plot separately.
+
+This check supports standalone, unlocked four-column tables with plain typed
+text, an optional merged title, a header and complete history above the first
+empty row. Recognized headers are REV or REVISION, DATE, DESC or DESCRIPTION,
+and BY or INITIALS. Reordered columns are allowed. Partial rows, fields, shared
+graphics blocks, unsupported overrides, nonprinting layers and unverified copies
+stop the check. CAD saves that rewrite unsupported records may require manual
+comparison. Native row plans cannot be used with `issue-revision`.
 
 ### Issue an approved title-block row
 

@@ -103,6 +103,8 @@ reopen the downloaded DXF for B. Check the four new handles and coordinates, unt
 and first row, then verify the browser ZIP with the installed CLI. Repeat on Issue sheet 43
 and check that the locked Control layer and the other layout are unchanged.
 
+For [native row checks](README.md#check-a-native-revision-row-returned-from-cad), run the installed CLI on `native-before.dxf` and `native-return.dxf`. Verify TH at R5C2, the date at R5C3 and unchanged row 6. Check the same digest on replay. Alter the prior revision, move a label and substitute a different plan. Run `python -m pytest tests/unit/test_native_row.py`.
+
 For native revision tables, inspect A-301 handle 34 in both native DXFs under
 `tests/fixtures/revision/title_blocks`. Check the read-only desktop grid and save the
 browser snapshot and comparison. Verify both reports with the installed CLI and the

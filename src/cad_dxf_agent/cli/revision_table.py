@@ -7,6 +7,7 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from ..core.issue_revision import issue_revision, verify_issue
+from ..core.native_row import check_native_row, plan_native_row, replay_native_plan
 from ..core.native_table import compare_native, legacy_native, select_native
 from ..core.pdf_measure import parse_evidence_json, read_evidence_json
 from ..core.review import check_files, same_review
@@ -18,6 +19,8 @@ from ..models.revision_table import (
     Inventory,
     NativeComparison,
     NativeComparisonWithGraphics,
+    NativeRowCheck,
+    NativeRowPlan,
     NativeTable,
     NativeTableWithGraphics,
     NativeVersion,
@@ -113,16 +116,64 @@ def _print_native(report, verified=False):
     _line("DXF SHA-256", report.source_sha256)
 
 
+def _print_row(report: NativeRowPlan | NativeRowCheck) -> None:
+    checked = isinstance(report, NativeRowCheck)
+    plan = report.plan if isinstance(report, NativeRowCheck) else report
+    table = plan.original
+    _line(
+        "Checked returned row" if checked else "Read-only plan",
+        table.layout,
+        "· native table",
+        table.target,
+        "· row",
+        plan.destination,
+    )
+    _line("Original DXF SHA-256", table.source_sha256)
+    for n, row in enumerate(table.rows[: plan.destination - 1], 1):
+        _line(f"  Row {n}", " · ".join(repr(cell.value) for cell in row))
+    for column, field in enumerate(plan.columns, 1):
+        _line(f"  R{plan.destination}C{column}", field, "·", repr(getattr(plan.entry, field)))
+    if isinstance(report, NativeRowCheck):
+        _line("Plan SHA-256", report.plan_sha256)
+        _line("Returned DXF SHA-256", report.returned.source_sha256)
+        _line("Four values match. Earlier rows and remaining cells are unchanged.")
+    _line("Table only. Check the rest of the drawing and the plot in CAD.")
+
+
+def _check_return(args):
+    if (
+        not args.original
+        or not args.approve
+        or any((args.layout, args.target, args.entry, args.drawing_set, args.save_template))
+    ):
+        raise ValueError("Use --check-row PLAN with --original DXF and --approve PLAN_SHA256.")
+    report = check_native_row(args.original, args.source, args.check_row.read_bytes(), args.approve)
+    if args.verify and not same_review(
+        read_evidence_json(args.verify), report.model_dump(mode="json")
+    ):
+        raise ValueError("The saved row check differs from this drawing pair or plan.")
+    return report
+
+
 def _run(args):
     source = args.source
-    check_files(args.template, args.verify)
+    check_files(args.template, args.verify, args.check_row)
+    if args.check_row:
+        return _check_return(args)
+    if args.approve is not None:
+        raise ValueError("Use --approve only with --check-row.")
     if args.native:
         if (
             not args.layout
             or not args.target
-            or any((args.verify, args.entry, args.drawing_set, args.save_template))
+            or any((args.verify, args.drawing_set, args.save_template))
         ):
             raise ValueError("Use --native with --layout and --target for a read-only report.")
+        if args.entry:
+            if args.original:
+                raise ValueError("Plan a native row on the original drawing alone.")
+            entry = RevisionEntry.model_validate(dict(zip(FIELDS, args.entry, strict=True)))
+            return plan_native_row(source, args.layout, args.target, entry)
         return _native(args, args.layout, args.target)
     if args.verify:
         if any((args.layout, args.target, args.entry, args.row, args.template, args.detect_grid)):
@@ -131,6 +182,15 @@ def _run(args):
             )
         saved = args.verify.read_bytes()
         data = parse_evidence_json(saved, args.verify.name)
+        if isinstance(data, dict) and data.get("kind") == "native-row-plan":
+            if args.original or args.drawing_set or args.save_template:
+                raise ValueError("Verify the native row plan with just the original drawing.")
+            plan = replay_native_plan(source, data)
+            if not args.json:
+                _line("Plan SHA-256", hashlib.sha256(saved).hexdigest())
+            return plan
+        if isinstance(data, dict) and data.get("kind") == "native-row-check":
+            raise ValueError("Replay with --original, --check-row and --approve.")
         if isinstance(data, dict) and data.get("kind") in (
             "native-table",
             "native-table-comparison",
@@ -213,6 +273,8 @@ def run_revision_table(args):
         return 2
     if args.json:
         print(model_json(report))
+    elif isinstance(report, (NativeRowPlan, NativeRowCheck)):
+        _print_row(report)
     elif isinstance(report, (NativeTable, NativeComparison)):
         _print_native(report, bool(args.verify))
     elif isinstance(report, Inventory):
@@ -352,7 +414,18 @@ def add_revision_table_command(sub):
     group.add_argument(
         "--native",
         action="store_true",
-        help="Inspect embedded ACAD_TABLE values by layout and handle.",
+        help="Inspect an ACAD_TABLE or add --entry to plan one row for entry in CAD.",
+    )
+    group.add_argument(
+        "--check-row",
+        type=Path,
+        metavar="PLAN",
+        help="Check a returned native row against the reviewed plan and --original drawing.",
+    )
+    parser.add_argument(
+        "--approve",
+        metavar="PLAN_SHA256",
+        help="Digest of the exact native plan reviewed with --verify.",
     )
     parser.add_argument(
         "--original", type=Path, help="Earlier DXF for a native table comparison or its replay."

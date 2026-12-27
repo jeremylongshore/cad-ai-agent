@@ -728,6 +728,13 @@ must stay unchanged. Use the checked-in files for saved previews.
 
 The synthetic `title_blocks/native-format.dxf` uses A-301 table 34. Check the uppercase description in R3C3 and the unexplained “WITHDRAWN” in R4C3. Row 5 contains integer zero, an empty integer, an unsupported format and a literal field. The archived `native-v2.json` and `native-format-v2.json` snapshots use `native-issued.dxf` and `native-format.dxf` respectively. Use these DXFs in that order for `native-comparison-v2.json`. The old comparison labels both description differences as conflicts. Version 3 recognizes the first as formatted.
 
+The generated [native row example](../../../README.md#check-a-native-revision-row-returned-from-cad)
+uses a separate, unlocked revision layer. In `title_blocks/native-before.dxf` the last
+two rows are empty. In `native-return.dxf` only row 5 gains the cells and corresponding
+MTEXT labels C, TH, 2026-12-26 and Valve relocated. The initials precede the date.
+The original locked `native-issued.dxf` and the changed-history `native-revised.dxf`
+remain comparison controls.
+
 In `title_blocks/native-linked.dxf`, A-301 table 34 and its block agree with
 `native-issued.dxf`. Only the synthetic secondary grid has a stored “Withdrawn”
 at R3C3, displayed “Prior route” at R4C3 and “C” at R5C1. The fixture models
