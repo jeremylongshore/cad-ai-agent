@@ -5,7 +5,7 @@ from pathlib import Path
 
 from ..core.review import Reason, ReviewError
 from ..core.review_drawings import SheetRequest, compare_sheets
-from ..core.review_jobs import MAX_JOB_BYTES, Refusal, ReviewJob, SetRowRequest
+from ..core.review_jobs import MAX_JOB_BYTES, NativeRowRequest, Refusal, ReviewJob, SetRowRequest
 from ..core.review_pdf_change import PdfChangeRequest, verify_change
 from ..core.sheet_manifest import save_sidecar
 from ..core.xref_delivery import DeliveryRequest, package_working_set, prepare_delivery
@@ -17,6 +17,41 @@ def execute(job: ReviewJob, work: Path) -> None:
     request = job.request
     if isinstance(request, SheetRequest):
         save_sidecar(compare_sheets(request), work / "report.json")
+    elif isinstance(request, NativeRowRequest):
+        from ..core.native_row import (
+            NativeRowError,
+            check_native_row,
+            plan_native_row,
+            replay_native_plan,
+        )
+        from ..core.pdf_measure import read_evidence_json
+        from ..core.review import same_review
+
+        source = request.source
+        saved = work / "plan.json"
+        checked = None
+        if request.entry:
+            plan = plan_native_row(source, request.layout, request.target, request.entry)
+        elif request.approved:
+            checked = check_native_row(
+                source, work / "returned.dxf", saved.read_bytes(), request.approved
+            )
+            plan = checked.plan
+            receipt = work / "checked.json"
+            if receipt.exists() and not same_review(
+                read_evidence_json(receipt), checked.model_dump(mode="json")
+            ):
+                raise NativeRowError("Saved check differs from the returned table or plan.")
+        else:
+            plan = replay_native_plan(source, read_evidence_json(saved))
+        original = plan.original
+        if (original.source_sha256, original.layout, original.target) != (
+            request.source_sha256,
+            request.layout,
+            request.target,
+        ):
+            raise NativeRowError("Choose the plan for this drawing, layout and table.")
+        save_sidecar(checked or plan, work / "report.json")
     elif isinstance(request, SetRowRequest):
         from ..core.issue_packet import issue_packet
         from ..core.revision_table import review_table
@@ -72,7 +107,8 @@ def main(work: Path, payload: bytes) -> int:
         # Return only public sheet decisions and package member diagnostics.
         reason: Reason = exc.reason if isinstance(exc, ReviewError) else "invalid"
         error = Refusal(
-            reason=reason, detail=str(exc)[:512] if reason in {"sheet", "drawing_set"} else ""
+            reason=reason,
+            detail=str(exc)[:512] if reason in {"sheet", "drawing_set", "native_row"} else "",
         )
         (work / "error.json").write_text(error.model_dump_json(), encoding="utf-8")
         return 2

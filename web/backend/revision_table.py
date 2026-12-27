@@ -6,7 +6,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from zipfile import BadZipFile, ZipFile
 
-from fastapi import HTTPException
+from fastapi import HTTPException, UploadFile
 from pydantic import Field, TypeAdapter, model_validator
 
 from cad_dxf_agent.core.document_store import DocumentStore
@@ -15,7 +15,7 @@ from cad_dxf_agent.core.native_table import compare_native, select_native
 from cad_dxf_agent.core.pdf_measure import parse_evidence_json
 from cad_dxf_agent.core.plan_converter import drawing_digest
 from cad_dxf_agent.core.review import MAX_EVIDENCE, ReviewError, ReviewRequest
-from cad_dxf_agent.core.review_jobs import ReviewJob, SetRowRequest
+from cad_dxf_agent.core.review_jobs import NativeRowRequest, ReviewJob, SetRowRequest
 from cad_dxf_agent.core.revision_table import review_table
 from cad_dxf_agent.models.comparison_schema import ApplyResult
 from cad_dxf_agent.models.document_schema import UserDocument
@@ -26,6 +26,7 @@ from cad_dxf_agent.models.revision_table import (
     NativeTableV1,
     NativeTableWithGraphics,
     Preview,
+    RevisionEntry,
     RowApproval,
     Selection,
     native_version,
@@ -35,7 +36,7 @@ from .drawing_sets import original_host
 from .review_worker import run_review
 from .revision_bundle import open_archive
 from .session import Session
-from .workstation_uploads import MAX_UPLOAD_SIZE
+from .workstation_uploads import MAX_UPLOAD_SIZE, copy_upload
 from .xrefs import _slot
 
 
@@ -47,6 +48,14 @@ class PublishedRun(ReviewRequest):
 class TableSource(ReviewRequest):
     session_id: str = Field(min_length=1, max_length=128)
     run: PublishedRun | None = None
+
+
+class NativeRowOptions(TableSource):
+    layout: Name
+    target: Name
+    source_sha256: Digest
+    entry: RevisionEntry | None = None
+    approved: Digest | None = None
 
 
 class NativeBaseline(ReviewRequest):
@@ -227,3 +236,69 @@ def process_table(
             raise HTTPException(
                 422, "Check the sheet, template, protected layers and field limits. No copy issued."
             ) from exc
+
+
+def process_native_row(
+    session: Session,
+    options: NativeRowOptions,
+    plan: UploadFile | None,
+    returned: UploadFile | None,
+    checked: UploadFile | None,
+) -> bytes:
+    if (
+        (plan is None) != (options.entry is not None)
+        or (returned is None) != (options.approved is None)
+        or (returned and not plan)
+        or (checked and not returned)
+    ):
+        raise HTTPException(
+            422, "Supply a new entry, a saved plan, or a reviewed plan and returned DXF."
+        )
+    if returned and not (returned.filename or "").lower().endswith(".dxf"):
+        raise HTTPException(422, "Choose a returned DXF.")
+    with TemporaryDirectory(prefix="cad-native-row-") as temp:
+        work = Path(temp)
+        source = session.working_path or session.original_path
+        if options.run:
+            source = work / "published.dxf"
+            _published(session, options.run, source)
+        if drawing_digest(source) != options.source_sha256:
+            raise HTTPException(409, "Drawing changed. Reopen the revision table.")
+        for upload, name in (
+            (plan, "plan.json"),
+            (checked, "checked.json"),
+            (returned, "returned.dxf"),
+        ):
+            if upload:
+                copy_upload(
+                    upload, work / name, MAX_UPLOAD_SIZE if upload is returned else MAX_EVIDENCE
+                )
+        request = NativeRowRequest(
+            source=source,
+            source_sha256=options.source_sha256,
+            layout=options.layout,
+            target=options.target,
+            entry=options.entry,
+            approved=options.approved,
+        )
+        if not _slot.acquire(blocking=False):
+            raise HTTPException(429, "A drawing review is already running. Try again shortly.")
+        try:
+            run_review(
+                work,
+                ReviewJob(request=request),
+                timeout=180,
+                stopped="Native table check stopped.",
+                expired="Native table check timed out.",
+            )
+        except ReviewError as exc:
+            if exc.reason == "changed":
+                raise HTTPException(409, "Drawing changed. Reopen the revision table.") from exc
+            if exc.reason == "native_row":
+                raise HTTPException(422, str(exc)) from exc
+            raise HTTPException(
+                422, "Check the native table, its display copies and saved files."
+            ) from exc
+        finally:
+            _slot.release()
+        return (work / "report.json").read_bytes()

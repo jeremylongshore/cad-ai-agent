@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import Field
 
 from ..models.pdf_page import Point
-from ..models.revision_table import Digest, RowApproval, Selection
+from ..models.revision_table import Digest, Name, RevisionEntry, RowApproval, Selection
 from .review import Reason, ReviewRequest
 from .review_drawings import SheetRequest
 from .review_pdf_change import PdfChangeRequest
@@ -37,6 +37,18 @@ class RedlineRequest(ReviewRequest):
 MAX_JOB_BYTES = 1024 * 1024
 
 
+class NativeRowRequest(ReviewRequest):
+    """Only the trusted parent selects a source path and stages any plan and return."""
+
+    kind: Literal["native_row"] = "native_row"
+    source: Path
+    source_sha256: Digest
+    layout: Name
+    target: Name
+    entry: RevisionEntry | None = None
+    approved: Digest | None = None
+
+
 class SetRowRequest(ReviewRequest):
     """The parent stages the original archive and any approved preview in work."""
 
@@ -55,6 +67,7 @@ class ReviewJob(ReviewRequest):
         | XrefRequest
         | GeometryRequest
         | DeliveryRequest
+        | NativeRowRequest
         | SetRowRequest
     ) = Field(discriminator="kind")
     packet: Path | None = None

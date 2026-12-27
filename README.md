@@ -2412,9 +2412,28 @@ It does not certify the drawing or approve a revision.
 
 ### Check a native revision row returned from CAD
 
-Use this CLI workflow when a drafter will fill a native `ACAD_TABLE` in a separate
-CAD editor. It plans four cells and checks the returned DXF against that plan.
-Both DXFs stay unchanged. The example files are generated controls.
+Plan four cells in the browser or CLI. A drafter fills the native `ACAD_TABLE`
+in a separate copy in CAD. Check that copy against the plan. Both DXFs stay
+unchanged during review. The [sample files](tests/fixtures/revision/title_blocks)
+are generated controls.
+
+#### In the workstation
+
+1. Open `native-before.dxf`, then **Info → Revision table**. Select **A-301 · Native table · 34**
+   and expand **Plan or check a revision row**. For an applied comparison, choose the
+   published run first if that is the drawing the drafter received.
+2. Enter revision `C`, issue date `2026-12-26`, description `Valve relocated` and
+   initials `TH`. Choose **Plan next row**. Check the history and the column order
+   below. Choose **Save row plan** and record its SHA-256 separately with your review.
+3. To resume later, open the same original drawing and table, choose **Reopen a saved
+   row plan**, and enter the recorded SHA-256. Keep the saved JSON unchanged, including
+   line endings. The workstation also accepts plans made by the CLI.
+4. For **Returned DXF**, select `native-return.dxf`. Confirm the four values and positions,
+   then choose **Check returned row** and **Save row check**. The returned drawing
+   stays out of the library. To replay, select the same return and the saved check,
+   then choose **Verify saved check**.
+
+#### With the installed CLI
 
 **1. Plan the row on the original DXF.** From the repository root, use a fresh
 output filename. Supply the revision, date, description and initials in that order.

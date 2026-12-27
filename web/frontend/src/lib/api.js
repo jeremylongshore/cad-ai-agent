@@ -562,6 +562,19 @@ export async function reviewRevisionTable(sessionId, selection, sourceSha256, ru
   return res.json();
 }
 
+export async function reviewNativeRow(source, { entry, plan, approved, returned, checked }) {
+  const body = new FormData();
+  body.append('options', JSON.stringify({ ...source, entry, approved }));
+  if (plan) body.append('plan', plan, 'plan.json');
+  if (returned) body.append('returned', returned);
+  if (checked) body.append('checked', checked, 'checked.json');
+  const response = await request('/api/revision-table/native-row', {
+    method: 'POST', body, _timeout: UPLOAD_TIMEOUT_MS,
+  });
+  const file = new Blob([await response.arrayBuffer()], { type: 'application/json' });
+  return { file, data: JSON.parse(await file.text()) };
+}
+
 export async function issueRevisionTable(sessionId, preview, reviewer, run) {
   const preview_json = JSON.stringify(preview, null, 2);
   const approval = { reviewer, preview_sha256: await reviewedDigest(new Blob([preview_json])) };
