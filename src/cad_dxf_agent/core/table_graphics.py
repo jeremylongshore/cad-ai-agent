@@ -46,7 +46,7 @@ def _edges(header, code, count):
     return bounds
 
 
-class _Grid:
+class NativeTableGrid:
     """Map local insertion points to cell addresses, including merged titles."""
 
     def __init__(self, header, tags, table):
@@ -319,7 +319,7 @@ def check_graphics(
             k not in (100, 2, 10) for k, _ in reference
         ):
             raise ValueError("Unsupported table transform.")
-        grid = _Grid(header, tags, table)
+        grid = NativeTableGrid(header, tags, table)
     except (ValueError, TypeError, OverflowError):
         block = _unavailable("Cannot map table dimensions, spans or transform.")
         if table.proxy_graphics:

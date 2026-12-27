@@ -732,6 +732,14 @@ test('reopen a native row plan and verify a returned DXF on a narrow screen',
     await dialog.getByRole('checkbox', { name: /I reviewed/ }).check();
     await run.click();
     await expect(dialog.getByRole('alert')).toContainText('R5C4', { timeout: 30000 });
+    // Leave the typed cell and its visible text intact, move only the block label.
+    const misplaced = bytes.toString().replace(/152\.0(?=\s+20\s+-45\.0\s+30\s+0\.0)/, '199.99');
+    expect(misplaced).not.toBe(bytes.toString());
+    await file.setInputFiles({ name: 'misplaced.dxf', mimeType: 'application/octet-stream',
+      buffer: Buffer.from(misplaced) });
+    await run.click();
+    await expect(dialog.getByRole('alert')).toContainText('R5C4 against R4C4', { timeout: 30000 });
+    await expect(dialog.getByRole('button', { name: 'Save row check' })).toHaveCount(0);
     await file.setInputFiles(returned);
     await run.click();
     const verified = dialog.getByRole('region', { name: 'Verified return' });

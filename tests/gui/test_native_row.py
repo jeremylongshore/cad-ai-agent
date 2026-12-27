@@ -9,6 +9,7 @@ import pytest
 from cad_dxf_agent.core.native_row import check_native_row, plan_native_row
 from cad_dxf_agent.models.config_schema import RuleConfig
 from cad_dxf_agent.models.revision_table import RevisionEntry
+from tests.fixtures.revision.title_blocks.build_native import row_example
 from tests.gui.test_revision_table import FIXTURE, idle
 
 pytestmark = pytest.mark.gui
@@ -141,6 +142,11 @@ def test_reopen_exact_bytes_reject_wrong_return_and_recover(qapp, desktop, monke
     wrong.write_bytes(RETURNED.read_bytes().replace(b"Pipe clearance", b"Changed history"))
     choose(qapp, monkeypatch, row, row.check, wrong)
     assert "R4C4" in row.status.text() and not row.save_check.isEnabled()
+    doc = row_example(True)
+    next(e for e in doc.blocks["*T1"].query("MTEXT") if e.text == "TH").dxf.char_height = 0.001
+    doc.saveas(wrong)
+    choose(qapp, monkeypatch, row, row.check, wrong)
+    assert "R5C2 against R4C2" in row.status.text() and not row.save_check.isEnabled()
     choose(qapp, monkeypatch, row, row.check, RETURNED)
     assert row.result.report.plan_sha256 == sha256(raw).hexdigest()
     receipt = tmp_path / "checked.json"

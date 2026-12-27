@@ -107,7 +107,7 @@ For desktop native rows, run `QT_QPA_PLATFORM=offscreen python -m pytest tests/g
 
 For workstation native rows, run the seeded “reopen a native row plan” test in `web/frontend/e2e/revision-tables.spec.js` and `python -m pytest tests/web/test_native_row.py`. Reopen the plan in a fresh session. Reject a changed digest and a wrong description at R5C4, then verify the corrected return and saved result. Compare the browser downloads byte for byte with the installed CLI and check the active hash and library.
 
-For [native row checks](README.md#check-a-native-revision-row-returned-from-cad), run the installed CLI on `native-before.dxf` and `native-return.dxf`. Verify TH at R5C2, the date at R5C3 and unchanged row 6. Check the same digest on replay. Alter the prior revision, move a label and substitute a different plan. Run `python -m pytest tests/unit/test_native_row.py`.
+For [native row checks](README.md#check-a-native-revision-row-returned-from-cad), run the installed CLI on `native-before.dxf` and `native-return.dxf`. Verify TH at R5C2, the date at R5C3 and unchanged row 6. Check the same digest on replay. Alter the prior revision, move a label and substitute a different plan. Keep the four returned values intact and shrink the R5C4 block label or shift it to the cell edge. Verify that the error names R4C4 as the reference and no receipt is saved. Run `python -m pytest tests/unit/test_native_row.py`.
 
 For native revision tables, inspect A-301 handle 34 in both native DXFs under
 `tests/fixtures/revision/title_blocks`. Check the read-only desktop grid and save the
