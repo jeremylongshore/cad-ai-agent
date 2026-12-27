@@ -24,6 +24,7 @@ from ..models.revision_table import (
 from ..settings import settings
 from .revision_visibility import entity_plot_problem, plot_problem
 
+EXTENSION_WARNING = "Check linked and extension data in CAD."
 HIDDEN_TABLE = "Table hidden or layer missing."
 
 
@@ -308,7 +309,7 @@ def check_graphics(
         attrs = []
         warnings.append("Cannot identify table layer.")
     if table.extension_data:
-        warnings.append("Check linked and extension data in CAD.")
+        warnings.append(EXTENSION_WARNING)
     proxy = None
     rotation = None
     try:

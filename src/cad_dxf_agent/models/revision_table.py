@@ -415,3 +415,25 @@ class SetPreview(Preview):
 class SetReceipt(IssueReceipt):
     source_set_sha256: Digest
     issued_set_sha256: Digest
+
+
+class NativeRowPlan(Record):
+    """Review instructions for a CAD operator, never an issue-revision input."""
+
+    kind: Literal["native-row-plan"] = "native-row-plan"
+    version: Literal[1] = 1
+    original: NativeTableWithGraphics
+    header_row: int = Field(ge=1, le=2)
+    destination: int = Field(ge=2, le=MAX_NATIVE_CELLS)
+    columns: Row
+    entry: RevisionEntry
+
+
+class NativeRowCheck(Record):
+    """Evidence about one returned schedule, not the rest of the drawing."""
+
+    kind: Literal["native-row-check"] = "native-row-check"
+    version: Literal[1] = 1
+    plan_sha256: Digest
+    plan: NativeRowPlan
+    returned: NativeTableWithGraphics
