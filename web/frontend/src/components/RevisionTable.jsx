@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { issueRevisionTable, reviewRevisionTable, saveBlob } from '../lib/api';
+import NativeRow from './NativeRow';
 import './SheetMatches.css';
 import './RevisionTable.css';
 
@@ -86,6 +87,8 @@ function NativeTable({ snapshot, sessionId, run }) {
         </tr>)}</tbody>
       </table>
     </div>
+    {rows[0].length === 4 && snapshot.graphics.locked === false && !snapshot.graphics.plot_issue &&
+      <NativeRow sessionId={sessionId} run={run} snapshot={snapshot} />}
     <button type="button" className="btn btn--secondary" onClick={() => download(snapshot, 'native-table.json')}>Save table snapshot</button>
     <label>Compare earlier snapshot
       <input type="file" accept=".json,application/json" disabled={busy} onChange={event => {

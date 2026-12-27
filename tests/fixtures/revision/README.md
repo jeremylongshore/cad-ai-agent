@@ -733,7 +733,10 @@ uses a separate, unlocked revision layer. In `title_blocks/native-before.dxf` th
 two rows are empty. In `native-return.dxf` only row 5 gains the cells and corresponding
 MTEXT labels C, TH, 2026-12-26 and Valve relocated. The initials precede the date.
 The original locked `native-issued.dxf` and the changed-history `native-revised.dxf`
-remain comparison controls.
+remain comparison controls. In **Info → Revision table**, select A-301 table 34
+on the unlocked original and choose **Plan or check a revision row**. Save the
+plan and its digest, then check the separate returned DXF. Reopen both browser
+downloads with the [CLI commands](../../../README.md#check-a-native-revision-row-returned-from-cad).
 
 In `title_blocks/native-linked.dxf`, A-301 table 34 and its block agree with
 `native-issued.dxf`. Only the synthetic secondary grid has a stored “Withdrawn”

@@ -24,7 +24,7 @@ from ..settings import settings
 from .native_table import read_native_table
 from .pdf_measure import parse_evidence_json
 from .plan_converter import drawing_digest
-from .review import MAX_SOURCE, check_files, operation, same_review
+from .review import MAX_SOURCE, ReviewError, check_files, operation, same_review
 from .table_graphics import EXTENSION_WARNING, single_tag
 from .xref_graph import standalone_gap
 
@@ -37,6 +37,13 @@ _ROLES = {
     "BY": "initials",
     "INITIALS": "initials",
 }
+
+
+class NativeRowError(ReviewError):
+    """A row decision safe to show in the workstation, without parser diagnostics."""
+
+    def __init__(self, detail: str):
+        super().__init__("native_row", detail)
 
 
 @dataclass(frozen=True)
@@ -56,9 +63,9 @@ def _check_graphics(table: NativeTableWithGraphics) -> None:
         *settings.protected_layers,
         *RuleConfig().protected_layers,
     }:
-        raise ValueError(f"Locked, unknown or protected table layer {g.layer}.")
+        raise NativeRowError(f"Locked, unknown or protected table layer {g.layer}.")
     if g.rotation_degrees is None:
-        raise ValueError("Check the native table placement and rotation in CAD.")
+        raise NativeRowError("Check the native table placement and rotation in CAD.")
     for warning in g.warnings:
         if warning != EXTENSION_WARNING:
             raise ValueError(warning)
@@ -72,9 +79,9 @@ def _check_graphics(table: NativeTableWithGraphics) -> None:
             continue
         if check and check.mismatches:
             mismatch = check.mismatches[0]
-            raise ValueError(f"Check {name} text at R{mismatch.row}C{mismatch.column}.")
+            raise NativeRowError(f"Check {name} text at R{mismatch.row}C{mismatch.column}.")
         if not check or check.warnings or check.checked != readable:
-            raise ValueError(f"Cannot check every {name} cell. Inspect this table in CAD.")
+            raise NativeRowError(f"Cannot check every {name} cell. Inspect this table in CAD.")
 
 
 def _check_cells(tags, table: NativeTableWithGraphics) -> None:
@@ -116,7 +123,7 @@ def _check_cells(tags, table: NativeTableWithGraphics) -> None:
             valid = cell.kind == ("merged" if merged else "blank") and display_flags == 0
         suffix = [(94, 0), (300, ""), (302, cell.value), (304, "ACVALUE_END")]
         if not valid or list(group) != prefix + payload + suffix:
-            raise ValueError(f"Check native value, span or override at R{r + 1}C{c + 1}.")
+            raise NativeRowError(f"Check native value, span or override at R{r + 1}C{c + 1}.")
 
 
 def _style(doc, header) -> tuple:
@@ -133,11 +140,11 @@ def _style(doc, header) -> tuple:
         or style.dxftype() != "TABLESTYLE"
         or style.dxf.owner != styles.dxf.handle
     ):
-        raise ValueError("Unresolved native table style.")
+        raise NativeRowError("Unresolved native table style.")
     tags = style.xtags.get_subclass("AcDbTableStyle")
     name = single_tag(tags, 3)
     if not name or styles.get(name) is not style or len(tags) > 4096:
-        raise ValueError("Ambiguous native table style.")
+        raise NativeRowError("Ambiguous native table style.")
     if not style.has_extension_dict:
         return (tuple(tags),)
     links = style.get_extension_dict().dictionary
@@ -152,17 +159,17 @@ def _style(doc, header) -> tuple:
         or mapping.has_extension_dict
         or doc.entitydb.get(mapping.dxf.handle) is not mapping
     ):
-        raise ValueError("Unresolved native cell style map.")
+        raise NativeRowError("Unresolved native cell style map.")
     cells = mapping.xtags.get_subclass("AcDbCellStyleMap")
     if len(cells) > 65536:
-        raise ValueError("Oversize native cell style map.")
+        raise NativeRowError("Oversize native cell style map.")
     return tuple(tags), tuple(cells)
 
 
 def _exclusive_block(doc, entity, table):
     block = doc.blocks.get(table.graphics_block)
     if block is None:
-        raise ValueError("Missing native graphics block.")
+        raise NativeRowError("Missing native graphics block.")
     for other in doc.entitydb.values():
         if other is entity:
             continue
@@ -173,7 +180,7 @@ def _exclusive_block(doc, entity, table):
         else:
             continue
         if name.upper() == block.name.upper():
-            raise ValueError("The native table shares its graphics block.")
+            raise NativeRowError("The native table shares its graphics block.")
     return block
 
 
@@ -182,7 +189,7 @@ def _read(path: Path, layout: str, target: str) -> _Schedule:
     digest = drawing_digest(path)
     doc = ezdxf.readfile(path)
     if drawing_digest(path) != digest:
-        raise ValueError("Drawing changed while checking the native row.")
+        raise ReviewError("changed", "Drawing changed while checking the native row.")
     matches = [
         e
         for sheet in doc.layouts
@@ -191,23 +198,25 @@ def _read(path: Path, layout: str, target: str) -> _Schedule:
         if isinstance(e, AcadTableBlockContent) and e.dxf.handle == target.upper()
     ]
     if len(matches) != 1:
-        raise ValueError("Choose one native table on the exact layout and handle.")
+        raise NativeRowError("Choose one native table on the exact layout and handle.")
     entity = matches[0]
     table = read_native_table(entity, layout, digest, version=6)
     if table.shape[1] != 4:
-        raise ValueError("Choose a four-column native revision table.")
+        raise NativeRowError("Choose a four-column native revision table.")
     _check_graphics(table)
     if standalone_gap(doc, digest):
-        raise ValueError("Review referenced drawing sets separately before checking native rows.")
+        raise NativeRowError(
+            "Review referenced drawing sets separately before checking native rows."
+        )
     if entity.has_extension_dict and set(entity.get_extension_dict().dictionary.keys()) != {
         "ACAD_XREC_ROUNDTRIP"
     }:
-        raise ValueError("Additional native table extension data needs CAD review.")
+        raise NativeRowError("Additional native table extension data needs CAD review.")
     block = _exclusive_block(doc, entity, table)
     tags = entity.xtags.get_subclass("AcDbTable")
     header = tags[: tags.tag_index(171)]
     if any(single_tag(header, code, 0) for code in (93, 94, 95, 96)):
-        raise ValueError("Inspect native table overrides in CAD.")
+        raise NativeRowError("Inspect native table overrides in CAD.")
     _check_cells(tags, table)
     placement = (
         doc.units,
@@ -221,7 +230,7 @@ def _read(path: Path, layout: str, target: str) -> _Schedule:
     for part in block:
         dxf = part.dxf
         if doc.layers.get(dxf.layer).is_locked() or dxf.layer.upper() in protected:
-            raise ValueError(f"Locked or protected table graphics on {dxf.layer}.")
+            raise NativeRowError(f"Locked or protected table graphics on {dxf.layer}.")
         if part.dxftype() == "LINE":
             lines[dxf.layer, tuple(dxf.start), tuple(dxf.end)] += 1
         elif isinstance(part, MText):
@@ -239,13 +248,13 @@ def _read(path: Path, layout: str, target: str) -> _Schedule:
 
 def _plan(table: NativeTableWithGraphics, entry: RevisionEntry) -> NativeRowPlan:
     if any("^" in value for value in entry.model_dump().values()):
-        raise ValueError("Use plain text without caret codes in a native revision row.")
+        raise NativeRowError("Use plain text without caret codes in a native revision row.")
     header = int(table.rows[0][1].kind == "merged")
     if header >= len(table.rows) or (header and not table.rows[0][0].value):
-        raise ValueError("Missing native revision title or headers.")
+        raise NativeRowError("Missing native revision title or headers.")
     columns = [_ROLES.get(c.value.upper(), "") for c in table.rows[header]]
     if set(columns) != set(FIELDS):
-        raise ValueError("Expected unique REV, DATE, DESCRIPTION and BY headers.")
+        raise NativeRowError("Expected unique REV, DATE, DESCRIPTION and BY headers.")
     destination = None
     seen = {entry.revision.casefold()}
     for number, row in enumerate(table.rows[header + 1 :], header + 2):
@@ -254,15 +263,15 @@ def _plan(table: NativeTableWithGraphics, entry: RevisionEntry) -> NativeRowPlan
                 destination = number
             continue
         if not all(cell.kind == "text" for cell in row):
-            raise ValueError(f"Native revision row {number} is partially occupied.")
+            raise NativeRowError(f"Native revision row {number} is partially occupied.")
         if destination is not None:
-            raise ValueError(f"Occupied row {number} follows blank row {destination}.")
+            raise NativeRowError(f"Occupied row {number} follows blank row {destination}.")
         code = row[columns.index("revision")].value.casefold()
         if code in seen:
-            raise ValueError(f"Duplicate revision in native row {number}.")
+            raise NativeRowError(f"Duplicate revision in native row {number}.")
         seen.add(code)
     if destination is None:
-        raise ValueError("Native revision table is full.")
+        raise NativeRowError("Native revision table is full.")
     return NativeRowPlan(
         original=table,
         header_row=header + 1,
@@ -282,7 +291,7 @@ def _replay(source: Path, data: dict) -> tuple[_Schedule, NativeRowPlan]:
     schedule = _read(source, saved.original.layout, saved.original.target)
     actual = _plan(schedule.table, saved.entry)
     if not same_review(data, actual.model_dump(mode="json")):
-        raise ValueError("Native row plan differs from the original drawing. Review it again.")
+        raise NativeRowError("Native row plan differs from the original drawing. Review it again.")
     return schedule, actual
 
 
@@ -295,7 +304,7 @@ def replay_native_plan(source: Path, data: dict) -> NativeRowPlan:
 def check_native_row(original: Path, returned: Path, saved: bytes, approved: str) -> NativeRowCheck:
     digest = sha256(saved).hexdigest()
     if digest != approved:
-        raise ValueError("Approval does not match the reviewed native row plan.")
+        raise NativeRowError("Approval does not match the reviewed native row plan.")
     before, plan = _replay(original, parse_evidence_json(saved, "native row plan"))
     after = _read(returned, plan.original.layout, plan.original.target)
     left, right = before.table, after.table
@@ -304,26 +313,26 @@ def check_native_row(original: Path, returned: Path, saved: bytes, approved: str
         or before.placement != after.placement
         or before.lines != after.lines
     ):
-        raise ValueError("Native table grid, placement or layer changed.")
+        raise NativeRowError("Native table grid, placement or layer changed.")
     if before.style != after.style:
-        raise ValueError("Native table style or cell style map changed.")
+        raise NativeRowError("Native table style or cell style map changed.")
     if (left.proxy_graphics and not right.proxy_graphics) or (
         left.extension_data and not right.extension_data
     ):
-        raise ValueError("The returned table lost proxy or linked data.")
+        raise NativeRowError("The returned table lost proxy or linked data.")
     for r, row in enumerate(right.rows, 1):
         for c, cell in enumerate(row, 1):
             if r == plan.destination:
                 field = plan.columns[c - 1]
                 if cell.kind != "text" or cell.value != getattr(plan.entry, field):
-                    raise ValueError(f"Expected the reviewed {field} at R{r}C{c}.")
+                    raise NativeRowError(f"Expected the reviewed {field} at R{r}C{c}.")
             elif cell != left.rows[r - 1][c - 1]:
-                raise ValueError(f"Unexpected change outside the reviewed row at R{r}C{c}.")
+                raise NativeRowError(f"Unexpected change outside the reviewed row at R{r}C{c}.")
     if before.labels - after.labels or (after.labels - before.labels).total() != 4:
-        raise ValueError("An existing native table label moved or changed formatting.")
+        raise NativeRowError("An existing native table label moved or changed formatting.")
     if (
         drawing_digest(original) != left.source_sha256
         or drawing_digest(returned) != right.source_sha256
     ):
-        raise ValueError("A drawing changed while checking the returned table.")
+        raise ReviewError("changed", "A drawing changed while checking the returned table.")
     return NativeRowCheck(plan_sha256=digest, plan=plan, returned=right)

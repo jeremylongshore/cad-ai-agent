@@ -131,7 +131,13 @@ from .revision_bundle import (  # noqa: E402
     reset_review,
     seal_archive,
 )
-from .revision_table import IssueRequest, TableRequest, process_table  # noqa: E402
+from .revision_table import (
+    IssueRequest,
+    NativeRowOptions,
+    TableRequest,
+    process_native_row,
+    process_table,
+)  # noqa: E402
 from .session import Session, SessionManager  # noqa: E402
 from .sheet_matching import compare_sources  # noqa: E402
 from .workstation_uploads import MAX_UPLOAD_SIZE  # noqa: E402
@@ -493,6 +499,30 @@ async def _table_request(body: TableRequest | IssueRequest, uid: str, packet: Pa
 @app.post("/api/revision-table")
 async def review_revision_table(body: TableRequest, user: dict = Depends(get_user)):
     return await _table_request(body, user["uid"])
+
+
+@app.post("/api/revision-table/native-row")
+async def review_native_row(
+    options: str = Form(..., max_length=16384),
+    plan: UploadFile | None = File(None),
+    returned: UploadFile | None = File(None),
+    checked: UploadFile | None = File(None),
+    user: dict = Depends(get_user),
+) -> Response:
+    """Return the exact CLI evidence bytes. Neither drawing enters edit history."""
+    try:
+        body = NativeRowOptions.model_validate_json(options, strict=True)
+    except ValueError as exc:
+        raise HTTPException(
+            422, "Check the table, plain text fields, date and plan SHA-256."
+        ) from exc
+    try:
+        session = session_mgr.get(body.session_id, user["uid"])
+    except (KeyError, PermissionError) as exc:
+        raise HTTPException(404, "Session unavailable") from exc
+    async with session_mgr.session_lock(body.session_id):
+        data = await to_thread.run_sync(process_native_row, session, body, plan, returned, checked)
+    return Response(data, media_type="application/json")
 
 
 @app.post("/api/revision-table/issue", response_class=FileResponse)

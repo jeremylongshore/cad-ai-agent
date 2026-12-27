@@ -673,3 +673,87 @@ test('native text can match even when the label will not plot', { tag: '@seeded-
   const line = new DxfParser().parseSync(await readFile(dxf, 'utf8')).entities.find(e => e.handle === '30');
   expect(line.vertices.map(({ x, y }) => [x, y])).toEqual([[2, 3], [142, 3]]);
 });
+
+test('reopen a native row plan and verify a returned DXF on a narrow screen',
+  { tag: '@seeded-workstation' }, async ({ page }, info) => {
+    test.setTimeout(180_000);
+    const source = path.join(path.dirname(sheet), 'native-before.dxf');
+    const returned = path.join(path.dirname(sheet), 'native-return.dxf');
+    const digest = bytes => createHash('sha256').update(bytes).digest('hex');
+    const errors = [];
+    page.on('pageerror', e => errors.push(e.message));
+    const open = async () => {
+      const opened = await openTable(page, source);
+      await opened.dialog.getByLabel('Sheet and revision source').selectOption({ label: 'A-301 · Native table · 34' });
+      await opened.dialog.getByText('Plan or check a revision row').click();
+      return opened;
+    };
+    const library = async () => {
+      const response = await page.request.get('/api/documents');
+      expect(response.ok()).toBe(true);
+      return (await response.json()).documents.map(doc => doc.doc_id).sort();
+    };
+    const documents = await library();
+    const first = await open();
+    for (const [field, value] of Object.entries({
+      Revision: 'C', 'Issue date': '2026-12-26', Description: 'Valve relocated', Initials: 'TH',
+    })) await first.dialog.getByLabel(field, { exact: true }).fill(value);
+    await first.dialog.getByRole('button', { name: 'Plan next row' }).click();
+    const cells = first.dialog.getByRole('listitem');
+    await expect(cells.filter({ hasText: 'R5C2 · BY' })).toContainText('TH', { timeout: 30000 });
+    await expect(cells.filter({ hasText: 'R5C3 · DATE' })).toContainText('2026-12-26');
+    const plan = await download(page, first.dialog, 'Save row plan', 'native-plan.json', info);
+    const raw = await readFile(plan);
+    const approved = digest(raw);
+    await expect(first.dialog.getByText(approved)).toBeVisible();
+    await first.dialog.getByText('Row 5 · A-301 · Table 34').scrollIntoViewIfNeeded();
+    await info.attach('Planned cells', { body: await page.screenshot(), contentType: 'image/png' });
+
+    await page.goto('about:blank');
+    await page.setViewportSize({ width: 360, height: 780 });
+    const { dialog, session_id } = await open();
+    expect(session_id).not.toBe(first.session_id);
+    await dialog.getByLabel('Reopen a saved row plan').setInputFiles(plan);
+    const approval = dialog.getByLabel('Recorded plan SHA-256');
+    await expect(approval).toBeVisible({ timeout: 30000 });
+    await approval.fill('0'.repeat(64));
+    const run = dialog.getByRole('button', { name: 'Check returned row' });
+    await expect(dialog.getByRole('alert')).toContainText('differs from the approved plan');
+    await expect(run).toBeDisabled();
+    await approval.fill(approved);
+    const file = dialog.getByLabel('Returned DXF', { exact: true });
+    const bytes = await readFile(returned);
+    await file.setInputFiles({ name: 'wrong.dxf', mimeType: 'application/octet-stream',
+      buffer: Buffer.from(bytes.toString().replaceAll('Valve relocated', 'Wrong entry')) });
+    await dialog.getByRole('checkbox', { name: /I reviewed/ }).check();
+    await run.click();
+    await expect(dialog.getByRole('alert')).toContainText('R5C4', { timeout: 30000 });
+    await file.setInputFiles(returned);
+    await run.click();
+    const verified = dialog.getByRole('region', { name: 'Verified return' });
+    await expect(verified.getByText(digest(bytes))).toBeVisible({ timeout: 30000 });
+    await expect(dialog.getByRole('alert')).toHaveCount(0);
+    expect(await dialog.evaluate(e => e.scrollWidth <= e.clientWidth)).toBe(true);
+    await verified.scrollIntoViewIfNeeded();
+    await info.attach('Verified row', { body: await page.screenshot(), contentType: 'image/png' });
+    const receipt = await download(page, dialog, 'Save row check', 'native-check.json', info);
+    const report = JSON.parse(await readFile(receipt, 'utf8'));
+    expect(report.plan_sha256).toBe(approved);
+    expect(report.plan.original.source_sha256).toBe(digest(await readFile(source)));
+    expect(report.returned.rows[4].map(c => c.value)).toEqual(['C', 'TH', '2026-12-26', 'Valve relocated']);
+    expect(report.returned.rows[5]).toEqual(report.plan.original.rows[5]);
+    const saved = dialog.getByLabel('Saved check to verify');
+    await saved.setInputFiles(receipt);
+    await expect(verified).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Verify saved check' }).click();
+    await expect(verified.getByText(/Saved check verified/)).toBeVisible({ timeout: 30000 });
+    await file.setInputFiles([]);
+    await expect(verified).toHaveCount(0);
+    const original = await page.request.get('/api/dxf', { params: { session_id, type: 'original' } });
+    expect(original.ok()).toBe(true);
+    expect((await original.body()).equals(await readFile(source))).toBe(true);
+    const current = await page.request.post('/api/revision-table', { data: { session_id } });
+    expect((await current.json()).source_sha256).toBe(report.plan.original.source_sha256);
+    expect(await library()).toEqual(documents);
+    expect(errors).toEqual([]);
+  });
