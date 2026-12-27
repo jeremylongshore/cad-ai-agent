@@ -713,9 +713,13 @@ test('reopen a native row plan and verify a returned DXF on a narrow screen',
     await page.setViewportSize({ width: 360, height: 780 });
     const { dialog, session_id } = await open();
     expect(session_id).not.toBe(first.session_id);
-    await dialog.getByLabel('Reopen a saved row plan').setInputFiles(plan);
+    // A file picker can supply arbitrary MIME metadata. Only newly created JSON is downloadable.
+    await dialog.getByLabel('Reopen a saved row plan').setInputFiles({
+      name: 'saved-plan.json', mimeType: 'text/html', buffer: raw,
+    });
     const approval = dialog.getByLabel('Recorded plan SHA-256');
     await expect(approval).toBeVisible({ timeout: 30000 });
+    await expect(dialog.getByRole('button', { name: 'Save row plan' })).toHaveCount(0);
     await approval.fill('0'.repeat(64));
     const run = dialog.getByRole('button', { name: 'Check returned row' });
     await expect(dialog.getByRole('alert')).toContainText('differs from the approved plan');

@@ -10,7 +10,7 @@ function RowPlan({ review, original, onReset, clearResult, runCheck, result }) {
   const [returned, setReturned] = useState(null);
   const [receipt, setReceipt] = useState(null);
   const { columns, entry, destination, header_row } = review.data;
-  const digest = review.reopened ? approved.trim() : review.digest;
+  const digest = review.uploaded ? approved.trim() : review.digest;
   const mismatch = digest !== review.digest;
 
   return <>
@@ -23,10 +23,11 @@ function RowPlan({ review, original, onReset, clearResult, runCheck, result }) {
       </li>)}
     </ol>
     <div className="revision-table__actions">
-      <button type="button" className="btn btn--secondary" onClick={() => saveBlob(review.file, 'native-plan.json')}>Save row plan</button>
+      {!review.uploaded && <button type="button" className="btn btn--secondary"
+        onClick={() => saveBlob(review.file, 'native-plan.json')}>Save row plan</button>}
       <button type="button" className="btn btn--ghost" onClick={onReset}>Start over</button>
     </div>
-    {!review.reopened && <>
+    {!review.uploaded && <>
       <p>Keep the plan SHA-256 with your approval.</p>
       <code>{review.digest}</code>
     </>}
@@ -34,7 +35,7 @@ function RowPlan({ review, original, onReset, clearResult, runCheck, result }) {
       event.preventDefault();
       if (!mismatch && returned) runCheck({ approved: digest, returned, checked: receipt });
     }}>
-      {review.reopened && <>
+      {review.uploaded && <>
         <label>Recorded plan SHA-256
           <input value={approved} onChange={event => setApproved(event.target.value)} required
             autoComplete="off" spellCheck="false" placeholder="Paste the approved digest" />
@@ -84,13 +85,13 @@ export default function NativeRow({ sessionId, run, snapshot }) {
     setBusy(true);
     try {
       const response = await reviewNativeRow({ session_id: sessionId, run, layout, target, source_sha256 },
-        { plan: review?.file, ...options });
+        { plan: review?.uploaded || review?.file, ...options });
       if (options.returned) {
         setResult(response);
       } else {
-        // A saved plan can differ in whitespace from the server's canonical JSON.
-        const file = options.plan || response.file;
-        setReview({ data: response.data, file, reopened: Boolean(options.plan), digest: await reviewedDigest(file) });
+        // Retain uploaded bytes only for approval and replay. Downloads use server JSON.
+        const digest = await reviewedDigest(options.plan || response.file);
+        setReview({ ...response, uploaded: options.plan, digest });
       }
     } catch (err) {
       setError(err.message);
