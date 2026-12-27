@@ -1,6 +1,9 @@
 # Dolt database (managed by Dolt, not git)
 dolt/
 dolt-access.lock
+embeddeddolt/
+proxieddb/
+proxied_server_client_info.json
 
 # Runtime files
 bd.sock
@@ -32,7 +35,8 @@ push-state.json
 redirect
 
 # Sync state (local-only, per-machine)
-# These files are machine-specific and should not be shared across clones
+export-state.json
+last_pull
 .sync.lock
 export-state/
 
