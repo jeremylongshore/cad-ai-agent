@@ -20,7 +20,9 @@ from ..models.revision_table import (
     NativeTableV1,
     NativeTableWithGraphics,
     NativeValue,
+    NativeVersion,
 )
+from .table_content import check_content
 from .table_graphics import check_graphics, single_tag
 
 
@@ -128,7 +130,7 @@ def _cell(tags: Tags, typed: bool) -> NativeCell:
 
 
 def read_native_table(
-    entity, layout: str, digest: str, *, typed: bool = True
+    entity, layout: str, digest: str, *, version: NativeVersion = 4
 ) -> NativeTableWithGraphics:
     """Bound work before reshaping records. Groups 91 and 92 repeat in cells."""
     try:
@@ -151,7 +153,7 @@ def read_native_table(
     for group in group_tags(tags, splitcode=171):
         if len(cells) >= rows * cols:
             raise ValueError("Extra native cells beyond the declared table size.")
-        cell = _cell(Tags(group), typed)
+        cell = _cell(Tags(group), version >= 3)
         stored += cell.stored_size
         size += len(cell.value)
         if max(size, stored) > MAX_NATIVE_TEXT:
@@ -170,9 +172,9 @@ def read_native_table(
     )
 
     graphics = check_graphics(entity, table, header, tags, reference)
-    return NativeTableWithGraphics(
-        **table.model_dump(), version=3 if typed else 2, graphics=graphics
-    )
+    if version == 4:
+        graphics = graphics.model_copy(update={"linked": check_content(entity, table)})
+    return NativeTableWithGraphics(**table.model_dump(), version=version, graphics=graphics)
 
 
 def select_native(inventory: Inventory, layout: str, target: str) -> NativeTableWithGraphics:

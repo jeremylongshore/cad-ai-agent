@@ -111,7 +111,14 @@ For native cell formats, open A-301 table 34 in `native-format.dxf`. Check R3C3
 against uppercase `%tc1`, the conflict at R4C3, zero and the empty numeric slot in
 row 5. Compare the desktop and workstation with the installed CLI. Replay the
 archived v2 comparison from `native-issued.dxf` to `native-format.dxf` before
-generating a fresh v3 report. Check that a changed stored value fails replay.
+generating a fresh report. Check that a changed stored value fails replay.
+
+For linked native tables, open A-301 table 34 in `native-linked.dxf`. Verify all
+17 block positions match and linked content 4F flags R3C3, R4C3 and R5C1 in
+the desktop, browser and installed CLI. Replay `native-linked-v3.json` against
+that DXF. Verify that the earlier report omits the linked check. Compare the
+new snapshot with `native-issued.dxf` and verify the earlier differences stay
+separate from the embedded history. [Linked example](README.md#compare-native-table-cells)
 
 ## Working on a module
 

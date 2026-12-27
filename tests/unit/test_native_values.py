@@ -15,7 +15,7 @@ FORMATTED = ISSUED.with_name("native-format.dxf")
 
 def test_text_format_and_conflict_are_distinct_and_read_only():
     result = table(FORMATTED)
-    assert result.version == 3
+    assert result.version == 4
     valid = result.rows[2][2]
     assert valid.kind == "formatted" and valid.value == "ISSUED FOR REVIEW"
     assert valid.record.model_dump() == {
@@ -82,7 +82,7 @@ def test_v2_replays_old_conflict_and_v3_rejects_changed_raw_text(tmp_path, capsy
     assert "[formatted] ISSUED FOR REVIEW" in capsys.readouterr().out
     assert main([*pair, "--verify", str(out)]) == 0
     original = json.loads(out.read_bytes())
-    assert original["version"] == 3
+    assert original["version"] == 4
     for key, value in [("raw", "ISSUED FOR REVIEW"), ("empty", True), ("format_code", "")]:
         report = json.loads(out.read_bytes())
         report["changes"][3]["after"]["record"][key] = value

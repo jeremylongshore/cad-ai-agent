@@ -1,0 +1,268 @@
+{
+  "kind": "native-table",
+  "source_sha256": "fa0bca6011b67628a2db6737c1b66fb1f2ad077cccf79ad956e30e1c67ec0226",
+  "layout": "A-301",
+  "target": "34",
+  "graphics_block": "*T1",
+  "proxy_graphics": false,
+  "extension_data": true,
+  "rows": [
+    [
+      {
+        "kind": "text",
+        "value": "REVISIONS",
+        "record": {
+          "storage": 4,
+          "flags": 2,
+          "empty": false,
+          "units": 0,
+          "format_code": "",
+          "raw_group": 1,
+          "raw": "REVISIONS"
+        }
+      },
+      {
+        "kind": "merged",
+        "value": ""
+      },
+      {
+        "kind": "merged",
+        "value": ""
+      },
+      {
+        "kind": "merged",
+        "value": ""
+      }
+    ],
+    [
+      {
+        "kind": "text",
+        "value": "REV",
+        "record": {
+          "storage": 4,
+          "flags": 2,
+          "empty": false,
+          "units": 0,
+          "format_code": "",
+          "raw_group": 1,
+          "raw": "REV"
+        }
+      },
+      {
+        "kind": "text",
+        "value": "DATE",
+        "record": {
+          "storage": 4,
+          "flags": 2,
+          "empty": false,
+          "units": 0,
+          "format_code": "",
+          "raw_group": 1,
+          "raw": "DATE"
+        }
+      },
+      {
+        "kind": "text",
+        "value": "DESCRIPTION",
+        "record": {
+          "storage": 4,
+          "flags": 2,
+          "empty": false,
+          "units": 0,
+          "format_code": "",
+          "raw_group": 1,
+          "raw": "DESCRIPTION"
+        }
+      },
+      {
+        "kind": "text",
+        "value": "BY",
+        "record": {
+          "storage": 4,
+          "flags": 2,
+          "empty": false,
+          "units": 0,
+          "format_code": "",
+          "raw_group": 1,
+          "raw": "BY"
+        }
+      }
+    ],
+    [
+      {
+        "kind": "text",
+        "value": "A",
+        "record": {
+          "storage": 4,
+          "flags": 2,
+          "empty": false,
+          "units": 0,
+          "format_code": "",
+          "raw_group": 1,
+          "raw": "A"
+        }
+      },
+      {
+        "kind": "text",
+        "value": "2026-10-05",
+        "record": {
+          "storage": 4,
+          "flags": 2,
+          "empty": false,
+          "units": 0,
+          "format_code": "",
+          "raw_group": 1,
+          "raw": "2026-10-05"
+        }
+      },
+      {
+        "kind": "text",
+        "value": "Issued for review",
+        "record": {
+          "storage": 4,
+          "flags": 2,
+          "empty": false,
+          "units": 0,
+          "format_code": "",
+          "raw_group": 1,
+          "raw": "Issued for review"
+        }
+      },
+      {
+        "kind": "text",
+        "value": "JD",
+        "record": {
+          "storage": 4,
+          "flags": 2,
+          "empty": false,
+          "units": 0,
+          "format_code": "",
+          "raw_group": 1,
+          "raw": "JD"
+        }
+      }
+    ],
+    [
+      {
+        "kind": "text",
+        "value": "B",
+        "record": {
+          "storage": 4,
+          "flags": 2,
+          "empty": false,
+          "units": 0,
+          "format_code": "",
+          "raw_group": 1,
+          "raw": "B"
+        }
+      },
+      {
+        "kind": "text",
+        "value": "2026-11-14",
+        "record": {
+          "storage": 4,
+          "flags": 2,
+          "empty": false,
+          "units": 0,
+          "format_code": "",
+          "raw_group": 1,
+          "raw": "2026-11-14"
+        }
+      },
+      {
+        "kind": "text",
+        "value": "Pipe clearance",
+        "record": {
+          "storage": 4,
+          "flags": 2,
+          "empty": false,
+          "units": 0,
+          "format_code": "",
+          "raw_group": 1,
+          "raw": "Pipe clearance"
+        }
+      },
+      {
+        "kind": "text",
+        "value": "KP",
+        "record": {
+          "storage": 4,
+          "flags": 2,
+          "empty": false,
+          "units": 0,
+          "format_code": "",
+          "raw_group": 1,
+          "raw": "KP"
+        }
+      }
+    ],
+    [
+      {
+        "kind": "blank",
+        "value": "",
+        "record": {
+          "storage": 0,
+          "flags": 3,
+          "empty": true,
+          "units": 0,
+          "format_code": "",
+          "raw_group": 91,
+          "raw": "0"
+        }
+      },
+      {
+        "kind": "blank",
+        "value": "",
+        "record": {
+          "storage": 0,
+          "flags": 3,
+          "empty": true,
+          "units": 0,
+          "format_code": "",
+          "raw_group": 91,
+          "raw": "0"
+        }
+      },
+      {
+        "kind": "blank",
+        "value": "",
+        "record": {
+          "storage": 0,
+          "flags": 3,
+          "empty": true,
+          "units": 0,
+          "format_code": "",
+          "raw_group": 91,
+          "raw": "0"
+        }
+      },
+      {
+        "kind": "blank",
+        "value": "",
+        "record": {
+          "storage": 0,
+          "flags": 3,
+          "empty": true,
+          "units": 0,
+          "format_code": "",
+          "raw_group": 91,
+          "raw": "0"
+        }
+      }
+    ]
+  ],
+  "version": 3,
+  "graphics": {
+    "layer": "Revisions",
+    "locked": true,
+    "warnings": [
+      "Check linked and extension data in CAD."
+    ],
+    "block": {
+      "checked": 17,
+      "mismatches": [],
+      "warnings": []
+    },
+    "proxy": null
+  }
+}

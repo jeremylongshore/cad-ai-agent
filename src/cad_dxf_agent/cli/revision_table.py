@@ -19,6 +19,7 @@ from ..models.revision_table import (
     NativeComparisonWithGraphics,
     NativeTable,
     NativeTableWithGraphics,
+    NativeVersion,
     Preview,
     RevisionEntry,
     RowApproval,
@@ -26,6 +27,7 @@ from ..models.revision_table import (
     SetPreview,
     SetReceipt,
     Template,
+    native_version,
 )
 from .formatters import model_json
 
@@ -38,10 +40,10 @@ def _line(*parts) -> None:
 
 
 def _native(
-    args, layout: str, target: str, *, typed: bool = True
+    args, layout: str, target: str, *, version: NativeVersion = 4
 ) -> NativeTable | NativeComparison:
     def read(path) -> NativeTable:
-        inventory = review_table(path, typed_native=typed)
+        inventory = review_table(path, native_version=version)
         assert isinstance(inventory, Inventory)
         return select_native(inventory, layout, target)
 
@@ -58,7 +60,8 @@ def _native_result(args, saved):
         raise ValueError("Supply the original DXF with --original for comparison replay.")
     if not isinstance(saved.get("layout"), str) or not isinstance(saved.get("target"), str):
         raise ValueError("Missing native table identity.")
-    actual = _native(args, saved["layout"], saved["target"], typed=saved.get("version") == 3)
+    version = native_version(saved.get("version"))
+    actual = _native(args, saved["layout"], saved["target"], version=version)
     if saved.get("version") == 1:
         actual = legacy_native(actual)
     if not same_review(saved, actual.model_dump(mode="json")):
@@ -81,10 +84,12 @@ def _print_native(report, verified=False):
     if isinstance(report, (NativeTableWithGraphics, NativeComparisonWithGraphics)):
         if report.version == 2:
             _line("Version 2 predates typed cell inspection.")
+        if report.version < 4:
+            _line("This version predates the linked content check.")
         _line("Current drawing")
         for line in report.graphics.lines():
             _line(" ", line)
-        _line("Text anchors only. Check linked data and rendered graphics in CAD.")
+        _line("Check external links and plotted appearance in CAD.")
     else:
         _line("Version 1 covers embedded values only. Check graphics separately.")
     if isinstance(report, NativeComparison):

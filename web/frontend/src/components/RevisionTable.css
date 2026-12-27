@@ -87,6 +87,12 @@
 .native-table__check :is(h4, p) { margin: var(--space-1) 0; }
 .native-table__check ul { max-height: 14rem; overflow: auto; }
 .native-table__check li { white-space: pre-wrap; }
+.native-table__differences > p:first-child {
+  border-inline-start: 3px solid var(--warning, #c58220);
+  padding-inline-start: var(--space-2);
+  font-weight: 600;
+}
+.native-table__differences ul { margin-block: var(--space-1); }
 
 .native-table__record {
   display: grid;
