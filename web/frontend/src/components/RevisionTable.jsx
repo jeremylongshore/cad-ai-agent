@@ -198,6 +198,7 @@ function Mapping({ table, sessionId, digest, run, issuing, setIssuing, onIssued 
   const [preview, setPreview] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const framed = table.kind === 'framed';
   const isGrid = table.kind === 'text';
   const byKey = new Map(table.cells.map(cell => [cell.key, cell]));
 
@@ -251,7 +252,16 @@ function Mapping({ table, sessionId, digest, run, issuing, setIssuing, onIssued 
   return (
     <>
     <form onSubmit={review} onChange={() => setPreview(null)}>
-      <fieldset disabled={busy || issuing}>
+      {framed ? <fieldset>
+        <legend>Revision frame {table.target}</legend>
+        <p>{rows.length} rows in issue order. Approval adds four text labels to the first empty row.</p>
+        <ol className="revision-table__cells">
+          {rows.map(row => {
+            const texts = row.map(key => byKey.get(key).text);
+            return <li key={row[0]}>{texts.some(Boolean) ? texts.map(t => t || 'Missing').join(' · ') : 'Empty'}</li>;
+          })}
+        </ol>
+      </fieldset> : <fieldset disabled={busy || issuing}>
         <legend>Row mapping</legend>
         <p>{template ? 'Saved mapping loaded. Preview checks its identity against this drawing.'
           : isGrid && table.suggested_rows.length ? 'Grid detected. Check the handles and issue order before previewing.'
@@ -303,9 +313,10 @@ function Mapping({ table, sessionId, digest, run, issuing, setIssuing, onIssued 
             event.target.value = '';
           }} />
         </label>
-      </fieldset>
+      </fieldset>}
       <fieldset disabled={busy || issuing}>
         <legend>Proposed entry</legend>
+        {framed && <p>Use plain ASCII text. Up to 6 characters for revision and initials, 24 for description.</p>}
         <div className="revision-table__entry">
           <label>Revision<input name="revision" required maxLength={255} /></label>
           <label>Issue date<input name="date" type="date" required /></label>
@@ -319,11 +330,16 @@ function Mapping({ table, sessionId, digest, run, issuing, setIssuing, onIssued 
         {preview.destination ? <>
           <h3 role="status">{table.layout} · Row {preview.destination}</h3>
           <p>{result.revision} · {result.date} · {result.description} · {result.initials}</p>
-          <p>Blank cells {preview.current[preview.destination - 1].map(c => c.handle).join(', ')}</p>
+          {framed ? <div>
+            <strong>New text on {preview.current[preview.destination - 1][0].layer}</strong>
+            <ul>{preview.current[preview.destination - 1].map((cell, i) => <li key={cell.key}>
+              {fields[i]} · ({cell.position.slice(0, 2).map(n => Number(n.toFixed(4))).join(', ')}) mm
+            </li>)}</ul>
+          </div> : <p>Blank cells {preview.current[preview.destination - 1].map(c => c.handle).join(', ')}</p>}
         </> : <ul role="alert">{preview.problems.map(message => <li key={message}>{message}</li>)}</ul>}
         <div className="revision-table__actions">
           <button type="button" className="btn btn--secondary" onClick={() => download(preview, 'revision-preview.json')}>Save preview</button>
-          {preview.template && <button type="button" className="btn btn--secondary"
+          {!framed && preview.template && <button type="button" className="btn btn--secondary"
             onClick={() => download(preview.template, 'revision-template.json')}>Save template</button>}
         </div>
       </section>}
@@ -382,7 +398,7 @@ function TableDialog({ sessionId, close, result, delivery, onIssued }) {
             <select disabled={issuing} value={selected} onChange={event => setSelected(event.target.value)}>
               <option value="">Choose a layout and source</option>
               {inventory.tables.map((t, i) => <option key={i} value={i}>
-                {t.layout} · {t.block || (t.kind === 'text' ? 'Sheet text' : 'Native table')} · {t.target}
+                {t.layout} · {t.block || (t.kind === 'text' ? 'Sheet text' : t.kind === 'framed' ? 'Revision frame' : 'Native table')} · {t.target}
               </option>)}
             </select>
           </label>}

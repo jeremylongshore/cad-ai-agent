@@ -15,7 +15,7 @@ from pydantic import (
 
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
-Kind = Literal["attributes", "text", "native", "external"]
+Kind = Literal["attributes", "text", "native", "external", "framed"]
 Row = tuple[Name, Name, Name, Name]
 FIELDS = ("revision", "date", "description", "initials")
 

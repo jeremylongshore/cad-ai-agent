@@ -24,6 +24,7 @@ from ..models.revision_table import (
 )
 from ..settings import settings
 from .dimensions import inspect_dimensions
+from .issue_frame import check_frame, qualify_frame, write_frame
 from .pdf_measure import parse_evidence_json
 from .plan_converter import drawing_digest
 from .review import MAX_EVIDENCE, MAX_SOURCE, ReviewError, check_files, operation
@@ -128,13 +129,8 @@ def _qualify_block(doc, preview: Preview, rules: RuleConfig, protected: set[str]
                     raise ValueError(f"Check the placement or formatting of {key}.")
 
 
-def _qualify(doc, preview: Preview, rules: RuleConfig, source: Path) -> list[FieldChange]:
-    if preview.problems or not preview.destination or not preview.template:
-        raise ValueError("Blocked preview. " + " ".join(preview.problems))
-    selection = preview.selection
-    if doc.dxfversion < "AC1021" or doc.units != 4:
-        raise ValueError("Use an R2007 or newer UTF-8 text DXF in millimetres.")
-    protected = {
+def _protected(rules: RuleConfig) -> set[str]:
+    return {
         name.upper()
         for name in (
             *RuleConfig().protected_layers,
@@ -142,6 +138,15 @@ def _qualify(doc, preview: Preview, rules: RuleConfig, source: Path) -> list[Fie
             *rules.protected_layers,
         )
     }
+
+
+def _qualify(doc, preview: Preview, rules: RuleConfig, source: Path) -> list[FieldChange]:
+    if preview.problems or not preview.destination or not preview.template:
+        raise ValueError("Blocked preview. " + " ".join(preview.problems))
+    selection = preview.selection
+    if doc.dxfversion < "AC1021" or doc.units != 4:
+        raise ValueError("Use an R2007 or newer UTF-8 text DXF in millimetres.")
+    protected = _protected(rules)
     style = doc.styles.get("Standard").dxf
     if (
         style.font.lower() not in {"txt", "txt.shx"}
@@ -244,11 +249,15 @@ def _readback(doc, path: Path, preview: Preview, changes: list[FieldChange], dig
         if not isinstance(ref, Insert):
             raise ValueError("The issued title block is missing.")
         after = ref
+    elif preview.kind == "framed":
+        check_frame(reopened, preview, changes)
     else:
         grid_entities(reopened.layout(preview.selection.layout), preview, path)
     expected = {c.handle: c.after for c in changes}
     for row in preview.current:
         for cell in row:
+            if preview.kind == "framed" and not cell.handle:
+                continue
             entity = after.get_attrib(cell.key) if after else reopened.entitydb.get(cell.handle)
             if (
                 not isinstance(entity, (Text, MText))
@@ -315,13 +324,18 @@ def issue_revision(
             snapshot, parse_evidence_json(saved, "preview.json"), drawing_set=archive
         )
         doc = ezdxf.readfile(snapshot)
-        changes = _qualify(doc, preview, rules or RuleConfig(), snapshot)
-        assert preview.template and preview.destination
+        rules = rules or RuleConfig()
         staging = Path(temp) / "delivery"
         staging.mkdir()
         native = staging / "issued.dxf"
         with native.open("xb") as stream:
-            digest = _patch(snapshot, stream, preview.selection.target, changes)
+            if preview.kind == "framed":
+                plan = qualify_frame(doc, preview, snapshot, _protected(rules))
+                changes, digest = write_frame(doc, snapshot, stream, preview, plan)
+            else:
+                changes = _qualify(doc, preview, rules, snapshot)
+                digest = _patch(snapshot, stream, preview.selection.target, changes)
+        assert preview.template and preview.destination
         count = _readback(doc, native, preview, changes, digest)
         receipt = IssueReceipt(
             approval=approval,

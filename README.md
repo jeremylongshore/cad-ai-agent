@@ -74,7 +74,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
 | [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) · [Save a drawing set](#save-and-reissue-a-drawing-set) · [Issue a host revision with its references](#issue-a-referenced-sheet) | Editing externally owned entities through the host |
 | Compliance screening (ADA, IBC 2021, residential), [single-floor exit routes](#trace-a-route-to-a-designated-exit) and [reviewed PDF project limits](#check-a-measured-quantity-against-project-rules) | Regulatory sign-off |
-| [Preview title-block rows](#preview-a-title-block-revision), [compare native table cells](#compare-native-table-cells) and [issue an approved ISSUE_BOX or ruled text grid row in the browser, desktop or CLI](#issue-an-approved-title-block-row) | Native writes to other templates and ACAD_TABLE entities |
+| [Preview title-block rows](#preview-a-title-block-revision), [compare native table cells](#compare-native-table-cells) and [issue an approved ISSUE_BOX or ruled text grid row](#issue-an-approved-title-block-row), including [frames without placeholders](#fill-an-empty-revision-frame) | Native writes to other templates and ACAD_TABLE entities |
 | Health reports + quality metrics | |
 | Automated quantity takeoff and [selected DXF spans, routes and area ratios](#measure-dxf-spans-routes-and-area-ratios) | |
 | Plain-English drawing summaries | |
@@ -2482,6 +2482,44 @@ cad-analyze issue-revision "$sheet" --preview grid.json \
   --approve "<reviewed grid SHA-256>" --reviewer "JD" --output grid-B
 cad-analyze issue-revision "$sheet" --verify grid-B
 ```
+
+#### Fill an empty revision frame
+
+Some sheets have revision lines and headings but no text in the empty rows.
+In **Revision table**, select the sheet and **Revision frame** by its outline handle.
+Review the first empty row and the four insertion points. Approval adds four TEXT
+entities to a new DXF. The receipt lists their new handles. Open the issued DXF
+to continue with the next row.
+
+Try the [sample frame](tests/fixtures/revision/title_blocks/frame.dxf) from the checkout.
+The model has three empty rows. For the two-row paper layout, use
+`--layout "Issue sheet" --target 43` instead.
+
+```bash
+sheet=tests/fixtures/revision/title_blocks/frame.dxf
+cad-analyze revision-table "$sheet" --layout Model --target 34 --detect-grid \
+  --entry A 2026-12-26 "Issued for review" JS --output frame-preview.json
+cad-analyze revision-table "$sheet" --verify frame-preview.json
+```
+
+Check the row and positions, then use the preview's printed SHA-256.
+
+```bash
+cad-analyze issue-revision "$sheet" --preview frame-preview.json \
+  --approve "<reviewed preview SHA-256>" --reviewer "JS" --output frame-A
+cad-analyze issue-revision "$sheet" --verify frame-A
+```
+
+Recognition requires a millimetre R2007 or newer text DXF with a rectangular,
+closed four-vertex LWPOLYLINE in the layout at zero elevation. Three full-height
+LINE dividers and full-width LINE rules form a header and 1–100 equal rows
+8–12 mm high. Columns must be at least 21, 33, 75 and 21 mm wide respectively.
+Use REV, DATE, DESCRIPTION and BY in 2 mm middle-left TEXT, inset 1.5 mm
+from each left edge, with the same upright Arial or txt style throughout.
+Use plain ASCII with up to 6 characters for revision and initials, 24 for the
+description and an ISO date. Rows fill from the top. Gaps, partial rows, locked
+layers and ambiguous geometry prevent issuance. Embedded ACAD_TABLE objects
+remain read-only.
 
 #### Detect a longer revision schedule
 

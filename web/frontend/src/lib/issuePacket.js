@@ -33,6 +33,34 @@ async function checkIssuedSet(archive, binding, outputHash) {
   }
 }
 
+// Empty frame cells have coordinates but no entity handles until issuance.
+// Check the four allocated TEXT records in the downloaded drawing itself.
+async function checkNewLabels(drawing, row, changes) {
+  const text = await drawing.text();
+  const newline = text.includes('\r\n') ? '\r\n' : '\n';
+  const used = new Set();
+  for (const [i, change] of changes.entries()) {
+    const { handle, tag, after } = change;
+    const { position: [x, y], layer, style } = row[i];
+    if (row[i].handle || row[i].text || tag !== ['REV', 'DATE', 'DESCRIPTION', 'BY'][i]
+        || typeof handle !== 'string' || !/^[1-9A-F][0-9A-F]{0,15}$/.test(handle)
+        || used.has(handle)) throw mismatch();
+    used.add(handle);
+    const record = ['  0', 'TEXT', '  5', handle, ''].join(newline);
+    const start = text.indexOf(record);
+    if (start < 0 || start !== text.lastIndexOf(record)) throw mismatch();
+    const tags = text.slice(start, start + 1024).split(newline);
+    const values = new Map();
+    for (let n = 2; n < tags.length && Number(tags[n]) !== 0; n += 2) {
+      const code = Number(tags[n]);
+      if (code !== 100 && values.has(code)) throw mismatch();
+      values.set(code, tags[n + 1]);
+    }
+    if (values.get(1) !== after || values.get(8) !== layer || values.get(7) !== style
+        || Number(values.get(11)) !== x || Number(values.get(21)) !== y) throw mismatch();
+  }
+}
+
 export async function readIssue(packet, preview, approval, run) {
   const reader = new ZipReader(new BlobReader(packet), { strictness: 'strict' });
   const files = new Map();
@@ -62,11 +90,13 @@ export async function readIssue(packet, preview, approval, run) {
         || await reviewedDigest(files.get('issue/preview.json')) !== approval.preview_sha256
         || await reviewedDigest(drawing) !== receipt.output_sha256
         || receipt.changes.length !== 4 || receipt.changes.some((change, i) =>
-          change.handle !== row[i].handle || change.before !== row[i].text
+          (preview.kind !== 'framed' && change.handle !== row[i].handle) || change.before !== row[i].text
           || change.after !== selection.entry[fields[i]]
-          || change.tag !== (preview.kind === 'text' ? ['REV', 'DATE', 'DESC', 'BY'][i] : row[i].key))) {
+          || (preview.kind !== 'framed' &&
+            change.tag !== (preview.kind === 'text' ? ['REV', 'DATE', 'DESC', 'BY'][i] : row[i].key)))) {
       throw mismatch();
     }
+    if (preview.kind === 'framed') await checkNewLabels(drawing, row, receipt.changes);
     if (run) {
       const record = JSON.parse(await files.get('revision-run.json').text());
       if (record.run_id !== run.run_id || record.bundle_sha256 !== run.bundle_sha256

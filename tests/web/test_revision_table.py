@@ -360,3 +360,47 @@ def test_linked_native_report_replays_the_snapshot_version(client):
     altered["graphics"]["linked"]["mismatches"][0]["sources"] = []
     assert compare(json.dumps(altered)).status_code == 422
     assert client.post(URL, json=session).json() == report
+
+
+def test_frame_issue_checks_positions_and_returns_four_new_handles(client, tmp_path):
+    import io
+    import json
+    from zipfile import ZipFile
+
+    from cad_dxf_agent.core.issue_revision import verify_issue
+
+    source = SHEET.with_name("frame.dxf").read_bytes()
+    upload = client.post("/api/upload", files={"file": ("frame.dxf", source)})
+    session = {"session_id": upload.json()["session_id"]}
+    inventory = client.post(URL, json=session).json()
+    frame = next(t for t in inventory["tables"] if t["target"] == "34")
+    selection = {
+        "layout": "Model",
+        "target": "34",
+        "rows": frame["suggested_rows"],
+        "entry": {"revision": "A", "date": "2026-12-26", "description": "Pipe", "initials": "JS"},
+    }
+    preview = client.post(
+        URL, json={**session, "source_sha256": inventory["source_sha256"], "selection": selection}
+    )
+    report = preview.json()
+    assert report["destination"] == 1
+    assert all(not cell["handle"] for cell in report["current"][0])
+
+    def issue(data):
+        approval = {"preview_sha256": sha256(data).hexdigest(), "reviewer": "Seeded operator"}
+        return client.post(
+            URL + "/issue", json={**session, "preview_json": data.decode(), "approval": approval}
+        )
+
+    report["current"][0][0]["position"][0] += 1
+    assert issue(json.dumps(report).encode()).status_code == 409
+    response = issue(preview.content)
+    assert response.status_code == 200
+    assert issue(preview.content).content == response.content
+    with ZipFile(io.BytesIO(response.content)) as packet:
+        assert packet.read("source.dxf") == source
+        packet.extractall(tmp_path)
+    receipt = verify_issue(tmp_path / "source.dxf", tmp_path / "issue")
+    assert len({c.handle for c in receipt.changes}) == 4
+    assert client.post(URL, json=session).json() == inventory

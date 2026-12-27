@@ -187,7 +187,12 @@ async function approve(page, dialog, report, file, info) {
   expect(member('issue/issued.dxf').equals(await readFile(drawing))).toBe(true);
   const receipt = JSON.parse(member('issue/receipt.json').toString());
   expect(receipt.output_sha256).toBe(createHash('sha256').update(await readFile(drawing)).digest('hex'));
-  expect(receipt.changes.map(c => c.handle)).toEqual(report.current[report.destination - 1].map(c => c.handle));
+  if (report.kind === 'framed') {
+    expect(new Set(receipt.changes.map(c => c.handle)).size).toBe(4);
+    expect(report.current[report.destination - 1].every(c => !c.handle)).toBe(true);
+  } else {
+    expect(receipt.changes.map(c => c.handle)).toEqual(report.current[report.destination - 1].map(c => c.handle));
+  }
   const doc = new DxfParser().parseSync((await readFile(drawing)).toString());
   const entities = [...doc.entities, ...Object.values(doc.blocks).flatMap(b => b.entities || [])];
   for (const change of receipt.changes) {
@@ -546,5 +551,44 @@ test('find stale linked cells behind an unchanged native table on a narrow sheet
     await earlier.setInputFiles(fixture('native-linked-v3.json'));
     await expect(comparison.getByText(/Save a new snapshot to compare linked content/)).toBeVisible();
     await expect(comparison.getByText(/Withdrawn/)).toHaveCount(0);
+    expect(errors).toEqual([]);
+  });
+
+
+test('approve four new labels in an empty frame and continue from the issued drawing',
+  { tag: '@seeded-workstation' }, async ({ page }, info) => {
+    await page.setViewportSize({ width: 360, height: 810 });
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    const source = path.join(path.dirname(sheet), 'frame.dxf');
+    const { dialog, session_id } = await openTable(page, source);
+    const label = 'Model · Revision frame · 34';
+    await dialog.getByLabel('Sheet and revision source').selectOption({ label });
+    await expect(dialog.getByText(/3 rows in issue order/)).toBeVisible();
+    await expect(dialog.getByText('Empty', { exact: true })).toHaveCount(3);
+    await entry(dialog, 'A');
+    const preview = dialog.getByRole('region', { name: 'Row preview' });
+    await expect(preview.getByText('New text on Revisions')).toBeVisible();
+    await expect(preview.getByText('Description · (76.5, 73) mm')).toBeVisible();
+    await preview.scrollIntoViewIfNeeded();
+    await info.attach('Four new positions', { body: await page.screenshot(), contentType: 'image/png' });
+    const file = await download(page, dialog, 'Save preview', 'frame-preview.json', info);
+    const report = JSON.parse(await readFile(file, 'utf8'));
+    expect(report.destination).toBe(1);
+    const member = await approve(page, dialog, report, file, info);
+    expect(member('source.dxf').equals(await readFile(source))).toBe(true);
+    const active = await page.request.get('/api/dxf', { params: { session_id, type: 'original' } });
+    expect((await active.body()).equals(await readFile(source))).toBe(true);
+    const issued = new DxfParser().parseSync(member('issue/issued.dxf').toString());
+    const cells = issued.entities.filter(e => e.type === 'TEXT' && e.layer === 'Revisions');
+    expect(cells).toHaveLength(8);
+    await page.goto('about:blank');
+    const next = (await openTable(page, info.outputPath('issued.dxf'))).dialog;
+    await next.getByLabel('Sheet and revision source').selectOption({ label });
+    await expect(next.getByText('A · 2026-12-25 · Coordination update · JD')).toBeVisible();
+    await entry(next, 'A');
+    await expect(next.getByText(/Duplicate revision A/)).toBeVisible();
+    await entry(next, 'B');
+    await expect(next.getByText('Model · Row 2', { exact: true })).toBeVisible();
     expect(errors).toEqual([]);
   });
