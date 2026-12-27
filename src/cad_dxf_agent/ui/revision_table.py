@@ -6,11 +6,9 @@ import hashlib
 from pathlib import Path
 
 from pydantic import ValidationError
-from PySide6.QtCore import Qt, QThread
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QComboBox,
-    QDialog,
     QFileDialog,
     QFormLayout,
     QHBoxLayout,
@@ -37,34 +35,19 @@ from ..models.revision_table import (
     Selection,
     SetPreview,
 )
+from .native_row import NativeRowDialog
+from .revision_job import RevisionDialog
 
 _LABELS = ("Revision", "Issue date", "Description", "Initials")
 
 
-class _Job(QThread):
-    """Run DXF parsing and export off the Qt event loop."""
-
-    def __init__(self, task, parent):
-        super().__init__(parent)
-        self.task = task
-        self.result = None
-        self.error = ""
-
-    def run(self):
-        try:
-            self.result = self.task()
-        except Exception as exc:
-            self.error = str(exc) or "Could not complete the revision review."
-
-
-class RevisionTableDialog(QDialog):
+class RevisionTableDialog(RevisionDialog):
     def __init__(self, path: Path, rules: RuleConfig, parent=None):
         super().__init__(parent)
         self.setWindowTitle(f"Revision table — {path.name}")
         self.resize(720, 690)
         self.source = path
         self.rules = rules
-        self.worker: _Job | None = None
         self.inventory: Inventory | None = None
         self.preview: Preview | None = None
         self.output: Path | None = None
@@ -78,7 +61,6 @@ class RevisionTableDialog(QDialog):
             "Issue one row in a separate copy. The open drawing stays unchanged."
         )
         layout.addWidget(self.issue_hint)
-        self.controls = QWidget()
         layout.addWidget(self.controls)
         form = QFormLayout(self.controls)
         form.setContentsMargins(0, 0, 0, 0)
@@ -99,6 +81,10 @@ class RevisionTableDialog(QDialog):
         self.graphics.setMaximumHeight(120)
         self.graphics.hide()
         form.addRow(self.graphics)
+        self.native_row = QPushButton("Plan or check a revision row…")
+        self.native_row.hide()
+        self.native_row.clicked.connect(self._open_native_row)
+        form.addRow(self.native_row)
         self.editor = QWidget()
         form.addRow(self.editor)
         form = QFormLayout(self.editor)
@@ -141,9 +127,6 @@ class RevisionTableDialog(QDialog):
         self.issue.setEnabled(False)
         self.issue.clicked.connect(self._issue)
         form.addRow(self.issue)
-        self.status = QLabel()
-        self.status.setTextFormat(Qt.TextFormat.PlainText)
-        self.status.setWordWrap(True)
         layout.addWidget(self.status)
         close = QPushButton("Close")
         close.clicked.connect(self.reject)
@@ -155,31 +138,11 @@ class RevisionTableDialog(QDialog):
         self.reviewer.textChanged.connect(self._enable_issue)
         self._start("Reading layouts…", lambda: review_table(path))
 
-    def reject(self):
-        if not self.worker:
-            super().reject()
+    def _failed(self):
+        if not self.inventory:
+            self.controls.setEnabled(False)
 
-    def _start(self, message, task):
-        self.controls.setEnabled(False)
-        self.status.setText(message)
-        self.worker = _Job(task, self)
-        self.worker.finished.connect(self._finish)
-        self.worker.start()
-
-    def _finish(self):
-        job = self.worker
-        assert job is not None
-        job.wait()
-        job.task = None
-        self.worker = None
-        job.deleteLater()
-        self.controls.setEnabled(True)
-        self.status.setText(job.error)
-        if job.error:
-            if not self.inventory:
-                self.controls.setEnabled(False)
-            return
-        result = job.result
+    def _succeeded(self, result):
         if isinstance(result, Inventory):
             self.inventory = result
             self.tables.addItem("Choose a sheet and source")
@@ -271,6 +234,14 @@ class RevisionTableDialog(QDialog):
         self.editor.setVisible(native is None)
         self.native_grid.setVisible(native is not None)
         self.graphics.setVisible(native is not None)
+        self.native_row.setVisible(
+            bool(
+                native
+                and native.shape[1] == 4
+                and native.graphics.locked is False
+                and not native.graphics.plot_issue
+            )
+        )
         self.graphics.clear()
         if native:
             self.graphics.setPlainText("\n".join(native.graphics.lines()))
@@ -319,6 +290,14 @@ class RevisionTableDialog(QDialog):
                 )
             else:
                 self.status.setText("Enter all text handles in row order, including the blank row.")
+
+    def _open_native_row(self):
+        assert self.inventory
+        table = self.inventory.tables[self.tables.currentIndex() - 1].native
+        assert table is not None
+        dialog = NativeRowDialog(self.source, table, self.rules, self)
+        dialog.exec()
+        dialog.deleteLater()
 
     def _choose_set(self):
         if self.drawing_set:

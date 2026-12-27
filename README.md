@@ -2412,7 +2412,7 @@ It does not certify the drawing or approve a revision.
 
 ### Check a native revision row returned from CAD
 
-Plan four cells in the browser or CLI. A drafter fills the native `ACAD_TABLE`
+Plan four cells in the desktop app, browser or CLI. A drafter fills the native `ACAD_TABLE`
 in a separate copy in CAD. Check that copy against the plan. Both DXFs stay
 unchanged during review. The [sample files](tests/fixtures/revision/title_blocks)
 are generated controls.
@@ -2432,6 +2432,25 @@ are generated controls.
    then choose **Check returned row** and **Save row check**. The returned drawing
    stays out of the library. To replay, select the same return and the saved check,
    then choose **Verify saved check**.
+
+#### In the desktop app
+
+1. Open `native-before.dxf`. On the toolbar, choose **Revision table**, select
+   **A-301 · native · 34**, then choose **Plan or check a revision row**. The desktop
+   reads the active drawing, including any edits already applied.
+2. Check the original rows, enter the four values above and choose **Plan next row**.
+   Select a cell to copy its planned value. **Save row plan** writes a new JSON file.
+   Record the displayed SHA-256 with the approval.
+3. To use a saved plan from any of the three tools, open the same original and table,
+   choose **Reopen saved plan** and paste the recorded SHA-256. Confirm the values
+   and positions. Choose **Check returned DXF** and pick `native-return.dxf`.
+4. Compare the **Planned** and **Returned** columns. **Save row check** creates a
+   receipt with both drawing hashes. **Verify saved check** replays an existing
+   receipt against the same pair. Both actions reread the drawings. Choose a new
+   filename when saving, as the desktop preserves existing files.
+
+The desktop also respects protected layers and blocks in its active rules.
+Locked and nonprinting tables remain available for inspection.
 
 #### With the installed CLI
 

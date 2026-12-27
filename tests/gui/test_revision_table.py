@@ -186,6 +186,7 @@ def test_native_grid_is_read_only_and_separate_from_issue_controls(qapp, sample,
         dialog.tables.setCurrentIndex(index)
         grid = dialog.native_grid
         assert grid.isVisible() and not dialog.editor.isVisible()
+        assert not dialog.native_row.isVisible()
         assert dialog.graphics.isVisible()
         assert not dialog.issue_hint.isVisible() and not dialog.choose_set.isVisible()
         assert "Layer Revisions · locked" in dialog.graphics.toPlainText()

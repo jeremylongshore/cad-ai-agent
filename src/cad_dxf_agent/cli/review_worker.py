@@ -25,7 +25,6 @@ def execute(job: ReviewJob, work: Path) -> None:
             replay_native_plan,
         )
         from ..core.pdf_measure import read_evidence_json
-        from ..core.review import same_review
 
         source = request.source
         saved = work / "plan.json"
@@ -33,15 +32,15 @@ def execute(job: ReviewJob, work: Path) -> None:
         if request.entry:
             plan = plan_native_row(source, request.layout, request.target, request.entry)
         elif request.approved:
+            receipt = work / "checked.json"
             checked = check_native_row(
-                source, work / "returned.dxf", saved.read_bytes(), request.approved
+                source,
+                work / "returned.dxf",
+                saved.read_bytes(),
+                request.approved,
+                verify=receipt if receipt.exists() else None,
             )
             plan = checked.plan
-            receipt = work / "checked.json"
-            if receipt.exists() and not same_review(
-                read_evidence_json(receipt), checked.model_dump(mode="json")
-            ):
-                raise NativeRowError("Saved check differs from the returned table or plan.")
         else:
             plan = replay_native_plan(source, read_evidence_json(saved))
         original = plan.original
