@@ -11,7 +11,7 @@ from ezdxf.addons import odafc
 from ..models.revision_table import NativeCell, NativeTableWithGraphics
 from .native_table import read_native_table
 from .plan_converter import drawing_digest
-from .table_graphics import HIDDEN_TABLE, single_tag
+from .table_graphics import single_tag
 
 
 class TableExportError(ValueError):
@@ -28,6 +28,10 @@ class _Table:
 
 def _check_copies(table: NativeTableWithGraphics) -> None:
     graphics = table.graphics
+    if graphics.plot_issue:
+        raise TableExportError(
+            f"Check native table {table.target} on {table.layout}. {graphics.plot_issue}."
+        )
     if graphics.rotation_degrees is None:
         raise TableExportError("Could not verify the native table placement or rotation.")
     if graphics.rotation_degrees and graphics.proxy is not None and not graphics.proxy.checked:
@@ -114,10 +118,6 @@ def _verify(before: dict[tuple[str, str], _Table], after: dict[tuple[str, str], 
                 )
             )
             or set(right.graphics.block.warnings) - set(left.graphics.block.warnings)
-            or (
-                HIDDEN_TABLE in right.graphics.warnings
-                and HIDDEN_TABLE not in left.graphics.warnings
-            )
         ):
             raise TableExportError("Native table layout, layer or display data changed.")
         for i, row in enumerate(left.rows, 1):

@@ -159,3 +159,28 @@ def test_rotated_delivery_requires_consistent_placement(change, converter, monke
         with pytest.raises(TableExportError, match="native table|Native table"):
             export_dwg(source, target)
     assert converter == ([] if change == "wrong direction" else [target])
+
+
+@pytest.mark.parametrize("stage", ["source", "reopened"])
+@pytest.mark.parametrize("part", ["table", "label", "hidden"])
+def test_nonprinting_content_blocks_even_when_values_agree(
+    stage, part, converter, monkeypatch, tmp_path
+):
+    source = tmp_path / "source.dxf"
+    doc = ezdxf.readfile(ISSUED)
+    if part == "table":
+        doc.layers.get("Revisions").dxf.plot = 0
+        reason = "Layer Revisions does not plot"
+    elif part == "label":
+        doc.layers.new("Draft").dxf.plot = 0
+        doc.entitydb["3C"].dxf.layer = "Draft"
+        reason = "Layer Draft does not plot"
+    else:
+        doc.entitydb["3C"].dxf.invisible = 1
+        reason = "Hidden entity"
+    doc.saveas(source)
+    monkeypatch.setattr(odafc, "readfile", lambda _: doc)
+    destination = tmp_path / "staged.dwg"
+    with pytest.raises(TableExportError, match=reason):
+        export_dwg(source if stage == "source" else ISSUED, destination)
+    assert converter == ([] if stage == "source" else [destination])

@@ -22,6 +22,7 @@ from ..models.revision_table import (
     TextMismatch,
 )
 from ..settings import settings
+from .revision_visibility import entity_plot_problem, plot_problem
 
 HIDDEN_TABLE = "Table hidden or layer missing."
 
@@ -90,7 +91,7 @@ def _hidden(doc, layer):
     )
 
 
-def _block_labels(entity, header, name, warnings):
+def _block_labels(entity, header, name, warnings, plot_issues):
     doc = entity.doc
     block = doc.blocks.get(name) if name else None
     if (
@@ -103,6 +104,14 @@ def _block_labels(entity, header, name, warnings):
     for i, e in enumerate(block):
         if i >= 4 * MAX_NATIVE_CELLS or e.dxf.owner != block.block_record_handle:
             raise ValueError("Invalid block contents.")
+        # Keep one actionable example even when a whole grid is suppressed.
+        if (
+            plot_issues is not None
+            and not plot_issues
+            and e.dxftype() in ("LINE", "MTEXT")
+            and (problem := entity_plot_problem(e))
+        ):
+            plot_issues.append(problem)
         if e.dxftype() == "LINE":
             continue
         if e.dxftype() != "MTEXT":
@@ -280,6 +289,7 @@ def check_graphics(
     warnings = []
     doc = entity.doc
     locked = None
+    plot_issues: list[str] | None = [] if version >= 6 else None
     try:
         attrs = entity.xtags.get_subclass("AcDbEntity")
         layer = single_tag(attrs, 8, "")
@@ -289,6 +299,10 @@ def check_graphics(
             warnings.append("Protected table layer.")
         if _hidden(doc, layer) or single_tag(attrs, 60, 0):
             warnings.append(HIDDEN_TABLE)
+        if plot_issues is not None and (
+            problem := plot_problem(doc, layer, single_tag(attrs, 60, 0))
+        ):
+            plot_issues.append(problem)
     except (DXFKeyError, ValueError):
         layer = ""
         attrs = []
@@ -314,7 +328,7 @@ def check_graphics(
         block = _compare(
             table,
             grid,
-            _block_labels(entity, header, table.graphics_block, notes),
+            _block_labels(entity, header, table.graphics_block, notes, plot_issues),
             notes,
             "Cannot verify the graphics block or its text placement.",
         )
@@ -335,4 +349,5 @@ def check_graphics(
         block=block,
         proxy=proxy,
         rotation_degrees=rotation,
+        plot_issue=plot_issues[0] if plot_issues else None,
     )

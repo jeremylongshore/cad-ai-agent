@@ -6,6 +6,7 @@ from ezdxf.lldxf.const import DXFKeyError
 from ezdxf.lldxf.tags import Tags, group_tags
 
 from ..models.revision_table import (
+    CURRENT_NATIVE_VERSION,
     MAX_NATIVE_CELLS,
     MAX_NATIVE_TEXT,
     Inventory,
@@ -134,7 +135,7 @@ def read_native_table(
     layout: str,
     digest: str,
     *,
-    version: NativeVersion = 5,
+    version: NativeVersion = CURRENT_NATIVE_VERSION,
     linked_positions: set[tuple[int, int]] | None = None,
 ) -> NativeTableWithGraphics:
     """Bound work before reshaping records. Groups 91 and 92 repeat in cells."""

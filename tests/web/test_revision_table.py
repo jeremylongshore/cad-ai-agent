@@ -294,7 +294,7 @@ def test_native_comparison_binds_active_source_and_table(client):
     comparison = client.post(URL, json=body).json()
     assert comparison["source_sha256"] == sha256(data).hexdigest()
     assert comparison["original_sha256"] == prior.source_sha256
-    assert comparison["version"] == 5
+    assert comparison["version"] == 6
     assert comparison["graphics"] == current["native"]["graphics"]
     assert comparison["original_graphics"]["locked"]
     assert comparison["original_graphics"]["block"]["checked"] == 17
@@ -336,7 +336,7 @@ def test_linked_native_report_replays_the_snapshot_version(client):
     session = {"session_id": upload.json()["session_id"]}
     report = client.post(URL, json=session).json()
     native = next(t["native"] for t in report["tables"] if t["kind"] == "native")
-    assert native["version"] == 5
+    assert native["version"] == 6
     linked = native["graphics"]["linked"]
     assert linked["checked"] == 17 and len(linked["mismatches"]) == 3
 
@@ -404,3 +404,36 @@ def test_frame_issue_checks_positions_and_returns_four_new_handles(client, tmp_p
     receipt = verify_issue(tmp_path / "source.dxf", tmp_path / "issue")
     assert len({c.handle for c in receipt.changes}) == 4
     assert client.post(URL, json=session).json() == inventory
+
+
+def test_approval_cannot_override_a_nonprinting_layer(client, opened_sheet, auth_user, tmp_path):
+    import json
+
+    import ezdxf
+    from web.backend.main import session_mgr
+
+    session = session_mgr.get(opened_sheet["session_id"], auth_user["uid"])
+    previous = _request(client, opened_sheet, False)
+    doc = ezdxf.readfile(session.original_path)
+    doc.layers.new("Draft").dxf.plot = 0
+    doc.entitydb["60"].dxf.layer = "Draft"
+    session.working_path = tmp_path / "working.dxf"
+    doc.saveas(session.working_path)
+    before = session.working_path.read_bytes()
+    payload = {
+        **opened_sheet,
+        "source_sha256": sha256(before).hexdigest(),
+        "selection": json.loads(previous["preview_json"])["selection"],
+    }
+    preview = client.post(URL, json=payload)
+    assert preview.json()["destination"] is None
+    assert "Layer Draft does not plot (ATTRIB 60)" in preview.json()["problems"]
+    assert client.post(URL + "/issue", json=previous).status_code == 409
+    request = {
+        **opened_sheet,
+        "preview_json": preview.text,
+        "approval": {"reviewer": "JD", "preview_sha256": sha256(preview.content).hexdigest()},
+    }
+    refusal = client.post(URL + "/issue", json=request)
+    assert refusal.status_code == 422 and "No copy issued" in refusal.text
+    assert session.working_path.read_bytes() == before

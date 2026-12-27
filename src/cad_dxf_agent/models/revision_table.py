@@ -178,6 +178,7 @@ class NativeGraphics(Record):
     block: TextCheck
     proxy: TextCheck | None
     linked: LinkedTextCheck | None = None
+    plot_issue: str | None = None
     rotation_degrees: float | None = Field(default=None, ge=0, lt=360)
 
     @model_serializer(mode="wrap")
@@ -185,6 +186,8 @@ class NativeGraphics(Record):
         data = handler(self)
         if self.linked is None:
             data.pop("linked", None)
+        if self.plot_issue is None:
+            data.pop("plot_issue", None)
         if self.rotation_degrees is None:
             data.pop("rotation_degrees", None)
         return data
@@ -193,6 +196,8 @@ class NativeGraphics(Record):
         yield f"Layer {self.layer or '(unknown)'}" + (" · locked" if self.locked else "")
         if self.rotation_degrees is not None:
             yield f"Table rotation {self.rotation_degrees:.12g}°"
+        if self.plot_issue:
+            yield f"Check plot visibility · {self.plot_issue}"
         yield from self.warnings
         linked = "Linked content"
         if self.linked and self.linked.handle:
@@ -250,7 +255,8 @@ class NativeTableV1(NativeTable):
     version: Literal[1] = 1
 
 
-NativeVersion = Literal[2, 3, 4, 5]
+NativeVersion = Literal[2, 3, 4, 5, 6]
+CURRENT_NATIVE_VERSION: NativeVersion = 6
 
 
 def native_version(value: object) -> NativeVersion:
@@ -264,6 +270,8 @@ def native_version(value: object) -> NativeVersion:
             return 4
         if value == 5:
             return 5
+        if value == 6:
+            return 6
     raise ValueError("Unknown native table report version.")
 
 
@@ -273,6 +281,8 @@ class NativeTableWithGraphics(NativeTable):
 
     @model_validator(mode="after")
     def graphics_version(self):
+        if self.version < 6 and self.graphics.plot_issue is not None:
+            raise ValueError("Layer plot checks require version 6.")
         if self.version < 5 and self.graphics.rotation_degrees is not None:
             raise ValueError("Table rotation requires version 5.")
         if self.version < 4 and self.graphics.linked is not None:

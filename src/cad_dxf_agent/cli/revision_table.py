@@ -13,6 +13,7 @@ from ..core.review import check_files, same_review
 from ..core.revision_table import replay_table, review_table
 from ..core.sheet_manifest import save_sidecar
 from ..models.revision_table import (
+    CURRENT_NATIVE_VERSION,
     FIELDS,
     Inventory,
     NativeComparison,
@@ -40,7 +41,7 @@ def _line(*parts) -> None:
 
 
 def _native(
-    args, layout: str, target: str, *, version: NativeVersion = 5
+    args, layout: str, target: str, *, version: NativeVersion = CURRENT_NATIVE_VERSION
 ) -> NativeTable | NativeComparison:
     def read(path) -> NativeTable:
         inventory = review_table(path, native_version=version)
@@ -86,6 +87,8 @@ def _print_native(report, verified=False):
             _line("Version 2 predates typed cell inspection.")
         if report.version < 4:
             _line("This version predates the linked content check.")
+        if report.version < 6:
+            _line("This version predates layer plot checks.")
         _line("Current drawing")
         for line in report.graphics.lines():
             _line(" ", line)

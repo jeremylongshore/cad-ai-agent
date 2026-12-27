@@ -6,11 +6,13 @@ import hashlib
 import json
 import re
 from collections import defaultdict
+from itertools import chain
 from pathlib import Path
 
 import ezdxf
 
 from ..models.revision_table import (
+    CURRENT_NATIVE_VERSION,
     FIELDS,
     Cell,
     Inventory,
@@ -29,6 +31,7 @@ from .plan_converter import drawing_digest
 from .review import MAX_SOURCE, ReviewError, check_files, operation, same_review
 from .revision_frame import check_entry, revision_frames
 from .revision_grid import cell_text, suggest_grid
+from .revision_visibility import entity_plot_problem
 from .xref_graph import XrefRequest, resolve_xrefs, standalone_gap
 
 _TAG = re.compile(
@@ -62,6 +65,8 @@ def _protection(doc, entity) -> list[str]:
         return [f"Locked layer {layer}"]
     if layer.upper() in settings.protected_layers:
         return [f"Protected layer {layer}"]
+    if problem := entity_plot_problem(entity):
+        return [problem]
     return []
 
 
@@ -100,6 +105,12 @@ def _insert(doc, layout, ref) -> Table | None:
         issues.append("Missing block definition")
     elif not ref.attribs:
         return None
+    elif block.name == "ISSUE_BOX":
+        # An instance can have a different layer from its attribute definitions.
+        for part in chain((block.block,), block.attdefs()):
+            if problem := entity_plot_problem(part):
+                issues.append(problem)
+                break
     if ref.mcount > 1:
         issues.append("Block array has no unique destination")
     if ref.dxf.owner != layout.block_record_handle:
@@ -116,7 +127,7 @@ def _insert(doc, layout, ref) -> Table | None:
     )
 
 
-def _tables(doc, digest: str | None = None, *, version: NativeVersion = 5):
+def _tables(doc, digest: str | None = None, *, version: NativeVersion = CURRENT_NATIVE_VERSION):
     for layout in doc.layouts:
         text = []
         for entity in layout:
@@ -285,7 +296,7 @@ def review_table(
     expected: str | None = None,
     *,
     drawing_set: Path | None = None,
-    native_version: NativeVersion = 5,
+    native_version: NativeVersion = CURRENT_NATIVE_VERSION,
 ) -> Inventory | Preview:
     check_files(source, limit=MAX_SOURCE)
     digest = drawing_digest(source)
