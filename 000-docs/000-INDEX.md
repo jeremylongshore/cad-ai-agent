@@ -132,6 +132,7 @@ entries keep their distinct names. The template is outside the numbered sequence
 | 090 | AACR | [Reviewing a local drawing from two agent clients](000-aars/090-AA-AACR-local-cad-clients.md) |
 | 091 | AACR | [Checking an IFC review and its BCF delivery together](000-aars/091-AA-AACR-bim-recipient-qualification.md) |
 | 092 | AACR | [Which drawing cases can count toward an independent trial?](000-aars/092-AA-AACR-independent-evaluation-intake.md) |
+| 093 | AACR | [Recovering the project tracker after a diagnostic changed its schema](000-aars/093-AA-AACR-tracker-recovery.md) |
 
 ## Chronological Listing
 
@@ -221,6 +222,7 @@ entries keep their distinct names. The template is outside the numbered sequence
 | 090 | AA | AACR | Reviewing a local drawing from two agent clients |
 | 091 | AA | AACR | Checking an IFC review and its BCF delivery together |
 | 092 | AA | AACR | Which drawing cases can count toward an independent trial? |
+| 093 | AA | AACR | Recovering the project tracker after a diagnostic changed its schema |
 
 ## Quick Reference
 
