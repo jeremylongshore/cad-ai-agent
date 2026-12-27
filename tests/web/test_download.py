@@ -121,3 +121,30 @@ class TestDownload:
         """Download endpoint requires authentication."""
         resp = unauth_client.get("/api/download?session_id=nonexistent000000")
         assert resp.status_code == 401
+
+
+@pytest.mark.web
+def test_unverified_dwg_keeps_the_edited_dxf_available(client, monkeypatch):
+    import ezdxf
+    from ezdxf.addons import odafc
+
+    source = Path(__file__).parents[1] / "fixtures/revision/title_blocks/native-issued.dxf"
+    uploaded = client.post("/api/upload", files={"file": ("sheet.dxf", source.read_bytes())})
+    session = {"session_id": uploaded.json()["session_id"]}
+    client.post("/api/plan", json={**session, "prompt": "move the first line east 24 units"})
+    assert client.post("/api/apply", json=session).status_code == 200
+    original = client.get("/api/download", params=session).content
+    assert original != source.read_bytes()
+    target = {**session, "format": "dwg"}
+
+    def unreadable(path):
+        raise OSError("/private/staging")
+
+    monkeypatch.setattr(odafc, "export_dwg", lambda doc, dest: Path(dest).write_bytes(b"DWG"))
+    monkeypatch.setattr(odafc, "readfile", unreadable)
+    response = client.get("/api/download", params=target)
+    assert response.status_code == 422 and "Download the edited DXF" in response.json()["detail"]
+    assert "private" not in response.text
+    assert client.get("/api/download", params=session).content == original
+    monkeypatch.setattr(odafc, "readfile", lambda path: ezdxf.readfile(source))
+    assert client.get("/api/download", params=target).content == b"DWG"

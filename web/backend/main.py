@@ -4027,13 +4027,16 @@ async def revision_download(
 
 
 def _export_edited_dwg(source: Path, destination: Path) -> None:
-    import ezdxf
     from ezdxf.addons import odafc
 
+    from cad_dxf_agent.core.dwg_export import TableExportError, export_dwg
+
     try:
-        odafc.export_dwg(ezdxf.readfile(source), str(destination))
-        if not destination.is_file() or destination.stat().st_size == 0:
-            raise ValueError("Converter produced no DWG drawing")
+        export_dwg(source, destination)
+    except TableExportError as exc:
+        raise HTTPException(
+            422, f"{exc} Download the edited DXF and check the table in CAD."
+        ) from None
     except odafc.ODAFCNotInstalledError:
         raise HTTPException(
             422,

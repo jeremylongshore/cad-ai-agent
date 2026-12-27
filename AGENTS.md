@@ -373,6 +373,8 @@ For hosted DWG builds, verify a supplied ODA package as the API user and run the
 
 For DWG changes, exercise the configured converter using an absolute path with spaces and a fresh process. From one applied browser edit, request two DWG downloads, check the source geometry and test recovery to DXF when ODA is unavailable. Identify any adapter stand-in in the evidence. [DWG setup](README.md#optional-dwg-support)
 
+For native tables in a DWG export, run `python -m pytest tests/unit/test_dwg_export.py tests/gui/test_revision_table.py tests/web/test_download.py`. Upload `native-linked.dxf` from the title block fixtures, move handle 30, and verify that R3C3 blocks DWG delivery while the edited DXF stays available. Check that a failed desktop export preserves an existing file. Reopen two valid downloads with an independent reader and compare the grid, labels, layer lock and moved endpoints.
+
 For conversion scheduling, hold one DWG export open. Verify that another session can download its approved DXF before releasing the converter. Queue a second export, apply newer edits, then check that the queued DWG contains the revision requested.
 
 For desktop startup changes, test the frozen executable from outside the checkout with a drawing path containing spaces. Verify the editor title after opening and the original DXF hash. On Windows, verify the DXF and DWG Open with registrations, open the sample DXF in the installed editor, then uninstall and check that both registrations are removed and the source DXF is intact.

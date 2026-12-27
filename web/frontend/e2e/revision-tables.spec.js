@@ -592,3 +592,30 @@ test('approve four new labels in an empty frame and continue from the issued dra
     await expect(next.getByText('Model · Row 2', { exact: true })).toBeVisible();
     expect(errors).toEqual([]);
   });
+
+test('a stale native revision table stops DWG delivery and preserves the approved DXF',
+  { tag: '@seeded-workstation' }, async ({ page }, info) => {
+    const source = path.join(path.dirname(sheet), 'native-linked.dxf');
+    await page.goto('/');
+    const upload = page.waitForResponse(r => r.url().endsWith('/api/upload'));
+    await page.getByTestId('file-upload-input').setInputFiles(source);
+    const { session_id } = await (await upload).json();
+    await page.getByTestId('chat-textarea').fill('move 30 by (2,3)');
+    await page.getByTestId('chat-send').click();
+    await page.getByRole('button', { name: 'Review Selected' }).click();
+    await page.getByRole('button', { name: 'Approve & Apply' }).click();
+    const first = await download(page, page, 'Download Edited DXF', 'before.dxf', info);
+    const rejected = page.waitForResponse(r => new URL(r.url()).searchParams.get('format') === 'dwg');
+    await page.getByRole('button', { name: 'Download Edited DWG' }).click();
+    expect((await rejected).status()).toBe(422);
+    await expect(page.getByText(/R3C3.*Download the edited DXF/)).toBeVisible();
+    await info.attach('DWG refusal', { body: await page.screenshot(), contentType: 'image/png' });
+    const second = await download(page, page, 'Download Edited DXF', 'after.dxf', info);
+    const bytes = await readFile(second);
+    expect(bytes.equals(await readFile(first))).toBe(true);
+    const doc = new DxfParser().parseSync(bytes.toString());
+    const line = doc.entities.find(entity => entity.handle === '30');
+    expect(line.vertices.map(({ x, y }) => [x, y])).toEqual([[2, 3], [142, 3]]);
+    const original = await page.request.get('/api/dxf', { params: { session_id, type: 'original' } });
+    expect((await original.body()).equals(await readFile(source))).toBe(true);
+  });

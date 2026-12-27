@@ -207,3 +207,35 @@ def test_native_grid_is_read_only_and_separate_from_issue_controls(qapp, sample)
     finally:
         dialog.close()
     assert source.read_bytes() == before
+
+
+def test_dwg_rejection_preserves_existing_desktop_export(qapp, monkeypatch, tmp_path):
+    from ezdxf.addons import odafc
+    from PySide6.QtWidgets import QFileDialog, QMessageBox
+
+    from cad_dxf_agent.ui.main_window import MainWindow
+
+    window = MainWindow()
+    source = FIXTURE.with_name("native-issued.dxf")
+    previous = tmp_path / "Previous issue.dwg"
+    previous.write_bytes(b"previous")
+    errors = []
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *args: (str(previous), ""))
+    monkeypatch.setattr(
+        QMessageBox, "critical", lambda parent, title, detail: errors.append(detail)
+    )
+    monkeypatch.setattr(odafc, "is_installed", lambda: True)
+    monkeypatch.setattr(odafc, "export_dwg", lambda doc, dest: Path(dest).write_bytes(b"candidate"))
+    monkeypatch.setattr(odafc, "readfile", lambda path: ezdxf.readfile(FIXTURE))
+    try:
+        window.open_drawing(source)
+        original = window._dxf_path.read_bytes()
+        window._on_export("dwg")
+        assert len(errors) == 1 and "native table" in errors[0].lower() and "DXF" in errors[0]
+        assert previous.read_bytes() == b"previous"
+        monkeypatch.setattr(odafc, "readfile", lambda path: ezdxf.readfile(source))
+        window._on_export("dwg")
+        assert len(errors) == 1 and previous.read_bytes() == b"candidate"
+        assert window._dxf_path.read_bytes() == original
+    finally:
+        window.close()

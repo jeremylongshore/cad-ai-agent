@@ -157,11 +157,11 @@ def _text(payload):
     return raw, display
 
 
-def _inspect(obj, table: NativeTable) -> LinkedTextCheck:
+def _inspect(obj, table: NativeTable, checked_cells: set[tuple[int, int]]) -> LinkedTextCheck:
     height, width = table.shape
     grid = _Grid(obj.xtags.get_subclass("AcDbLinkedTableData"), height * width)
     grid.start(height, width)
-    checked = size = 0
+    size = 0
     differences = []
     warnings = set()
     for r, row in enumerate(table.rows, 1):
@@ -177,7 +177,7 @@ def _inspect(obj, table: NativeTable) -> LinkedTextCheck:
             size += len(raw) + len(display or "")
             if size > MAX_NATIVE_TEXT * 2:
                 raise ValueError
-            checked += 1
+            checked_cells.add((r, c))
             stored = cell.value
             if cell.kind == "formatted" and cell.record and cell.record.raw:
                 stored = cell.record.raw
@@ -199,17 +199,26 @@ def _inspect(obj, table: NativeTable) -> LinkedTextCheck:
     if next(grid.tags, None) is not None:
         raise ValueError
     return LinkedTextCheck(
-        handle=obj.dxf.handle, checked=checked, mismatches=differences, warnings=sorted(warnings)
+        handle=obj.dxf.handle,
+        checked=len(checked_cells),
+        mismatches=differences,
+        warnings=sorted(warnings),
     )
 
 
-def check_content(entity, table: NativeTable) -> LinkedTextCheck | None:
+def check_content(
+    entity, table: NativeTable, *, positions: set[tuple[int, int]] | None = None
+) -> LinkedTextCheck | None:
     if not table.extension_data:
         return None
     try:
         if _ROUNDTRIP not in entity.get_extension_dict():
             return None
-        return _inspect(_content(entity), table)
+        checked_cells: set[tuple[int, int]] = set()
+        check = _inspect(_content(entity), table, checked_cells)
+        if positions is not None:
+            positions.update(checked_cells)
+        return check
     except (DXFError, ValueError, TypeError, AttributeError, LookupError, StopIteration):
         return LinkedTextCheck(
             handle=None,
