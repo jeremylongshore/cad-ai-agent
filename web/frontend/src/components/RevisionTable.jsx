@@ -24,14 +24,14 @@ function CellValue({ cell }) {
 }
 
 function GraphicsCheck({ graphics, title }) {
-  const { layer, locked, block, proxy, warnings } = graphics;
+  const { layer, locked, block, proxy, linked, warnings } = graphics;
   return <section aria-label={title} className="native-table__check">
     <h4>{title}</h4>
     <p>Layer {layer || '(unknown)'}{locked && ' · locked'}</p>
     {warnings.map(note => <p key={note}>{note}</p>)}
-    {[['Block', block], ['Proxy', proxy]].map(([name, check]) => check &&
-      <div key={name}>
-        <p>{name} · {check.checked
+    {[['Block', block], ['Proxy', proxy], ['Linked content', linked]].map(([name, check]) => check &&
+      <div key={name} className={check.mismatches.length ? 'native-table__differences' : undefined}>
+        <p>{name}{check.handle && ` ${check.handle}`} · {check.checked
           ? <>{check.checked} {check.checked === 1 ? 'cell' : 'cells'} checked · {' '}
             {check.mismatches.length} {check.mismatches.length === 1 ? 'difference' : 'differences'}</>
           : 'text unchecked'}</p>
@@ -68,7 +68,7 @@ function NativeTable({ snapshot, sessionId, run }) {
   }
   return <section className="native-table" aria-label="Native table values">
     <h3>Read-only · {rows.length} rows × {rows[0].length} columns</h3>
-    <p>Text anchors only. Check linked data and rendered graphics in CAD.</p>
+    <p>Check external links and plotted appearance in CAD.</p>
     <GraphicsCheck graphics={snapshot.graphics} title="Current drawing" />
     <details>
       <summary>Drawing evidence</summary>
@@ -97,6 +97,7 @@ function NativeTable({ snapshot, sessionId, run }) {
       <h3>Cell comparison</h3>
       <p>Verify the saved comparison with both original DXFs before relying on the earlier values.</p>
       {comparison.version === 2 && <p>Version 2 predates typed cell inspection. Save a new snapshot to include formats.</p>}
+      {comparison.version < 4 && <p>Save a new snapshot to compare linked content.</p>}
       {comparison.original_graphics
         ? <GraphicsCheck graphics={comparison.original_graphics} title="Earlier snapshot · unverified" />
         : <p>Version 1 compares embedded values only. Save a new snapshot to include graphics.</p>}

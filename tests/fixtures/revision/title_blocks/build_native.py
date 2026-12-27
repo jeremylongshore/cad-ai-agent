@@ -1,6 +1,6 @@
 """Create synthetic embedded table values for a read-only sheet comparison.
 
-No proxy graphics, linked data objects, or native CAD save fidelity are implied.
+The linked control simulates the local value stream only. It has no proxy graphics.
 """
 
 from pathlib import Path
@@ -106,7 +106,94 @@ def drawing(revised=False, *, formats=False):
     return doc
 
 
+def linked_drawing():
+    """Keep visible history intact while changing only the secondary value grid."""
+    doc = drawing()
+    table = doc.entitydb["34"]
+    record = table.new_extension_dict().add_xrecord("ACAD_XREC_ROUNDTRIP")
+    handle = doc.entitydb.next_handle()
+    record.reset([(102, "ACAD_ROUNDTRIP_2008_TABLE_ENTITY"), (360, handle)])
+    data = [
+        (0, "TABLECONTENT"),
+        (5, handle),
+        (330, record.dxf.handle),
+        (100, "AcDbLinkedData"),
+        (1, ""),
+        (300, ""),
+        (100, "AcDbLinkedTableData"),
+        (90, 4),
+    ]
+    for _ in range(4):
+        data.extend(
+            [
+                (300, "COLUMN"),
+                (1, "LINKEDTABLEDATACOLUMN_BEGIN"),
+                (309, "LINKEDTABLEDATACOLUMN_END"),
+                (309, "TABLECOLUMN_END"),
+            ]
+        )
+    data.append((91, 5))
+    for row in (
+        ("REVISIONS", "", "", ""),
+        ("REV", "DATE", "DESCRIPTION", "BY"),
+        ("A", "2026-10-05", "Issued for review", "JD"),
+        ("B", "2026-11-14", "Pipe clearance", "KP"),
+        ("C", "", "", ""),
+    ):
+        data.extend([(301, "ROW"), (1, "LINKEDTABLEDATAROW_BEGIN"), (90, 4)])
+        for text in row:
+            data.extend(
+                [
+                    (300, "CELL"),
+                    (1, "LINKEDTABLEDATACELL_BEGIN"),
+                    (90, 0),
+                    (300, ""),
+                    (91, 0),
+                    (301, "CUSTOMDATA"),
+                    (1, "DATAMAP_BEGIN"),
+                    (90, 0),
+                    (309, "DATAMAP_END"),
+                    (92, 0),
+                    (95, int(bool(text))),
+                ]
+            )
+            if text:
+                raw = "Withdrawn" if text == "Issued for review" else text
+                display = "Prior route" if text == "Pipe clearance" else text
+                data.extend(
+                    [
+                        (302, "CONTENT"),
+                        (1, "CELLCONTENT_BEGIN"),
+                        (90, 1),
+                        (300, "VALUE"),
+                        (93, 2),
+                        (90, 4),
+                        (1, raw),
+                        (94, 0),
+                        (300, ""),
+                        (302, display),
+                        (304, "ACVALUE_END"),
+                        (91, 0),
+                        (309, "CELLCONTENT_END"),
+                    ]
+                )
+            data.extend(
+                [
+                    (309, "LINKEDTABLEDATACELL_END"),
+                    (309, "FORMATTEDTABLEDATACELL_END"),
+                    (309, "TABLECELL_END"),
+                ]
+            )
+        data.extend([(309, "LINKEDTABLEDATAROW_END"), (309, "TABLEROW_END")])
+    data.append((92, 0))
+    obj = factory.load(ExtendedTags.from_text("".join(f"{k}\n{v}\n" for k, v in data)), doc)
+    doc.entitydb.add(obj)
+    doc.objects.add_object(obj)
+    return doc
+
+
 if __name__ == "__main__":
+    linked_drawing().saveas(ROOT / "native-linked.dxf")
     drawing(formats=True).saveas(ROOT / "native-format.dxf")
     for state in ("issued", "revised"):
         drawing(state == "revised").saveas(ROOT / f"native-{state}.dxf")

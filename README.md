@@ -2331,7 +2331,28 @@ appearance, clipping, viewport visibility, plotted output or linked data freshne
 Rotated tables, nested proxy transforms and incomplete records can leave a check
 unavailable. Review any warnings even when the difference count is zero.
 
-**Distinguish formatting from changed wording.** In version 3, a cell can show its
+**Check the second copy of the table.** The visible labels can match the embedded
+cells even when another grid inside the DXF contains an old revision. In version 4,
+**Linked content** identifies the local TABLECONTENT object and compares its
+supported stored strings, display text and empty positions with the embedded cells.
+A difference names the cell and identifies which copy differs. Open the same
+address in the authoring CAD application before issuing the sheet.
+
+Try A-301, table 34, in the [linked example](tests/fixtures/revision/title_blocks/native-linked.dxf).
+
+```bash
+samples=tests/fixtures/revision/title_blocks
+cad-analyze revision-table "$samples/native-linked.dxf" --native --layout A-301 --target 34 --output linked.json
+cad-analyze revision-table "$samples/native-linked.dxf" --verify linked.json
+```
+
+The block matches at all 17 checked positions. Linked content 4F has three
+differences. R3C3 stores “Withdrawn”, R4C3 displays “Prior route”, and R5C1
+contains “C” where the embedded grid has a blank. A warning or unchecked grid
+requires review. The check stays inside the DXF. It cannot confirm the state of
+an external spreadsheet, field, style, geometry cache or plot.
+
+**Distinguish formatting from changed wording.** Since version 3, a cell can show its
 stored value, displayed text, format code and empty flag. Open
 `tests/fixtures/revision/title_blocks/native-format.dxf` and choose A-301, table 34.
 Or run this command from the repository root.
@@ -2354,8 +2375,10 @@ are the drawing’s own codes. A cached numeric display does not establish a qua
 
 The CLI can still verify archived reports against their original drawings.
 Loading a version 1 snapshot compares embedded values only. Version 2 adds graphics
-checks but retains the earlier handling of format differences. Save a fresh snapshot
-from the earlier drawing for a version 3 comparison.
+checks and preserves the earlier handling of format differences. Version 3 checks
+typed values. Version 4 also recognizes the supported uppercase display when
+a DWG round trip resets the value flags to zero. Save a new snapshot from the earlier DXF for a version 4 comparison
+that includes linked content on both drawings.
 
 Rows and columns start at 1. In the issued and revised pair above, R3C3 changes from “Issued for review” to “Issued for bid”,
 R4C4 loses its initials and row 5 gains four values. Three merged positions need

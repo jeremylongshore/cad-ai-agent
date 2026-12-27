@@ -167,17 +167,32 @@ class TextCheck(Record):
     warnings: list[str] = Field(max_length=32)
 
 
+class LinkedTextCheck(TextCheck):
+    handle: Name | None
+
+
 class NativeGraphics(Record):
     layer: str
     locked: bool | None
     warnings: list[str] = Field(max_length=32)
     block: TextCheck
     proxy: TextCheck | None
+    linked: LinkedTextCheck | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler):
+        data = handler(self)
+        if self.linked is None:
+            data.pop("linked", None)
+        return data
 
     def lines(self):
         yield f"Layer {self.layer or '(unknown)'}" + (" · locked" if self.locked else "")
         yield from self.warnings
-        for label, check in (("Block", self.block), ("Proxy", self.proxy)):
+        linked = "Linked content"
+        if self.linked and self.linked.handle:
+            linked += f" {self.linked.handle}"
+        for label, check in (("Block", self.block), ("Proxy", self.proxy), (linked, self.linked)):
             if check is None:
                 continue
             if check.checked:
@@ -230,9 +245,30 @@ class NativeTableV1(NativeTable):
     version: Literal[1] = 1
 
 
+NativeVersion = Literal[2, 3, 4]
+
+
+def native_version(value: object) -> NativeVersion:
+    """V1 projects embedded cells from the same decoder as V2."""
+    if type(value) is int:
+        if value in (1, 2):
+            return 2
+        if value == 3:
+            return 3
+        if value == 4:
+            return 4
+    raise ValueError("Unknown native table report version.")
+
+
 class NativeTableWithGraphics(NativeTable):
-    version: Literal[2, 3]
+    version: NativeVersion
     graphics: NativeGraphics
+
+    @model_validator(mode="after")
+    def linked_version(self):
+        if self.version < 4 and self.graphics.linked is not None:
+            raise ValueError("Linked content requires version 4.")
+        return self
 
 
 NativeAction = Literal["filled", "cleared", "changed", "review"]
@@ -261,7 +297,7 @@ class NativeComparisonV1(NativeComparison):
 
 
 class NativeComparisonWithGraphics(NativeComparison):
-    version: Literal[2, 3]
+    version: NativeVersion
     original_graphics: NativeGraphics
     graphics: NativeGraphics
 

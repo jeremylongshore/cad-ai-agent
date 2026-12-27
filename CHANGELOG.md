@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Find stale text in a native table’s second value grid, even when the drawing
+  block matches. Version 4 reports identify the linked object and affected
+  cells in the browser, desktop and CLI. Older snapshots keep their original checks.
+
 - Inspect native table formatting and stored values in the desktop, browser
   and CLI. Version 3 reports distinguish supported uppercase text from
   conflicting labels and numeric zero from an empty numeric cell. Archived

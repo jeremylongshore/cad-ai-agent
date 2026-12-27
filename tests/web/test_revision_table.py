@@ -294,7 +294,7 @@ def test_native_comparison_binds_active_source_and_table(client):
     comparison = client.post(URL, json=body).json()
     assert comparison["source_sha256"] == sha256(data).hexdigest()
     assert comparison["original_sha256"] == prior.source_sha256
-    assert comparison["version"] == 3
+    assert comparison["version"] == 4
     assert comparison["graphics"] == current["native"]["graphics"]
     assert comparison["original_graphics"]["locked"]
     assert comparison["original_graphics"]["block"]["checked"] == 17
@@ -321,4 +321,42 @@ def test_native_comparison_binds_active_source_and_table(client):
     ):
         payload = {**body, "baseline": {**baseline, **invalid}}
         assert client.post(URL, json=payload).status_code == 422
+    assert client.post(URL, json=session).json() == report
+
+
+def test_linked_native_report_replays_the_snapshot_version(client):
+    import json
+    from copy import deepcopy
+
+    source = SHEET.with_name("native-linked.dxf")
+    upload = client.post(
+        "/api/upload",
+        files={"file": (source.name, source.read_bytes(), "application/octet-stream")},
+    )
+    session = {"session_id": upload.json()["session_id"]}
+    report = client.post(URL, json=session).json()
+    native = next(t["native"] for t in report["tables"] if t["kind"] == "native")
+    assert native["version"] == 4
+    linked = native["graphics"]["linked"]
+    assert linked["checked"] == 17 and len(linked["mismatches"]) == 3
+
+    def compare(snapshot):
+        return client.post(
+            URL,
+            json={
+                **session,
+                "source_sha256": report["source_sha256"],
+                "baseline": {"layout": "A-301", "target": "34", "snapshot": snapshot},
+            },
+        )
+
+    current = compare(json.dumps(native)).json()
+    assert current["original_graphics"]["linked"] == current["graphics"]["linked"] == linked
+    previous = compare(source.with_name("native-linked-v3.json").read_text()).json()
+    assert previous["version"] == 3
+    assert all("linked" not in previous[key] for key in ("graphics", "original_graphics"))
+    assert compare(json.dumps(dict(native, version=3))).status_code == 422
+    altered = deepcopy(native)
+    altered["graphics"]["linked"]["mismatches"][0]["sources"] = []
+    assert compare(json.dumps(altered)).status_code == 422
     assert client.post(URL, json=session).json() == report

@@ -459,7 +459,7 @@ test('find stale block text when the native revision cells have not changed',
     await expect(comparison.getByText(/Withdrawn.*3C/)).toBeVisible();
     const report = await download(page, next, 'Save cell comparison', 'reconciled.json', info);
     const diff = JSON.parse(await readFile(report, 'utf8'));
-    expect(diff.version).toBe(3);
+    expect(diff.version).toBe(4);
     expect(diff.original_graphics).toEqual(saved.graphics);
     expect(diff.graphics.block.mismatches).toEqual([]);
     expect(diff.changes.map(change => change.action)).toEqual(['review', 'review', 'review']);
@@ -493,7 +493,7 @@ test('separate a verified uppercase display from conflicts and empty numeric cel
     await info.attach('Native value and format', { body: await page.screenshot(), contentType: 'image/png' });
     const snapshot = await download(page, dialog, 'Save table snapshot', 'format.json', info);
     const saved = JSON.parse(await readFile(snapshot, 'utf8'));
-    expect(saved.version).toBe(3);
+    expect(saved.version).toBe(4);
     expect(saved.rows[2][2].record.raw).toBe('Issued for review');
     expect(saved.rows[4][0].record.empty).toBe(false);
     expect(saved.rows[4][1].record.empty).toBe(true);
@@ -507,5 +507,44 @@ test('separate a verified uppercase display from conflicts and empty numeric cel
     await earlier.setInputFiles(snapshot);
     await expect(comparison.getByText(/Version 2 predates/)).toHaveCount(0);
     await expect(comparison.getByText('R3C3 · review')).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+
+test('find stale linked cells behind an unchanged native table on a narrow sheet',
+  { tag: '@seeded-workstation' }, async ({ page }, info) => {
+    const errors = [];
+    page.on('pageerror', err => errors.push(err.message));
+    await page.setViewportSize({ width: 360, height: 820 });
+    const fixture = name => path.join(path.dirname(sheet), name);
+    const { dialog } = await openTable(page, fixture('native-linked.dxf'));
+    await dialog.getByLabel('Sheet and revision source').selectOption({ label: 'A-301 · Native table · 34' });
+    const current = dialog.getByRole('region', { name: 'Current drawing' });
+    await expect(current.getByText('Block · 17 cells checked · 0 differences')).toBeVisible();
+    await expect(current.getByText('Linked content 4F · 17 cells checked · 3 differences')).toBeVisible();
+    await expect(current.getByText(/Withdrawn.*stored/)).toBeVisible();
+    await expect(current.getByText(/Prior route.*displayed/)).toBeVisible();
+    await expect(current.getByText('R5C1')).toBeVisible();
+    await expect(dialog.getByRole('button', { name: 'Preview row' })).toHaveCount(0);
+    expect(await dialog.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await current.scrollIntoViewIfNeeded();
+    await info.attach('Linked text on A-301', { body: await page.screenshot(), contentType: 'image/png' });
+    const snapshot = await download(page, dialog, 'Save table snapshot', 'linked.json', info);
+    const saved = JSON.parse(await readFile(snapshot, 'utf8'));
+    expect(saved.graphics.linked.mismatches.map(m => [m.row, m.column])).toEqual([[3, 3], [4, 3], [5, 1]]);
+    await page.goto('about:blank');
+    const next = (await openTable(page, fixture('native-issued.dxf'))).dialog;
+    await next.getByLabel('Sheet and revision source').selectOption({ label: 'A-301 · Native table · 34' });
+    const earlier = next.getByLabel('Compare earlier snapshot');
+    await earlier.setInputFiles(snapshot);
+    const comparison = next.getByRole('region', { name: 'Cell comparison' });
+    await expect(comparison.getByText(/Withdrawn.*stored/)).toBeVisible();
+    const report = await download(page, next, 'Save cell comparison', 'linked-comparison.json', info);
+    const diff = JSON.parse(await readFile(report, 'utf8'));
+    expect(diff.original_graphics.linked).toEqual(saved.graphics.linked);
+    expect(diff.graphics.linked).toBeUndefined();
+    expect(diff.changes.every(change => change.action === 'review')).toBe(true);
+    await earlier.setInputFiles(fixture('native-linked-v3.json'));
+    await expect(comparison.getByText(/Save a new snapshot to compare linked content/)).toBeVisible();
+    await expect(comparison.getByText(/Withdrawn/)).toHaveCount(0);
     expect(errors).toEqual([]);
   });

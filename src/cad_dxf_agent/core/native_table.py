@@ -20,11 +20,13 @@ from ..models.revision_table import (
     NativeTableV1,
     NativeTableWithGraphics,
     NativeValue,
+    NativeVersion,
 )
+from .table_content import check_content
 from .table_graphics import check_graphics, single_tag
 
 
-def _typed(data: Tags, display: str, storage: int | None) -> NativeCell:
+def _typed(data: Tags, display: str, storage: int | None, version: NativeVersion) -> NativeCell:
     flags = single_tag(data, 93)
     fmt = single_tag(data, 300)
     # Payload codes can also occur in the enclosing cell's style overrides.
@@ -66,7 +68,7 @@ def _typed(data: Tags, display: str, storage: int | None) -> NativeCell:
         # Never execute a drawing's field expressions or guess locale rules.
         if (
             fmt == "%tc1"
-            and flags == 4
+            and (flags == 4 or (version == 4 and flags == 0))
             and record.units == 0
             and raw
             and raw.isascii()
@@ -82,7 +84,7 @@ def _typed(data: Tags, display: str, storage: int | None) -> NativeCell:
     return NativeCell(kind=kind, value=display, record=record)
 
 
-def _cell(tags: Tags, typed: bool) -> NativeCell:
+def _cell(tags: Tags, version: NativeVersion) -> NativeCell:
     # The order matters. A field or block can also carry an empty cached value.
     if single_tag(tags, 173, 0):
         return NativeCell(kind="merged")
@@ -107,8 +109,8 @@ def _cell(tags: Tags, typed: bool) -> NativeCell:
             or tags.has_tag(3)
         ):
             return NativeCell(kind="unknown")
-        if typed:
-            return _typed(Tags(data), display, storage)
+        if version >= 3:
+            return _typed(Tags(data), display, storage, version)
         if storage == 0 and not display and raw is None:
             return NativeCell(kind="blank")
         if storage != 4:
@@ -128,7 +130,7 @@ def _cell(tags: Tags, typed: bool) -> NativeCell:
 
 
 def read_native_table(
-    entity, layout: str, digest: str, *, typed: bool = True
+    entity, layout: str, digest: str, *, version: NativeVersion = 4
 ) -> NativeTableWithGraphics:
     """Bound work before reshaping records. Groups 91 and 92 repeat in cells."""
     try:
@@ -151,7 +153,7 @@ def read_native_table(
     for group in group_tags(tags, splitcode=171):
         if len(cells) >= rows * cols:
             raise ValueError("Extra native cells beyond the declared table size.")
-        cell = _cell(Tags(group), typed)
+        cell = _cell(Tags(group), version)
         stored += cell.stored_size
         size += len(cell.value)
         if max(size, stored) > MAX_NATIVE_TEXT:
@@ -170,9 +172,9 @@ def read_native_table(
     )
 
     graphics = check_graphics(entity, table, header, tags, reference)
-    return NativeTableWithGraphics(
-        **table.model_dump(), version=3 if typed else 2, graphics=graphics
-    )
+    if version == 4:
+        graphics = graphics.model_copy(update={"linked": check_content(entity, table)})
+    return NativeTableWithGraphics(**table.model_dump(), version=version, graphics=graphics)
 
 
 def select_native(inventory: Inventory, layout: str, target: str) -> NativeTableWithGraphics:

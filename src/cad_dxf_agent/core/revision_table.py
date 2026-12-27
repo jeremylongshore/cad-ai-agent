@@ -14,6 +14,7 @@ from ..models.revision_table import (
     FIELDS,
     Cell,
     Inventory,
+    NativeVersion,
     Preview,
     ReviewedSet,
     Row,
@@ -114,7 +115,7 @@ def _insert(doc, layout, ref) -> Table | None:
     )
 
 
-def _tables(doc, digest: str | None = None, *, typed: bool = True):
+def _tables(doc, digest: str | None = None, *, version: NativeVersion = 4):
     for layout in doc.layouts:
         text = []
         for entity in layout:
@@ -128,7 +129,7 @@ def _tables(doc, digest: str | None = None, *, typed: bool = True):
                 native = None
                 if digest and kind == "ACAD_TABLE":
                     try:
-                        native = read_native_table(entity, layout.name, digest, typed=typed)
+                        native = read_native_table(entity, layout.name, digest, version=version)
                     except ValueError:
                         problems.append("Could not safely decode the native cells.")
                 yield Table(
@@ -270,7 +271,7 @@ def review_table(
     expected: str | None = None,
     *,
     drawing_set: Path | None = None,
-    typed_native: bool = True,
+    native_version: NativeVersion = 4,
 ) -> Inventory | Preview:
     check_files(source, limit=MAX_SOURCE)
     digest = drawing_digest(source)
@@ -281,7 +282,7 @@ def review_table(
         raise ReviewError("changed", "Drawing changed during review.")
     if selection is None:
         return Inventory(
-            source_sha256=digest, tables=list(_tables(doc, digest, typed=typed_native))
+            source_sha256=digest, tables=list(_tables(doc, digest, version=native_version))
         )
     for table in _tables(doc):
         if table.layout == selection.layout and table.target == selection.target:

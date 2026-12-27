@@ -281,7 +281,7 @@ class RevisionTableDialog(QDialog):
             grid.resizeColumnsToContents()
             self.status.setText(
                 f"Read-only · {height} rows × {width} columns · {native.graphics_block}\n"
-                "Text anchors only. Check linked data and rendered graphics in CAD."
+                "Check external links and plotted appearance in CAD."
             )
             return
         if table is None:

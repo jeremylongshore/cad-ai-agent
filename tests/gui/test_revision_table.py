@@ -145,14 +145,15 @@ def test_desktop_stale_source_and_native_table_are_read_only(qapp, tmp_path, mon
     dialog.close()
 
 
-@pytest.mark.parametrize("formatted", [False, True])
-def test_native_grid_is_read_only_and_separate_from_issue_controls(qapp, formatted):
+@pytest.mark.parametrize("sample", ["format", "revised", "linked"])
+def test_native_grid_is_read_only_and_separate_from_issue_controls(qapp, sample):
     from PySide6.QtWidgets import QAbstractItemView
 
     from cad_dxf_agent.models.config_schema import RuleConfig
     from cad_dxf_agent.ui.revision_table import RevisionTableDialog
 
-    source = FIXTURE.with_name("native-format.dxf" if formatted else "native-revised.dxf")
+    formatted = sample == "format"
+    source = FIXTURE.with_name(f"native-{sample}.dxf")
     before = source.read_bytes()
     dialog = RevisionTableDialog(source, RuleConfig())
     dialog.show()
@@ -180,6 +181,11 @@ def test_native_grid_is_read_only_and_separate_from_issue_controls(qapp, formatt
             assert "[conflict] WITHDRAWN" in grid.item(3, 2).text()
             assert "stored '0'" in grid.item(4, 0).text()
             assert "empty flag" in grid.item(4, 1).text()
+        elif sample == "linked":
+            details = dialog.graphics.toPlainText()
+            assert "Linked content 4F · 17 cells checked · 3 differences" in details
+            assert "Withdrawn" in details and "Prior route" in details
+            assert grid.item(2, 2).text() == "Issued for review"
         else:
             assert grid.item(3, 3).text() == "[blank]"
             assert grid.item(4, 2).text() == "Valve relocated"

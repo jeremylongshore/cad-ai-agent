@@ -28,6 +28,7 @@ from cad_dxf_agent.models.revision_table import (
     Preview,
     RowApproval,
     Selection,
+    native_version,
 )
 
 from .drawing_sets import original_host
@@ -186,7 +187,9 @@ def process_table(
                             parse_evidence_json(baseline.snapshot, "native table"), strict=True
                         )
                         report = review_table(
-                            source, expected=body.source_sha256, typed_native=earlier.version == 3
+                            source,
+                            expected=body.source_sha256,
+                            native_version=native_version(earlier.version),
                         )
                         assert isinstance(report, Inventory)
                         current = select_native(report, baseline.layout, baseline.target)
