@@ -116,12 +116,24 @@ class _Grid:
 
 def _text(payload):
     """Read one literal string. Pre-2007 records have no separate display."""
-    match payload:
+    if payload[:4] != [(302, "CONTENT"), (1, "CELLCONTENT_BEGIN"), (90, 1), (300, "VALUE")]:
+        return None
+    end = payload.index((309, "CELLCONTENT_END"))
+    # Compare only one literal payload, apart from the trailing format metadata.
+    value = payload[4:end]
+    if value == [
+        (93, 1),
+        (90, 0),
+        (91, 0),
+        (94, 0),
+        (300, ""),
+        (302, ""),
+        (304, "ACVALUE_END"),
+        (91, 0),
+    ]:
+        return "", ""
+    match value:
         case [
-            (302, "CONTENT"),
-            (1, "CELLCONTENT_BEGIN"),
-            (90, 1),
-            (300, "VALUE"),
             (93, flags),
             (90, 4),
             (1, raw),
@@ -130,25 +142,13 @@ def _text(payload):
             (302, display),
             (304, "ACVALUE_END"),
             (91, 0),
-            (309, "CELLCONTENT_END"),
-            *_,
         ]:
             if not (
-                (not fmt and flags in (2, 6))
-                or (fmt == "%tc1" and flags == 4 and raw.isascii() and raw.isprintable())
+                (not fmt and flags in (0, 2, 6))
+                or (fmt == "%tc1" and flags in (0, 4) and raw.isascii() and raw.isprintable())
             ):
                 return None
-        case [
-            (302, "CONTENT"),
-            (1, "CELLCONTENT_BEGIN"),
-            (90, 1),
-            (300, "VALUE"),
-            (90, 4),
-            (1, raw),
-            (91, 0),
-            (309, "CELLCONTENT_END"),
-            *_,
-        ]:
+        case [(90, 4), (1, raw), (91, 0)]:
             display = None
         case _:
             return None

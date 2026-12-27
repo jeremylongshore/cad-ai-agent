@@ -118,7 +118,9 @@ For linked native tables, open A-301 table 34 in `native-linked.dxf`. Verify all
 the desktop, browser and installed CLI. Replay `native-linked-v3.json` against
 that DXF. Verify that the earlier report omits the linked check. Compare the
 new snapshot with `native-issued.dxf` and verify the earlier differences stay
-separate from the embedded history. [Linked example](README.md#compare-native-table-cells)
+separate from the embedded history. For a DWG conversion, check zero-flag
+text against stored strings, the uppercase display and explicit empty cells.
+Verify an empty numeric cell stays outside the plain blank count. [Linked example](README.md#compare-native-table-cells)
 
 ## Working on a module
 

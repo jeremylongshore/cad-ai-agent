@@ -119,3 +119,37 @@ def test_pre_2007_has_only_the_stored_string():
     assert check.checked == 17
     assert check.mismatches[0].found == ["Withdrawn"]
     assert check.mismatches[0].sources == ["stored"]
+
+
+@pytest.mark.parametrize("storage,checked", [(0, 17), (1, 16)])
+def test_roundtrip_string_flags_and_explicit_empty_are_distinct(storage, checked):
+    doc = ezdxf.readfile(LINKED)
+    tags = data(doc)
+    idx = next(i for i, t in enumerate(tags) if t.value == "Withdrawn")
+    tags[idx - 2] = DXFTag(93, 0)
+    idx = next(i for i, t in enumerate(tags) if t.value == "C")
+    tags[idx - 2 : idx + 4] = [
+        DXFTag(k, v) for k, v in [(93, 1), (90, storage), (91, 0), (94, 0), (300, ""), (302, "")]
+    ]
+    result = linked(doc)
+    assert result.checked == checked
+    assert bool(result.warnings) == bool(storage)
+    assert [(m.row, m.column) for m in result.mismatches] == [(3, 3), (4, 3)]
+
+
+def test_zero_flag_uppercase_after_dwg_conversion_preserves_v3_interpretation():
+    doc = ezdxf.readfile(LINKED)
+    for tags in (data(doc), doc.entitydb["34"].xtags.get_subclass("AcDbTable")):
+        idx = next(i for i, t in enumerate(tags) if t.value == "Pipe clearance")
+        tags[idx - 2] = DXFTag(93, 0)
+        tags[idx + 2] = DXFTag(300, "%tc1")
+        tags[idx + 3] = DXFTag(302, "PIPE CLEARANCE")
+    doc.entitydb["40"].text = "PIPE CLEARANCE"
+    table = doc.entitydb["34"]
+    old = read_native_table(table, "A-301", "a" * 64, version=3)
+    assert old.rows[3][2].kind == "unsupported" and old.graphics.linked is None
+    current = read_native_table(table, "A-301", "a" * 64)
+    assert current.rows[3][2].kind == "formatted"
+    assert not current.graphics.block.mismatches
+    assert current.graphics.linked.checked == 17
+    assert [m.row for m in current.graphics.linked.mismatches] == [3, 5]

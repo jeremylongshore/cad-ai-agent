@@ -2376,7 +2376,8 @@ are the drawing’s own codes. A cached numeric display does not establish a qua
 The CLI can still verify archived reports against their original drawings.
 Loading a version 1 snapshot compares embedded values only. Version 2 adds graphics
 checks and preserves the earlier handling of format differences. Version 3 checks
-typed values. Save a new snapshot from the earlier DXF for a version 4 comparison
+typed values. Version 4 also recognizes the supported uppercase display when
+a DWG round trip resets the value flags to zero. Save a new snapshot from the earlier DXF for a version 4 comparison
 that includes linked content on both drawings.
 
 Rows and columns start at 1. In the issued and revised pair above, R3C3 changes from “Issued for review” to “Issued for bid”,
