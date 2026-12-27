@@ -133,7 +133,16 @@ jobs:
       - uses: ./.github/actions/pillow-build
       - name: Install dependencies
         run: pip install -r web/backend/requirements-pillow.txt -e ".[dev]"
+      - name: Enable offscreen desktop tests
+        if: matrix.python-version == '3.12'
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          python -m pip install -e ".[gui]"
+          python -c "from PySide6.QtWidgets import QApplication; app = QApplication([]); print(app.platformName())"
       - name: Run tests with coverage
+        env:
+          QT_QPA_PLATFORM: offscreen
         run: pytest --cov=cad_dxf_agent --cov-report=term-missing -v --ignore=tests/benchmark
       - name: Upload coverage
         if: matrix.os == 'ubuntu-latest' && matrix.python-version == '3.12'

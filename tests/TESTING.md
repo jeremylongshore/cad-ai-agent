@@ -48,6 +48,12 @@ missing results, failed checks or an unexpected skip.
 | Edits to root README.md or CHANGELOG.md, optionally with those guides | Skip | Run because the source archive includes these files |
 | Any other path, addition, deletion, rename, mode change or uncertain base | Run | Run |
 
+The full Python 3.12 job installs the GUI extra and starts an offscreen Qt
+application before running the suite. The 3.11 job exercises the headless
+installation. To reproduce the desktop checks in a development environment,
+install the GUI extra and run `QT_QPA_PLATFORM=offscreen python -m pytest tests/gui`.
+Check that the Qt cases ran when reading the pass and skip counts.
+
 The benchmark follows the coverage matrix on main pushes. Manual dispatch
 runs the full test and installation workflows when each is selected. Superseded
 PR runs of these two workflows are cancelled. Pushes run independently.
