@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Radius and diameter dimensions linked to planar DXF arcs now follow moves, scaling and rotation. Review shows the original arc limits. A changed sweep or an arrow outside the arc stops regeneration.
+
 - Plan and verify native revision rows from the desktop toolbar. Compare the planned and returned cells side by side and reopen saved plans and checks from the workstation or CLI.
 
 - Plan a native revision row in the workstation, check a returned DXF, and reopen saved plans and results from the browser or CLI. The original drawing, history and library stay unchanged.

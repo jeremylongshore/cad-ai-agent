@@ -69,9 +69,9 @@ def _row(doc, layout, dim, records, owners, reactors, changes, deleted, choice) 
     if dim.dimtype == DIM_ORDINATE and (dim.dxf.dimtype & 128 or dim.dxf.get("text_rotation", 0)):
         supported = False
     if dim.dimtype in ANGULAR | CIRCULAR:
-        expected = "LINE" if dim.dimtype in ANGULAR else "CIRCLE"
+        expected = {"LINE"} if dim.dimtype in ANGULAR else {"CIRCLE", "ARC"}
         if dim.dxf.dimtype & 128 or any(
-            (source := doc.entitydb.get(h)) is not None and source.dxftype() != expected
+            (source := doc.entitydb.get(h)) is not None and source.dxftype() not in expected
             for h in sources
         ):
             supported = False

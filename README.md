@@ -70,7 +70,7 @@ This single-user setup runs on your computer with a local SQLite document librar
 | DXF files (2D) | DWG native editing; DWG import/export requires the separately installed ODA File Converter |
 | Model space + paper space layouts | |
 | LINE, LWPOLYLINE, TEXT, MTEXT, INSERT, CIRCLE, ARC | |
-| [Regenerate linked linear, aligned, angular, radius, diameter and X/Y ordinate dimensions](#check-dimensions-before-an-edit) | Nested and cross-layout dimension updates, 3D, fitted and mesh POLYLINE links |
+| [Regenerate linked linear, aligned, angular and X/Y ordinate dimensions, plus radii and diameters on circles and arcs](#check-dimensions-before-an-edit) | Nested and cross-layout dimension updates, 3D, fitted and mesh POLYLINE links |
 | 13 edit operations (move, edit_text, delete, add_block, rotate, copy, scale, mirror, add_line, add_polyline, add_circle, add_arc, add_text) | |
 | [Inspect, measure and compare nested DXF paths](#check-external-dxf-references) · [Save a drawing set](#save-and-reissue-a-drawing-set) · [Issue a host revision with its references](#issue-a-referenced-sheet) | Editing externally owned entities through the host |
 | Compliance screening (ADA, IBC 2021, residential), [single-floor exit routes](#trace-a-route-to-a-designated-exit) and [reviewed PDF project limits](#check-a-measured-quantity-against-project-rules) | Regulatory sign-off |
@@ -117,7 +117,7 @@ sheet=tests/fixtures/revision/dimensions/styled.dxf
 cad-analyze dimensions "$sheet" --issued edited.dxf --verify dimension-receipt.json
 ```
 
-The check reads both drawings, finds changed LINE and CIRCLE sources, rebuilds the
+The check reads both drawings, finds edits to linked lines, polylines, circles and arcs, rebuilds the
 expected measurements and checks native links, labels, graphics and the two file
 hashes. It covers the regenerated annotations. Check unrelated geometry and
 unresolved warnings separately. A receipt alone cannot establish who authorized
@@ -170,8 +170,16 @@ The same zero-elevation and layout limits apply. A two-line angle requires
 two LINEs meeting at one endpoint. A three-point angle requires three
 verified LINE endpoint picks. The arc stays in the measured sector, with
 its original radius. The review displays decimal degrees. A radius or
-diameter requires a verified CIRCLE center snap and matching rim geometry.
-Moving or resizing the circle preserves the direction of the dimension line.
+diameter requires a verified CIRCLE or ARC center snap and matching rim geometry.
+Moving or resizing preserves the direction of the dimension line. On a planar
+ARC, rotating the arc also turns its arrows. A radius must touch the visible
+arc, and a diameter must touch it at both ends. Trimming the sweep requires
+review.
+
+Try `tests/fixtures/revision/dimensions/arc-mm.dxf` with
+`scale 33 by 1.5 about (90,0) then rotate 33 by 45 degrees about (90,0)`.
+Check the counterclockwise arc from 300° through 0° to 255° before approval.
+Reopen the copy and check R30 at 45° and Ø60 at 105° and 285°.
 
 For X and Y ordinates, open `tests/fixtures/revision/dimensions/ordinate.dxf`.
 Request `move 32 by (15, -5) then move 31 by (5, 2)`. The hole moves to

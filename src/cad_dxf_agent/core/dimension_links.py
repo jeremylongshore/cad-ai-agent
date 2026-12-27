@@ -17,6 +17,8 @@ from .dimension_forms import (
     CIRCULAR,
     EPS,
     LINE_POINTS,
+    arc_limits,
+    check_arc_rim,
     linked_fields,
     native_measurement,
     spoke,
@@ -165,7 +167,7 @@ def _circle_pick(doc, dim, source, point):
     circle = doc.entitydb.get(source)
     if (
         not isinstance(circle, Circle)
-        or circle.dxftype() != "CIRCLE"
+        or circle.dxftype() not in ({"CIRCLE", "ARC"} if dim.dimtype in CIRCULAR else {"CIRCLE"})
         or circle.dxf.owner != dim.dxf.owner
         or circle.dxf.extrusion != Vec3(0, 0, 1)
     ):
@@ -176,6 +178,10 @@ def _circle_pick(doc, dim, source, point):
         center, arm = spoke(dim)
         if center.distance(circle.dxf.center) > EPS or abs(arm.magnitude - circle.dxf.radius) > EPS:
             raise ValueError("Circle center or radius disagrees with dimension")
+        if circle.dxftype() == "ARC":
+            pick = arc_limits(circle)
+            check_arc_rim(pick, arm, dim.dimtype == 3)
+            return pick
     return Endpoint(handle=source, endpoint="center")
 
 

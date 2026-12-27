@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import ezdxf
-from ezdxf.entities import Circle, Line, LWPolyline, Polyline
+from ezdxf.entities import Arc, Circle, Line, LWPolyline, Polyline
 
 from ..models.config_schema import RuleConfig
 from ..models.dimensions import DimensionReceipt
@@ -91,6 +91,8 @@ def replay_delivery(
 
                 vertices_changed = _classic_records(old) != _classic_records(new)
                 classic[handle] = new
+            elif isinstance(old, Arc):
+                attrs = ("center", "radius", "extrusion", "start_angle", "end_angle")
             elif isinstance(old, Line):
                 attrs = ("start", "end")
             else:
