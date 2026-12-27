@@ -22,7 +22,7 @@ from ..models.revision_table import (
 )
 from ..settings import settings
 from .native_table import read_native_table
-from .pdf_measure import parse_evidence_json
+from .pdf_measure import parse_evidence_json, read_evidence_json
 from .plan_converter import drawing_digest
 from .review import MAX_SOURCE, ReviewError, check_files, operation, same_review
 from .table_graphics import EXTENSION_WARNING, single_tag
@@ -55,14 +55,11 @@ class _Schedule:
     labels: Counter
 
 
-def _check_graphics(table: NativeTableWithGraphics) -> None:
+def _check_graphics(table: NativeTableWithGraphics, protected: set[str]) -> None:
     g = table.graphics
     if g.plot_issue:
         raise ValueError(g.plot_issue)
-    if g.locked is not False or g.layer.upper() in {
-        *settings.protected_layers,
-        *RuleConfig().protected_layers,
-    }:
+    if g.locked is not False or g.layer.upper() in protected:
         raise NativeRowError(f"Locked, unknown or protected table layer {g.layer}.")
     if g.rotation_degrees is None:
         raise NativeRowError("Check the native table placement and rotation in CAD.")
@@ -184,7 +181,7 @@ def _exclusive_block(doc, entity, table):
     return block
 
 
-def _read(path: Path, layout: str, target: str) -> _Schedule:
+def _read(path: Path, layout: str, target: str, rules: RuleConfig | None) -> _Schedule:
     check_files(path, limit=MAX_SOURCE)
     digest = drawing_digest(path)
     doc = ezdxf.readfile(path)
@@ -203,7 +200,14 @@ def _read(path: Path, layout: str, target: str) -> _Schedule:
     table = read_native_table(entity, layout, digest, version=6)
     if table.shape[1] != 4:
         raise NativeRowError("Choose a four-column native revision table.")
-    _check_graphics(table)
+    protected = {
+        name.upper() for name in (*settings.protected_layers, *RuleConfig().protected_layers)
+    }
+    if rules:
+        protected.update(name.upper() for name in rules.protected_layers)
+        if table.graphics_block.upper() in {name.upper() for name in rules.protected_blocks}:
+            raise NativeRowError("The native table graphics block is protected.")
+    _check_graphics(table, protected)
     if standalone_gap(doc, digest):
         raise NativeRowError(
             "Review referenced drawing sets separately before checking native rows."
@@ -226,7 +230,6 @@ def _read(path: Path, layout: str, target: str) -> _Schedule:
     )
     lines: Counter = Counter()
     labels: Counter = Counter()
-    protected = {*settings.protected_layers, *RuleConfig().protected_layers}
     for part in block:
         dxf = part.dxf
         if doc.layers.get(dxf.layer).is_locked() or dxf.layer.upper() in protected:
@@ -282,13 +285,15 @@ def _plan(table: NativeTableWithGraphics, entry: RevisionEntry) -> NativeRowPlan
 
 
 @operation
-def plan_native_row(source: Path, layout: str, target: str, entry: RevisionEntry) -> NativeRowPlan:
-    return _plan(_read(source, layout, target).table, entry)
+def plan_native_row(
+    source: Path, layout: str, target: str, entry: RevisionEntry, *, rules: RuleConfig | None = None
+) -> NativeRowPlan:
+    return _plan(_read(source, layout, target, rules).table, entry)
 
 
-def _replay(source: Path, data: dict) -> tuple[_Schedule, NativeRowPlan]:
+def _replay(source: Path, data: dict, rules: RuleConfig | None) -> tuple[_Schedule, NativeRowPlan]:
     saved = NativeRowPlan.model_validate(data)
-    schedule = _read(source, saved.original.layout, saved.original.target)
+    schedule = _read(source, saved.original.layout, saved.original.target, rules)
     actual = _plan(schedule.table, saved.entry)
     if not same_review(data, actual.model_dump(mode="json")):
         raise NativeRowError("Native row plan differs from the original drawing. Review it again.")
@@ -296,17 +301,28 @@ def _replay(source: Path, data: dict) -> tuple[_Schedule, NativeRowPlan]:
 
 
 @operation
-def replay_native_plan(source: Path, data: dict) -> NativeRowPlan:
-    return _replay(source, data)[1]
+def replay_native_plan(
+    source: Path, data: dict, *, rules: RuleConfig | None = None
+) -> NativeRowPlan:
+    return _replay(source, data, rules)[1]
 
 
 @operation
-def check_native_row(original: Path, returned: Path, saved: bytes, approved: str) -> NativeRowCheck:
+def check_native_row(
+    original: Path,
+    returned: Path,
+    saved: bytes,
+    approved: str,
+    *,
+    verify: Path | None = None,
+    rules: RuleConfig | None = None,
+) -> NativeRowCheck:
+    check_files(verify)
     digest = sha256(saved).hexdigest()
     if digest != approved:
         raise NativeRowError("Approval does not match the reviewed native row plan.")
-    before, plan = _replay(original, parse_evidence_json(saved, "native row plan"))
-    after = _read(returned, plan.original.layout, plan.original.target)
+    before, plan = _replay(original, parse_evidence_json(saved, "native row plan"), rules)
+    after = _read(returned, plan.original.layout, plan.original.target, rules)
     left, right = before.table, after.table
     if (
         left.shape != right.shape
@@ -335,4 +351,7 @@ def check_native_row(original: Path, returned: Path, saved: bytes, approved: str
         or drawing_digest(returned) != right.source_sha256
     ):
         raise ReviewError("changed", "A drawing changed while checking the returned table.")
-    return NativeRowCheck(plan_sha256=digest, plan=plan, returned=right)
+    report = NativeRowCheck(plan_sha256=digest, plan=plan, returned=right)
+    if verify and not same_review(read_evidence_json(verify), report.model_dump(mode="json")):
+        raise NativeRowError("The saved row check differs from this drawing pair or plan.")
+    return report

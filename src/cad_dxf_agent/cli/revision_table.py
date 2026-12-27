@@ -147,12 +147,9 @@ def _check_return(args):
         or any((args.layout, args.target, args.entry, args.drawing_set, args.save_template))
     ):
         raise ValueError("Use --check-row PLAN with --original DXF and --approve PLAN_SHA256.")
-    report = check_native_row(args.original, args.source, args.check_row.read_bytes(), args.approve)
-    if args.verify and not same_review(
-        read_evidence_json(args.verify), report.model_dump(mode="json")
-    ):
-        raise ValueError("The saved row check differs from this drawing pair or plan.")
-    return report
+    return check_native_row(
+        args.original, args.source, args.check_row.read_bytes(), args.approve, verify=args.verify
+    )
 
 
 def _run(args):

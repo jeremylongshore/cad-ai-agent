@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Plan and verify native revision rows from the desktop toolbar. Compare the planned and returned cells side by side and reopen saved plans and checks from the workstation or CLI.
+
 - Plan a native revision row in the workstation, check a returned DXF, and reopen saved plans and results from the browser or CLI. The original drawing, history and library stay unchanged.
 
 - Plan a native revision row in the CLI and [check a separate DXF returned from CAD](README.md#check-a-native-revision-row-returned-from-cad). The check maps the actual header order and rejects a wrong field, changed history or stale table graphics. Replay the saved result with both drawings and the reviewed plan digest.
