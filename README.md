@@ -1303,6 +1303,10 @@ cad-analyze inspect-import "issued plan.dwg" --json
 
 `backend_available` reports converter discovery. `success` reports whether the drawing converted. The DWG report leaves fidelity unverified. Compare known dimensions and entities against the original before relying on the conversion. On the current workstation, apply an edit and choose **Download Edited DWG** to export the current drawing. **Download Edited DXF** works with the default installation.
 
+When a model or paper layout contains a top-level native table (`ACAD_TABLE`), desktop and browser exports check the source and reopen the staged DWG with ODA before delivery. This takes an extra conversion. If the labels disagree, a cell changes or the table cannot be verified, save the edited DXF and [inspect the native table](#compare-native-table-cells) in CAD. An address such as R3C4 means row 3, column 4. A failed export leaves an existing desktop file intact.
+
+Review the plotted sheet before issuing it. The checks cover readable labels, stored values and supported local copies. They cannot validate every proxy graphic, evaluate external fields or inspect tables nested inside blocks.
+
 Each API worker runs one DWG conversion at a time. Additional DWG uploads, revision comparisons and exports wait for that worker’s converter. Other drawings can still be opened or downloaded as DXF. A queued DWG download keeps the approved drawing from the time of the request, even if you apply another edit before it finishes.
 
 ### Run Tests (Mock Mode — No API Key Needed)

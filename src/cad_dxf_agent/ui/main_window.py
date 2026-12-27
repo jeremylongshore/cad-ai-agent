@@ -925,13 +925,16 @@ class MainWindow(QMainWindow):
                     if not result.success:
                         raise ValueError(result.error or "Drawing render failed")
                 elif fmt == "dwg":
-                    import ezdxf
                     from ezdxf.addons import odafc
+
+                    from ..core.dwg_export import TableExportError, export_dwg
 
                     if not odafc.is_installed():  # type: ignore[attr-defined]
                         raise ValueError("DWG export requires ODA File Converter.")
-                    doc = ezdxf.readfile(str(self._dxf_path))
-                    odafc.export_dwg(doc, str(staged))  # type: ignore[attr-defined]
+                    try:
+                        export_dwg(self._dxf_path, staged)
+                    except TableExportError as exc:
+                        raise ValueError(f"{exc} Save a DXF and check the table in CAD.") from exc
             self._log_status(f"Exported {fmt.upper()} to: {output_path}")
         except Exception as e:
             QMessageBox.critical(self, "Export Error", f"Export failed:\n{e}")

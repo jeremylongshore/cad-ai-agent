@@ -22,6 +22,8 @@ from ..models.revision_table import (
 )
 from ..settings import settings
 
+HIDDEN_TABLE = "Table hidden or layer missing."
+
 
 def single_tag(tags, code: int, default=None):
     values = [v for k, v in tags if k == code]
@@ -250,7 +252,7 @@ def check_graphics(entity, table: NativeTable, header, tags, reference) -> Nativ
         if layer.upper() in settings.protected_layers:
             warnings.append("Protected table layer.")
         if _hidden(doc, layer) or single_tag(attrs, 60, 0):
-            warnings.append("Table hidden or layer missing.")
+            warnings.append(HIDDEN_TABLE)
     except (DXFKeyError, ValueError):
         layer = ""
         attrs = []

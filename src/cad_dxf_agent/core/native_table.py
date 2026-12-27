@@ -130,7 +130,12 @@ def _cell(tags: Tags, version: NativeVersion) -> NativeCell:
 
 
 def read_native_table(
-    entity, layout: str, digest: str, *, version: NativeVersion = 4
+    entity,
+    layout: str,
+    digest: str,
+    *,
+    version: NativeVersion = 4,
+    linked_positions: set[tuple[int, int]] | None = None,
 ) -> NativeTableWithGraphics:
     """Bound work before reshaping records. Groups 91 and 92 repeat in cells."""
     try:
@@ -173,7 +178,9 @@ def read_native_table(
 
     graphics = check_graphics(entity, table, header, tags, reference)
     if version == 4:
-        graphics = graphics.model_copy(update={"linked": check_content(entity, table)})
+        graphics = graphics.model_copy(
+            update={"linked": check_content(entity, table, positions=linked_positions)}
+        )
     return NativeTableWithGraphics(**table.model_dump(), version=version, graphics=graphics)
 
 

@@ -194,6 +194,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Desktop and browser DWG exports now check top-level native tables before and after conversion. Conflicting labels or changed cell values stop delivery. You can still save the edited DXF, and a failed export preserves any existing desktop file.
+
 - The workstation hides the DXF revision table on source PDFs, including vector sheets that imported without warnings.
 
 - The revision workstation waits for saved decisions before enabling Apply. Clicking Approve All on already eligible rows could otherwise submit an outdated review and trigger a conflict.
