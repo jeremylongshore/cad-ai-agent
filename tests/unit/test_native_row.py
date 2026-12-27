@@ -299,3 +299,68 @@ def test_incompatible_modes_cannot_write_a_native_result(tmp_path):
 def test_plain_revision_text_only():
     with pytest.raises(ReviewError, match="caret"):
         plan(entry=RevisionEntry(**{**ENTRY.model_dump(), "description": "Change^Ihere"}))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"char_height": 0.001},
+        {"char_height": 25},
+        {"width": 0.01},
+        {"insert": (199.99, -49.99)},
+        {"insert": (152, -49)},
+        {"insert": (153, -45)},
+        {"attachment_point": 9},
+        {"color": 3},
+        {"flow_direction": 3},
+        {"layer": "Revisions"},
+    ],
+)
+def test_matching_values_cannot_hide_a_changed_return_label(tmp_path, change):
+    doc = row_example(True)
+    label = next(e for e in doc.blocks["*T1"].query("MTEXT") if e.text == C[3])
+    label.update_dxf_attribs(change)
+    path = tmp_path / "damaged.dxf"
+    doc.saveas(path)
+    with pytest.raises(ReviewError, match="formatting at R5C4 against R4C4"):
+        check(BEFORE, path, plan())
+
+
+@pytest.mark.parametrize("history", [[], [A, B]])
+def test_each_column_has_its_own_reference_even_for_the_first_issue(tmp_path, history):
+    original, returned = tmp_path / "before.dxf", tmp_path / "after.dxf"
+    for path, values in [(original, EMPTY), (returned, C)]:
+        doc = drawing(history=[HEAD, *history, values])
+        for label in doc.blocks["*T1"].query("MTEXT"):
+            if label.text in ("BY", "KP", "TH"):
+                label.dxf.attachment_point = 5
+                label.dxf.insert = (75, label.dxf.insert.y)
+                label.dxf.char_height = 2.5
+        doc.saveas(path)
+    raw = plan(original)
+    row = 3 + len(history)
+    assert check(original, returned, raw).plan.destination == row
+    # Changing just the initials must still fail when the text itself matches.
+    next(e for e in doc.blocks["*T1"].query("MTEXT") if e.text == "TH").dxf.char_height = 2
+    doc.saveas(returned)
+    with pytest.raises(ReviewError, match=f"R{row}C2 against R{row - 1}C2"):
+        check(original, returned, raw)
+
+
+def test_taller_return_row_keeps_relative_label_positions(tmp_path):
+    original, returned = tmp_path / "before.dxf", tmp_path / "after.dxf"
+    for path, last_row in [(original, EMPTY), (returned, C)]:
+        doc = drawing(history=[HEAD, A, B, last_row])
+        tags = doc.entitydb["34"].xtags.get_subclass("AcDbTable")
+        last = max(i for i, tag in enumerate(tags) if tag.code == 141)
+        tags[last] = DXFTag(141, 14.0)
+        for line in doc.blocks["*T1"].query("LINE"):
+            if line.dxf.start.y == -50:
+                line.dxf.start = (line.dxf.start.x, -54)
+            if line.dxf.end.y == -50:
+                line.dxf.end = (line.dxf.end.x, -54)
+        for label in doc.blocks["*T1"].query("MTEXT"):
+            if label.dxf.insert.y == -45:
+                label.dxf.insert = (label.dxf.insert.x, -47)
+        doc.saveas(path)
+    assert check(original, returned, plan(original)).plan.destination == 5

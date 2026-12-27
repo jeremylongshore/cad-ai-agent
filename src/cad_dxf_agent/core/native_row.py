@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass
 from hashlib import sha256
+from math import isclose
 from pathlib import Path
 
 import ezdxf
@@ -25,7 +26,7 @@ from .native_table import read_native_table
 from .pdf_measure import parse_evidence_json, read_evidence_json
 from .plan_converter import drawing_digest
 from .review import MAX_SOURCE, ReviewError, check_files, operation, same_review
-from .table_graphics import EXTENSION_WARNING, single_tag
+from .table_graphics import EXTENSION_WARNING, NativeTableGrid, single_tag
 from .xref_graph import standalone_gap
 
 _ROLES = {
@@ -47,12 +48,30 @@ class NativeRowError(ReviewError):
 
 
 @dataclass(frozen=True)
+class _Label:
+    text: str
+    x: float
+    y: float
+    row_fraction: float
+    formatting: tuple
+
+    def matches_template(self, other: _Label) -> bool:
+        # Use block-local coordinates even on rotated sheets. Only the row
+        # fraction involves arithmetic, so allow roundoff there alone.
+        return (
+            self.x == other.x
+            and isclose(self.row_fraction, other.row_fraction, rel_tol=0, abs_tol=1e-9)
+            and self.formatting == other.formatting
+        )
+
+
+@dataclass(frozen=True)
 class _Schedule:
     table: NativeTableWithGraphics
     placement: tuple
     style: tuple
     lines: Counter
-    labels: Counter
+    labels: dict[tuple[int, int], _Label]
 
 
 def _check_graphics(table: NativeTableWithGraphics, protected: set[str]) -> None:
@@ -229,7 +248,8 @@ def _read(path: Path, layout: str, target: str, rules: RuleConfig | None) -> _Sc
         tuple(tag for tag in header if tag.code != 342),
     )
     lines: Counter = Counter()
-    labels: Counter = Counter()
+    labels: dict[tuple[int, int], _Label] = {}
+    grid = NativeTableGrid(header, tags, table)
     for part in block:
         dxf = part.dxf
         if doc.layers.get(dxf.layer).is_locked() or dxf.layer.upper() in protected:
@@ -237,15 +257,28 @@ def _read(path: Path, layout: str, target: str, rules: RuleConfig | None) -> _Sc
         if part.dxftype() == "LINE":
             lines[dxf.layer, tuple(dxf.start), tuple(dxf.end)] += 1
         elif isinstance(part, MText):
-            labels[
+            address = grid.address(dxf.insert)
+            if address is None:
+                raise NativeRowError("Cannot identify a unique native label in its cell.")
+            row, col = address
+            top, bottom = grid.y[row], grid.y[row + 1]
+            labels[row + 1, col + 1] = _Label(
                 part.text,
-                dxf.layer,
-                tuple(dxf.insert),
-                dxf.style,
-                dxf.char_height,
-                dxf.width,
-                dxf.attachment_point,
-            ] += 1
+                dxf.insert.x,
+                dxf.insert.y,
+                (-dxf.insert.y - top) / (bottom - top),
+                (
+                    dxf.layer,
+                    dxf.style,
+                    dxf.char_height,
+                    dxf.width,
+                    dxf.attachment_point,
+                    dxf.flow_direction,
+                    dxf.color,
+                    dxf.true_color,
+                    dxf.transparency,
+                ),
+            )
     return _Schedule(table, placement, _style(doc, header), lines, labels)
 
 
@@ -336,16 +369,24 @@ def check_native_row(
         left.extension_data and not right.extension_data
     ):
         raise NativeRowError("The returned table lost proxy or linked data.")
-    for r, row in enumerate(right.rows, 1):
-        for c, cell in enumerate(row, 1):
+    for r, cells in enumerate(right.rows, 1):
+        for c, cell in enumerate(cells, 1):
             if r == plan.destination:
                 field = plan.columns[c - 1]
                 if cell.kind != "text" or cell.value != getattr(plan.entry, field):
                     raise NativeRowError(f"Expected the reviewed {field} at R{r}C{c}.")
             elif cell != left.rows[r - 1][c - 1]:
                 raise NativeRowError(f"Unexpected change outside the reviewed row at R{r}C{c}.")
-    if before.labels - after.labels or (after.labels - before.labels).total() != 4:
+    if any(after.labels.get(cell) != label for cell, label in before.labels.items()):
         raise NativeRowError("An existing native table label moved or changed formatting.")
+    # Each text cell has exactly one block label, verified by _check_graphics.
+    # For the first issue only the header is available as a layout reference.
+    row = plan.destination
+    for col in range(1, 5):
+        if not after.labels[row, col].matches_template(before.labels[row - 1, col]):
+            raise NativeRowError(
+                f"Check label placement and formatting at R{row}C{col} against R{row - 1}C{col}."
+            )
     if (
         drawing_digest(original) != left.source_sha256
         or drawing_digest(returned) != right.source_sha256

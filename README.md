@@ -2495,8 +2495,19 @@ cad-analyze revision-table "$returned" --original "$before" \
 A successful check finds exactly the four planned values on the same layout
 and table handle. It checks the remaining cells, table position, grid lines,
 existing label anchors and supported style records. Block labels and any supported
-cached and linked values must agree. Keep both DXFs, both JSON files and the
-approval record. Inspect the rest of the drawing and the actual plot separately.
+cached and linked values must agree.
+
+In the returned row, match each label to the cell directly above it. Keep its
+horizontal position and its relative height within the row. Preserve the text
+height, wrapping width, alignment, direction, layer, color, transparency and
+style. For example, if the check flags R5C4, compare its description with R4C4
+in CAD. For a first issue, the header is the only reference. A different
+header design may require manual review.
+
+Keep both DXFs, both JSON files and the approval record. Check the actual plot
+for clipping, font substitution and readability, and inspect the rest of the
+drawing separately. A saved check is subject to these placement and formatting
+checks when replayed.
 
 This check supports standalone, unlocked four-column tables with plain typed
 text, an optional merged title, a header and complete history above the first
