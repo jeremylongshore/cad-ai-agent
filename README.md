@@ -2332,11 +2332,16 @@ Changing just MTEXT handle `3C` to “Withdrawn” leaves the cell history uncha
 but the graphics check identifies R3C3. Resolve differences in the authoring CAD
 application before issuing a revision. A matching text anchor cannot establish font
 appearance, clipping, viewport visibility, plotted output or linked data freshness.
-Rotated tables, nested proxy transforms and incomplete records can leave a check
-unavailable. Review any warnings even when the difference count is zero.
+For a table turned on the sheet, check **Table rotation** on each drawing. Version 5
+reports the counterclockwise angle in degrees when the table direction and block
+rotation agree in the drawing’s XY plane. The cell addresses stay local to the table.
+For example, the third column remains C3 after a 90° turn. A cached label must use
+the same rotation and insertion point. A conflicting angle, tilted plane, nested
+transform or incomplete record can leave a check unavailable. Review warnings
+even when the difference count is zero.
 
 **Check the second copy of the table.** The visible labels can match the embedded
-cells even when another grid inside the DXF contains an old revision. In version 4,
+cells even when another grid inside the DXF contains an old revision. Since version 4,
 **Linked content** identifies the local TABLECONTENT object and compares its
 supported stored strings, display text and empty positions with the embedded cells.
 A difference names the cell and identifies which copy differs. Open the same
@@ -2381,8 +2386,8 @@ The CLI can still verify archived reports against their original drawings.
 Loading a version 1 snapshot compares embedded values only. Version 2 adds graphics
 checks and preserves the earlier handling of format differences. Version 3 checks
 typed values. Version 4 also recognizes the supported uppercase display when
-a DWG round trip resets the value flags to zero. Save a new snapshot from the earlier DXF for a version 4 comparison
-that includes linked content on both drawings.
+a DWG round trip resets the value flags to zero. For rotation checks on both drawings,
+save a new snapshot from the earlier DXF and compare it with the later sheet.
 
 Rows and columns start at 1. In the issued and revised pair above, R3C3 changes from “Issued for review” to “Issued for bid”,
 R4C4 loses its initials and row 5 gains four values. Three merged positions need

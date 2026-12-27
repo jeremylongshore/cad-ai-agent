@@ -425,21 +425,26 @@ test('compare native table snapshots on a narrow screen without issuing a row',
     expect(errors).toEqual([]);
   });
 
-test('find stale block text when the native revision cells have not changed',
+for (const angle of [0, 90]) test(`find stale block text on a ${angle}° native revision table`,
   { tag: '@seeded-workstation' }, async ({ page }, info) => {
     await page.setViewportSize({ width: 360, height: 780 });
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     const source = path.join(path.dirname(sheet), 'native-issued.dxf');
     const issued = await readFile(source);
-    // Change only MTEXT 3C in the graphics block. Keep both embedded copies intact.
-    const stale = Buffer.from(issued.toString('utf8').replace('Issued for review', 'Withdrawn'));
+    // Rotate the block reference and the table axis together. Keep text in local coordinates.
+    const original = issued.toString('utf8').replaceAll('\r\n', '\n');
+    const placed = angle === 0 ? original : original
+      .replace('100\nAcDbTable\n', ' 50\n90.0\n100\nAcDbTable\n')
+      .replace('AcDbTable\n343\n31\n 11\n1.0\n 21\n0.0', 'AcDbTable\n343\n31\n 11\n0.0\n 21\n1.0');
+    const stale = Buffer.from(placed.replace('Issued for review', 'Withdrawn'));
     expect(stale.toString('utf8').match(/Issued for review/g)).toHaveLength(2);
     const file = { name: 'stale.dxf', mimeType: 'application/octet-stream', buffer: stale };
     const { dialog } = await openTable(page, file);
     await dialog.getByLabel('Sheet and revision source').selectOption({ label: 'A-301 · Native table · 34' });
     const current = dialog.getByRole('region', { name: 'Current drawing' });
     await expect(current.getByText('Layer Revisions · locked')).toBeVisible();
+    await expect(current.getByText(`Table rotation ${angle}°`)).toBeVisible();
     await expect(current.getByText('Block · 17 cells checked · 1 difference', { exact: true })).toBeVisible();
     await expect(current.getByText('R3C3')).toBeVisible();
     await expect(current.getByText(/Withdrawn.*3C/)).toBeVisible();
@@ -464,8 +469,10 @@ test('find stale block text when the native revision cells have not changed',
     await expect(comparison.getByText(/Withdrawn.*3C/)).toBeVisible();
     const report = await download(page, next, 'Save cell comparison', 'reconciled.json', info);
     const diff = JSON.parse(await readFile(report, 'utf8'));
-    expect(diff.version).toBe(4);
+    expect(diff.version).toBe(5);
     expect(diff.original_graphics).toEqual(saved.graphics);
+    expect(diff.original_graphics.rotation_degrees).toBe(angle);
+    expect(diff.graphics.rotation_degrees).toBe(0);
     expect(diff.graphics.block.mismatches).toEqual([]);
     expect(diff.changes.map(change => change.action)).toEqual(['review', 'review', 'review']);
     await earlier.setInputFiles(path.join(path.dirname(sheet), 'native-v1.json'));
@@ -498,7 +505,7 @@ test('separate a verified uppercase display from conflicts and empty numeric cel
     await info.attach('Native value and format', { body: await page.screenshot(), contentType: 'image/png' });
     const snapshot = await download(page, dialog, 'Save table snapshot', 'format.json', info);
     const saved = JSON.parse(await readFile(snapshot, 'utf8'));
-    expect(saved.version).toBe(4);
+    expect(saved.version).toBe(5);
     expect(saved.rows[2][2].record.raw).toBe('Issued for review');
     expect(saved.rows[4][0].record.empty).toBe(false);
     expect(saved.rows[4][1].record.empty).toBe(true);

@@ -17,6 +17,7 @@ from ..models.revision_table import (
     MAX_NATIVE_TEXT,
     NativeGraphics,
     NativeTable,
+    NativeVersion,
     TextCheck,
     TextMismatch,
 )
@@ -130,7 +131,34 @@ def _text(data, unicode, encoding):
     return coords[:3], value
 
 
-def _proxy_labels(entity, reference, attrs):
+def _planar_rotation(header, reference) -> float:
+    # AcDbTable stores a direction independently of the block's angle. ODA
+    # can retain conflicting values and build the proxy from the angle alone.
+    if any(k not in (100, 2, 10, 50, 210) for k, _ in reference):
+        raise ValueError("Unsupported table placement.")
+    if single_tag(reference, 210, (0, 0, 1)) != (0, 0, 1):
+        raise ValueError("Non-planar table.")
+    insert = single_tag(reference, 10)
+    direction = single_tag(header, 11)
+    angle = single_tag(reference, 50, 0.0)
+    if insert is None or len(insert) != 3 or not all(map(math.isfinite, insert)):
+        raise ValueError("Missing table insertion.")
+    if direction is None or not math.isfinite(angle):
+        raise ValueError("Missing table direction.")
+    degrees: float = angle % 360.0
+    if degrees == 360:  # A tiny negative angle can round up at the wrap point.
+        degrees = 0.0
+    radians = math.radians(degrees)
+    expected = (math.cos(radians), math.sin(radians), 0)
+    if not all(
+        math.isclose(a, b, rel_tol=0, abs_tol=1e-12)
+        for a, b in zip(direction, expected, strict=True)
+    ):
+        raise ValueError("Inconsistent table rotation.")
+    return degrees
+
+
+def _proxy_labels(entity, reference, attrs, rotation):
     data = entity.proxy_graphic
     if len(data) > 8 * 1024 * 1024:
         raise ValueError("Oversize cache.")
@@ -150,20 +178,26 @@ def _proxy_labels(entity, reference, attrs):
             if active:
                 raise ValueError("Nested proxy transform.")
             matrix = struct.unpack("<16d", payload)
-            if matrix[:3] + matrix[4:7] + matrix[8:11] + matrix[12:] != (
-                1,
-                0,
-                0,
-                0,
-                1,
-                0,
-                0,
-                0,
-                1,
-                0,
-                0,
-                0,
-                1,
+            # ODA appends an empty identity transform after the table. Only
+            # ignore it if the very next frame closes it without drawing.
+            if (
+                rotation is not None
+                and matrix == (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+                and struct.unpack_from("<II", data, offset + length) == (8, Command.POP_MATRIX)
+            ):
+                active = True
+                offset += length
+                continue
+            # The grid and all text anchors are already local. Verify the
+            # complete rigid transform without rotating the anchors twice.
+            angle = math.radians(rotation or 0)
+            c, s = math.cos(angle), math.sin(angle)
+            axes = matrix[:3] + matrix[4:7] + matrix[8:11] + matrix[12:]
+            expected = (c, -s, 0, s, c, 0, 0, 0, 1, 0, 0, 0, 1)
+            tolerance = 1e-12 if rotation is not None else 0
+            if not all(
+                math.isclose(a, b, abs_tol=tolerance, rel_tol=0)
+                for a, b in zip(axes, expected, strict=True)
             ):
                 raise ValueError("Transformed cache.")
             active = True
@@ -240,7 +274,9 @@ def _compare(table, grid, labels, warnings, failure):
     return TextCheck(checked=checked, mismatches=differences, warnings=sorted(warnings))
 
 
-def check_graphics(entity, table: NativeTable, header, tags, reference) -> NativeGraphics:
+def check_graphics(
+    entity, table: NativeTable, header, tags, reference, *, version: NativeVersion
+) -> NativeGraphics:
     warnings = []
     doc = entity.doc
     locked = None
@@ -260,8 +296,13 @@ def check_graphics(entity, table: NativeTable, header, tags, reference) -> Nativ
     if table.extension_data:
         warnings.append("Check linked and extension data in CAD.")
     proxy = None
+    rotation = None
     try:
-        if single_tag(header, 11) != (1, 0, 0) or any(k not in (100, 2, 10) for k, _ in reference):
+        if version >= 5:
+            rotation = _planar_rotation(header, reference)
+        elif single_tag(header, 11) != (1, 0, 0) or any(
+            k not in (100, 2, 10) for k, _ in reference
+        ):
             raise ValueError("Unsupported table transform.")
         grid = _Grid(header, tags, table)
     except (ValueError, TypeError, OverflowError):
@@ -281,10 +322,17 @@ def check_graphics(entity, table: NativeTable, header, tags, reference) -> Nativ
             proxy = _compare(
                 table,
                 grid,
-                _proxy_labels(entity, reference, attrs),
+                _proxy_labels(entity, reference, attrs, rotation),
                 set(),
                 "Unsupported or incomplete proxy text. Check in CAD.",
             )
         elif any(k in (92, 160, 310) for k, _ in attrs):
             warnings.append("Declared proxy graphics unavailable.")
-    return NativeGraphics(layer=layer, locked=locked, warnings=warnings, block=block, proxy=proxy)
+    return NativeGraphics(
+        layer=layer,
+        locked=locked,
+        warnings=warnings,
+        block=block,
+        proxy=proxy,
+        rotation_degrees=rotation,
+    )

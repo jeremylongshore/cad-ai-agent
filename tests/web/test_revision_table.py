@@ -294,7 +294,7 @@ def test_native_comparison_binds_active_source_and_table(client):
     comparison = client.post(URL, json=body).json()
     assert comparison["source_sha256"] == sha256(data).hexdigest()
     assert comparison["original_sha256"] == prior.source_sha256
-    assert comparison["version"] == 4
+    assert comparison["version"] == 5
     assert comparison["graphics"] == current["native"]["graphics"]
     assert comparison["original_graphics"]["locked"]
     assert comparison["original_graphics"]["block"]["checked"] == 17
@@ -336,7 +336,7 @@ def test_linked_native_report_replays_the_snapshot_version(client):
     session = {"session_id": upload.json()["session_id"]}
     report = client.post(URL, json=session).json()
     native = next(t["native"] for t in report["tables"] if t["kind"] == "native")
-    assert native["version"] == 4
+    assert native["version"] == 5
     linked = native["graphics"]["linked"]
     assert linked["checked"] == 17 and len(linked["mismatches"]) == 3
 

@@ -40,7 +40,7 @@ def _line(*parts) -> None:
 
 
 def _native(
-    args, layout: str, target: str, *, version: NativeVersion = 4
+    args, layout: str, target: str, *, version: NativeVersion = 5
 ) -> NativeTable | NativeComparison:
     def read(path) -> NativeTable:
         inventory = review_table(path, native_version=version)

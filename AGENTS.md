@@ -375,6 +375,8 @@ For DWG changes, exercise the configured converter using an absolute path with s
 
 For native tables in a DWG export, run `python -m pytest tests/unit/test_dwg_export.py tests/gui/test_revision_table.py tests/web/test_download.py`. Upload `native-linked.dxf` from the title block fixtures, move handle 30, and verify that R3C3 blocks DWG delivery while the edited DXF stays available. Check that a failed desktop export preserves an existing file. Reopen two valid downloads with an independent reader and compare the grid, labels, layer lock and moved endpoints.
 
+For rotated native tables, run `python -m pytest tests/unit/test_table_rotation.py`. In the workstation compare the stale 90° A-301 with the upright original. Check R3C3, handle 3C and both angles in the download. Replay an archived version 4 snapshot with its own DXF. With ODA, check the rotation and insertion in a second DWG reader and test refusal when the block and table disagree.
+
 For conversion scheduling, hold one DWG export open. Verify that another session can download its approved DXF before releasing the converter. Queue a second export, apply newer edits, then check that the queued DWG contains the revision requested.
 
 For desktop startup changes, test the frozen executable from outside the checkout with a drawing path containing spaces. Verify the editor title after opening and the original DXF hash. On Windows, verify the DXF and DWG Open with registrations, open the sample DXF in the installed editor, then uninstall and check that both registrations are removed and the source DXF is intact.

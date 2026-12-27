@@ -68,7 +68,7 @@ def _typed(data: Tags, display: str, storage: int | None, version: NativeVersion
         # Never execute a drawing's field expressions or guess locale rules.
         if (
             fmt == "%tc1"
-            and (flags == 4 or (version == 4 and flags == 0))
+            and (flags == 4 or (version >= 4 and flags == 0))
             and record.units == 0
             and raw
             and raw.isascii()
@@ -134,7 +134,7 @@ def read_native_table(
     layout: str,
     digest: str,
     *,
-    version: NativeVersion = 4,
+    version: NativeVersion = 5,
     linked_positions: set[tuple[int, int]] | None = None,
 ) -> NativeTableWithGraphics:
     """Bound work before reshaping records. Groups 91 and 92 repeat in cells."""
@@ -176,8 +176,8 @@ def read_native_table(
         rows=[cells[i : i + cols] for i in range(0, len(cells), cols)],
     )
 
-    graphics = check_graphics(entity, table, header, tags, reference)
-    if version == 4:
+    graphics = check_graphics(entity, table, header, tags, reference, version=version)
+    if version >= 4:
         graphics = graphics.model_copy(
             update={"linked": check_content(entity, table, positions=linked_positions)}
         )
