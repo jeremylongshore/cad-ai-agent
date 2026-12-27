@@ -138,6 +138,8 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
+          # The Pillow setup above already refreshed the Ubuntu package index.
+          sudo apt-get install -y --no-install-recommends libegl1 libgl1 libxkbcommon0 libfontconfig1
           python -m pip install -e ".[gui]"
           python -c "from PySide6.QtWidgets import QApplication; app = QApplication([]); print(app.platformName())"
       - name: Run tests with coverage
