@@ -191,7 +191,7 @@ class RevisionTableDialog(QDialog):
                 self.status.setText("No revision sources on this drawing.")
         elif isinstance(result, Preview):
             lines = [
-                f"Row {i}: " + " | ".join(f"{c.handle} {c.text or 'Blank'}" for c in row)
+                f"Row {i}: " + " | ".join(f"{c.handle or c.key} {c.text or 'Blank'}" for c in row)
                 for i, row in enumerate(result.current, 1)
             ]
             if isinstance(result, SetPreview):
@@ -204,6 +204,12 @@ class RevisionTableDialog(QDialog):
                 )
             if result.destination:
                 self.preview = result
+                if result.kind == "framed":
+                    cells = result.current[result.destination - 1]
+                    lines.append(
+                        f"Create four TEXT labels on {cells[0].layer} at "
+                        + ", ".join(f"({c.position[0]:g}, {c.position[1]:g})" for c in cells)
+                    )
                 entry = result.selection.entry
                 lines.append(
                     f"Proposed row {result.destination}: "
@@ -300,7 +306,13 @@ class RevisionTableDialog(QDialog):
         for i, row in enumerate(table.suggested_rows):
             for j, value in enumerate(row):
                 self.rows.setItem(i, j, QTableWidgetItem(value))
-        if table.kind == "text":
+        if table.kind == "framed":
+            for control in (self.rows, self.add, self.remove):
+                control.setEnabled(False)
+            self.status.setText(
+                "Revision frame detected. Approval creates four text labels in the first empty row."
+            )
+        elif table.kind == "text":
             if table.suggested_rows:
                 self.status.setText(
                     "Grid detected. Check the handles and issue order before previewing."

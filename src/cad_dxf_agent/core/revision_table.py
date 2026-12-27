@@ -27,6 +27,7 @@ from ..settings import settings
 from .native_table import read_native_table
 from .plan_converter import drawing_digest
 from .review import MAX_SOURCE, ReviewError, check_files, operation, same_review
+from .revision_frame import check_entry, revision_frames
 from .revision_grid import cell_text, suggest_grid
 from .xref_graph import XrefRequest, resolve_xrefs, standalone_gap
 
@@ -143,6 +144,8 @@ def _tables(doc, digest: str | None = None, *, version: NativeVersion = 4):
                 )
             elif kind in {"TEXT", "MTEXT"}:
                 text.append(_cell(doc, entity, layout.block_record_handle))
+        for frame, _ in revision_frames(layout):
+            yield frame
         if text:
             yield Table(
                 layout=layout.name,
@@ -167,6 +170,12 @@ def _template(doc, table: Table, rows: list[Row], cells: list[list[Cell]]) -> Te
             if e.dxftype() == "ATTDEF"
         )
         shape = (table.block, definitions, sorted((c.key, c.style, c.layer) for c in table.cells))
+    elif table.kind == "framed":
+        shape = (
+            table.layout,
+            table.target,
+            [(c.key, c.position, c.style, c.layer) for c in table.cells],
+        )
     else:
         shape = (
             table.layout,
@@ -199,9 +208,10 @@ def _resolve(doc, table: Table, selection: Selection, digest: str) -> Preview:
                 problems.append(f"{why} {field} field {key} in row {number}")
                 continue
             cell = matches[0]
-            if cell.handle in seen:
+            identity = cell.key if table.kind == "framed" else cell.handle
+            if identity in seen:
                 problems.append(f"Repeated field {key} in row {number}")
-            seen.add(cell.handle)
+            seen.add(identity)
             row.append(cell)
             problems.extend(cell.problems)
         current.append(row)
@@ -214,7 +224,11 @@ def _resolve(doc, table: Table, selection: Selection, digest: str) -> Preview:
         }
         if revision_tags and revision_tags != {row[0].casefold() for row in selection.rows}:
             problems.append("Include all numbered revision fields")
-    if table.kind == "text" and table.suggested_rows:
+    if table.kind == "framed":
+        problems.extend(check_entry(selection.entry))
+        if table.suggested_rows != selection.rows:
+            problems.append("Use all frame positions from top to bottom in header order.")
+    elif table.kind == "text" and table.suggested_rows:
         mapped = [tuple(k.upper() for k in row) for row in selection.rows]
         # A separate loose-text template can share a sheet with the ruled grid.
         grid_handles = {h for row in table.suggested_rows for h in row}

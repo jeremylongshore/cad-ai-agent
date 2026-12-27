@@ -24,7 +24,7 @@ def idle(qapp, dialog):
 
 @pytest.mark.parametrize(
     ("target", "layout", "destination"),
-    [("5C", "A-102", 3), ("text", "Grid", 2), ("text", "Register", 4)],
+    [("5C", "A-102", 3), ("text", "Grid", 2), ("text", "Register", 4), ("43", "Issue sheet", 1)],
 )
 def test_toolbar_reviews_active_drawing_and_issues_copy(
     qapp, tmp_path, monkeypatch, target, layout, destination
@@ -37,6 +37,8 @@ def test_toolbar_reviews_active_drawing_and_issues_copy(
     window = MainWindow()
     assert not window.btn_revision_table.isEnabled()
     source = FIXTURE.with_name("register.dxf") if layout == "Register" else FIXTURE
+    if layout == "Issue sheet":
+        source = FIXTURE.with_name("frame.dxf")
     window.open_drawing(source)
     active = window._dxf_path
     before = active.read_bytes()
@@ -58,7 +60,11 @@ def test_toolbar_reviews_active_drawing_and_issues_copy(
         if t.target == target and t.layout == layout
     )
     dialog.tables.setCurrentIndex(index)
-    if target == "text":
+    if layout == "Issue sheet":
+        assert "Revision frame" in dialog.status.text()
+        assert not dialog.rows.isEnabled() and not dialog.add.isEnabled()
+        assert dialog.rows.item(0, 2).text() == "R1C3"
+    elif target == "text":
         assert "Grid detected" in dialog.status.text()
         assert dialog.rows.rowCount() == (5 if layout == "Register" else 2)
         assert dialog.rows.item(destination - 1, 0).text() == (
@@ -73,13 +79,16 @@ def test_toolbar_reviews_active_drawing_and_issues_copy(
         field.setText(value)
     dialog.review.click()
     idle(qapp, dialog)
-    if target != "text":
+    if target == "5C":
         assert "Duplicate revision B" in dialog.report.toPlainText()
         assert not dialog.issue.isEnabled()
         dialog.fields["revision"].setText("C")
         dialog.review.click()
         idle(qapp, dialog)
-    assert "Issued for review" in dialog.report.toPlainText()
+    if layout == "Issue sheet":
+        assert "Create four TEXT labels" in dialog.report.toPlainText()
+    else:
+        assert "Issued for review" in dialog.report.toPlainText()
     assert "Proposed row" in dialog.report.toPlainText()
     assert not dialog.issue.isEnabled()
     dialog.reviewer.setText("Seeded operator")

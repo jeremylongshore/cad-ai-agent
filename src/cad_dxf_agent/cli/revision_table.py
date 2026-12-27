@@ -157,8 +157,7 @@ def _run(args):
     digest = None
     rows = args.row
     if args.detect_grid:
-        if args.target != "text":
-            raise ValueError("Use --detect-grid with --target text.")
+        target = args.target if args.target == "text" else args.target.upper()
         inventory = review_table(source)
         assert isinstance(inventory, Inventory)
         digest = inventory.source_sha256
@@ -166,7 +165,7 @@ def _run(args):
             (
                 t.suggested_rows
                 for t in inventory.tables
-                if t.layout == args.layout and t.kind == "text"
+                if t.layout == args.layout and t.target == target and t.kind in ("text", "framed")
             ),
             None,
         )
@@ -177,7 +176,7 @@ def _run(args):
     template = Template.model_validate(read_evidence_json(args.template)) if args.template else None
     selection = Selection(
         layout=args.layout,
-        target=args.target,
+        target=target if args.detect_grid else args.target,
         rows=template.rows if template else rows,
         template_identity=template.identity if template else None,
         entry=RevisionEntry.model_validate(dict(zip(FIELDS, args.entry, strict=True))),
@@ -242,7 +241,7 @@ def run_revision_table(args):
             "· read-only",
         )
         for n, row in enumerate(report.current, 1):
-            _line(f"  Row {n}", " · ".join(f"{c.handle} {c.text!r}" for c in row))
+            _line(f"  Row {n}", " · ".join(f"{c.handle or c.key} {c.text!r}" for c in row))
         if isinstance(report, SetPreview):
             binding = report.drawing_set
             _line(
@@ -343,7 +342,7 @@ def add_revision_table_command(sub):
     parser.add_argument("source", type=Path)
     parser.add_argument("--layout", help="Exact model or paper layout name")
     parser.add_argument(
-        "--target", help="INSERT handle, native table handle or 'text' for sheet-local cells"
+        "--target", help="INSERT, frame or native table handle, or 'text' for sheet-local cells"
     )
     fields = ("REVISION", "DATE", "DESCRIPTION", "INITIALS")
     group = parser.add_mutually_exclusive_group()
@@ -365,7 +364,7 @@ def add_revision_table_command(sub):
     group.add_argument(
         "--detect-grid",
         action="store_true",
-        help="Preview the ruled revision grid on the paper sheet. Use --target text.",
+        help="Use --target text for sheet text or a frame handle for a ruled revision grid.",
     )
     group.add_argument(
         "--template", type=Path, help="Reuse a saved template on the selected instance"

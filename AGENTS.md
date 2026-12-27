@@ -98,6 +98,11 @@ inventory and solid installations. Check both SDK clients against the CLI,
 including the mixed-unit plant, missing body, raised duct and BCF selection.
 Changing the matrix must invalidate the operator's alignment.
 
+For [empty revision frames](README.md#fill-an-empty-revision-frame), issue A on Model 34 and
+reopen the downloaded DXF for B. Check the four new handles and coordinates, untouched source
+and first row, then verify the browser ZIP with the installed CLI. Repeat on Issue sheet 43
+and check that the locked Control layer and the other layout are unchanged.
+
 For native revision tables, inspect A-301 handle 34 in both native DXFs under
 `tests/fixtures/revision/title_blocks`. Check the read-only desktop grid and save the
 browser snapshot and comparison. Verify both reports with the installed CLI and the

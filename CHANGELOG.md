@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Issue a revision in a supported empty frame from the browser, desktop or CLI. Review four positions before approval, then use the new text handles in the receipt to check the issued DXF.
+
 - Find stale text in a native table’s second value grid, even when the drawing
   block matches. Version 4 reports identify the linked object and affected
   cells in the browser, desktop and CLI. Older snapshots keep their original checks.
