@@ -184,7 +184,8 @@ def test_plot_warning_is_independent_of_text_and_retains_v5_replay(tmp_path, cap
     report = json.loads(saved.read_bytes())
     assert "plot_issue" not in report["original_graphics"]
     assert report["graphics"]["block"] == report["original_graphics"]["block"]
-    assert report["graphics"].pop("plot_issue") == "Layer Nonprinting does not plot (MTEXT 3C)"
+    warning = report["graphics"].pop("plot_issue")
+    assert warning == "Layer Nonprinting does not plot (MTEXT 3C)"
     assert "Layer Nonprinting does not plot" in capsys.readouterr().out
     saved.write_text(json.dumps(report))
     assert main([*pair, "--verify", str(saved)]) != 0
