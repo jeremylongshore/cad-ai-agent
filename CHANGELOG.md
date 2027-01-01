@@ -202,6 +202,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The optional IFC solid worker now reads the minimum and maximum corners with Open CASCADE 8.0.1.2.0. It keeps the model tolerance when finding nearby objects. Keep the original environment to replay older reviews.
+
 - The CLI, browser and desktop now flag a returned native revision label that moved within its cell or changed formatting, even when all four values match. The message identifies both the affected cell and the one to compare in CAD.
 
 - Stop a title-block revision from being issued on a hidden or nonprinting layer. Native table reports now identify a plot exclusion even when every stored label matches. Desktop and browser DWG exports stop if the source or reopened drawing has this problem. Earlier native reports still replay with their original checks.

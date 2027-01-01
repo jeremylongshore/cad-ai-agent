@@ -104,9 +104,18 @@ def read_body(element, settings, transform):
         solid = BRepBuilderAPI_Transform(solid, transform, True).Shape()
     box = Bnd_Box()
     BRepBndLib.AddOptimal_s(solid, box, False, True)
-    if box.IsVoid() or box.IsOpen() or not all(map(math.isfinite, box.Get())):
+    return solid, solid_bounds(box)
+
+
+def solid_bounds(box: Bnd_Box) -> tuple[float, ...]:
+    """Return both XYZ corners including the native tolerance gap for the spatial index."""
+    if box.IsVoid() or box.IsOpen():
         raise ValueError("Invalid solid bounds")
-    return solid, box.Get()
+    # OCCT 8 returns a Limits object from Get(). The corners retain XYZ ordering.
+    bounds = (*box.CornerMin().Coord(), *box.CornerMax().Coord())
+    if not all(map(math.isfinite, bounds)):
+        raise ValueError("Invalid solid bounds")
+    return bounds
 
 
 def measure(a, b):

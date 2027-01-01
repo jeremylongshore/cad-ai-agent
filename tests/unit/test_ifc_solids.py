@@ -140,6 +140,26 @@ def test_ifc_solid_optional_extra(monkeypatch, tmp_path, capsys):
     assert not target.exists()
 
 
+def test_ifc_solid_bounds_include_the_native_gap_in_xyz_order(kernel):
+    box = kernel.Bnd_Box()
+    with pytest.raises(ValueError, match="Invalid solid bounds"):
+        kernel.solid_bounds(box)
+    box.Update(-3, -2, -1, 4, 5, 6)
+    box.SetGap(0.125)
+    assert kernel.solid_bounds(box) == (-3.125, -2.125, -1.125, 4.125, 5.125, 6.125)
+    box.OpenZmax()
+    with pytest.raises(ValueError, match="Invalid solid bounds"):
+        kernel.solid_bounds(box)
+
+
+def test_ifc_nonfinite_solid_corner_cannot_enter_spatial_index(kernel):
+    box = kernel.Bnd_Box()
+    box.Update(0, 0, 0, 1, 2, 3)
+    box.SetGap(math.nan)
+    with pytest.raises(ValueError, match="Invalid solid bounds"):
+        kernel.solid_bounds(box)
+
+
 def test_ifc_analytic_solids_precision_and_recall(kernel):
     from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
     from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
