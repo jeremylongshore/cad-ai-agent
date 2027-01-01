@@ -37,14 +37,14 @@ async def host(root, alignment=None):
     )
     async with stdio_client(params) as (reader, writer), ClientSession(reader, writer) as client:
         await client.initialize()
-        sources = (await client.call_tool("list_sources", {})).structuredContent["sources"]
+        sources = (await client.call_tool("list_sources", {})).structured_content["sources"]
         yield client, {s["filename"]: s["source_id"] for s in sources}
 
 
 async def call(client, name, **args):
     response = await client.call_tool(name, args)
-    assert not response.isError, response.content
-    return response.structuredContent
+    assert not response.is_error, response.content
+    return response.structured_content
 
 
 @pytest.mark.asyncio
@@ -55,13 +55,13 @@ async def test_mcp_ifc_backend_and_inventory(tmp_path, capsys):
     os.utime(model, (1700000000, 1700000000))
     async with host(tmp_path) as (client, ids):
         tools = (await client.list_tools()).tools
-        assert all(t.annotations.readOnlyHint for t in tools)
+        assert all(t.annotations.read_only_hint for t in tools)
         available = {t.name for t in tools}.intersection(IFC_TOOLS)
         capabilities = (await call(client, "capabilities"))["value"]
         if not find_spec("ifcopenshell"):
             assert not available and capabilities["ifc_backend"] == "unavailable"
             refused = await client.call_tool("ifc_inventory", {"model": ids[model.name]})
-            assert refused.isError and refused.structuredContent["status"] == "unavailable"
+            assert refused.is_error and refused.structured_content["status"] == "unavailable"
             return
         if find_spec("OCP"):
             assert available == set(IFC_TOOLS) and capabilities["ifc_backend"] == "solids"
@@ -69,14 +69,14 @@ async def test_mcp_ifc_backend_and_inventory(tmp_path, capsys):
             assert available == {"ifc_inventory", "ifc_federate"}
             assert capabilities["ifc_backend"] == "inventory"
             denied = await client.call_tool("ifc_clashes", {})
-            assert denied.isError and "bim-solids" in denied.structuredContent["reason"]
+            assert denied.is_error and "bim-solids" in denied.structured_content["reason"]
         assert main(["ifc-inventory", str(model)]) == 0
         expected = json.loads(capsys.readouterr().out)
         reply = await call(client, "ifc_inventory", model=ids[model.name])
         assert reply["value"] == expected and expected["unit"] == "mm"
         model.write_bytes(b"changed")
         stale = await client.call_tool("ifc_inventory", {"model": ids[model.name]})
-        assert stale.isError and "changed" in stale.structuredContent["reason"]
+        assert stale.is_error and "changed" in stale.structured_content["reason"]
 
 
 @pytest.mark.asyncio
@@ -106,7 +106,7 @@ async def test_mcp_ifc_host_alignment_matches_cli_and_bcf(tmp_path, capsys, movi
         check = await call(client, "ifc_federate", **frame)
         assert check["status"] == "review" and check["value"]["alignment_id"] == key
         denied = await client.call_tool("ifc_clashes", {**frame, "confirmation": key})
-        assert denied.isError
+        assert denied.is_error
         pending = await call(client, "ifc_clashes", **frame, **policy)
         assert pending["value"] == {"report": preview, "bcf_topics": None}
         assert pending["status"] == "review" and preview["violation_count"] is None

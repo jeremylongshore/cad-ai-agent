@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from .mcp_workspace import Source
 
 PROTOCOL = "2025-11-25"
+MODERN_PROTOCOL = "2026-07-28"
 PAGE = 16 * 1024
 MAX_REPORT = 4 * 1024**2
 MAX_CACHED = 4

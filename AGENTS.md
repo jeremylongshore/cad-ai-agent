@@ -88,6 +88,8 @@ Use the installed `cad-mcp` in separate Python and TypeScript clients. Compare b
 with the CLI on the office pair, calibrated slab and piping comment. Recheck handle 43,
 the locked Survey 3F, duplicate label, wrong calibration, source replacement,
 cancellation and a second request in the same session. Verify the input hashes.
+For MCP SDK changes, check the per-request protocol with a handshake client and a 2026-07-28 client. Exercise both export types, a declined form, a wrong code, a superseded request and a reply at expiry. The existing TypeScript client must still open a read-only session.
+
 For [host-approved exports](README.md#save-one-reviewed-file-from-an-mcp-host),
 check that default sessions omit `save_as`. Run the [two-client export trial](000-docs/083-AT-ADEC-bim-and-agent-boundaries.md#host-confirmation-trial).
 Reopen the new DXF and ZIP. Verify the pipe endpoints, unchanged locked survey,

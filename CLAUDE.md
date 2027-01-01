@@ -142,6 +142,10 @@ The authenticated `/api/xrefs` route accepts only a staged archive and runs the 
 
 [Run a local client](README.md#inspect-selected-drawings-from-an-mcp-client).
 The optional Python SDK runs in `cli/mcp_server.py`. Keep protocol output on stdout.
+`cli/mcp_approval.py` handles both the 2025-11-25 host form and the 2026-07-28
+input request. Keep the challenge and original deadline in the server process.
+Bind the retry to the same report, destination and confirmation text. Recheck the
+deadline before publishing. Run both client modes in `tests/unit/test_mcp.py`.
 `cli/mcp_contract.py` defines the exact tool list and strict argument models.
 `cli/mcp_workspace.py` pins the host's files. The disposable `cli/mcp_worker.py`
 calls the same review functions as the CLI on private copies. Keep paths, grants,
