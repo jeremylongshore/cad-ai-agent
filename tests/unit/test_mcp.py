@@ -9,11 +9,11 @@ from types import SimpleNamespace
 
 import anyio
 import pytest
-from mcp import ClientSession, StdioServerParameters
+from mcp import Client, ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from cad_dxf_agent.cli import mcp_server, mcp_workspace
-from cad_dxf_agent.cli.mcp_contract import MAX_CACHED, PAGE, PROTOCOL, TOOLS
+from cad_dxf_agent.cli.mcp_contract import MAX_CACHED, MODERN_PROTOCOL, PAGE, PROTOCOL, TOOLS
 from cad_dxf_agent.cli.mcp_workspace import MAX_BYTES, AccessError, Workspace
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -174,16 +174,16 @@ async def test_stdio_protocol_and_read_only_summary(drawings):
             stdio_client(client_parameters(drawings, names), errlog=log) as (read, write),
             ClientSession(read, write) as client,
         ):
-            assert (await client.initialize()).protocolVersion == PROTOCOL
+            assert (await client.initialize()).protocol_version == PROTOCOL
             tools = (await client.list_tools()).tools
             assert {t.name for t in tools} == set(TOOLS)
             assert all(
-                t.annotations.readOnlyHint
-                and t.inputSchema["additionalProperties"] is False
-                and t.outputSchema
+                t.annotations.read_only_hint
+                and t.input_schema["additionalProperties"] is False
+                and t.output_schema
                 for t in tools
             )
-            first = (await client.call_tool("list_sources", {"limit": 1})).structuredContent
+            first = (await client.call_tool("list_sources", {"limit": 1})).structured_content
             assert first["next_offset"] == 1
             assert [s["filename"] for s in first["sources"]] == ["issued.dxf"]
             key = first["sources"][0]["source_id"]
@@ -193,16 +193,16 @@ async def test_stdio_protocol_and_read_only_summary(drawings):
                 {"drawing": key, "approve": True},
             ):
                 denied = await client.call_tool("analyze", args)
-                assert denied.isError and str(drawings) not in denied.content[0].text
+                assert denied.is_error and str(drawings) not in denied.content[0].text
             reply = await client.call_tool("analyze", {"drawing": key})
-            assert not reply.isError, reply.content
-            assert json.loads(reply.content[0].text) == reply.structuredContent
-            assert reply.structuredContent["value"]["entity_count"] > 0
+            assert not reply.is_error, reply.content
+            assert json.loads(reply.content[0].text) == reply.structured_content
+            assert reply.structured_content["value"]["entity_count"] > 0
             assert str(drawings) not in reply.content[0].text
             assert (drawings / names[0]).read_bytes() == (OFFICE / names[0]).read_bytes()
             (drawings / names[0]).write_bytes(b"replaced")
             stale = await client.call_tool("analyze", {"drawing": key})
-            assert stale.isError and "changed" in stale.structuredContent["reason"]
+            assert stale.is_error and "changed" in stale.structured_content["reason"]
     assert not (drawings / "stderr").read_text()
 
 
@@ -272,13 +272,13 @@ async def test_stdio_matches_cli_for_signed_rows_pdf_and_locked_target(drawings,
         await client.initialize()
         ids = {
             s["filename"]: s["source_id"]
-            for s in (await client.call_tool("list_sources", {})).structuredContent["sources"]
+            for s in (await client.call_tool("list_sources", {})).structured_content["sources"]
         }
 
         async def compare(name, params, expected):
             reply = await client.call_tool(name, params)
-            data = reply.structuredContent
-            assert not reply.isError, data
+            data = reply.structured_content
+            assert not reply.is_error, data
             assert data["value"] == expected and str(drawings) not in reply.content[0].text
             for s in data["sources"]:
                 assert s["sha256"] == hashlib.sha256(original[s["filename"]]).hexdigest()
@@ -321,8 +321,8 @@ async def test_stdio_matches_cli_for_signed_rows_pdf_and_locked_target(drawings,
         run = await compare("pdf_measure", params, cli("measure-path-pdf", pdf, *args))
         assert run["value"]["physical_length"] == 70
         wrong = await client.call_tool("pdf_measure", {**params, "pdf": ids["addendum.pdf"]})
-        assert wrong.isError
-        assert wrong.structuredContent["warnings"] == [
+        assert wrong.is_error
+        assert wrong.structured_content["warnings"] == [
             cli("measure-path-pdf", drawings / "addendum.pdf", *args, code=2)
         ]
         for handle, status, code in (("3E", "complete", 0), ("3F", "review", 1)):
@@ -354,7 +354,7 @@ async def test_stdio_matches_cli_for_signed_rows_pdf_and_locked_target(drawings,
         refused = await client.call_tool(
             "review_redline", {**preview, "approve": True, "output": "out.dxf"}
         )
-        assert refused.isError
+        assert refused.is_error
     assert {p.name: p.read_bytes() for p in drawings.iterdir()} == original
 
 
@@ -369,7 +369,8 @@ def test_missing_extra_exits_without_protocol_output(drawings, monkeypatch, caps
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("suffix", [".dxf", ".zip"])
-async def test_stdio_host_grant_and_verified_single_delivery(drawings, suffix):
+@pytest.mark.parametrize("mode", ["legacy", MODERN_PROTOCOL])
+async def test_stdio_host_grant_and_verified_single_delivery(drawings, suffix, mode):
     import re
 
     import ezdxf
@@ -395,19 +396,20 @@ async def test_stdio_host_grant_and_verified_single_delivery(drawings, suffix):
             action="accept", content={"confirmation": code if len(prompts) == 3 else "yes"}
         )
 
-    async with (
-        stdio_client(params) as (reader, writer),
-        ClientSession(reader, writer, elicitation_callback=respond) as client,
-    ):
-        await client.initialize()
+    async with Client(params, mode=mode, elicitation_callback=respond) as client:
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
-        assert not tools["save_as"].annotations.readOnlyHint
-        assert set(tools["save_as"].inputSchema["properties"]) == {"report_id"}
-        info = (await client.call_tool("capabilities", {})).structuredContent["value"]
+        assert not tools["save_as"].annotations.read_only_hint
+        assert set(tools["save_as"].input_schema["properties"]) == {"report_id"}
+        info = (await client.call_tool("capabilities", {})).structured_content["value"]
+        assert (
+            info["protocol"]
+            == client.protocol_version
+            == (PROTOCOL if mode == "legacy" else MODERN_PROTOCOL)
+        )
         assert info["save_as"] == suffix and not info["read_only"]
         ids = {
             s["filename"]: s["source_id"]
-            for s in (await client.call_tool("list_sources", {})).structuredContent["sources"]
+            for s in (await client.call_tool("list_sources", {})).structured_content["sources"]
         }
         comparison = await client.call_tool(
             "compare_takeoff",
@@ -419,7 +421,7 @@ async def test_stdio_host_grant_and_verified_single_delivery(drawings, suffix):
         report, other = (ready, comparison) if suffix == ".dxf" else (comparison, ready)
 
         def arguments(reply):
-            return {"report_id": reply.structuredContent["artifact"]["report_id"]}
+            return {"report_id": reply.structured_content["artifact"]["report_id"]}
 
         args = arguments(report)
         for invalid in (
@@ -429,21 +431,21 @@ async def test_stdio_host_grant_and_verified_single_delivery(drawings, suffix):
             {**args, "output": "other.dxf"},
             {"report_id": "0" * 32},
         ):
-            assert (await client.call_tool("save_as", invalid)).isError
+            assert (await client.call_tool("save_as", invalid)).is_error
         assert not prompts
         for _ in range(2):
-            assert (await client.call_tool("save_as", args)).isError
+            assert (await client.call_tool("save_as", args)).is_error
             assert not target.exists()
         reply = await client.call_tool("save_as", args)
-        assert not reply.isError, reply.structuredContent
-        receipt = reply.structuredContent["value"]
-        assert receipt["report_sha256"] == report.structuredContent["artifact"]["sha256"]
+        assert not reply.is_error, reply.structured_content
+        receipt = reply.structured_content["value"]
+        assert receipt["report_sha256"] == report.structured_content["artifact"]["sha256"]
         assert receipt["sha256"] == hashlib.sha256(target.read_bytes()).hexdigest()
         assert receipt["byte_length"] == target.stat().st_size
         assert str(drawings) not in reply.content[0].text
         assert receipt["report_sha256"] in prompts[-1]
         assert json.dumps(str(target)) in prompts[-1]
-        assert all(s["sha256"] in prompts[-1] for s in report.structuredContent["sources"])
+        assert all(s["sha256"] in prompts[-1] for s in report.structured_content["sources"])
         if suffix == ".dxf":
             assert receipt["affected_handle"] == "3E"
             assert '"dx": 8.0' in prompts[-1] and '"dy": -3.0' in prompts[-1]
@@ -460,19 +462,19 @@ async def test_stdio_host_grant_and_verified_single_delivery(drawings, suffix):
                 with verified_source_drawings(review, before, after):
                     assert (
                         review.schedule.model_dump(mode="json")
-                        == comparison.structuredContent["value"]
+                        == comparison.structured_content["value"]
                     )
         stamp = target.stat().st_mtime_ns
         assert (
             await client.call_tool("save_as", args)
-        ).structuredContent == reply.structuredContent
-        assert (await client.call_tool("save_as", arguments(other))).isError
+        ).structured_content == reply.structured_content
+        assert (await client.call_tool("save_as", arguments(other))).is_error
         assert stamp == target.stat().st_mtime_ns
         target.write_bytes(b"replaced")
-        assert (await client.call_tool("save_as", args)).isError
+        assert (await client.call_tool("save_as", args)).is_error
         assert target.read_bytes() == b"replaced"
         target.unlink()
-        assert (await client.call_tool("save_as", args)).isError
+        assert (await client.call_tool("save_as", args)).is_error
         assert len(prompts) == 3
     assert {p.name: p.read_bytes() for p in drawings.iterdir()} == original
 
@@ -613,7 +615,7 @@ async def test_additional_protected_layer_in_worker(drawings):
         ClientSession(reader, writer) as client,
     ):
         await client.initialize()
-        pdf, drawing = (await client.call_tool("list_sources", {})).structuredContent["sources"]
+        pdf, drawing = (await client.call_tool("list_sources", {})).structured_content["sources"]
         reply = await client.call_tool(
             "review_redline",
             {
@@ -624,10 +626,60 @@ async def test_additional_protected_layer_in_worker(drawings):
                 "registered_handle": "3E",
             },
         )
-        assert reply.structuredContent["status"] == "review"
-        assert reply.structuredContent["value"]["operation"] is None
+        assert reply.structured_content["status"] == "review"
+        assert reply.structured_content["value"]["operation"] is None
         denied = await client.call_tool(
-            "save_as", {"report_id": reply.structuredContent["artifact"]["report_id"]}
+            "save_as", {"report_id": reply.structured_content["artifact"]["report_id"]}
         )
-        assert denied.isError
+        assert denied.is_error
     assert not output.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change", ["state", "report", "message", "expiry", "superseded", "extra"])
+async def test_modern_export_form_cannot_be_reused(change, monkeypatch):
+    import re
+
+    from mcp import types
+
+    from cad_dxf_agent.cli import mcp_approval, mcp_output
+
+    clock = [200.0]
+    monkeypatch.setattr(mcp_output, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(mcp_approval, "monotonic", lambda: clock[0])
+    approval = mcp_approval.HostApproval()
+    client = SimpleNamespace(elicitation=SimpleNamespace(form={}))
+    context = SimpleNamespace(
+        protocol_version=MODERN_PROTOCOL, session=SimpleNamespace(client_capabilities=client)
+    )
+    params = types.CallToolRequestParams(name="save_as", arguments={"report_id": "a" * 32})
+    with pytest.raises(mcp_approval.FormRequiredError) as prompt:
+        await approval.confirm(context, params, "Original export")
+    form = prompt.value.result
+    code = re.search(r"enter ([A-F0-9]{6})", form.input_requests["export"].params.message)[1]
+    accepted = types.ElicitResult(action="accept", content={"confirmation": code})
+    reply = types.CallToolRequestParams(
+        name="save_as",
+        arguments=params.arguments,
+        request_state=form.request_state,
+        input_responses={"export": accepted},
+    )
+    original = reply.model_copy(deep=True)
+    message = "Original export"
+    if change == "state":
+        reply.request_state = "other session"
+    elif change == "report":
+        reply.arguments = {"report_id": "b" * 32}
+    elif change == "message":
+        message = "Another destination"
+    elif change == "expiry":
+        clock[0] += mcp_output.APPROVAL_SECONDS
+    elif change == "superseded":
+        with pytest.raises(mcp_approval.FormRequiredError):
+            await approval.confirm(context, params, message)
+    else:
+        reply.input_responses["unrequested"] = accepted
+    with pytest.raises(AccessError):
+        await approval.confirm(context, reply, message)
+    with pytest.raises(AccessError):
+        await approval.confirm(context, original, "Original export")

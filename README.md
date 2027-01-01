@@ -893,6 +893,10 @@ From a checkout with the virtual environment active, run
 [image installation instructions](#install-the-patched-image-dependency)
 and use `python -m pip install -r web/backend/requirements-pillow.txt '.[mcp,convert]'`.
 
+The local server uses Python MCP SDK 2.4.1. The `capabilities` tool reports the
+protocol used by the current request. The server supports the 2025-11-25
+handshake and 2026-07-28 requests.
+
 Configure your client's stdio server with absolute paths. Replace both sample
 paths below. On Windows the executable is `.venv\\Scripts\\cad-mcp.exe`.
 
@@ -948,6 +952,11 @@ Enable this only in a trusted host that displays MCP forms to a person and
 keeps the response separate from the model. The server trusts that host to
 collect the decision. A host that answers forms automatically can approve
 writes. Leave the default configuration in place for such clients.
+
+A 2026-07-28 host must support a follow-up request with the form answer.
+Keep one approval open at a time. A new form replaces the previous one.
+The two-minute window starts when the server requests approval and includes
+verification. A late reply requires a fresh form.
 
 For a quantity ZIP, install the [patched image dependency](#install-the-patched-image-dependency)
 and the drawing extra with

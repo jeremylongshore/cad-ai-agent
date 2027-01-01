@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Local MCP review supports clients using the 2026-07-28 protocol alongside the 2025-11-25 handshake. A trusted host can now return a drawing export confirmation in a follow-up request. It must match the original report and arrive within the original approval window.
+
 - Radius and diameter dimensions linked to planar DXF arcs now follow moves, scaling and rotation. Review shows the original arc limits. A changed sweep or an arrow outside the arc stops regeneration.
 
 - Plan and verify native revision rows from the desktop toolbar. Compare the planned and returned cells side by side and reopen saved plans and checks from the workstation or CLI.
