@@ -129,6 +129,23 @@ Apply response. Retry should preserve the edited geometry and four dimension blo
 Undo restores π/2 radians and a radius of 20. Reject the stale approval and Redo
 to verify both angular arrows and the two diameter endpoints in the active file.
 
+## Rotate an arc across zero
+
+Repeat the preceding browser test with `dimensions/arc-mm.dxf` and
+`dimensions/arc-in.dxf`. Append ` then rotate 33 by 45 degrees about (90,0)`
+to the angle and circle edit. Check that ARC 33 keeps its 315° sweep.
+The radius arrow moves from 0° to 45° and the diameter arrows move from
+60° and 240° to 105° and 285°. Verify the receipt for each approved download.
+
+```bash
+cad-analyze dimensions tests/fixtures/revision/dimensions/arc-mm.dxf \
+  --issued arc-mm-approved.dxf --verify dimension-receipt.json
+```
+
+Undo restores the original contacts. Redo must restore all three turned arrows.
+Change the end angle alone in a separate revision and check that approval
+cannot issue a copy with the old dimensions.
+
 ## Reopen a portable set
 
 The synthetic `xrefs/project.zip` adds an editable host line and two files that must stay out of the delivery. Check `site.dxf`, save the set, reopen the library and use **Review set** to download the original. Open the host card and approve `move 3E by (3, -2)`. Under **Info → Review set**, verify the saved revision and download it. Reopen each ZIP in a new folder.

@@ -18,6 +18,19 @@ class Endpoint(Evidence):
     endpoint: Literal["start", "end", "center"]
 
 
+class ArcCenter(Evidence):
+    """The native center snap and the limits of the measured counterclockwise arc."""
+
+    handle: str = Field(pattern=r"^[A-F0-9]+$")
+    endpoint: Literal["center"] = "center"
+    start_angle: float
+    end_angle: float
+
+    @property
+    def sweep(self) -> float:
+        return (self.end_angle - self.start_angle) % 360
+
+
 class PolylineEndpoint(Evidence):
     """The named DXF edge, including the closing edge on a closed polyline."""
 
@@ -39,7 +52,7 @@ class ClassicEndpoint(PolylineEndpoint):
         return self.start_vertex if self.endpoint == "start" else self.end_vertex
 
 
-NativePick = Endpoint | PolylineEndpoint | ClassicEndpoint
+NativePick = Endpoint | ArcCenter | PolylineEndpoint | ClassicEndpoint
 
 
 class MappingChoice(Evidence):
@@ -92,7 +105,13 @@ class DimensionRow(Evidence):
             for pick in link.endpoints
             if isinstance(pick, PolylineEndpoint)
         ]
-        return " · ".join([sources, *edges])
+        arcs = [
+            f"ARC {pick.handle} from {pick.start_angle:g}° to {pick.end_angle:g}°"
+            for link in self.associations
+            for pick in link.endpoints
+            if isinstance(pick, ArcCenter)
+        ]
+        return " · ".join([sources, *edges, *arcs])
 
 
 class DimensionReport(Evidence):

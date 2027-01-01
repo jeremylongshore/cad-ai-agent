@@ -128,7 +128,7 @@ with PySide6 and `QT_QPA_PLATFORM=offscreen`, then run the workstation dimension
 tests above. Check the [installed replay](README.md#check-dimensions-before-an-edit)
 against both original files.
 
-`core/dimension_forms.py` resolves the angular sector from the issued arc point and rays. The native measurement and renderer use radians, while reviewer values use degrees. Check ARC primitives and both arrow positions. Circle size changes arrive in `RevisionApplier` as attribute operations. Keep them in dependency discovery and the successful edit set. For center snaps, verify the forward handle, source reactor and circle geometry together. Use [the two-unit replay](tests/fixtures/revision/README.md#turn-a-line-and-resize-a-circle).
+`core/dimension_forms.py` resolves the angular sector from the issued arc point and rays. The native measurement and renderer use radians, while reviewer values use degrees. Check ARC primitives and both arrow positions. Circle size changes arrive in `RevisionApplier` as attribute operations. Keep them in dependency discovery and the successful edit set. For center snaps, verify the forward handle, source reactor and rim together. For a planar ARC, `ArcCenter` records the original limits. Rotate the spoke by the change in start angle, reject changes in sweep and verify both diameter contacts. Delivery replay compares both angles even when the center and radius stay fixed. Use [the two-unit replay](tests/fixtures/revision/README.md#turn-a-line-and-resize-a-circle).
 
 ## External DXF references
 

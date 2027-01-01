@@ -113,7 +113,7 @@ test('regenerate styled dimensions and reopen the approved DXF',
     ]);
   });
 
-function checkCurvedDrawing(bytes, changed) {
+function checkCurvedDrawing(bytes, changed, isArc) {
   const doc = new DxfParser().parseSync(bytes.toString('utf8'));
   const entity = handle => doc.entities.find(e => e.handle === handle);
   const graphics = (handle, type) => doc.blocks[entity(handle).block].entities.filter(e => e.type === type);
@@ -143,13 +143,32 @@ function checkCurvedDrawing(bytes, changed) {
   expect(graphics('6B', 'MTEXT')[0].text).toBe('%%c' + 2 * radius);
   expect(entity('5E').actualMeasurement).toBe(radius);
   expect(entity('6B').actualMeasurement).toBe(2 * radius);
-  expect(entity('5E').diameterOrRadiusPoint.x).toBe(90 + radius);
-  expect(graphics('5E', 'INSERT')[0].position.x).toBe(90 + radius);
-  expect(graphics('6B', 'INSERT').map(e => e.position.x)).toEqual([90 - radius / 2, 90 + radius / 2]);
+  const turn = isArc && changed ? Math.PI / 4 : 0;
+  if (isArc) {
+    const source = entity('33');
+    expect(source.type).toBe('ARC');
+    expect(source.startAngle).toBeCloseTo((changed ? -15 : 300) * Math.PI / 180, 8);
+    expect(source.endAngle).toBeCloseTo((changed ? -60 : 255) * Math.PI / 180, 8);
+  }
+  const onRim = (point, direction) => {
+    expect(point.x).toBeCloseTo(90 + radius * Math.cos(direction + turn), 8);
+    expect(point.y).toBeCloseTo(radius * Math.sin(direction + turn), 8);
+  };
+  onRim(entity('5E').diameterOrRadiusPoint, 0);
+  onRim(graphics('5E', 'INSERT')[0].position, 0);
+  const arrows = graphics('6B', 'INSERT');
+  expect(arrows).toHaveLength(2);
+  onRim(arrows[0].position, 4 * Math.PI / 3);
+  onRim(arrows[1].position, Math.PI / 3);
 }
 
-for (const [name, units] of [['angles-mm', 'Millimeters'], ['angles-in', 'Inches']]) {
-  test(`review angular, radial and diameter edits in ${units} through retry and history`,
+for (const [name, units] of [
+  ['angles-mm', 'Millimeters'], ['angles-in', 'Inches'],
+  ['arc-mm', 'Millimeters'], ['arc-in', 'Inches'],
+]) {
+  const isArc = name.startsWith('arc-');
+  const shape = isArc ? 'ARC' : 'circle';
+  test(`review angular, radial and diameter edits in ${units} through retry and history (${shape})`,
     { tag: '@seeded-workstation' }, async ({ page }, info) => {
       const sheet = path.resolve(import.meta.dirname, '../../../tests/fixtures/revision/dimensions', name + '.dxf');
       const button = title => page.getByRole('button', { name: title, exact: true });
@@ -160,7 +179,8 @@ for (const [name, units] of [['angles-mm', 'Millimeters'], ['angles-in', 'Inches
       await page.getByTestId('file-upload-input').setInputFiles(sheet);
       await expect(page.locator('.message--system').filter({ hasText: 'Loaded' })).toBeVisible({ timeout: 30000 });
       await page.getByTestId('chat-textarea').fill(
-        'rotate 32 by -30 degrees about (0,0) then scale 33 by 1.5 about (90,0)');
+        'rotate 32 by -30 degrees about (0,0) then scale 33 by 1.5 about (90,0)' +
+        (isArc ? ' then rotate 33 by 45 degrees about (90,0)' : ''));
       await page.getByTestId('chat-send').click();
       await button('Review Selected').click();
       const panel = page.getByRole('region', { name: 'Dimension dependencies' });
@@ -168,6 +188,7 @@ for (const [name, units] of [['angles-mm', 'Millimeters'], ['angles-in', 'Inches
       await expect(panel.getByText('90° → 60° · Prints “FIELD”')).toBeVisible();
       await expect(panel.getByText(`20 → 30 ${units} · Prints “R30”`)).toBeVisible();
       await expect(panel.getByText(`40 → 60 ${units} · Prints “Ø60”`)).toBeVisible();
+      if (isArc) await expect(panel.getByText('ARC 33 · 300° to 255° counterclockwise')).toHaveCount(2);
       await info.attach('Angle review', { body: await page.screenshot(), contentType: 'image/png' });
       const review = page.waitForEvent('download');
       await button('Save dimension review').click();
@@ -200,7 +221,7 @@ for (const [name, units] of [['angles-mm', 'Millimeters'], ['angles-in', 'Inches
       await (await download).saveAs(dest);
       await info.attach(name + '-approved.dxf', { path: dest, contentType: 'application/dxf' });
       await checkReceipt(page, info, sheet, dest, first, ['32', '33']);
-      checkCurvedDrawing(await readFile(dest), true);
+      checkCurvedDrawing(await readFile(dest), true, isArc);
       for (const action of ['Undo', 'Redo']) {
         const restored = response(action.toLowerCase());
         await button(action).click();
@@ -211,7 +232,7 @@ for (const [name, units] of [['angles-mm', 'Millimeters'], ['angles-in', 'Inches
         const restoredBytes = await active.body();
         const filename = name + '-' + action + '.dxf';
         await info.attach(filename, { body: restoredBytes, contentType: 'application/dxf' });
-        checkCurvedDrawing(restoredBytes, action === 'Redo');
+        checkCurvedDrawing(restoredBytes, action === 'Redo', isArc);
         if (action === 'Undo') {
           expect(result.can_undo).toBe(false);
           const stale = await page.request.post('/api/v2/apply', { data: body });

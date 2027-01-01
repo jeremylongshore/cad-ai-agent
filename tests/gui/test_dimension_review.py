@@ -159,3 +159,12 @@ def test_plate_edge_review_and_save(editor, qapp, monkeypatch, tmp_path, sheet):
     assert not errors
     result = replay_delivery(FIXTURES / sheet, output, [], None)
     assert [u.after for u in result.dimension_updates] == pytest.approx([100, 20, 125, 110])
+
+
+def test_desktop_arc_review_shows_limits_and_labels(qapp, editor):
+    window, errors = editor
+    prompt = "scale 33 by 1.5 about (90,0) then rotate 33 by 45 degrees about (90,0)"
+    text = review(qapp, window, "arc-mm.dxf", prompt)
+    assert "ARC 33 from 300° to 255°" in text
+    assert "R30" in text and "Ø60" in text
+    assert not errors

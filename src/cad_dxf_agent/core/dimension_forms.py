@@ -7,6 +7,8 @@ import math
 from ezdxf.lldxf.const import DIM_ORDINATE, DIM_ORDINATE_TYPE
 from ezdxf.math import Vec3
 
+from ..models.dimensions import ArcCenter
+
 ANGULAR = {2, 5}
 CIRCULAR = {3, 4}
 # Two-line angular DIMENSION stores the second pair in groups 15 and 10.
@@ -134,13 +136,39 @@ def spoke(dim):
     return center, rim - center
 
 
-def update_circle(dim, circle):
+def arc_limits(arc) -> ArcCenter:
+    dxf = arc.dxf
+    _planar([dxf.center])
+    if not all(math.isfinite(v) for v in (dxf.start_angle, dxf.end_angle, dxf.radius)):
+        raise ValueError("invalid arc geometry")
+    pick = ArcCenter(handle=dxf.handle, start_angle=dxf.start_angle, end_angle=dxf.end_angle)
+    if not EPS < abs(dxf.end_angle - dxf.start_angle) < 360 - EPS or dxf.radius <= EPS:
+        raise ValueError("collapsed or full-circle arc")
+    return pick
+
+
+def check_arc_rim(pick: ArcCenter, direction: Vec3, diameter: bool) -> None:
+    # The diameter has two arrowheads. Both must point at the visible sweep.
+    for arm in (direction, -direction) if diameter else (direction,):
+        offset = (arm.angle_deg - pick.start_angle) % 360
+        if pick.sweep + EPS < offset < 360 - EPS:
+            raise ValueError("dimension point outside the ARC sweep")
+
+
+def update_circle(dim, circle, pick):
     _, direction = spoke(dim)
     center = circle.dxf.center
     radius = circle.dxf.radius
     _planar([center])
     if circle.dxf.extrusion != Vec3(0, 0, 1) or radius <= EPS or not math.isfinite(radius):
         raise ValueError("invalid planar circle")
+    if isinstance(pick, ArcCenter):
+        current = arc_limits(circle)
+        if not math.isclose(current.sweep, pick.sweep, abs_tol=EPS, rel_tol=0):
+            raise ValueError("ARC sweep changed. Review the dimension after trimming")
+        turn = math.remainder(current.start_angle - pick.start_angle, 360)
+        direction = direction.rotate_deg(turn)
+        check_arc_rim(current, direction, dim.dimtype == 3)
     arm = direction.normalize(radius)
     dim.dxf.defpoint = center if dim.dimtype == 4 else center - arm
     dim.dxf.defpoint4 = center + arm

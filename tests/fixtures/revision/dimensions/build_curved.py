@@ -7,7 +7,7 @@ import ezdxf
 from build_sheet import attach
 
 
-def build(units, name):
+def build(units, name, *, arc=False):
     doc = ezdxf.new("R2013", units=units)
     m = doc.modelspace()
     doc.layers.new("Survey").lock()
@@ -33,7 +33,7 @@ def build(units, name):
     )
     base = m.add_line((0, 0), (40, 0))
     upright = m.add_line((0, 0), (0, 40))
-    circle = m.add_circle((90, 0), 20)
+    circle = m.add_arc((90, 0), 20, 300, 255) if arc else m.add_circle((90, 0), 20)
     m.add_line((0, 0), (0, 40), dxfattribs={"layer": "Survey"})
 
     def link(style, flags, references):
@@ -63,9 +63,12 @@ def build(units, name):
             [(circle, 3, circle.dxf.center)],
         )
     assert math.isclose(m.query("DIMENSION").first.dxf.actual_measurement, math.pi / 2)
-    doc.saveas(Path(__file__).with_name(f"angles-{name}.dxf"))
+    prefix = "arc" if arc else "angles"
+    doc.saveas(Path(__file__).with_name(f"{prefix}-{name}.dxf"))
 
 
 if __name__ == "__main__":
     build(4, "mm")
     build(1, "in")
+    build(4, "mm", arc=True)
+    build(1, "in", arc=True)

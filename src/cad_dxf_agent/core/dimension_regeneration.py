@@ -14,11 +14,18 @@ from ezdxf.lldxf.types import DXFVertex
 from ezdxf.math import Vec3
 
 from ..models.config_schema import RuleConfig
-from ..models.dimensions import DimensionReport, DimensionRow, DimensionUpdate, PolylineEndpoint
+from ..models.dimensions import (
+    ArcCenter,
+    DimensionReport,
+    DimensionRow,
+    DimensionUpdate,
+    PolylineEndpoint,
+)
 from ..models.ops_schema import ChangeSet, OpType
 from .dimension_forms import (
     ANGULAR,
     CIRCULAR,
+    arc_limits,
     dimension_angle,
     linked_fields,
     native_measurement,
@@ -188,7 +195,8 @@ def _rebuild(doc, row: DimensionRow) -> DimensionUpdate:
     link = row.associations[0]
     if link.flags is None:
         raise DimensionError(f"Dimension {row.handle} lacks a point mask.")
-    points = [_point(doc, dim, pick) for pick in link.endpoints]
+    endpoints = link.endpoints
+    points = [_point(doc, dim, pick) for pick in endpoints]
     before = native_measurement(dim)
     angular = dim.dimtype in ANGULAR
     try:
@@ -197,7 +205,11 @@ def _rebuild(doc, row: DimensionRow) -> DimensionUpdate:
         elif angular:
             after = update_angle(dim, points)
         elif dim.dimtype in CIRCULAR:
-            after = update_circle(dim, doc.entitydb[link.endpoints[0].handle])
+            pick = endpoints[0]
+            source = doc.entitydb[pick.handle]
+            after = update_circle(dim, source, pick)
+            if isinstance(pick, ArcCenter):
+                endpoints = [arc_limits(source)]
         else:
             after = _update_linear(dim, row, link.flags, points)
     except DimensionError:
@@ -227,7 +239,7 @@ def _rebuild(doc, row: DimensionRow) -> DimensionUpdate:
         kind=row.kind,
         layer=row.layer,
         association=link.handle,
-        endpoints=link.endpoints,
+        endpoints=endpoints,
         points=[tuple(p) for p in points],
         anchor=tuple(dim.dxf.defpoint),
         angle=dimension_angle(dim),

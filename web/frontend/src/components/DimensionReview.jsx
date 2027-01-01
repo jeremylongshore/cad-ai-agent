@@ -25,6 +25,11 @@ function DimensionGroup({ label, group, units }) {
             <div className="text-secondary">
               {row.sources.length ? 'Sources ' + row.sources.join(', ') : 'No linked source'} · {row.style} · precision {row.precision ?? 'unknown'}
             </div>
+            {row.associations?.flatMap(link => link.endpoints).filter(pick => pick.start_angle != null).map(pick => (
+              <div key={pick.handle}>
+                ARC {pick.handle} · {Number(pick.start_angle.toPrecision(10))}° to {Number(pick.end_angle.toPrecision(10))}° counterclockwise
+              </div>
+            ))}
             {row.associations?.flatMap(link => link.endpoints).filter(pick => pick.edge).map(pick => (
               <div key={pick.handle + '-' + pick.edge + '-' + pick.endpoint}>
                 {pick.handle} edge {pick.edge} {pick.endpoint}
