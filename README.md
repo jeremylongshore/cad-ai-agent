@@ -1133,6 +1133,10 @@ transform. It records the operator's choice without authenticating a reviewer.
 
 ### Check IFC4 solids and required clearance
 
+This checkout uses `cadquery-ocp-novtk==8.0.1.2.0`. An existing review records
+the kernel version in `ocp_version`. Keep its original installation to verify
+that review. Run a fresh check to issue results with a different kernel.
+
 Install the optional solid engine from this checkout. Use the same two files,
 order and reviewed alignment ID as in the [plant example](#align-two-ifc4-models-and-screen-their-bounding-boxes).
 The class filter below checks beams against ducts in either direction.

@@ -357,7 +357,10 @@ spatial index for candidate selection. Preserve null totals on review.
 For `ifc-clashes`, install `python -m pip install ".[dev,bim-solids]"`.
 `bim/solids.py` checks the reviewed frame and verifies candidate coverage.
 `bim/solid_worker.py` loads native closed solids and measures overlap and
-distance in isolation. Run `python -m pytest -k "ifc or bcf" --no-cov`.
+distance in isolation. Use the two native box corners for the six XYZ
+bounds, including the tolerance gap. OCCT 8 returns a named object from
+`Bnd_Box.Get()`. Check the nonzero gap and open bounds in `test_ifc_solids.py`.
+Run `python -m pytest -k "ifc or bcf" --no-cov`.
 [Solid evidence and contact policy](README.md#check-ifc4-solids-and-required-clearance)
 
 `bim/bcf.py` creates BCF XML 2.1 topics only from confirmed solid results.
